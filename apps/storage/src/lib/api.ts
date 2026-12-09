@@ -12,7 +12,6 @@ import {
   getShareLimits,
   listShares,
   sha256File,
-  shareDownloadUrl,
   signInForDonation,
   signOutDonation,
   uploadShareFile,
@@ -39,7 +38,6 @@ export interface StorageApi {
   sha256File: typeof sha256File;
   uploadShareFile: typeof uploadShareFile;
   finishShare: typeof finishShare;
-  shareDownloadUrl: typeof shareDownloadUrl;
   deleteShare: typeof deleteShare;
 }
 
@@ -56,7 +54,6 @@ export const api: StorageApi = {
   sha256File: (...a) => sha256File(...a),
   uploadShareFile: (...a) => uploadShareFile(...a),
   finishShare: (...a) => finishShare(...a),
-  shareDownloadUrl: (...a) => shareDownloadUrl(...a),
   deleteShare: (...a) => deleteShare(...a),
 };
 

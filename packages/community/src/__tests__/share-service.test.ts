@@ -6,7 +6,7 @@ let queryResult: { data: unknown; error: { message: string } | null } = { data: 
 const calls: [string, unknown[]][] = [];
 function builder(): Record<string, unknown> {
   const b: Record<string, unknown> = {};
-  for (const m of ['select', 'eq', 'is', 'order']) {
+  for (const m of ['select', 'eq', 'neq', 'is', 'order']) {
     b[m] = (...args: unknown[]) => {
       calls.push([m, args]);
       return b;
@@ -184,9 +184,19 @@ describe('edge function calls', () => {
 });
 
 describe('lists', () => {
-  it('lists every visible share, newest first', async () => {
+  it('lists every visible share but deleted ones, newest first', async () => {
     queryResult = { data: [{ id: 'a' }], error: null };
     expect(await listShares()).toEqual([{ id: 'a' }]);
+    expect(calls).toEqual([
+      ['from', ['shares']],
+      ['select', ['*']],
+      ['neq', ['status', 'deleted']],
+      ['order', ['created_at', { ascending: false }]],
+    ]);
+  });
+
+  it('lists deleted shares too when asked', async () => {
+    await listShares({ includeDeleted: true });
     expect(calls).toEqual([
       ['from', ['shares']],
       ['select', ['*']],

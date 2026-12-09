@@ -9,8 +9,10 @@ this page covers cala's side.
 Who sees a share: the sharer and the CaLab team. Nothing is public. Each
 sign-in has 500 GB of storage; the panel shows how much is used and how many
 shares await review (at most 3 at a time). The CaLab team reviews each share,
-then backs it up to the lab server. The sharer can delete it at any time, in
-cala ("My shared recordings") or on the Storage page.
+then backs it up to the lab server. Once uploaded, files can only be deleted,
+not downloaded, and only the CaLab team deletes a finished share (on
+request). The sharer can cancel an unfinished upload, in cala ("My shared
+recordings", **Cancel upload**) or on the Storage page.
 
 Required before the button enables: your name and lab (credit; the edge
 function refuses a share without them) and both boxes, "I am authorized to
@@ -27,7 +29,7 @@ form (title, biology/optics, credit, consent)
   │ share worker        decode → CALARAW1 → gzip → OPFS (frames-NNNN.calaraw.gz)
   │ sha256File          every file: chunks, timestamps.csv, meta.json
   │ createShare         app 'cala', kinds ['raw-imaging'], files [{name, bytes, sha256, kind}]
-  │ uploadShareFile     each file in order (one PUT ≤ 100 MiB, else multipart, resumable)
+  │ uploadShareFile     each file in order (multipart, one part per 64 MiB, resumable)
   │ finishShare         → uploaded (awaiting review); local OPFS copies deleted
 ```
 

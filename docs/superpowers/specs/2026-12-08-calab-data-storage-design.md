@@ -39,9 +39,10 @@ route goes away completely.
 
 - **Anyone**: sees the Storage tab, what it is for, the limits and the terms.
 - **Signed-in user** (Supabase magic link, as today): has one 500 GB storage
-  of their own; shares data, sees, downloads and deletes their own shares.
-  Nobody else but the CaLab team sees them. There are no labs or shared
-  spaces.
+  of their own; shares data and sees their own shares. Once uploaded, files
+  can only be deleted, not downloaded (CaLab hosts no files), and only by the
+  CaLab team on request; the user can cancel an unfinished upload. Nobody
+  else but the CaLab team sees them. There are no labs or shared spaces.
 - **CaLab team**: `app_metadata.role = 'admin'` (as today); sees and reviews
   everything.
 
@@ -101,7 +102,8 @@ Status:
 ```text
 uploading → uploaded (awaiting review) → approved → backed_up
                                        ↘ rejected (files deleted)
-any status → deleted (by uploader or admin; files deleted in R2 and on solaris)
+uploading → deleted (the uploader cancels; files deleted in R2)
+any status → deleted (admin, also on request; files deleted in R2 and on solaris)
 ```
 
 ## Sharing terms
@@ -116,20 +118,23 @@ and agree to the CaLab Data Sharing Terms (v1)". Each share records
 The admin drawer and the notification email show it. Points: you keep
 ownership, CaLab uses the data internally to develop and test its tools; the
 data is never published or shared outside CaLab without permission; you and your lab are credited in every resulting
-paper and release; you can delete a share at any time; you confirm you may
+paper and release; on request, the CaLab team deletes your data from CaLab
+storage and our backup; you confirm you may
 share the data and the animal work was approved. No public contact link
 (deletion and data requests must not be public); a contact email is added
 later. A new version bumps both constants.
 
 ## Limits
 
-| Limit                            | Default                   | Set by                        |
-| -------------------------------- | ------------------------- | ----------------------------- |
-| Per share                        | 500 GB (= per user)       | env `SHARE_MAX_BYTES`         |
-| Shares awaiting review, per user | 3                         | env `SHARE_MAX_OPEN_PER_USER` |
-| Per user (all their shares)      | 500 GB                    | env `SHARE_USER_LIMIT_BYTES`  |
-| Whole bucket                     | 3 TB (about 6 full users) | env `SHARE_GLOBAL_CAP_BYTES`  |
-| Unfinished upload                | removed after 48 h        | as now                        |
+| Limit                            | Default                                    | Set by                            |
+| -------------------------------- | ------------------------------------------ | --------------------------------- |
+| Per share                        | 500 GB (= per user)                        | env `SHARE_MAX_BYTES`             |
+| Shares awaiting review, per user | 3                                          | env `SHARE_MAX_OPEN_PER_USER`     |
+| Per user (all their shares)      | 500 GB                                     | env `SHARE_USER_LIMIT_BYTES`      |
+| Whole bucket                     | 3 TB (about 6 full users)                  | env `SHARE_GLOBAL_CAP_BYTES`      |
+| Unfinished upload                | removed after 48 h idle                    | env `SHARE_STALE_HOURS`           |
+| Upload deadline                  | removed 7 days after create, active or not | env `SHARE_UPLOAD_DEADLINE_HOURS` |
+| New shares per user              | 10 in 24 h (deleted ones count)            | env `SHARE_MAX_CREATES_PER_DAY`   |
 
 Users see "Your storage: X of 500 GB" and "Shares awaiting review: n of 3".
 
@@ -142,13 +147,16 @@ bucket limit is what stops someone from creating many logins to get more space.
 
 - Browser → R2 directly with presigned URLs from the edge function; Supabase
   never carries file bytes (as today).
-- Files above 100 MB use **multipart upload** (R2 limits a single PUT to 5 GB):
-  the edge function creates the upload, signs each part (fixed 64 MB parts,
-  content length signed), and completes it. Uploads resume after a reload
-  from the parts already stored.
+- Every file is a **multipart upload** (R2 limits a single PUT to 5 GB; a
+  small file is one part, an empty one is written by the edge function): the
+  edge function creates the upload, signs each part (fixed 64 MB parts,
+  content length signed, URLs valid 15 minutes and re-signed by the client),
+  and completes it. Uploads resume after a reload from the parts already
+  stored.
 - The browser computes SHA-256 per file while reading it; solaris re-checks it.
-- Downloads: the edge function checks access and returns a presigned GET
-  valid for 1 hour. R2 egress is free.
+- Downloads: admins (review) and the solaris backup only; uploaders cannot
+  download (no file hosting). The presigned GET is valid for 1 hour and
+  served as `attachment` / `application/octet-stream`. R2 egress is free.
 - Objects go under `shares/<share_id>/<file>`. The status lives in the row,
   not in the key, so approval no longer copies objects (`pending/` →
   `approved/` goes away). The `pending/` lifecycle rule stays until the old
@@ -179,8 +187,9 @@ key.
   sign in; "My shares" with "Your storage: X of 500 GB" and "Shares awaiting
   review: n of 3"; share table (title, what was shared: kinds plus task /
   tool, size, status, date); upload form (what is shared, drag in
-  files, kinds within the checked sections, credit, consent); download and
-  delete.
+  files, kinds within the checked sections, credit, consent); cancel an
+  unfinished upload (no download; finished shares are deleted by the CaLab
+  team on request).
 - **cala**: the Donate panel becomes **Share data** (in-app decode to
   CALARAW, as today), without the public/CaLab-only choice and the DANDI
   subject fields; it creates a share with `app = cala`.
@@ -242,14 +251,20 @@ are negligible at this scale. solaris disk is the other long-term cost.
 
 ## Security
 
-| Risk                    | Mitigation                                                                                  |
-| ----------------------- | ------------------------------------------------------------------------------------------- |
-| Open, unlimited uploads | Sign-in required; limits per share, user and bucket checked before signing; signed lengths. |
-| Seeing others' data     | RLS: uploader or admin only; downloads only after the same access check.                    |
-| Leaked keys             | R2 keys only in Supabase secrets; token limited to one bucket; solaris has no R2 keys.      |
-| Malicious files         | Extension allow-list; nothing parsed server-side; solaris stores read-only, checks hashes.  |
-| Runaway cost            | Bucket limit, per-user limits, Cloudflare budget alert.                                     |
-| Lost data               | Two copies after review (R2 and solaris).                                                   |
+| Risk                    | Mitigation                                                                                                                                                                                                                                         |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Open, unlimited uploads | Sign-in required; limits per share, user and bucket checked before signing; signed lengths.                                                                                                                                                        |
+| Parallel creates        | `share_create` (023) checks every limit and inserts under one advisory lock.                                                                                                                                                                       |
+| Create/delete loops     | At most 10 new shares per user in 24 h (deleted ones count); admin list hides deleted rows.                                                                                                                                                        |
+| URLs outliving a delete | Multipart only: no URL stores an object without `upload_complete`; delete, reject and the stale sweep abort the uploads; part URLs live 15 min; a follow-up purge on `ingest_list` repeats the cleanup after every URL expired (`objects_purged`). |
+| Quota squatting         | An upload still unfinished 7 days after create is deleted, however active.                                                                                                                                                                         |
+| File hosting            | Uploaders cannot download; admin / backup GETs are `attachment`, `application/octet-stream` (no inline HTML).                                                                                                                                      |
+| Seeing others' data     | RLS: uploader or admin only; downloads by admins only.                                                                                                                                                                                             |
+| Oversized requests      | Body capped at 4 MiB (Content-Length and counted bytes); control characters stripped from text fields.                                                                                                                                             |
+| Leaked keys             | R2 keys only in Supabase secrets; token limited to one bucket; solaris has no R2 keys.                                                                                                                                                             |
+| Malicious files         | Extension allow-list; nothing parsed server-side; solaris stores read-only, checks hashes.                                                                                                                                                         |
+| Runaway cost            | Bucket limit, per-user limits, Cloudflare budget alert.                                                                                                                                                                                            |
+| Lost data               | Two copies after review (R2 and solaris).                                                                                                                                                                                                          |
 
 ## Build order
 

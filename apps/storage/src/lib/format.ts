@@ -43,20 +43,14 @@ export const STATUS_TONE: Record<ShareStatus, Tone> = {
 
 /** What each status means, for the badge's tooltip. */
 export const STATUS_HELP: Record<ShareStatus, string> = {
-  uploading: 'The upload has not finished yet. Unfinished uploads are removed after 48 hours.',
+  uploading:
+    'The upload has not finished yet. Unfinished uploads are removed after 48 hours without progress, and 7 days after they started.',
   uploaded: 'Uploaded. The CaLab team reviews it next.',
   approved: 'Reviewed and approved. It is backed up to the lab server next.',
-  backed_up: 'Approved and backed up to the lab server. The files stay here too.',
+  backed_up: 'Approved and backed up to the lab server.',
   rejected: 'The CaLab team did not accept this share; its files were deleted.',
   deleted: 'Deleted; its files are gone.',
 };
-
-/** Statuses whose files can be downloaded. */
-export const DOWNLOADABLE: ReadonlySet<ShareStatus> = new Set([
-  'uploaded',
-  'approved',
-  'backed_up',
-]);
 
 export const KIND_LABEL: Record<ShareKind, string> = {
   'raw-imaging': 'Raw imaging',

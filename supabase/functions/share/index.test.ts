@@ -17,10 +17,17 @@ import {
   assertThrows,
 } from 'https://deno.land/std@0.224.0/assert/mod.ts';
 import {
+  cleanTitle,
   completeXml,
   type CompletedPart,
+  type CreateLimits,
+  type CreateOutcome,
   createHandler,
+  downloadQuery,
   fileAllowed,
+  GET_URL_EXPIRES_S,
+  INLINE_PART_URLS,
+  multiLine,
   MAX_FILE_BYTES,
   type NewShare,
   notificationText,
@@ -29,8 +36,11 @@ import {
   partBytes,
   partCount,
   type PresignedRequest,
+  PURGE_AFTER_MS,
+  PUT_URL_EXPIRES_S,
   r2AccountId,
   r2Store,
+  readBodyCapped,
   readEnv,
   readNotifyConfig,
   resendNotifier,
@@ -42,7 +52,7 @@ import {
   type ShareRow,
   type ShareStatus,
   type ShareUser,
-  SINGLE_PUT_MAX_BYTES,
+  singleLine,
   type StoredPart,
   STORED_UPLOAD_ID,
   timingSafeEqual,
@@ -75,7 +85,30 @@ class FakeDb implements ShareDb {
     return `${prefix}-0000-4000-8000-${String(++this.seq).padStart(12, '0')}`;
   }
 
-  insertShare(row: NewShare): Promise<string> {
+  /** Calls of createShare (to check the limits passed from the env). */
+  createCalls: CreateLimits[] = [];
+
+  /** Mirrors share_create (migration 023): the same checks in the same order. */
+  createShare(row: NewShare, limits: CreateLimits): Promise<CreateOutcome> {
+    this.createCalls.push(limits);
+    const mine = [...this.shares.values()].filter((r) => r.user_id === row.user_id);
+    const open = mine.filter((r) => r.status === 'uploading' || r.status === 'uploaded').length;
+    if (open >= limits.maxOpen) return Promise.resolve({ reason: 'open', open });
+    const dayAgo = this.clock.now() - 24 * HOUR;
+    const count = mine.filter((r) => Date.parse(r.created_at) > dayAgo).length;
+    if (count >= limits.maxCreatesPerDay) return Promise.resolve({ reason: 'daily', count });
+    const used = this.sum((r) => r.user_id === row.user_id);
+    if (used + row.declared_bytes > limits.userLimitBytes) {
+      return Promise.resolve({ reason: 'user', used });
+    }
+    if (this.sum(() => true) + row.declared_bytes > limits.globalCapBytes) {
+      return Promise.resolve({ reason: 'global' });
+    }
+    return Promise.resolve({ id: this.insert({ ...row, status: 'uploading' }) });
+  }
+
+  /** Put a row straight in (tests). */
+  insert(row: NewShare): string {
     const id = this.id('00000000');
     const now = this.clock.iso();
     this.shares.set(id, {
@@ -84,6 +117,7 @@ class FakeDb implements ShareDb {
       review_note: null,
       backup_removed: false,
       uploads: {},
+      objects_purged: false,
       created_at: now,
       updated_at: now,
       uploaded_at: null,
@@ -91,7 +125,7 @@ class FakeDb implements ShareDb {
       backed_up_at: null,
       deleted_at: null,
     });
-    return Promise.resolve(id);
+    return id;
   }
   getShare(id: string) {
     const r = this.shares.get(id);
@@ -142,12 +176,26 @@ class FakeDb implements ShareDb {
   totalUsage() {
     return Promise.resolve(this.sum(() => true));
   }
-  listStale(before: string, userId: string | null, limit: number) {
+  listStale(idleBefore: string, createdBefore: string, userId: string | null, limit: number) {
     return Promise.resolve(
       [...this.shares.values()]
-        .filter((r) => r.status === 'uploading' && r.updated_at < before)
+        .filter(
+          (r) =>
+            r.status === 'uploading' && (r.updated_at < idleBefore || r.created_at < createdBefore),
+        )
         .filter((r) => userId === null || r.user_id === userId)
         .sort((a, b) => (a.updated_at < b.updated_at ? -1 : 1))
+        .slice(0, limit)
+        .map((r) => structuredClone(r)),
+    );
+  }
+  listPurgePending(before: string, limit: number) {
+    const when = (r: ShareRow) => (r.status === 'deleted' ? r.deleted_at : r.reviewed_at) ?? '';
+    return Promise.resolve(
+      [...this.shares.values()]
+        .filter((r) => (r.status === 'deleted' || r.status === 'rejected') && !r.objects_purged)
+        .filter((r) => when(r) < before)
+        .sort((a, b) => when(a).localeCompare(when(b)))
         .slice(0, limit)
         .map((r) => structuredClone(r)),
     );
@@ -182,6 +230,8 @@ class FakeStore implements ObjectStore {
     query?: Record<string, string>;
   }[] = [];
   aborted: string[] = [];
+  deleted: string[] = [];
+  heads: string[] = [];
   private seq = 0;
 
   presign(
@@ -202,10 +252,16 @@ class FakeStore implements ObjectStore {
     });
   }
   head(key: string) {
+    this.heads.push(key);
     return Promise.resolve(this.objects.get(key) ?? null);
   }
   delete(key: string) {
+    this.deleted.push(key);
     this.objects.delete(key);
+    return Promise.resolve();
+  }
+  putEmpty(key: string) {
+    this.objects.set(key, 0);
     return Promise.resolve();
   }
   createMultipart(key: string) {
@@ -656,7 +712,7 @@ Deno.test('create validates file names, sizes, hashes and kinds', async () => {
 });
 
 Deno.test('create: accepted extensions per kind, case-insensitive', async () => {
-  const env = setup({ maxOpenPerUser: 100 });
+  const env = setup({ maxOpenPerUser: 100, maxCreatesPerDay: 100 });
   const accepted: [string, string][] = [
     ['raw-imaging', 'rec.AVI'],
     ['raw-imaging', 'stack.tif'],
@@ -742,6 +798,60 @@ Deno.test('create enforces the per-user storage limit; rejected/deleted do not c
   await createShare(env);
 });
 
+Deno.test('create passes the env limits to the atomic share_create', async () => {
+  const env = setup({
+    maxOpenPerUser: 4,
+    userLimitBytes: 5_000_000,
+    globalCapBytes: 9_000_000,
+    maxCreatesPerDay: 7,
+  });
+  await createShare(env);
+  assertEquals(env.db.createCalls, [
+    { maxOpen: 4, userLimitBytes: 5_000_000, globalCapBytes: 9_000_000, maxCreatesPerDay: 7 },
+  ]);
+});
+
+Deno.test(
+  'create: at most SHARE_MAX_CREATES_PER_DAY per user in 24 h, deleted ones count',
+  async () => {
+    const env = setup({ maxCreatesPerDay: 3 });
+    for (let i = 0; i < 3; i++) {
+      const id = await createShare(env);
+      await env.ok({ action: 'delete', share_id: id }, { as: 'alice' }); // frees the open slot
+    }
+    const r = await env.call(createBody(), { as: 'alice' });
+    assertEquals(r.status, 429);
+    assertEquals(
+      r.json.error,
+      'too many shares today (at most 3 in 24 h); please try again tomorrow',
+    );
+    // Others are unaffected; 24 h later alice can create again.
+    await createShare(env, 'bob');
+    env.clock.t += 24 * HOUR + 1;
+    await createShare(env);
+  },
+);
+
+Deno.test('create strips control characters; the title becomes one line', async () => {
+  const env = setup();
+  const id = await createShare(env, 'alice', {
+    title: '  Mouse\t7,\r\n open\u0000 field \u001b[31m\u0085 ',
+    notes: 'line 1\r\nline 2\rline\t3\u0007\u009b',
+    credit_name: 'A.\nUploader\u0000',
+    credit_lab: 'Some\u007fLab',
+  });
+  const row = env.db.shares.get(id)!;
+  assertEquals(row.title, 'Mouse 7, open field [31m');
+  assertEquals(row.notes, 'line 1\nline 2\nline 3');
+  assertEquals([row.credit_name, row.credit_lab], ['A. Uploader', 'SomeLab']);
+  // Nothing but control characters is no title.
+  const r = await env.call(createBody({ title: '\u0000\u0001\n' }), { as: 'alice' });
+  assertEquals([r.status, r.json.error], [400, 'title is required']);
+  assertEquals(cleanTitle(' a \u2028 b\u00a0\u00a0c '), 'a b c');
+  assertEquals(singleLine('a\u200bb'), 'a\u200bb'); // format characters are not controls
+  assertEquals(multiLine('a\n\n\u0000b'), 'a\n\nb');
+});
+
 Deno.test('create enforces the global bucket cap', async () => {
   const env = setup({ globalCapBytes: 15_000 });
   await createShare(env, 'alice');
@@ -751,37 +861,105 @@ Deno.test('create enforces the global bucket cap', async () => {
   assertStringIncludes(full.json.error as string, 'CaLab storage is full');
 });
 
-// ── upload: single PUT ─────────────────────────────────────────────────────
+// ── upload: every file is a multipart upload ────────────────────────────────
 
-Deno.test('upload_start: small files get one presigned PUT with signed length', async () => {
+Deno.test(
+  'upload_start: a small file is a one-part multipart upload with its URL inline',
+  async () => {
+    const env = setup();
+    const id = await createShare(env);
+    const r = await env.ok(
+      { action: 'upload_start', share_id: id, name: 'dlc tracking.h5' },
+      { as: 'alice' },
+    );
+    assertEquals(r.mode, 'multipart');
+    assertEquals([r.n_parts, r.part_size, r.done], [1, PART_SIZE, []]);
+    const uploadId = r.upload_id as string;
+    assertEquals(env.db.shares.get(id)!.uploads, { 'dlc tracking.h5': uploadId });
+    const requests = r.requests as { part: number; request: PresignedRequest }[];
+    assertEquals(requests.length, 1);
+    assertEquals(requests[0].part, 1);
+    assertEquals(requests[0].request.method, 'PUT');
+    assertEquals(requests[0].request.headers, { 'content-length': '1234' });
+    assertEquals(requests[0].request.expires_in, PUT_URL_EXPIRES_S);
+    assertEquals(PUT_URL_EXPIRES_S, 15 * 60);
+    assertEquals(env.store.presigned.at(-1), {
+      method: 'PUT',
+      key: `shares/${id}/dlc tracking.h5`,
+      contentLength: 1234,
+      query: { partNumber: '1', uploadId },
+    });
+    // No presigned URL ever stores an object by itself: every PUT is a part.
+    assert(env.store.presigned.every((p) => p.query?.partNumber !== undefined));
+
+    const part = env.store.putPart(uploadId, 1, 1234);
+    await env.ok(
+      {
+        action: 'upload_complete',
+        share_id: id,
+        name: 'dlc tracking.h5',
+        upload_id: uploadId,
+        parts: [{ part: 1, etag: part }],
+      },
+      { as: 'alice' },
+    );
+    assertEquals(env.store.objects.get(`shares/${id}/dlc tracking.h5`), 1234);
+
+    // Exactly one part size is still one part; one byte more is two.
+    const edge = await createShare(env, 'bob', {
+      files: [file('a.avi', PART_SIZE), file('b.avi', PART_SIZE + 1)],
+    });
+    const a = await env.ok(
+      { action: 'upload_start', share_id: edge, name: 'a.avi' },
+      { as: 'bob' },
+    );
+    const b = await env.ok(
+      { action: 'upload_start', share_id: edge, name: 'b.avi' },
+      { as: 'bob' },
+    );
+    assertEquals([a.n_parts, b.n_parts], [1, 2]);
+    assertEquals((b.requests as unknown[]).length, 2);
+  },
+);
+
+Deno.test('upload_start signs at most INLINE_PART_URLS parts up front', async () => {
   const env = setup();
-  const id = await createShare(env);
+  const id = await createShare(env, 'alice', {
+    files: [file('huge.avi', 10 * PART_SIZE)],
+  });
   const r = await env.ok(
-    { action: 'upload_start', share_id: id, name: 'dlc tracking.h5' },
+    { action: 'upload_start', share_id: id, name: 'huge.avi' },
     { as: 'alice' },
   );
-  assertEquals(r.mode, 'single');
-  const req = r.request as PresignedRequest;
-  assertEquals(req.method, 'PUT');
-  assertEquals(req.headers, { 'content-length': '1234' });
-  assertEquals(req.expires_in, 3600);
-  assertEquals(env.store.presigned.at(-1), {
-    method: 'PUT',
-    key: `shares/${id}/dlc tracking.h5`,
-    contentLength: 1234,
-    query: undefined,
-  });
-  // 100 MiB exactly is still single.
-  const edge = await createShare(env, 'bob', {
-    files: [file('a.avi', SINGLE_PUT_MAX_BYTES), file('b.avi', SINGLE_PUT_MAX_BYTES + 1)],
-  });
   assertEquals(
-    (await env.ok({ action: 'upload_start', share_id: edge, name: 'a.avi' }, { as: 'bob' })).mode,
-    'single',
+    (r.requests as { part: number }[]).map((q) => q.part),
+    Array.from({ length: INLINE_PART_URLS }, (_, i) => i + 1),
   );
-  assertEquals(
-    (await env.ok({ action: 'upload_start', share_id: edge, name: 'b.avi' }, { as: 'bob' })).mode,
-    'multipart',
+});
+
+Deno.test('upload_start: an empty file is written by the function, no URL', async () => {
+  const env = setup();
+  const id = await createShare(env, 'alice', {
+    files: [file('0.avi', 5000), file('empty.csv', 0, 'behavior')],
+  });
+  const before = env.store.presigned.length;
+  const r = await env.ok(
+    { action: 'upload_start', share_id: id, name: 'empty.csv' },
+    { as: 'alice' },
+  );
+  assertEquals([r.upload_id, r.n_parts, r.done, r.requests], [STORED_UPLOAD_ID, 0, [], []]);
+  assertEquals(env.store.presigned.length, before);
+  assertEquals(env.store.objects.get(`shares/${id}/empty.csv`), 0);
+  assertEquals(env.store.uploads.size, 0);
+  await env.ok(
+    {
+      action: 'upload_complete',
+      share_id: id,
+      name: 'empty.csv',
+      upload_id: STORED_UPLOAD_ID,
+      parts: [],
+    },
+    { as: 'alice' },
   );
 });
 
@@ -855,6 +1033,18 @@ Deno.test('multipart: start, sign parts with exact lengths, complete, finish', a
   assertEquals(start.n_parts, 3);
   assertEquals(start.done, []);
   const uploadId = start.upload_id as string;
+  assertEquals(
+    (start.requests as { part: number; request: PresignedRequest }[]).map((r) => [
+      r.part,
+      r.request.headers['content-length'],
+      r.request.expires_in,
+    ]),
+    [
+      [1, String(PART_SIZE), PUT_URL_EXPIRES_S],
+      [2, String(PART_SIZE), PUT_URL_EXPIRES_S],
+      [3, '1000', PUT_URL_EXPIRES_S],
+    ],
+  );
   assertEquals(env.db.shares.get(id)!.uploads, { 'big movie.avi': uploadId });
   assertEquals(env.store.uploads.get(uploadId)!.key, key);
 
@@ -950,8 +1140,8 @@ Deno.test('multipart: upload_parts and upload_complete validate their input', as
   const stale = await parts([1], 'up-999');
   assertEquals(stale.status, 409);
   assertStringIncludes(stale.json.error as string, 'start it again');
-  // A single-PUT file has no parts.
-  assertEquals((await parts([1], uploadId, 'timeStamps.csv')).status, 400);
+  // Another file's upload id is not this file's.
+  assertEquals((await parts([1], uploadId, 'timeStamps.csv')).status, 409);
 
   const done = putAllParts(env, uploadId, BIG);
   const complete = (p: unknown, upload_id: unknown = uploadId) =>
@@ -992,6 +1182,11 @@ Deno.test('multipart: upload_start resumes from the parts already stored', async
     { part: 1, etag: p1 },
     { part: 3, etag: p3 },
   ]);
+  // URLs only for what is still missing.
+  assertEquals(
+    (again.requests as { part: number }[]).map((r) => r.part),
+    [2],
+  );
   assertEquals(env.store.uploads.size, 1); // no second upload created
 
   const p2 = env.store.putPart(uploadId, 2, PART_SIZE);
@@ -1013,6 +1208,7 @@ Deno.test('multipart: upload_start resumes from the parts already stored', async
   // After a reload the completed file needs nothing more.
   const after = await start();
   assertEquals(after.upload_id, STORED_UPLOAD_ID);
+  assertEquals(after.requests, []);
   assertEquals(
     (after.done as CompletedPart[]).map((p) => p.part),
     [1, 2, 3],
@@ -1169,56 +1365,94 @@ Deno.test('a failed finish check sends no notification', async () => {
 
 // ── download_url ───────────────────────────────────────────────────────────
 
-Deno.test('download_url: uploader and admin; stored statuses only', async () => {
+Deno.test('download_url: admins only (no file hosting); stored statuses only', async () => {
   const env = setup();
   const id = await createShare(env, 'alice');
   const dl = (as: string, name = '0.avi') =>
     env.call({ action: 'download_url', share_id: id, name }, { as });
 
-  assertEquals((await dl('alice')).status, 409); // still uploading
+  assertEquals((await dl('admin')).status, 409); // still uploading
   storeAll(env, id);
   await env.ok({ action: 'finish', share_id: id }, { as: 'alice' });
 
-  for (const as of ['alice', 'admin']) {
-    const r = await dl(as);
-    assertEquals(r.status, 200, as);
-    const req = r.json.request as PresignedRequest;
-    assertEquals([req.method, req.expires_in, req.headers], ['GET', 3600, {}]);
+  const r = await dl('admin');
+  assertEquals(r.status, 200);
+  const req = r.json.request as PresignedRequest;
+  assertEquals([req.method, req.expires_in, req.headers], ['GET', GET_URL_EXPIRES_S, {}]);
+  assertEquals(env.store.presigned.at(-1), {
+    method: 'GET',
+    key: `shares/${id}/0.avi`,
+    contentLength: undefined,
+    query: {
+      'response-content-disposition': 'attachment; filename="0.avi"',
+      'response-content-type': 'application/octet-stream',
+    },
+  });
+  // Not even the uploader downloads, in any status: it looks like a missing share.
+  for (const as of ['alice', 'bob', 'carol']) {
+    const no = await dl(as);
+    assertEquals([no.status, no.json.error], [404, 'share not found'], as);
   }
-  assertEquals(env.store.presigned.at(-1)!.key, `shares/${id}/0.avi`);
-  // Nobody else sees it.
-  assertEquals((await dl('bob')).status, 404);
-  assertEquals((await dl('carol')).status, 404);
-  assertEquals((await dl('alice', 'nope.avi')).status, 404);
+  assertEquals((await dl('admin', 'nope.avi')).status, 404);
 
   await env.ok({ action: 'review', share_id: id, decision: 'approve' }, { as: 'admin' });
-  assertEquals((await dl('alice')).status, 200);
+  assertEquals((await dl('admin')).status, 200);
+  assertEquals((await dl('alice')).status, 404);
   await env.ok({ action: 'ingest_done', share_id: id }, ingestAs());
-  assertEquals((await dl('alice')).status, 200);
-  await env.ok({ action: 'delete', share_id: id }, { as: 'alice' });
-  assertEquals((await dl('alice')).status, 409);
+  assertEquals((await dl('admin')).status, 200);
+  assertEquals((await dl('alice')).status, 404);
+  await env.ok({ action: 'delete', share_id: id }, { as: 'admin' });
+  assertEquals((await dl('admin')).status, 409);
+});
+
+Deno.test('downloadQuery: attachment under the declared name, as octet-stream', () => {
+  assertEquals(downloadQuery('My Session 01.avi'), {
+    'response-content-disposition': 'attachment; filename="My Session 01.avi"',
+    'response-content-type': 'application/octet-stream',
+  });
+  assertThrows(() => downloadQuery('a"b.avi'));
+  assertThrows(() => downloadQuery('x.avi\r\nSet-Cookie: a=b'));
 });
 
 // ── delete ─────────────────────────────────────────────────────────────────
 
-Deno.test('delete: uploader or admin; anyone else 404', async () => {
-  const env = setup({ maxOpenPerUser: 10 });
-  const del = (id: string, as: string) => env.call({ action: 'delete', share_id: id }, { as });
+Deno.test(
+  'delete: an uploader only cancels an unfinished upload; admins delete any share',
+  async () => {
+    const env = setup({ maxOpenPerUser: 10 });
+    const del = (id: string, as: string) => env.call({ action: 'delete', share_id: id }, { as });
 
-  const bobs = await uploaded(env, 'bob');
-  assertEquals((await del(bobs, 'carol')).status, 404);
-  assertEquals((await del(bobs, 'alice')).status, 404);
-  assertEquals(env.db.shares.get(bobs)!.status, 'uploaded');
+    const bobs = await uploaded(env, 'bob');
+    assertEquals((await del(bobs, 'carol')).status, 404);
+    assertEquals((await del(bobs, 'alice')).status, 404);
+    const own = await del(bobs, 'bob');
+    assertEquals(own.status, 403);
+    assertEquals(
+      own.json.error,
+      'only the CaLab team can delete a finished share; ask them to delete it',
+    );
+    assertEquals(env.db.shares.get(bobs)!.status, 'uploaded');
+    assertEquals(env.store.keys().length, 3);
 
-  assertEquals((await del(bobs, 'bob')).status, 200);
-  assertEquals(env.db.shares.get(bobs)!.status, 'deleted');
-  const alices = await uploaded(env, 'alice');
-  assertEquals((await del(alices, 'admin')).status, 200);
-  assertEquals(env.store.keys(), []);
-});
+    const approvedId = await approved(env);
+    const rejectedId = await uploaded(env);
+    await env.ok({ action: 'review', share_id: rejectedId, decision: 'reject' }, { as: 'admin' });
+    for (const id of [approvedId, rejectedId]) assertEquals((await del(id, 'alice')).status, 403);
+
+    // Cancelling an unfinished upload frees the slot and the storage.
+    const open = await createShare(env, 'bob');
+    assertEquals((await del(open, 'bob')).status, 200);
+    assertEquals(env.db.shares.get(open)!.status, 'deleted');
+
+    assertEquals((await del(bobs, 'admin')).status, 200);
+    assertEquals((await del(approvedId, 'admin')).status, 200);
+    assertEquals(env.db.shares.get(bobs)!.status, 'deleted');
+    assertEquals(env.store.keys(), []);
+  },
+);
 
 Deno.test(
-  'delete aborts recorded and listed multiparts, deletes objects; repeat is fine',
+  'delete aborts recorded and listed multiparts, deletes objects; a repeat does nothing',
   async () => {
     const env = setup();
     const id = await bigShare(env);
@@ -1236,10 +1470,11 @@ Deno.test(
     assertEquals(row.status, 'deleted');
     assertEquals(row.deleted_at, env.clock.iso());
     assertEquals(row.backup_removed, true); // never reached solaris
+    assertEquals(row.objects_purged, false); // the follow-up purge is still to come
     assertEquals(env.store.aborted.sort(), [orphan, recorded].sort());
     assertEquals([...env.store.uploads.keys()], [other]);
     assertEquals(env.store.keys(), []);
-    // Upload actions stop; a repeated delete re-runs the cleanup and succeeds.
+    // Upload actions stop; a repeated delete succeeds without cleaning up again.
     assertEquals(
       (
         await env.call(
@@ -1249,9 +1484,10 @@ Deno.test(
       ).status,
       409,
     );
-    env.store.objects.set(`shares/${id}/timeStamps.csv`, 300); // a late PUT
+    const deletes = env.store.deleted.length;
     assertEquals(await env.ok({ action: 'delete', share_id: id }, { as: 'alice' }), {});
-    assertEquals(env.store.keys(), []);
+    assertEquals(await env.ok({ action: 'delete', share_id: id }, { as: 'admin' }), {});
+    assertEquals(env.store.deleted.length, deletes);
   },
 );
 
@@ -1263,7 +1499,7 @@ Deno.test('delete of approved / backed-up shares asks solaris to remove its copy
   const rejected = await uploaded(env);
   await env.ok({ action: 'review', share_id: rejected, decision: 'reject' }, { as: 'admin' });
   for (const id of [a, b, rejected])
-    await env.ok({ action: 'delete', share_id: id }, { as: 'alice' });
+    await env.ok({ action: 'delete', share_id: id }, { as: 'admin' });
   assertEquals(env.db.shares.get(a)!.backup_removed, false);
   assertEquals(env.db.shares.get(b)!.backup_removed, false);
   assertEquals(env.db.shares.get(rejected)!.backup_removed, true);
@@ -1365,7 +1601,7 @@ Deno.test(
     await env.ok({ action: 'review', share_id: bobs, decision: 'approve' }, { as: 'admin' });
     await uploaded(env); // awaiting review: not listed
     const gone = await approved(env);
-    await env.ok({ action: 'delete', share_id: gone }, { as: 'alice' });
+    await env.ok({ action: 'delete', share_id: gone }, { as: 'admin' });
 
     const list = await env.ok({ action: 'ingest_list' }, ingestAs());
     const rows = list.approved as Record<string, unknown>[];
@@ -1388,6 +1624,7 @@ Deno.test('ingest_download_url, ingest_done, ingest_removed', async () => {
   );
   assertEquals((dl.request as PresignedRequest).method, 'GET');
   assertEquals(env.store.presigned.at(-1)!.key, `shares/${id}/timeStamps.csv`);
+  assertEquals(env.store.presigned.at(-1)!.query, downloadQuery('timeStamps.csv'));
   assertEquals(
     (await env.call({ action: 'ingest_download_url', share_id: id, name: 'x.avi' }, ingestAs()))
       .status,
@@ -1410,7 +1647,7 @@ Deno.test('ingest_download_url, ingest_done, ingest_removed', async () => {
     409,
   );
 
-  await env.ok({ action: 'delete', share_id: id }, { as: 'alice' });
+  await env.ok({ action: 'delete', share_id: id }, { as: 'admin' });
   assertEquals(await env.ok({ action: 'ingest_removed', share_id: id }, ingestAs()), {});
   assertEquals(env.db.shares.get(id)!.backup_removed, true);
   assertEquals(await env.ok({ action: 'ingest_removed', share_id: id }, ingestAs()), {});
@@ -1485,6 +1722,48 @@ Deno.test('upload activity keeps a long upload alive', async () => {
   assertEquals(env.db.shares.get(id)!.status, 'uploading');
 });
 
+Deno.test('an upload still unfinished 7 days after create is deleted, however active', async () => {
+  const env = setup();
+  const id = await bigShare(env);
+  const uploadId = (
+    await env.ok({ action: 'upload_start', share_id: id, name: 'big movie.avi' }, { as: 'alice' })
+  ).upload_id as string;
+  const keepAlive = () =>
+    env.call(
+      {
+        action: 'upload_parts',
+        share_id: id,
+        name: 'big movie.avi',
+        upload_id: uploadId,
+        parts: [1],
+      },
+      { as: 'alice' },
+    );
+  // Active every 40 h: fine until the deadline ...
+  for (let t = 40; t < 168; t += 40) {
+    env.clock.t += 40 * HOUR;
+    assertEquals((await keepAlive()).status, 200);
+  }
+  assertEquals(env.db.shares.get(id)!.status, 'uploading');
+  // ... and gone after it, even though it was active an hour ago.
+  env.clock.t = Date.parse(env.db.shares.get(id)!.created_at) + 168 * HOUR + 1;
+  assertEquals((await keepAlive()).status, 409);
+  const row = env.db.shares.get(id)!;
+  assertEquals(row.status, 'deleted');
+  assertStringIncludes(row.review_note ?? '', 'within 168 h of its start');
+  assertEquals(env.store.aborted, [uploadId]);
+});
+
+Deno.test('SHARE_UPLOAD_DEADLINE_HOURS sets the deadline; ingest_list sweeps it too', async () => {
+  const env = setup({ uploadDeadlineHours: 10 });
+  const id = await createShare(env);
+  env.clock.t += 9 * HOUR;
+  await env.ok({ action: 'upload_start', share_id: id, name: '0.avi' }, { as: 'alice' });
+  env.clock.t += 2 * HOUR;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  assertEquals(env.db.shares.get(id)!.status, 'deleted');
+});
+
 Deno.test("ingest_list deletes everyone's stale uploads, never finished ones", async () => {
   const env = setup();
   const a = await createShare(env, 'alice');
@@ -1495,6 +1774,133 @@ Deno.test("ingest_list deletes everyone's stale uploads, never finished ones", a
   assertEquals(env.db.shares.get(b)!.status, 'uploaded');
   // Stale deletions never reached solaris: not in the deleted list.
   assertEquals((await env.ok({ action: 'ingest_list' }, ingestAs())).deleted, []);
+});
+
+// ── follow-up purge ────────────────────────────────────────────────────────
+
+Deno.test('ingest_list purges deleted / rejected shares again once every URL expired', async () => {
+  const env = setup({ maxOpenPerUser: 10 });
+  // A cancelled upload, a rejected share, an admin-deleted one.
+  const cancelled = await bigShare(env);
+  const uploadId = (
+    await env.ok(
+      { action: 'upload_start', share_id: cancelled, name: 'big movie.avi' },
+      { as: 'alice' },
+    )
+  ).upload_id as string;
+  await env.ok({ action: 'delete', share_id: cancelled }, { as: 'alice' });
+  const rejected = await uploaded(env);
+  await env.ok({ action: 'review', share_id: rejected, decision: 'reject' }, { as: 'admin' });
+  const removed = await approved(env);
+  await env.ok({ action: 'delete', share_id: removed }, { as: 'admin' });
+  const kept = await approved(env);
+  for (const id of [cancelled, rejected, removed]) {
+    assertEquals(env.db.shares.get(id)!.objects_purged, false, id);
+  }
+
+  // Leftovers: an object written late (a lost cleanup) and an upload S3 still lists.
+  env.store.objects.set(`shares/${rejected}/0.avi`, 5000);
+  const late = await env.store.createMultipart(`shares/${cancelled}/big movie.avi`);
+
+  // Too early: a URL handed out before the delete may still be valid.
+  env.clock.t += PURGE_AFTER_MS - 1000;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  assert(env.store.objects.has(`shares/${rejected}/0.avi`));
+  assertEquals(env.db.shares.get(rejected)!.objects_purged, false);
+
+  env.clock.t += 2000;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  assert(!env.store.objects.has(`shares/${rejected}/0.avi`));
+  assert(env.store.aborted.includes(late));
+  assert(env.store.aborted.includes(uploadId)); // aborted on the delete already
+  for (const id of [cancelled, rejected, removed]) {
+    assertEquals(env.db.shares.get(id)!.objects_purged, true, id);
+  }
+  assertEquals(env.db.shares.get(kept)!.objects_purged, false); // approved: untouched
+  assertEquals(env.store.keys().length, 3); // only the approved share's files
+
+  // Purged once: the next calls leave them alone.
+  const deletes = env.store.deleted.length;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  assertEquals(env.store.deleted.length, deletes);
+});
+
+Deno.test('the follow-up purge is bounded per call and survives a failing share', async () => {
+  const env = setup({ maxOpenPerUser: 100, maxCreatesPerDay: 100 });
+  const ids: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const id = await createShare(env);
+    await env.ok({ action: 'delete', share_id: id }, { as: 'alice' });
+    ids.push(id);
+  }
+  env.clock.t += PURGE_AFTER_MS + 1000;
+  const realDelete = env.store.delete.bind(env.store);
+  env.store.delete = (key: string) =>
+    key.startsWith(`shares/${ids[0]}/`) ? Promise.reject(new Error('R2 down')) : realDelete(key);
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  const purged = () => ids.filter((id) => env.db.shares.get(id)!.objects_purged).length;
+  assertEquals(purged(), 9); // 10 per call, the failing one stays pending
+  assertEquals(env.db.shares.get(ids[0])!.objects_purged, false);
+  env.store.delete = realDelete;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  assertEquals(purged(), 12);
+});
+
+// ── finish: early exit ─────────────────────────────────────────────────────
+
+Deno.test('finish stops HEADing at the first batch with a missing file', async () => {
+  const env = setup();
+  const files = Array.from({ length: 100 }, (_, i) =>
+    file(`f${String(i).padStart(3, '0')}.avi`, 10),
+  );
+  const id = await createShare(env, 'alice', { files });
+  storeAll(env, id);
+  env.store.objects.delete(`shares/${id}/f020.avi`);
+  const r = await env.call({ action: 'finish', share_id: id }, { as: 'alice' });
+  assertEquals([r.status, r.json.error], [422, 'f020.avi has not been uploaded']);
+  assertEquals(env.store.heads.length, 32); // two batches of 16, not 100
+});
+
+// ── request body ───────────────────────────────────────────────────────────
+
+Deno.test('a body above 4 MiB is 413: by Content-Length, or counted in bytes', async () => {
+  const env = setup();
+  const declared = await env.handler(
+    new Request('https://edge.local/share', {
+      method: 'POST',
+      headers: { authorization: 'Bearer alice', 'content-length': String(5 * 1024 * 1024) },
+      body: '{}',
+    }),
+  );
+  assertEquals(declared.status, 413);
+  // 1.5 M three-byte characters: under 4 Mi UTF-16 units, above 4 MiB of UTF-8.
+  const big = JSON.stringify({ action: 'limits', pad: '€'.repeat(1_500_000) });
+  assert(big.length < 4 * 1024 * 1024);
+  const streamed = await env.handler(
+    new Request('https://edge.local/share', {
+      method: 'POST',
+      headers: { authorization: 'Bearer alice' },
+      body: new Blob([big]).stream(),
+    }),
+  );
+  assertEquals(streamed.status, 413);
+  assertEquals((await streamed.json()).error, 'request body too large');
+  // readBodyCapped stops reading as soon as the cap is passed.
+  let pulled = 0;
+  const endless = new ReadableStream<Uint8Array>({
+    pull(c) {
+      pulled++;
+      c.enqueue(new Uint8Array(1024 * 1024));
+    },
+  });
+  await assertRejects(() =>
+    readBodyCapped(new Request('https://x', { method: 'POST', body: endless }), 4 * 1024 * 1024),
+  );
+  assert(pulled <= 8, `pulled ${pulled} chunks`);
+  assertEquals(
+    await readBodyCapped(new Request('https://x', { method: 'POST', body: '{"a":"ü"}' }), 100),
+    '{"a":"ü"}',
+  );
 });
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -1550,6 +1956,8 @@ Deno.test('readEnv: defaults per the plan, SHARE_* overrides, junk ignored', () 
   assertEquals(d.maxOpenPerUser, 3);
   assertEquals(d.globalCapBytes, 3 * 1024 ** 4);
   assertEquals(d.staleUploadHours, 48);
+  assertEquals(d.uploadDeadlineHours, 168);
+  assertEquals(d.maxCreatesPerDay, 10);
   assertEquals(d.ingestToken, null);
   const env = readEnv(
     (k) =>
@@ -1559,6 +1967,8 @@ Deno.test('readEnv: defaults per the plan, SHARE_* overrides, junk ignored', () 
         SHARE_GLOBAL_CAP_BYTES: 'lots',
         SHARE_MAX_OPEN_PER_USER: '5',
         SHARE_STALE_HOURS: '-1',
+        SHARE_UPLOAD_DEADLINE_HOURS: '72',
+        SHARE_MAX_CREATES_PER_DAY: '0',
         SHARE_EXTRA_ORIGINS: ' https://a.example , ,https://b.example',
         INGEST_TOKEN: ` ${'t'.repeat(32)} `,
       })[k],
@@ -1568,6 +1978,8 @@ Deno.test('readEnv: defaults per the plan, SHARE_* overrides, junk ignored', () 
   assertEquals(env.globalCapBytes, 3 * 1024 ** 4);
   assertEquals(env.maxOpenPerUser, 5);
   assertEquals(env.staleUploadHours, 48);
+  assertEquals(env.uploadDeadlineHours, 72);
+  assertEquals(env.maxCreatesPerDay, 10);
   assertEquals(env.extraOrigins, ['https://a.example', 'https://b.example']);
   assertEquals(env.ingestToken, 't'.repeat(32));
 });
@@ -1713,6 +2125,105 @@ Deno.test('r2Store.presign: an UploadPart URL signs partNumber and uploadId', as
   assertEquals(a.searchParams.get('X-Amz-SignedHeaders'), 'content-length;host');
   const b = new URL((await sign('2')).url);
   assert(a.searchParams.get('X-Amz-Signature') !== b.searchParams.get('X-Amz-Signature'));
+});
+
+/**
+ * Recompute a presigned URL's SigV4 signature the way S3 checks it (decode
+ * the query, re-encode RFC 3986, sort; UNSIGNED-PAYLOAD), independent of
+ * aws4fetch. Only `host` may be signed (GET URLs).
+ */
+async function verifyPresignedGet(url: string, secret: string): Promise<boolean> {
+  const u = new URL(url);
+  const enc = (x: string) =>
+    encodeURIComponent(x).replace(
+      /[!'()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+  // S3 reads the raw query: split on & and =, percent-decode (no '+' rule).
+  const pairs = u.search
+    .slice(1)
+    .split('&')
+    .map((kv) => kv.split('=').map((x) => decodeURIComponent(x)) as [string, string]);
+  const given = pairs.find(([k]) => k === 'X-Amz-Signature')![1];
+  const canonicalQuery = pairs
+    .filter(([k]) => k !== 'X-Amz-Signature')
+    .map(([k, v]) => [enc(k), enc(v)])
+    .sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : 1))
+    .map(([k, v]) => `${k}=${v}`)
+    .join('&');
+  const get = (k: string) => pairs.find(([key]) => key === k)![1];
+  assertEquals(get('X-Amz-SignedHeaders'), 'host');
+  const canonical = [
+    'GET',
+    u.pathname,
+    canonicalQuery,
+    `host:${u.host}\n`,
+    'host',
+    'UNSIGNED-PAYLOAD',
+  ].join('\n');
+  const te = new TextEncoder();
+  const hex = (b: ArrayBuffer) =>
+    [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('');
+  const hmac = async (key: BufferSource, data: string) =>
+    await crypto.subtle.sign(
+      'HMAC',
+      await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']),
+      te.encode(data),
+    );
+  const date = get('X-Amz-Date');
+  const scope = get('X-Amz-Credential').split('/').slice(1).join('/');
+  const toSign = [
+    'AWS4-HMAC-SHA256',
+    date,
+    scope,
+    hex(await crypto.subtle.digest('SHA-256', te.encode(canonical))),
+  ].join('\n');
+  const [day, region, service] = scope.split('/');
+  let key = await hmac(te.encode(`AWS4${secret}`), day);
+  for (const part of [region, service, 'aws4_request']) key = await hmac(key, part);
+  return hex(await hmac(key, toSign)) === given;
+}
+
+Deno.test(
+  'r2Store.presign: a download URL signs response-content-disposition / -type',
+  async () => {
+    const store = r2Store(R2, () => Promise.reject(new Error('presign must not fetch')));
+    const get = await store.presign('GET', 'shares/x/My Session 01.avi', {
+      expiresIn: GET_URL_EXPIRES_S,
+      query: downloadQuery('My Session 01.avi'),
+    });
+    const u = new URL(get.url);
+    assertEquals(
+      u.searchParams.get('response-content-disposition'),
+      'attachment; filename="My Session 01.avi"',
+    );
+    assertEquals(u.searchParams.get('response-content-type'), 'application/octet-stream');
+    // RFC 3986 in the URL (a space is %20, never '+', which S3 may read as a plus).
+    assert(!u.search.includes('+'), u.search);
+    assertStringIncludes(u.search, 'filename%3D%22My%20Session%2001.avi%22');
+    assert(await verifyPresignedGet(get.url, R2.secretAccessKey), 'signature must verify');
+    // A tampered parameter breaks it.
+    const tampered = get.url.replace('attachment', 'inline');
+    assert(!(await verifyPresignedGet(tampered, R2.secretAccessKey)));
+    // A plain GET verifies too, and part URLs keep their query.
+    const plain = await store.presign('GET', 'shares/x/a.avi', { expiresIn: 60 });
+    assert(await verifyPresignedGet(plain.url, R2.secretAccessKey));
+  },
+);
+
+Deno.test('r2Store.putEmpty: a signed PUT with an empty body', async () => {
+  const { seen, store } = fakeR2(() => new Response(null, { status: 200 }));
+  await store.putEmpty('shares/x/empty file.csv');
+  const req = seen[0];
+  assertEquals(req.method, 'PUT');
+  assertEquals(
+    req.url,
+    'https://acct.r2.cloudflarestorage.com/shares-bucket/shares/x/empty%20file.csv',
+  );
+  assertEquals((await req.arrayBuffer()).byteLength, 0);
+  assert(req.headers.get('authorization')?.startsWith('AWS4-HMAC-SHA256'));
+  const failing = fakeR2(() => xml('<Error><Code>AccessDenied</Code></Error>', 403)).store;
+  await assertRejects(() => failing.putEmpty('k'), S3Error);
 });
 
 /** A fake R2 endpoint: answers by method + query, records every request. */

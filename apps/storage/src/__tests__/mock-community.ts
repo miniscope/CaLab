@@ -34,7 +34,6 @@ export const mocks = {
   sha256File: vi.fn(),
   uploadShareFile: vi.fn(),
   finishShare: vi.fn(),
-  shareDownloadUrl: vi.fn(),
   deleteShare: vi.fn(),
 };
 

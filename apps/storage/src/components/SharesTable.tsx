@@ -1,9 +1,8 @@
 import { createSignal, For, Show, type JSX } from 'solid-js';
 import { Badge, confirmAction, showToast } from '@calab/ui';
-import type { Share, ShareFile } from '@calab/community';
+import type { Share } from '@calab/community';
 import { api } from '../lib/api.ts';
 import {
-  DOWNLOADABLE,
   KIND_LABEL,
   STATUS_HELP,
   STATUS_LABEL,
@@ -48,7 +47,11 @@ const META_LABELS: [string, string][] = [
 /** A meta value as text (booleans as yes / no). */
 const metaValue = (v: unknown): string => (typeof v === 'boolean' ? (v ? 'yes' : 'no') : String(v));
 
-/** The user's shares; a row opens to its files, downloads and delete. */
+/**
+ * The user's shares; a row opens to its details and files. Files cannot be
+ * downloaded (CaLab hosts no files), and only an unfinished upload can be
+ * cancelled here: the CaLab team deletes a finished share on request.
+ */
 export function SharesTable(props: SharesTableProps): JSX.Element {
   const [open, setOpen] = createSignal<string | null>(null);
   // eslint-disable-next-line solid/reactivity -- a store object, fixed for the component's life
@@ -144,10 +147,9 @@ export function SharesTable(props: SharesTableProps): JSX.Element {
 
 function ShareDetails(props: { share: Share; onDeleted: () => void }): JSX.Element {
   const [error, setError] = createSignal<string | null>(null);
-  const [busy, setBusy] = createSignal<string | null>(null);
-  /** A download link to click when the browser blocked the new tab. */
-  const [links, setLinks] = createSignal<Record<string, string>>({});
-  const downloadable = () => DOWNLOADABLE.has(props.share.status);
+  const [busy, setBusy] = createSignal(false);
+  const uploading = () => props.share.status === 'uploading';
+  const finished = () => props.share.status !== 'uploading' && props.share.status !== 'rejected';
   const meta = () =>
     META_LABELS.flatMap(([key, label]) => {
       const v = props.share.meta?.[key];
@@ -156,52 +158,30 @@ function ShareDetails(props: { share: Share; onDeleted: () => void }): JSX.Eleme
   const credit = () =>
     [props.share.credit_name, props.share.credit_lab].filter((x): x is string => !!x).join(', ');
 
-  async function download(file: ShareFile): Promise<void> {
-    setError(null);
-    setBusy(file.name);
-    // Opened before the request so the browser counts it as the user's click.
-    const tab = window.open('', '_blank');
-    try {
-      const req = await api.shareDownloadUrl(props.share.id, file.name);
-      if (tab) {
-        tab.opener = null;
-        tab.location.href = req.url;
-      } else {
-        setLinks((l) => ({ ...l, [file.name]: req.url }));
-      }
-    } catch (err) {
-      tab?.close();
-      setError(errorText(err));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function remove(): Promise<void> {
+  /** Cancel an unfinished upload: the files sent so far are deleted, the share removed. */
+  async function cancel(): Promise<void> {
     setError(null);
     const sh = props.share;
     const ok = await confirmAction({
-      title: 'Delete share?',
+      title: 'Cancel this upload?',
       message: (
         <p>
-          “{sh.title}” and its {sh.files.length} file{sh.files.length === 1 ? '' : 's'} (
-          {formatBytes(sh.declared_bytes)}) will be deleted from CaLab storage
-          {sh.status === 'backed_up' ? ' and from the lab server backup' : ''}. This cannot be
-          undone.
+          The files of “{sh.title}” uploaded so far are deleted from CaLab storage and the share is
+          removed. This cannot be undone.
         </p>
       ),
-      confirmLabel: 'Delete share',
+      confirmLabel: 'Cancel upload',
     });
     if (!ok) return;
-    setBusy('delete');
+    setBusy(true);
     try {
       await api.deleteShare(sh.id);
-      showToast(`Deleted “${sh.title}”.`);
+      showToast(`Cancelled “${sh.title}”.`);
       props.onDeleted();
     } catch (err) {
       setError(errorText(err));
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   }
 
@@ -238,36 +218,19 @@ function ShareDetails(props: { share: Share; onDeleted: () => void }): JSX.Eleme
               <span class="storage-files__name">{file.name}</span>
               <span class="storage-muted">{KIND_LABEL[file.kind] ?? file.kind}</span>
               <span class="storage-muted num">{formatBytes(file.bytes)}</span>
-              <Show when={downloadable()}>
-                <Show
-                  when={links()[file.name]}
-                  fallback={
-                    <button
-                      type="button"
-                      class="btn-secondary btn-small"
-                      disabled={busy() !== null}
-                      data-testid="download"
-                      onClick={() => void download(file)}
-                    >
-                      {busy() === file.name ? 'Preparing…' : 'Download'}
-                    </button>
-                  }
-                >
-                  {(href) => (
-                    <a href={href()} target="_blank" rel="noopener noreferrer">
-                      Open download
-                    </a>
-                  )}
-                </Show>
-              </Show>
             </li>
           )}
         </For>
       </ul>
-      <Show when={!downloadable() && props.share.status === 'uploading'}>
+      <Show when={uploading()}>
         <p class="storage-muted">
-          Files can be downloaded once the upload has finished. Unfinished uploads are removed after
-          48 hours.
+          Unfinished uploads are removed after 48 hours without progress, and 7 days after they
+          started.
+        </p>
+      </Show>
+      <Show when={finished()}>
+        <p class="storage-muted" data-testid="delete-note">
+          To delete this share, contact the CaLab team.
         </p>
       </Show>
       <Show when={error()}>
@@ -277,17 +240,19 @@ function ShareDetails(props: { share: Share; onDeleted: () => void }): JSX.Eleme
           </p>
         )}
       </Show>
-      <div class="storage-details__actions">
-        <button
-          type="button"
-          class="btn-secondary btn-small storage-danger"
-          disabled={busy() !== null}
-          data-testid="delete-share"
-          onClick={() => void remove()}
-        >
-          {busy() === 'delete' ? 'Deleting…' : 'Delete share'}
-        </button>
-      </div>
+      <Show when={uploading()}>
+        <div class="storage-details__actions">
+          <button
+            type="button"
+            class="btn-secondary btn-small storage-danger"
+            disabled={busy()}
+            data-testid="cancel-upload"
+            onClick={() => void cancel()}
+          >
+            {busy() ? 'Cancelling…' : 'Cancel upload'}
+          </button>
+        </div>
+      </Show>
     </div>
   );
 }

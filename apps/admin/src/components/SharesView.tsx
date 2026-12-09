@@ -1,6 +1,7 @@
 // Review of shared data (docs/superpowers/specs/2026-12-08-calab-data-storage-design.md).
-// Rows come straight from `shares` (RLS returns every row to an admin); review
-// and delete go through the `share` edge function. The header sums storage use:
+// Rows come straight from `shares` (RLS returns every row to an admin); deleted
+// shares are loaded only while the status filter is "deleted". Review and
+// delete go through the `share` edge function. The header sums storage use:
 // the whole bucket and each uploader (every login has its own 500 GB).
 
 import { type JSX, For, Show, createMemo, createResource, createSignal } from 'solid-js';
@@ -33,10 +34,12 @@ import { FIXTURE_MODE } from '../lib/fixture/flag.ts';
 
 const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-async function load(): Promise<Share[]> {
+type Rows = 'live' | 'with-deleted';
+
+async function load(rows: Rows): Promise<Share[]> {
   // The fixture build has no backend; show an empty table rather than an error.
   if (FIXTURE_MODE) return [];
-  return listShares();
+  return listShares({ includeDeleted: rows === 'with-deleted' });
 }
 
 function columns(): Column[] {
@@ -76,8 +79,13 @@ export function SharesView(): JSX.Element {
 }
 
 function SharesTable(): JSX.Element {
-  const [data, { refetch }] = createResource(load);
   const [filters, setFilters] = createSignal<ShareFilters>(DEFAULT_SHARE_FILTERS);
+  // Deleted rows only when asked for (they pile up and hold no storage).
+  // (A string source: Solid fetches nothing for a false one.)
+  const [data, { refetch }] = createResource<Share[], Rows>(
+    () => (filters().status === 'deleted' ? 'with-deleted' : 'live'),
+    load,
+  );
   const [openId, setOpenId] = createSignal<string | null>(null);
 
   const all = () => data.latest ?? [];

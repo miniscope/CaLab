@@ -124,21 +124,25 @@ export interface UploadedPart {
   etag: string;
 }
 
-/** The `upload_start` answer: one PUT, or a multipart upload (possibly resumed). */
-export type UploadStart =
-  | { mode: 'single'; request: SharePresignedRequest }
-  | {
-      mode: 'multipart';
-      upload_id: string;
-      part_size: number;
-      n_parts: number;
-      /** Parts already stored (resume). */
-      done: UploadedPart[];
-    };
-
 export interface PartRequest {
   part: number;
   request: SharePresignedRequest;
+}
+
+/**
+ * The `upload_start` answer. Every file is a multipart upload (possibly
+ * resumed): a small file is one part, an empty one has none (the edge
+ * function stores it).
+ */
+export interface UploadStart {
+  mode: 'multipart';
+  upload_id: string;
+  part_size: number;
+  n_parts: number;
+  /** Parts already stored (resume). */
+  done: UploadedPart[];
+  /** Presigned PUTs for the first parts still to send (may be absent or empty). */
+  requests?: PartRequest[];
 }
 
 // ---------------------------------------------------------------------------
@@ -147,8 +151,6 @@ export interface PartRequest {
 
 const MiB = 1024 * 1024;
 
-/** Files above this size are uploaded in parts. */
-export const SHARE_MULTIPART_THRESHOLD = 100 * MiB;
 /** Part size of a multipart upload (the last part is smaller). */
 export const SHARE_PART_SIZE = 64 * MiB;
 /** Most part URLs one `upload_parts` call signs. */
@@ -189,7 +191,7 @@ export const SHARE_TERMS: readonly string[] = [
   'You keep ownership. CaLab may use the data internally to develop and test its tools.',
   'Your data is never published or shared outside CaLab without your permission.',
   'If we use your data, you and your lab are credited in every resulting paper and release.',
-  'You can delete your share at any time.',
+  'On request, the CaLab team deletes your data from CaLab storage and our backup.',
   'You confirm you may share the data and the animal work was approved.',
 ];
 
@@ -384,7 +386,12 @@ export async function finishShare(shareId: string): Promise<ShareStatus> {
   return r.status;
 }
 
-/** A presigned GET (valid 1 hour) for one file of an uploaded, approved or backed-up share. */
+/**
+ * A presigned GET (valid 1 hour) for one file of an uploaded, approved or
+ * backed-up share. Admins only: CaLab hosts no files, so an uploader cannot
+ * download their shares (the function answers 404). The file is served as an
+ * `application/octet-stream` attachment under its name.
+ */
 export async function shareDownloadUrl(
   shareId: string,
   name: string,
@@ -396,7 +403,11 @@ export async function shareDownloadUrl(
   return r.request;
 }
 
-/** Delete a share (uploader or admin); its files are deleted. */
+/**
+ * Delete a share; its files are deleted. An uploader can only cancel an
+ * upload that is still `uploading` (403 otherwise: the CaLab team deletes a
+ * finished share on request); an admin deletes any share.
+ */
 export async function deleteShare(shareId: string): Promise<void> {
   await call('delete', { share_id: shareId });
 }
@@ -414,13 +425,15 @@ export async function reviewShare(
 // Lists (RLS reads)
 // ---------------------------------------------------------------------------
 
-/** Shares the signed-in user may see (own shares; every share for an admin), newest first. */
-export async function listShares(): Promise<Share[]> {
+/**
+ * Shares the signed-in user may see (own shares; every share for an admin),
+ * newest first. Deleted shares only with `includeDeleted`.
+ */
+export async function listShares(opts: { includeDeleted?: boolean } = {}): Promise<Share[]> {
   const client = await requireClient();
-  const { data, error } = await client
-    .from('shares')
-    .select('*')
-    .order('created_at', { ascending: false });
+  let query = client.from('shares').select('*');
+  if (!opts.includeDeleted) query = query.neq('status', 'deleted');
+  const { data, error } = await query.order('created_at', { ascending: false });
   if (error) throw new ShareApiError(error.message);
   return (data as Share[]) ?? [];
 }

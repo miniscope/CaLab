@@ -42,14 +42,11 @@ import {
 export const NO_OPFS_MESSAGE =
   'This browser cannot store the encoded recording before the upload (no usable origin private file system). Use a current Chrome, Edge or Firefox in a normal (not private) window.';
 
-/** Statuses a share can be deleted from (every one but `deleted`). */
-export const DELETABLE: ReadonlySet<ShareStatus> = new Set([
-  'uploading',
-  'uploaded',
-  'approved',
-  'rejected',
-  'backed_up',
-]);
+/**
+ * Statuses a sharer can delete a share from: only an unfinished upload
+ * (cancel). The CaLab team deletes a finished share on request.
+ */
+export const CANCELLABLE: ReadonlySet<ShareStatus> = new Set(['uploading']);
 
 /** The signed-in user's cala shares, newest first (`listShares` returns every share for an admin). */
 export function myCalaShares(shares: readonly Share[], userId: string | null): Share[] {
@@ -167,7 +164,10 @@ export function createShareStore() {
   async function refresh(): Promise<void> {
     setListState({ loading: true, error: null });
     try {
-      const [all, myLimits] = await Promise.all([listShares(), getShareLimits()]);
+      const [all, myLimits] = await Promise.all([
+        listShares({ includeDeleted: true }),
+        getShareLimits(),
+      ]);
       setShares(myCalaShares(all, donationUser()?.id ?? null));
       setLimits(myLimits);
       setListState({ loading: false, error: null });

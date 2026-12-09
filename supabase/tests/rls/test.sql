@@ -9,7 +9,8 @@
 --   - analytics_sessions, analytics_events     (INSERT, UPDATE, SELECT)
 --   - field_options                            (INSERT as anon — denied)
 --   - cala_donations                           (SELECT, INSERT, UPDATE, DELETE)
---   - shares                                   (SELECT, INSERT, UPDATE, DELETE)
+--   - shares                                   (SELECT, INSERT, UPDATE, DELETE;
+--                                                share_create and objects_purged, 023)
 --
 -- Failures RAISE EXCEPTION; a clean run ends with the final NOTICE. The
 -- scripts/test-rls.sh runner grep's stderr for EXCEPTION to set exit code.
@@ -1405,6 +1406,83 @@ SELECT assert_denied(
 SELECT assert_denied(
   $sql$UPDATE shares SET uploads = '[]' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
   'shares non-object uploads denied', '23514');
+ROLLBACK;
+
+-- ── shares hardening (023) ───────────────────────────────────────────────
+-- share_create checks every limit and inserts under one lock; service role
+-- only. objects_purged starts false and is not writable through the API.
+-- Fixture state: alice has s1 (uploaded, 100 B) and s5 (rejected), both
+-- created today; all shares not rejected / deleted hold 700 B.
+
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+SELECT assert_denied(
+  $sql$SELECT public.share_create(jsonb_build_object('user_id', '11111111-1111-1111-1111-111111111111', 'declared_bytes', 1), 3, 1000, 1000, 10)$sql$,
+  'share_create() not callable by authenticated');
+SELECT assert_denied(
+  $sql$UPDATE shares SET objects_purged = true WHERE id = '5a000000-0000-0000-0000-000000000005'$sql$,
+  'shares owner UPDATE of objects_purged denied');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE NOT objects_purged$sql$, 2,
+  'shares objects_purged readable, false by default');
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE anon;
+SELECT assert_denied(
+  $sql$SELECT public.share_create(jsonb_build_object('user_id', '11111111-1111-1111-1111-111111111111', 'declared_bytes', 1), 3, 1000, 1000, 10)$sql$,
+  'share_create() not callable by anon');
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE service_role;
+CREATE TEMP TABLE new_share (p JSONB) ON COMMIT DROP;
+INSERT INTO new_share VALUES (jsonb_build_object(
+  'user_id', '11111111-1111-1111-1111-111111111111',
+  'uploader_email', 'alice@test',
+  'app', 'general',
+  'kinds', jsonb_build_array('other'),
+  'title', 'new',
+  'notes', null,
+  'meta', '{}'::jsonb,
+  'files', jsonb_build_array(jsonb_build_object('name', 'n.txt', 'bytes', 10, 'sha256', 'x', 'kind', 'other')),
+  'declared_bytes', 10,
+  'benchmark_ok', true,
+  'rights_attested', true,
+  'protocol_attested', true,
+  'credit_name', 'A',
+  'credit_lab', 'L',
+  'contact_ok', false,
+  'terms_version', '2026-12-v1',
+  'status', 'approved'));
+SELECT assert_row_count(
+  $sql$SELECT (public.share_create((SELECT p FROM new_share), 1, 1000, 1000, 10) ->> 'open')::int$sql$, 1,
+  'share_create refuses at the open-shares limit');
+SELECT assert_row_count(
+  $sql$SELECT (public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 2) ->> 'count')::int$sql$, 2,
+  'share_create refuses at the daily create limit (rejected shares count too)');
+SELECT assert_row_count(
+  $sql$SELECT (public.share_create((SELECT p FROM new_share), 3, 105, 1000, 10) ->> 'used')::int$sql$, 100,
+  'share_create refuses above the user storage limit');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 705, 10) AS r) x WHERE r ->> 'reason' = 'global'$sql$, 1,
+  'share_create refuses above the global cap');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE title = 'new'$sql$, 0,
+  'share_create inserts nothing when refused');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 10) AS r) x WHERE r ? 'id'$sql$, 1,
+  'share_create inserts when every limit allows');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE title = 'new' AND status = 'uploading' AND kinds = '{other}' AND NOT objects_purged AND declared_bytes = 10$sql$, 1,
+  'share_create stores the row as uploading, whatever status it was given');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 3) AS r) x WHERE r ->> 'reason' = 'daily'$sql$, 1,
+  'share_create counts the share it just created against the daily limit');
+SELECT assert_allowed(
+  $sql$UPDATE shares SET objects_purged = true WHERE id = '5a000000-0000-0000-0000-000000000005'$sql$,
+  'shares service role sets objects_purged');
 ROLLBACK;
 
 DO $$ BEGIN RAISE NOTICE 'ALL RLS ASSERTIONS PASSED'; END $$;

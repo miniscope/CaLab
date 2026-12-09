@@ -51,7 +51,7 @@ import {
   type SharePhase,
 } from '../lib/share-runner.ts';
 import { REVIEW_TEXT, emptyForm, missingFields, type ShareForm } from '../lib/share-form.ts';
-import { DELETABLE, type ShareUiStore } from '../lib/share-store.ts';
+import { CANCELLABLE, type ShareUiStore } from '../lib/share-store.ts';
 import type { ShareSource } from '../workers/share-types.ts';
 
 /** Status labels of the "My shared recordings" list. */
@@ -746,11 +746,13 @@ export function MyShares(props: { share: ShareUiStore }): JSX.Element {
   };
   const statusLabel = (row: Share): string =>
     row.status === 'uploading' && row.id !== liveId()
-      ? 'upload not finished (delete to remove it)'
+      ? 'upload not finished (cancel to remove it)'
       : (STATUS_LABEL[row.status] ?? row.status);
-  function remove(row: Share): void {
+  /** Only an unfinished upload, and not the one this tab is running (its panel has Cancel). */
+  const cancellable = (row: Share): boolean => CANCELLABLE.has(row.status) && row.id !== liveId();
+  function cancel(row: Share): void {
     const ok = window.confirm(
-      `Delete the share "${row.title}" of ${row.created_at.slice(0, 10)}? Its files are deleted from CaLab storage and from the lab server's backup.`,
+      `Cancel the unfinished upload "${row.title}" of ${row.created_at.slice(0, 10)}? The files uploaded so far are deleted from CaLab storage.`,
     );
     if (ok) void d().remove(row.id);
   }
@@ -796,14 +798,14 @@ export function MyShares(props: { share: ShareUiStore }): JSX.Element {
                   <span title={row.review_note ?? undefined} data-testid="my-share-status">
                     {statusLabel(row)}
                   </span>
-                  <Show when={DELETABLE.has(row.status)}>
+                  <Show when={cancellable(row)}>
                     {' '}
                     <button
                       type="button"
                       class="btn-secondary btn-small"
-                      onClick={() => remove(row)}
+                      onClick={() => cancel(row)}
                     >
-                      Delete
+                      Cancel upload
                     </button>
                   </Show>
                 </span>
@@ -817,6 +819,9 @@ export function MyShares(props: { share: ShareUiStore }): JSX.Element {
           {showDeleted() ? 'Hide' : 'Show'} deleted ({deletedCount()})
         </button>
       </Show>
+      <p class="cala-muted" data-testid="delete-note">
+        Shared files cannot be downloaded again. To delete a finished share, contact the CaLab team.
+      </p>
       <p class="cala-muted">
         <a href={storagePageUrl()} target="_blank" rel="noopener" data-testid="storage-link">
           Manage all your shares on the Storage page

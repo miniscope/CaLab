@@ -23,8 +23,8 @@ export function SignedOut(): JSX.Element {
             <strong>Review.</strong> The CaLab team checks each share.
           </li>
           <li>
-            <strong>Backup.</strong> Approved shares are copied to the lab server. The files stay
-            here too, so you can still download them.
+            <strong>Backup.</strong> Approved shares are copied to the lab server. Once uploaded,
+            files cannot be downloaded again; the CaLab team deletes a share on request.
           </li>
         </ol>
         <div class="storage-signin">

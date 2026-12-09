@@ -11,7 +11,6 @@ import {
   type NewShare,
   type Share,
   type ShareLimits,
-  type SharePresignedRequest,
   type UploadShareFileOptions,
 } from '@calab/community';
 import { useBackend, type ApiUser } from '../api.ts';
@@ -326,10 +325,10 @@ export function installFixtureBackend(): void {
       await rtt();
       return limits();
     },
-    listShares: async () => {
+    listShares: async (opts: { includeDeleted?: boolean } = {}) => {
       await rtt();
       return state.shares
-        .filter((s) => s.user_id === ME.id)
+        .filter((s) => s.user_id === ME.id && (opts.includeDeleted || s.status !== 'deleted'))
         .sort((a, b) => b.created_at.localeCompare(a.created_at));
     },
     createShare: async (s: NewShare) => {
@@ -384,20 +383,17 @@ export function installFixtureBackend(): void {
       save();
       return 'uploaded';
     },
-    shareDownloadUrl: async (id, name): Promise<SharePresignedRequest> => {
-      await rtt();
-      const sh = findShare(id);
-      if (!['uploaded', 'approved', 'backed_up'].includes(sh.status)) {
-        throw new FixtureError('this share cannot be downloaded now', 409);
-      }
-      const text = `Fixture mode: this stands in for ${name} of "${sh.title}". Nothing was downloaded.\n`;
-      const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
-      return { url, method: 'GET', headers: {}, expires_in: 3600 };
-    },
     deleteShare: async (id) => {
       await rtt();
       const sh = findShare(id);
       if (sh.user_id !== ME.id) throw new FixtureError('share not found', 404);
+      if (sh.status === 'deleted') return;
+      if (sh.status !== 'uploading') {
+        throw new FixtureError(
+          'only the CaLab team can delete a finished share; ask them to delete it',
+          403,
+        );
+      }
       sh.status = 'deleted';
       sh.deleted_at = sh.updated_at = new Date().toISOString();
       save();

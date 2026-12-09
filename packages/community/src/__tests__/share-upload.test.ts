@@ -98,10 +98,24 @@ beforeEach(() => {
   shareUploadComplete.mockReset().mockResolvedValue(undefined);
 });
 
-describe('single PUT', () => {
-  it('sends the whole file with the signed headers, minus content-length', async () => {
+const PART = 64 * 1024 * 1024;
+
+/** upload_start of a small file: one part, its URL (signed for `signed` bytes) inline. */
+function onePart(size: number, expiresIn = 900, signed = size): UploadStart {
+  return {
+    mode: 'multipart',
+    upload_id: 'U',
+    part_size: PART,
+    n_parts: Math.ceil(size / PART),
+    done: [],
+    requests: [{ part: 1, request: req('https://r2/part-1', signed, expiresIn) }],
+  };
+}
+
+describe('small and empty files (one part, no part)', () => {
+  it('sends a small file as one part with the URL from upload_start, then completes', async () => {
     const file = makeFile(10);
-    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 10) });
+    shareUploadStart.mockResolvedValue(onePart(10));
     const r2 = fakeR2();
     const progress: [number, number][] = [];
     await uploadShareFile('S', file, {
@@ -109,7 +123,9 @@ describe('single PUT', () => {
       onProgress: (s, t) => progress.push([s, t]),
     });
     expect(shareUploadStart).toHaveBeenCalledWith('S', NAME);
+    expect(shareUploadParts).not.toHaveBeenCalled();
     expect(r2.puts).toHaveLength(1);
+    expect(r2.puts[0].url).toBe('https://r2/part-1');
     expect(r2.puts[0].method).toBe('PUT');
     expect(r2.puts[0].headers).toEqual({ 'x-amz-meta-test': '1' });
     expect(r2.puts[0].bytes).toEqual(new Uint8Array(await file.arrayBuffer()));
@@ -117,24 +133,62 @@ describe('single PUT', () => {
       [0, 10],
       [10, 10],
     ]);
-    expect(shareUploadComplete).not.toHaveBeenCalled();
+    expect(shareUploadComplete).toHaveBeenCalledWith('S', NAME, 'U', [
+      { part: 1, etag: '"etag-part-1"' },
+    ]);
   });
 
   it('refuses a file whose size differs from the signed length', async () => {
-    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 11) });
+    shareUploadStart.mockResolvedValue(onePart(10, 900, 11));
     const r2 = fakeR2();
     await expect(uploadShareFile('S', makeFile(10), { fetchFn: r2.fetchFn })).rejects.toThrow(
       /signed for 11/,
     );
     expect(r2.attempts.size).toBe(0);
+    expect(shareUploadComplete).not.toHaveBeenCalled();
   });
 
-  it('retries a failed PUT', async () => {
-    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 10) });
+  it('retries a failed PUT with a freshly signed URL', async () => {
+    shareUploadStart.mockResolvedValue(onePart(10));
+    signParts(10, PART, 900);
     const r2 = fakeR2((_u, n) => (n === 1 ? new TypeError('network down') : null));
     await uploadShareFile('S', makeFile(10), { fetchFn: r2.fetchFn, backoffMs: 0 });
-    expect(r2.attempts.get('https://r2/one')).toBe(2);
+    expect(shareUploadParts.mock.calls.map((c) => c[3])).toEqual([[1]]);
+    expect(r2.attempts.get('https://r2/part-1')).toBe(2);
     expect(r2.puts).toHaveLength(1);
+    expect(shareUploadComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it('re-signs an inline URL that is close to expiry before using it', async () => {
+    shareUploadStart.mockResolvedValue(onePart(10, 60));
+    signParts(10, PART, 900);
+    const r2 = fakeR2();
+    await uploadShareFile('S', makeFile(10), { fetchFn: r2.fetchFn });
+    expect(shareUploadParts.mock.calls.map((c) => c[3])).toEqual([[1]]);
+    expect(r2.puts).toHaveLength(1);
+  });
+
+  it('uses a 15-minute URL as is', async () => {
+    shareUploadStart.mockResolvedValue(onePart(10, 15 * 60));
+    const r2 = fakeR2();
+    await uploadShareFile('S', makeFile(10), { fetchFn: r2.fetchFn });
+    expect(shareUploadParts).not.toHaveBeenCalled();
+  });
+
+  it('an empty file sends nothing and completes the stored upload', async () => {
+    shareUploadStart.mockResolvedValue({
+      mode: 'multipart',
+      upload_id: 'stored',
+      part_size: PART,
+      n_parts: 0,
+      done: [],
+      requests: [],
+    });
+    const r2 = fakeR2();
+    await uploadShareFile('S', makeFile(0), { fetchFn: r2.fetchFn });
+    expect(r2.attempts.size).toBe(0);
+    expect(shareUploadParts).not.toHaveBeenCalled();
+    expect(shareUploadComplete).toHaveBeenCalledWith('S', NAME, 'stored', []);
   });
 });
 
@@ -458,9 +512,9 @@ function fakeXhr(
 }
 
 describe('XMLHttpRequest uploads', () => {
-  it('single PUT: byte-level progress, signed headers minus content-length', async () => {
+  it('one part: byte-level progress, signed headers minus content-length', async () => {
     const file = makeFile(100);
-    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 100) });
+    shareUploadStart.mockResolvedValue(onePart(100));
     const x = fakeXhr({ steps: 4 });
     const progress: [number, number][] = [];
     await uploadShareFile('S', file, {
@@ -538,7 +592,7 @@ describe('XMLHttpRequest uploads', () => {
   });
 
   it('does not retry a permanent HTTP status', async () => {
-    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 10) });
+    shareUploadStart.mockResolvedValue(onePart(10));
     const x = fakeXhr({ fail: () => 403 });
     const err = await uploadShareFile('S', makeFile(10), {
       xhrFactory: x.xhrFactory,
@@ -553,7 +607,7 @@ describe('transport choice', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('uses the global XMLHttpRequest when there is one', async () => {
-    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 10) });
+    shareUploadStart.mockResolvedValue(onePart(10));
     const x = fakeXhr();
     const fetchSpy = vi.fn();
     vi.stubGlobal('XMLHttpRequest', x.FakeXhr);
@@ -564,7 +618,7 @@ describe('transport choice', () => {
   });
 
   it('falls back to the global fetch without XMLHttpRequest', async () => {
-    shareUploadStart.mockResolvedValue({ mode: 'single', request: req('https://r2/one', 10) });
+    shareUploadStart.mockResolvedValue(onePart(10));
     const r2 = fakeR2();
     vi.stubGlobal('XMLHttpRequest', undefined);
     vi.stubGlobal('fetch', r2.fetchFn);

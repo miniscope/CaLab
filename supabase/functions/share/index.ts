@@ -11,16 +11,20 @@
 //   user (real, non-anonymous sign-in)
 //     limits                                   -> usage and limits of the caller and the bucket
 //     create            {app, kinds, title, ..., files} -> {share_id}
-//     upload_start      {share_id, name}              -> single PUT or multipart (resume)
+//     upload_start      {share_id, name}              -> multipart upload (resume), first part URLs
 //     upload_parts      {share_id, name, upload_id, parts}       -> presigned part PUTs
 //     upload_complete   {share_id, name, upload_id, parts}       -> {}
 //     finish            {share_id}                    -> sizes checked, status uploaded
-//     download_url      {share_id, name}              -> presigned GET
 //     delete            {share_id}                    -> multiparts aborted, objects deleted
 //   admin (app_metadata.role = 'admin')
 //     review            {share_id, decision, note?}   -> approved / rejected (files deleted)
+//     download_url      {share_id, name}              -> presigned GET (uploaders get 404:
+//                                                        no file hosting, once uploaded a
+//                                                        share can only be deleted)
 //   solaris backup (x-ingest-token header, no user JWT)
 //     ingest_list                                     -> approved shares, deleted shares
+//                                                        (also runs the stale sweep and the
+//                                                        follow-up purge)
 //     ingest_download_url {share_id, name}            -> presigned GET (approved only)
 //     ingest_done       {share_id}                    -> approved -> backed_up
 //     ingest_removed    {share_id}                    -> backup_removed
@@ -29,11 +33,19 @@
 // login has its own storage (SHARE_USER_LIMIT_BYTES); a share is seen by its
 // uploader and admins only.
 //
-// Multipart uploads: `shares.uploads` maps a file name to its unfinished
-// upload id. upload_start claims it atomically (share_upload_claim), resumes
-// from ListParts, upload_complete releases it. delete and the stale sweep
-// abort every recorded id plus whatever ListMultipartUploads still finds
-// under the share's prefix.
+// Every file is a multipart upload (a small one is a single part; an empty one
+// is written here, without a URL): no presigned URL can create an object by
+// itself, so aborting the uploads makes every handed-out URL useless. Part
+// URLs live PUT_URL_EXPIRES_S. `shares.uploads` maps a file name to its
+// unfinished upload id. upload_start claims it atomically
+// (share_upload_claim), resumes from ListParts, upload_complete releases it.
+// delete, reject and the stale sweep abort every recorded id plus whatever
+// ListMultipartUploads still finds under the share's prefix, and delete the
+// objects; the follow-up purge on ingest_list does it all again once every
+// URL has expired (`objects_purged`, migration 023).
+//
+// create runs as one SQL call (share_create, migration 023) that checks every
+// limit under a lock and inserts, so parallel creates cannot overshoot.
 //
 // The handler is built from injected deps (createHandler) so tests run it
 // against in-memory fakes; the Deno.serve wiring at the bottom plugs in
@@ -88,6 +100,8 @@ export interface ShareRow extends NewShare {
   backup_removed: boolean;
   /** Unfinished multipart uploads: file name -> upload id. */
   uploads: Record<string, string>;
+  /** The follow-up purge (after every URL expired) ran for this deleted / rejected share. */
+  objects_purged: boolean;
   created_at: string;
   updated_at: string;
   uploaded_at: string | null;
@@ -104,6 +118,7 @@ export interface SharePatch {
   reviewed_at?: string;
   backed_up_at?: string;
   deleted_at?: string;
+  objects_purged?: boolean;
 }
 
 /** Send exactly as given: method, URL and headers. */
@@ -135,14 +150,16 @@ export const SHARE_USER_LIMIT_BYTES = 500 * GiB;
 export const SHARE_MAX_OPEN_PER_USER = 3;
 export const SHARE_GLOBAL_CAP_BYTES = 3 * TiB;
 export const SHARE_STALE_HOURS = 48;
+/** A share still `uploading` this long after create is deleted, active or not. */
+export const SHARE_UPLOAD_DEADLINE_HOURS = 168;
+/** Shares one user may create in 24 h (any status, deleted ones too). */
+export const SHARE_MAX_CREATES_PER_DAY = 10;
 /**
  * The sharing terms in force (packages/community SHARE_TERMS_VERSION holds the
  * same value). `create` refuses any other version, so a stale page reloads.
  */
 export const SHARE_TERMS_VERSION = '2026-12-v1';
 
-/** Files up to this size are one presigned PUT; larger ones use multipart. */
-export const SINGLE_PUT_MAX_BYTES = 100 * MiB;
 /** Fixed multipart part size (the last part is smaller). */
 export const PART_SIZE = 64 * MiB;
 /** S3 allows at most 10000 parts per upload. */
@@ -151,7 +168,15 @@ export const MAX_FILE_BYTES = PART_SIZE * MAX_PARTS;
 export const MAX_PARTS_PER_CALL = 100;
 export const MAX_FILES = 10000;
 export const MAX_META_BYTES = 16 * KiB;
-export const PRESIGN_EXPIRES_S = 3600;
+/** Lifetime of a part PUT URL (the client re-signs before expiry). */
+export const PUT_URL_EXPIRES_S = 15 * 60;
+/** Lifetime of a download (GET) URL. */
+export const GET_URL_EXPIRES_S = 3600;
+/**
+ * The follow-up purge waits this long after delete / reject, so every URL
+ * handed out before is expired (plus slack for a PUT still in flight).
+ */
+export const PURGE_AFTER_MS = (PUT_URL_EXPIRES_S + 10 * 60) * 1000;
 
 /**
  * Pseudo upload id for a file whose object is already fully stored: upload_start
@@ -161,7 +186,7 @@ export const STORED_UPLOAD_ID = 'stored';
 
 /** Statuses counted against the open-shares limit per user. */
 export const OPEN_STATUSES: ShareStatus[] = ['uploading', 'uploaded'];
-/** Statuses whose files can be downloaded by users. */
+/** Statuses whose files can be downloaded (by admins). */
 export const DOWNLOADABLE_STATUSES: ShareStatus[] = ['uploaded', 'approved', 'backed_up'];
 
 /** Largest request body accepted (a 10000-file list is ~3 MB at most). */
@@ -169,7 +194,12 @@ const MAX_BODY_BYTES = 4 * MiB;
 /** Parallel object-store requests in finish / delete. */
 const STORE_CONCURRENCY = 16;
 /** Stale uploads deleted per call (bounds the work of one request). */
-const STALE_PER_CALL = 20;
+const STALE_PER_CALL = 50;
+/** Deleted / rejected shares purged again per ingest_list call. */
+const PURGE_PER_CALL = 10;
+/** Part URLs upload_start signs up front (a small file is one part: no upload_parts call). */
+export const INLINE_PART_URLS = 4;
+const HOUR_MS = 3_600_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/i;
@@ -212,8 +242,29 @@ export interface ShareUser {
   isAdmin: boolean;
 }
 
+/** The limits `createShare` checks, from the function's env. */
+export interface CreateLimits {
+  maxOpen: number;
+  userLimitBytes: number;
+  globalCapBytes: number;
+  maxCreatesPerDay: number;
+}
+
+/** A created share's id, or the limit that refused it. */
+export type CreateOutcome =
+  | { id: string }
+  | { reason: 'open'; open: number }
+  | { reason: 'daily'; count: number }
+  | { reason: 'user'; used: number }
+  | { reason: 'global' };
+
 export interface ShareDb {
-  insertShare(row: NewShare): Promise<string>;
+  /**
+   * Check every limit and insert, atomically (one lock for all creates):
+   * open shares < maxOpen, shares created in the last 24 h < maxCreatesPerDay,
+   * user usage + declared <= userLimitBytes, total + declared <= globalCapBytes.
+   */
+  createShare(row: NewShare, limits: CreateLimits): Promise<CreateOutcome>;
   getShare(id: string): Promise<ShareRow | null>;
   /**
    * Update a share only while its status is one of `from`. Returns false
@@ -235,8 +286,21 @@ export interface ShareDb {
   userUsage(userId: string): Promise<number>;
   /** declared_bytes of every share not rejected or deleted. */
   totalUsage(): Promise<number>;
-  /** `uploading` shares last updated before `before` (of one user, or all), oldest first. */
-  listStale(before: string, userId: string | null, limit: number): Promise<ShareRow[]>;
+  /**
+   * `uploading` shares last updated before `idleBefore` or created before
+   * `createdBefore` (of one user, or all), at most `limit`.
+   */
+  listStale(
+    idleBefore: string,
+    createdBefore: string,
+    userId: string | null,
+    limit: number,
+  ): Promise<ShareRow[]>;
+  /**
+   * Shares not yet purged again (`objects_purged` false): `deleted` before
+   * `before` (deleted_at) or `rejected` before `before` (reviewed_at), oldest first.
+   */
+  listPurgePending(before: string, limit: number): Promise<ShareRow[]>;
   listByStatus(status: ShareStatus): Promise<ShareRow[]>;
   /** `deleted` shares whose solaris copy is not confirmed removed. */
   listDeletedPendingRemoval(): Promise<ShareRow[]>;
@@ -252,6 +316,8 @@ export interface ObjectStore {
   head(key: string): Promise<number | null>;
   /** Idempotent: deleting a missing object is not an error. */
   delete(key: string): Promise<void>;
+  /** Store an empty object (a declared 0-byte file; no URL is handed out for it). */
+  putEmpty(key: string): Promise<void>;
   createMultipart(key: string): Promise<string>;
   /** Parts stored so far, or null when the upload does not exist (any more). */
   listParts(key: string, uploadId: string): Promise<StoredPart[] | null>;
@@ -271,6 +337,10 @@ export interface ShareEnv {
   globalCapBytes: number;
   /** An upload still `uploading` this many hours after its last activity is deleted. */
   staleUploadHours: number;
+  /** ... and this many hours after create, whatever its activity. */
+  uploadDeadlineHours: number;
+  /** Shares one user may create in 24 h. */
+  maxCreatesPerDay: number;
 }
 
 export interface ShareDeps {
@@ -305,6 +375,11 @@ export function readEnv(get: (k: string) => string | undefined): ShareEnv {
     maxOpenPerUser: positiveIntEnv(get('SHARE_MAX_OPEN_PER_USER'), SHARE_MAX_OPEN_PER_USER),
     globalCapBytes: positiveIntEnv(get('SHARE_GLOBAL_CAP_BYTES'), SHARE_GLOBAL_CAP_BYTES),
     staleUploadHours: positiveIntEnv(get('SHARE_STALE_HOURS'), SHARE_STALE_HOURS),
+    uploadDeadlineHours: positiveIntEnv(
+      get('SHARE_UPLOAD_DEADLINE_HOURS'),
+      SHARE_UPLOAD_DEADLINE_HOURS,
+    ),
+    maxCreatesPerDay: positiveIntEnv(get('SHARE_MAX_CREATES_PER_DAY'), SHARE_MAX_CREATES_PER_DAY),
   };
 }
 
@@ -359,10 +434,31 @@ type Body = Record<string, unknown>;
 const isObject = (v: unknown): v is Body =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
-function requiredText(b: Body, key: string, max: number): string {
+/**
+ * One line of text: tabs, newlines and other whitespace control characters
+ * become spaces, every other control character (C0, DEL, C1) is dropped.
+ */
+export function singleLine(s: string): string {
+  return s.replace(/[\t\n\v\f\r\x85]/g, ' ').replace(/\p{Cc}/gu, '');
+}
+
+/** A title (also the email subject): one line, runs of whitespace collapsed. */
+export function cleanTitle(s: string): string {
+  return singleLine(s).replace(/\s+/g, ' ').trim();
+}
+
+/** Free text: CRLF / CR become \n, tabs a space, every other control character but \n dropped. */
+export function multiLine(s: string): string {
+  return s
+    .replace(/\r\n?/g, '\n')
+    .replace(/\t/g, ' ')
+    .replace(/[^\P{Cc}\n]/gu, '');
+}
+
+function requiredText(b: Body, key: string, max: number, clean: (s: string) => string): string {
   const v = b[key];
-  if (typeof v !== 'string' || v.trim().length === 0) return fail(400, `${key} is required`);
-  const t = v.trim();
+  const t = typeof v === 'string' ? clean(v).trim() : '';
+  if (t.length === 0) return fail(400, `${key} is required`);
   if (t.length > max) fail(400, `${key} is longer than ${max} characters`);
   return t;
 }
@@ -371,7 +467,7 @@ function requiredText(b: Body, key: string, max: number): string {
 function creditText(b: Body, key: string, what: string, max: number): string {
   const v = b[key];
   if (v !== undefined && v !== null && typeof v !== 'string') fail(400, `${key} must be text`);
-  const t = typeof v === 'string' ? v.trim() : '';
+  const t = typeof v === 'string' ? singleLine(v).trim() : '';
   if (t.length === 0) fail(400, `${key} is required: ${what}, for credit`);
   if (t.length > max) fail(400, `${key} is longer than ${max} characters`);
   return t;
@@ -381,7 +477,7 @@ function optionalText(b: Body, key: string, max: number): string | null {
   const v = b[key];
   if (v === undefined || v === null) return null;
   if (typeof v !== 'string') return fail(400, `${key} must be text`);
-  const t = v.trim();
+  const t = multiLine(v).trim();
   if (t.length === 0) return null;
   if (t.length > max) fail(400, `${key} is longer than ${max} characters`);
   return t;
@@ -563,7 +659,7 @@ export function validateCreate(
   return {
     app: body.app as ShareApp,
     kinds,
-    title: requiredText(body, 'title', 200),
+    title: requiredText(body, 'title', 200, cleanTitle),
     notes: optionalText(body, 'notes', 4000),
     meta,
     files,
@@ -591,7 +687,7 @@ function reviewNote(body: Body): string | null {
 // Multipart arithmetic
 // ---------------------------------------------------------------------------
 
-export const usesMultipart = (bytes: number): boolean => bytes > SINGLE_PUT_MAX_BYTES;
+/** Parts of a file's multipart upload: 1 for any file up to PART_SIZE, 0 for an empty one. */
 export const partCount = (bytes: number): number => Math.ceil(bytes / PART_SIZE);
 
 /** Size of part `part` (1-based) of a file of `bytes`. */
@@ -647,6 +743,46 @@ export async function timingSafeEqual(a: string, b: string): Promise<boolean> {
 
 export const sharePrefix = (id: string): string => `shares/${id}/`;
 export const objectKey = (id: string, name: string): string => `${sharePrefix(id)}${name}`;
+
+/**
+ * Signed query of a download URL: the browser saves the file (never renders
+ * it, e.g. uploaded HTML) under its declared name. FILE_NAME allows no quote
+ * or backslash, so the quoted filename is safe (RFC 6266).
+ */
+export function downloadQuery(name: string): Record<string, string> {
+  if (!validFileName(name)) throw new Error(`not a share file name: ${name}`);
+  return {
+    'response-content-disposition': `attachment; filename="${name}"`,
+    'response-content-type': 'application/octet-stream',
+  };
+}
+
+/** Read a request body as text, refusing more than `max` bytes without reading them all. */
+export async function readBodyCapped(req: Request, max: number): Promise<string> {
+  const declared = req.headers.get('content-length');
+  if (declared !== null && Number(declared) > max) fail(413, 'request body too large');
+  if (!req.body) return '';
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      fail(413, 'request body too large');
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(size);
+  let at = 0;
+  for (const c of chunks) {
+    all.set(c, at);
+    at += c.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
 
 function declaredFile(row: ShareRow, name: unknown): ShareFile {
   if (typeof name !== 'string') return fail(400, 'name must be text');
@@ -747,21 +883,46 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
 
   /**
    * Delete uploads that saw no activity for staleUploadHours (tab closed,
-   * upload abandoned), so they stop holding the user's open slot and the
-   * caps. Runs for the caller on every user call and for everyone on
-   * ingest_list (solaris' hourly timer); a few rows per call.
+   * upload abandoned), or that are still unfinished uploadDeadlineHours after
+   * create however active (quota squatting), so they stop holding the user's
+   * open slot and the caps. Runs for the caller on every user call and for
+   * everyone on ingest_list (solaris' hourly timer); a bounded number per call.
    */
   async function expireStaleUploads(userId: string | null): Promise<void> {
-    const before = new Date(now() - env.staleUploadHours * 3_600_000).toISOString();
-    const stale = await db.listStale(before, userId, STALE_PER_CALL);
+    const deadline = now() - env.uploadDeadlineHours * HOUR_MS;
+    const idleBefore = new Date(now() - env.staleUploadHours * HOUR_MS).toISOString();
+    const createdBefore = new Date(deadline).toISOString();
+    const stale = await db.listStale(idleBefore, createdBefore, userId, STALE_PER_CALL);
     for (const row of stale) {
       const ok = await db.transition(row.id, ['uploading'], {
         status: 'deleted',
         deleted_at: isoNow(),
-        review_note: `upload not finished within ${env.staleUploadHours} h`,
+        review_note:
+          Date.parse(row.created_at) < deadline
+            ? `upload not finished within ${env.uploadDeadlineHours} h of its start`
+            : `upload not finished within ${env.staleUploadHours} h`,
         backup_removed: true,
+        objects_purged: false,
       });
       if (ok) await removeObjects(await reread(row));
+    }
+  }
+
+  /**
+   * The follow-up purge: once every URL handed out for a deleted or rejected
+   * share has expired, abort and delete again (whatever a late request or a
+   * failed cleanup left), then mark the share `objects_purged`. Runs on
+   * ingest_list; a few shares per call, a failure is retried next time.
+   */
+  async function purgeExpired(): Promise<void> {
+    const before = new Date(now() - PURGE_AFTER_MS).toISOString();
+    for (const row of await db.listPurgePending(before, PURGE_PER_CALL)) {
+      try {
+        await removeObjects(row);
+        await db.transition(row.id, [row.status], { objects_purged: true });
+      } catch (e) {
+        console.error(`share: purge of ${row.id} failed:`, e instanceof Error ? e.message : e);
+      }
     }
   }
 
@@ -789,35 +950,44 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
   async function create(body: Body, user: ShareUser): Promise<Body> {
     const share = validateCreate(body, env.maxBytes);
     const total = share.declared_bytes;
-
-    // Caps. Concurrent creates can overshoot by a request or two: these are
-    // abuse and cost bounds, not exact quotas.
-    const open = await db.countOpenByUser(user.id);
-    if (open >= env.maxOpenPerUser) {
-      fail(
-        429,
-        `you already have ${open} share(s) uploading or awaiting review; at most ${env.maxOpenPerUser} at a time`,
-      );
-    }
-    const used = await db.userUsage(user.id);
-    if (used + total > env.userLimitBytes) {
-      fail(
-        507,
-        `this share (${formatBytes(total)}) does not fit your storage: ${formatBytes(used)} of ${formatBytes(env.userLimitBytes)} used`,
-      );
-    }
-    if ((await db.totalUsage()) + total > env.globalCapBytes) {
-      fail(507, 'CaLab storage is full right now; please try again in a few days');
-    }
-
     const email = user.email?.trim() ?? '';
-    const id = await db.insertShare({
-      ...share,
-      user_id: user.id,
-      uploader_email: email.length > 0 && email.length <= 320 ? email : null,
-      status: 'uploading',
-    });
-    return { share_id: id };
+
+    // Every limit is checked in the same locked SQL call as the insert, so
+    // parallel creates cannot overshoot.
+    const outcome = await db.createShare(
+      {
+        ...share,
+        user_id: user.id,
+        uploader_email: email.length > 0 && email.length <= 320 ? email : null,
+        status: 'uploading',
+      },
+      {
+        maxOpen: env.maxOpenPerUser,
+        userLimitBytes: env.userLimitBytes,
+        globalCapBytes: env.globalCapBytes,
+        maxCreatesPerDay: env.maxCreatesPerDay,
+      },
+    );
+    if ('id' in outcome) return { share_id: outcome.id };
+    switch (outcome.reason) {
+      case 'open':
+        return fail(
+          429,
+          `you already have ${outcome.open} share(s) uploading or awaiting review; at most ${env.maxOpenPerUser} at a time`,
+        );
+      case 'daily':
+        return fail(
+          429,
+          `too many shares today (at most ${env.maxCreatesPerDay} in 24 h); please try again tomorrow`,
+        );
+      case 'user':
+        return fail(
+          507,
+          `this share (${formatBytes(total)}) does not fit your storage: ${formatBytes(outcome.used)} of ${formatBytes(env.userLimitBytes)} used`,
+        );
+      default:
+        return fail(507, 'CaLab storage is full right now; please try again in a few days');
+    }
   }
 
   // ── upload ───────────────────────────────────────────────────────────────
@@ -831,8 +1001,17 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     return { row, file: declaredFile(row, body.name) };
   }
 
-  function requireMultipart(file: ShareFile): void {
-    if (!usesMultipart(file.bytes)) fail(400, `${file.name} is uploaded in one PUT, not in parts`);
+  /** Presigned PUTs for `parts` of the file's upload `uploadId`, each with its exact length. */
+  function signParts(row: ShareRow, file: ShareFile, uploadId: string, parts: number[]) {
+    const key = objectKey(row.id, file.name);
+    return mapLimit(parts, STORE_CONCURRENCY, async (part) => ({
+      part,
+      request: await store.presign('PUT', key, {
+        expiresIn: PUT_URL_EXPIRES_S,
+        contentLength: partBytes(file.bytes, part),
+        query: { partNumber: String(part), uploadId },
+      }),
+    }));
   }
 
   function uploadIdField(body: Body): string {
@@ -843,57 +1022,69 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     return id;
   }
 
+  /**
+   * Every file is a multipart upload, also a small one (one part): a part URL
+   * stores nothing until upload_complete, and aborting the upload (delete,
+   * reject, stale sweep) makes it useless. The answer carries URLs for the
+   * first few parts still to send, so a small file needs no upload_parts call.
+   */
   async function uploadStart(body: Body, user: ShareUser): Promise<Body> {
     const { row, file } = await loadUploading(body, user);
     const key = objectKey(row.id, file.name);
     await db.touch(row.id);
 
-    if (!usesMultipart(file.bytes)) {
-      const request = await store.presign('PUT', key, {
-        expiresIn: PRESIGN_EXPIRES_S,
-        contentLength: file.bytes,
-      });
-      return { mode: 'single', request };
-    }
-
     const n = partCount(file.bytes);
-    const answer = (uploadId: string, done: CompletedPart[]) => ({
-      mode: 'multipart',
-      upload_id: uploadId,
-      part_size: PART_SIZE,
-      n_parts: n,
-      done,
-    });
+    const answer = async (uploadId: string, done: CompletedPart[]) => {
+      const have = new Set(done.map((p) => p.part));
+      const pending: number[] = [];
+      for (let p = 1; p <= n && pending.length < INLINE_PART_URLS; p++) {
+        if (!have.has(p)) pending.push(p);
+      }
+      return {
+        mode: 'multipart',
+        upload_id: uploadId,
+        part_size: PART_SIZE,
+        n_parts: n,
+        done,
+        requests:
+          uploadId === STORED_UPLOAD_ID ? [] : await signParts(row, file, uploadId, pending),
+      };
+    };
+    const stored = () =>
+      answer(
+        STORED_UPLOAD_ID,
+        Array.from({ length: n }, (_, i) => ({ part: i + 1, etag: STORED_UPLOAD_ID })),
+      );
+
+    // An empty file has no parts: write it here, no URL needed.
+    if (file.bytes === 0) {
+      await store.putEmpty(key);
+      return await stored();
+    }
 
     // Resume the recorded upload while S3 still has it.
     const recorded = row.uploads?.[file.name];
     if (recorded) {
       const parts = await store.listParts(key, recorded);
-      if (parts) return answer(recorded, resumableParts(parts, file.bytes));
+      if (parts) return await answer(recorded, resumableParts(parts, file.bytes));
       await db.releaseUpload(row.id, file.name, recorded); // aborted or expired
     }
 
     // Completed before a reload: nothing left to send.
-    if ((await store.head(key)) === file.bytes) {
-      return answer(
-        STORED_UPLOAD_ID,
-        Array.from({ length: n }, (_, i) => ({ part: i + 1, etag: STORED_UPLOAD_ID })),
-      );
-    }
+    if ((await store.head(key)) === file.bytes) return await stored();
 
     const created = await store.createMultipart(key);
     const claimed = await db.claimUpload(row.id, file.name, created);
-    if (claimed === created) return answer(created, []);
+    if (claimed === created) return await answer(created, []);
     // Another request recorded an upload first (or the share left `uploading`).
     await store.abortMultipart(key, created);
     if (claimed === null) return fail(409, 'share status changed meanwhile; reload and try again');
     const parts = (await store.listParts(key, claimed)) ?? [];
-    return answer(claimed, resumableParts(parts, file.bytes));
+    return await answer(claimed, resumableParts(parts, file.bytes));
   }
 
   async function uploadParts(body: Body, user: ShareUser): Promise<Body> {
     const { row, file } = await loadUploading(body, user);
-    requireMultipart(file);
     const uploadId = uploadIdField(body);
     const n = partCount(file.bytes);
     const raw = body.parts;
@@ -913,16 +1104,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       fail(409, `the upload of ${file.name} is no longer active; start it again`);
     }
     await db.touch(row.id);
-    const key = objectKey(row.id, file.name);
-    const requests = await mapLimit(parts as number[], STORE_CONCURRENCY, async (part) => ({
-      part,
-      request: await store.presign('PUT', key, {
-        expiresIn: PRESIGN_EXPIRES_S,
-        contentLength: partBytes(file.bytes, part),
-        query: { partNumber: String(part), uploadId },
-      }),
-    }));
-    return { requests };
+    return { requests: await signParts(row, file, uploadId, parts as number[]) };
   }
 
   function completedParts(raw: unknown, n: number): CompletedPart[] {
@@ -950,7 +1132,6 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
 
   async function uploadComplete(body: Body, user: ShareUser): Promise<Body> {
     const { row, file } = await loadUploading(body, user);
-    requireMultipart(file);
     const uploadId = uploadIdField(body);
     const parts = completedParts(body.parts, partCount(file.bytes));
     const key = objectKey(row.id, file.name);
@@ -988,13 +1169,15 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     const row = await loadOwned(body, user);
     if (row.status === 'uploaded') return { status: 'uploaded' }; // idempotent retry
     requireStatus(row, ['uploading']);
-    const sizes = await mapLimit(row.files, STORE_CONCURRENCY, (f) =>
-      store.head(objectKey(row.id, f.name)),
-    );
-    row.files.forEach((f, i) => {
-      if (sizes[i] === null) fail(422, `${f.name} has not been uploaded`);
-      if (sizes[i] !== f.bytes) fail(422, `${f.name} is ${sizes[i]} bytes, declared ${f.bytes}`);
-    });
+    // In batches, stopping at the first batch with a missing or wrong file.
+    for (let i = 0; i < row.files.length; i += STORE_CONCURRENCY) {
+      const batch = row.files.slice(i, i + STORE_CONCURRENCY);
+      const sizes = await Promise.all(batch.map((f) => store.head(objectKey(row.id, f.name))));
+      batch.forEach((f, j) => {
+        if (sizes[j] === null) fail(422, `${f.name} has not been uploaded`);
+        if (sizes[j] !== f.bytes) fail(422, `${f.name} is ${sizes[j]} bytes, declared ${f.bytes}`);
+      });
+    }
     const uploadedAt = isoNow();
     await transitionOrConflict(row, ['uploading'], { status: 'uploaded', uploaded_at: uploadedAt });
     // Best effort: a failed notification never fails the share.
@@ -1010,28 +1193,41 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
 
   // ── download and delete ──────────────────────────────────────────────────
 
-  async function downloadUrl(body: Body, user: ShareUser): Promise<Body> {
-    const row = await loadVisible(body, user);
-    requireStatus(row, DOWNLOADABLE_STATUSES);
-    const file = declaredFile(row, body.name);
-    const request = await store.presign('GET', objectKey(row.id, file.name), {
-      expiresIn: PRESIGN_EXPIRES_S,
+  /** A presigned GET that saves the file under its name (never shown inline). */
+  function signDownload(row: ShareRow, file: ShareFile): Promise<PresignedRequest> {
+    return store.presign('GET', objectKey(row.id, file.name), {
+      expiresIn: GET_URL_EXPIRES_S,
+      query: downloadQuery(file.name),
     });
-    return { request };
   }
 
+  /** Admins only: no file hosting, uploaders cannot download (they get 404). */
+  async function downloadUrl(body: Body, user: ShareUser): Promise<Body> {
+    const row = await load(body);
+    if (!user.isAdmin) return fail(404, 'share not found');
+    requireStatus(row, DOWNLOADABLE_STATUSES);
+    return { request: await signDownload(row, declaredFile(row, body.name)) };
+  }
+
+  /**
+   * Admins delete any share; an uploader only cancels an unfinished upload
+   * (a finished share is deleted by the CaLab team on request).
+   */
   async function deleteShare(body: Body, user: ShareUser): Promise<Body> {
     const row = await loadVisible(body, user);
-    if (row.status !== 'deleted') {
-      // Status first, so no presign / review / ingest acts on it meanwhile.
-      // solaris only has (or may be fetching) approved and backed-up shares.
-      await transitionOrConflict(row, [row.status], {
-        status: 'deleted',
-        deleted_at: isoNow(),
-        backup_removed: row.status !== 'approved' && row.status !== 'backed_up',
-      });
+    // Done already: the follow-up purge re-runs the cleanup if it failed.
+    if (row.status === 'deleted') return {};
+    if (!user.isAdmin && row.status !== 'uploading') {
+      fail(403, 'only the CaLab team can delete a finished share; ask them to delete it');
     }
-    // Also on a repeated delete, so a failed cleanup can simply be retried.
+    // Status first, so no presign / review / ingest acts on it meanwhile.
+    // solaris only has (or may be fetching) approved and backed-up shares.
+    await transitionOrConflict(row, [row.status], {
+      status: 'deleted',
+      deleted_at: isoNow(),
+      backup_removed: row.status !== 'approved' && row.status !== 'backed_up',
+      objects_purged: false,
+    });
     await removeObjects(await reread(row));
     return {};
   }
@@ -1051,7 +1247,11 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       await transitionOrConflict(row, ['uploaded'], { ...patch, status: 'approved' });
       return {};
     }
-    await transitionOrConflict(row, ['uploaded'], { ...patch, status: 'rejected' });
+    await transitionOrConflict(row, ['uploaded'], {
+      ...patch,
+      status: 'rejected',
+      objects_purged: false,
+    });
     await removeObjects(await reread(row));
     return {};
   }
@@ -1061,6 +1261,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
   async function ingest(action: string, body: Body): Promise<Body> {
     if (action === 'ingest_list') {
       await expireStaleUploads(null);
+      await purgeExpired();
       const [approved, deleted] = await Promise.all([
         db.listByStatus('approved'),
         db.listDeletedPendingRemoval(),
@@ -1075,11 +1276,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     const row = await load(body);
     if (action === 'ingest_download_url') {
       requireStatus(row, ['approved']);
-      const file = declaredFile(row, body.name);
-      const request = await store.presign('GET', objectKey(row.id, file.name), {
-        expiresIn: PRESIGN_EXPIRES_S,
-      });
-      return { request };
+      return { request: await signDownload(row, declaredFile(row, body.name)) };
     }
     if (action === 'ingest_done') {
       if (row.status === 'backed_up') return {}; // idempotent retry
@@ -1101,8 +1298,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
   // ── dispatch ─────────────────────────────────────────────────────────────
 
   async function dispatch(req: Request): Promise<Body> {
-    const text = await req.text();
-    if (text.length > MAX_BODY_BYTES) fail(413, 'request body too large');
+    const text = await readBodyCapped(req, MAX_BODY_BYTES);
     let body: unknown;
     try {
       body = JSON.parse(text);
@@ -1196,9 +1392,34 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
   const rpc = async (fn: string, args: Record<string, unknown> = {}): Promise<unknown> =>
     check(await client.rpc(fn, args));
 
+  /** Rows of two queries, deduplicated, sorted by `order` (ISO times), at most `limit`. */
+  const merge = (a: ShareRow[], b: ShareRow[], order: (r: ShareRow) => string, limit: number) =>
+    [...new Map([...a, ...b].map((r) => [r.id, r])).values()]
+      .sort((x, y) => Date.parse(order(x)) - Date.parse(order(y)))
+      .slice(0, limit);
+
   return {
-    async insertShare(row) {
-      return (check(await shares().insert(row).select('id').single()) as { id: string }).id;
+    async createShare(row, limits) {
+      const v = (await rpc('share_create', {
+        p_row: row,
+        p_max_open: limits.maxOpen,
+        p_user_limit: limits.userLimitBytes,
+        p_global_cap: limits.globalCapBytes,
+        p_max_per_day: limits.maxCreatesPerDay,
+      })) as Record<string, unknown> | null;
+      if (typeof v?.id === 'string') return { id: v.id };
+      switch (v?.reason) {
+        case 'open':
+          return { reason: 'open', open: Number(v.open ?? 0) };
+        case 'daily':
+          return { reason: 'daily', count: Number(v.count ?? 0) };
+        case 'user':
+          return { reason: 'user', used: Number(v.used ?? 0) };
+        case 'global':
+          return { reason: 'global' };
+        default:
+          throw new Error(`share_create: unexpected answer ${JSON.stringify(v)}`);
+      }
     },
     async getShare(id) {
       return check(await shares().select('*').eq('id', id).maybeSingle()) as ShareRow | null;
@@ -1247,10 +1468,42 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
     async totalUsage() {
       return Number((await rpc('share_usage_total')) ?? 0);
     },
-    async listStale(before, userId, limit) {
-      let q = shares().select('*').eq('status', 'uploading').lt('updated_at', before);
-      if (userId) q = q.eq('user_id', userId);
-      return check(await q.order('updated_at', { ascending: true }).limit(limit)) as ShareRow[];
+    async listStale(idleBefore, createdBefore, userId, limit) {
+      const query = (column: 'updated_at' | 'created_at', before: string) => {
+        let q = shares().select('*').eq('status', 'uploading').lt(column, before);
+        if (userId) q = q.eq('user_id', userId);
+        return q.order(column, { ascending: true }).limit(limit);
+      };
+      const [idle, overdue] = await Promise.all([
+        query('updated_at', idleBefore),
+        query('created_at', createdBefore),
+      ]);
+      return merge(
+        check(idle) as ShareRow[],
+        check(overdue) as ShareRow[],
+        (r) => r.updated_at,
+        limit,
+      );
+    },
+    async listPurgePending(before, limit) {
+      const query = (status: 'deleted' | 'rejected', column: 'deleted_at' | 'reviewed_at') =>
+        shares()
+          .select('*')
+          .eq('status', status)
+          .eq('objects_purged', false)
+          .lt(column, before)
+          .order(column, { ascending: true })
+          .limit(limit);
+      const [deleted, rejected] = await Promise.all([
+        query('deleted', 'deleted_at'),
+        query('rejected', 'reviewed_at'),
+      ]);
+      return merge(
+        check(deleted) as ShareRow[],
+        check(rejected) as ShareRow[],
+        (r) => (r.status === 'deleted' ? r.deleted_at : r.reviewed_at) ?? r.updated_at,
+        limit,
+      );
     },
     async listByStatus(status) {
       return check(
@@ -1351,6 +1604,24 @@ export function xmlText(xml: string, tag: string): string | null {
   return first === undefined ? null : xmlUnescape(first);
 }
 
+/**
+ * The URL with its query re-encoded the way SigV4 canonicalises it (RFC 3986:
+ * a space is %20). aws4fetch signs that form but serialises the URL with
+ * URLSearchParams, which writes a space as '+', and S3 may read '+' as a
+ * literal plus: the signature would not match for values with spaces (the
+ * download's content-disposition).
+ */
+export function rfc3986Query(url: string): string {
+  const u = new URL(url);
+  const enc = (s: string) =>
+    encodeURIComponent(s).replace(
+      /[!'()*]/g,
+      (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+    );
+  const search = [...u.searchParams].map(([k, v]) => `${enc(k)}=${enc(v)}`).join('&');
+  return `${u.origin}${u.pathname}${search ? `?${search}` : ''}`;
+}
+
 /** The CompleteMultipartUpload request body. */
 export function completeXml(parts: CompletedPart[]): string {
   const items = parts
@@ -1400,7 +1671,7 @@ export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectSto
         headers,
         aws: { signQuery: true, allHeaders: true },
       });
-      return { url: signed.url, method, headers, expires_in: expiresIn };
+      return { url: rfc3986Query(signed.url), method, headers, expires_in: expiresIn };
     },
 
     async head(key) {
@@ -1419,6 +1690,12 @@ export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectSto
         return;
       }
       await expectOk(res, `DELETE ${key}`);
+      await res.body?.cancel();
+    },
+
+    async putEmpty(key) {
+      const res = await send(objectUrl(key), { method: 'PUT', body: new Uint8Array(0) });
+      await expectOk(res, `PUT ${key}`);
       await res.body?.cancel();
     },
 

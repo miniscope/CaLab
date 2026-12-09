@@ -154,6 +154,17 @@ describe('SharesView', () => {
     ).toBe(false);
   });
 
+  it('loads deleted shares only while the status filter is "deleted"', async () => {
+    expect(api.listShares).toHaveBeenLastCalledWith({ includeDeleted: false });
+    const calls = api.listShares.mock.calls.length;
+    await choose(select(el, 'App'), 'cabana');
+    expect(api.listShares).toHaveBeenCalledTimes(calls);
+    await choose(select(el, 'Status'), 'deleted');
+    expect(api.listShares).toHaveBeenLastCalledWith({ includeDeleted: true });
+    await choose(select(el, 'Status'), 'all');
+    expect(api.listShares).toHaveBeenLastCalledWith({ includeDeleted: false });
+  });
+
   it('links the uploader email with the contact flag, else shows the user id', async () => {
     await openRow(el, 'CA1 session 1');
     let uploader = document.querySelector('[data-testid="share-uploader"]')!;

@@ -2,11 +2,14 @@
 // (docs/superpowers/specs/2026-12-08-calab-data-storage-design.md, "Upload and
 // download").
 //
-// A file up to 100 MiB is one PUT. A larger one is a multipart upload: the
-// edge function fixes the part size, signs part URLs in batches, and reports
-// the parts already stored so an upload resumes after a reload. Parts go up a
-// few at a time, each retried with backoff, and the file is read one part
-// slice at a time, never whole.
+// Every file is a multipart upload (a small file is one part): the edge
+// function fixes the part size, signs part URLs (the first few with
+// upload_start, then in batches; each valid 15 minutes and re-signed before it
+// expires), and reports the parts already stored so an upload resumes after a
+// reload. No URL stores an object by itself: only upload_complete does, so a
+// cancelled share's URLs are useless. Parts go up a few at a time, each
+// retried with backoff, and the file is read one part slice at a time, never
+// whole.
 //
 // In the browser every PUT goes through XMLHttpRequest, whose upload progress
 // events give byte-level progress (fetch has none for request bodies); fetch
@@ -20,6 +23,7 @@ import {
   shareUploadStart,
   type SharePresignedRequest,
   type UploadedPart,
+  type UploadStart,
 } from './share-service.ts';
 
 export type FetchFn = (input: string, init: RequestInit) => Promise<Response>;
@@ -65,8 +69,12 @@ export interface UploadShareFileOptions {
   xhrFactory?: () => XhrLike;
 }
 
-/** Re-sign a part URL this long before it expires. */
-const URL_EXPIRY_MARGIN_MS = 5 * 60 * 1000;
+/**
+ * Re-sign a part URL this long before it expires (URLs live 15 minutes). The
+ * expiry is counted from when the URL arrived, after it was signed, and R2
+ * checks it when a PUT starts, so the margin only covers the start of the PUT.
+ */
+const URL_EXPIRY_MARGIN_MS = 2 * 60 * 1000;
 
 /** Statuses that will not get better by sending the same bytes again. */
 const PERMANENT_STATUSES = new Set([400, 404, 405, 411, 413]);
@@ -85,10 +93,6 @@ export async function uploadShareFile(
   throwIfAborted(ctx.signal);
   const start = await shareUploadStart(shareId, file.name);
   throwIfAborted(ctx.signal);
-  if (start.mode === 'single') {
-    await uploadSingle(ctx, start.request);
-    return;
-  }
   const parts = await uploadMultipart(ctx, shareId, start);
   throwIfAborted(ctx.signal);
   await shareUploadComplete(shareId, file.name, start.upload_id, parts);
@@ -348,20 +352,6 @@ async function withRetry<T>(
 }
 
 // ---------------------------------------------------------------------------
-// Single PUT
-// ---------------------------------------------------------------------------
-
-async function uploadSingle(ctx: Context, request: SharePresignedRequest): Promise<void> {
-  const progress = new Progress(ctx, 0);
-  progress.report();
-  // The one URL from upload_start is valid for an hour, plenty for ≤ 100 MiB.
-  await withRetry(ctx, ctx.signal, retryablePut, () =>
-    sendPresigned(ctx, request, ctx.file, ctx.signal, progress, 1),
-  );
-  progress.done(1, ctx.total);
-}
-
-// ---------------------------------------------------------------------------
 // Multipart
 // ---------------------------------------------------------------------------
 
@@ -373,7 +363,7 @@ interface CachedUrl {
 async function uploadMultipart(
   ctx: Context,
   shareId: string,
-  start: { upload_id: string; part_size: number; n_parts: number; done: UploadedPart[] },
+  start: UploadStart,
 ): Promise<UploadedPart[]> {
   const { upload_id: uploadId, part_size: partSize, n_parts: nParts } = start;
   const name = ctx.file.name;
@@ -404,6 +394,13 @@ async function uploadMultipart(
   ctx.signal?.addEventListener('abort', onOuterAbort, { once: true });
 
   const urls = new Map<number, CachedUrl>();
+  // URLs upload_start signed already (a small file needs no other call).
+  const received = Date.now();
+  for (const r of start.requests ?? []) {
+    if (r.part >= 1 && r.part <= nParts && !etags.has(r.part)) {
+      urls.set(r.part, { request: r.request, expiresAt: received + r.request.expires_in * 1000 });
+    }
+  }
   const fresh = (part: number) => {
     const c = urls.get(part);
     return c !== undefined && c.expiresAt - URL_EXPIRY_MARGIN_MS > Date.now();

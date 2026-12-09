@@ -2,7 +2,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { SHARE_TERMS, SHARE_TERMS_TITLE } from '@calab/community';
 import App from '../App.tsx';
-import { auth, flush, GiB, LIMITS, ME, mocks, resetMocks } from './mock-community.ts';
+import {
+  auth,
+  flush,
+  GiB,
+  LIMITS,
+  makeShare,
+  ME,
+  mocks,
+  resetMocks,
+  SHARES,
+} from './mock-community.ts';
 
 vi.mock('@calab/community', async (orig) => ({
   ...(await orig<object>()),
@@ -123,25 +133,17 @@ describe('signed in', () => {
     expect(q('[data-testid="global-low"]')!.textContent).not.toMatch(/GB|TB/);
   });
 
-  it('opens a share to its files and downloads one through a presigned URL', async () => {
-    const tab = { opener: {}, location: { href: '' }, close: vi.fn() };
-    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
-    mocks.shareDownloadUrl.mockResolvedValue({
-      url: 'https://r2.example/get',
-      method: 'GET',
-      headers: {},
-      expires_in: 3600,
-    });
+  it('opens a share to its files, with no download and no delete for a finished share', async () => {
     mount();
     await flush();
     q<HTMLButtonElement>('[data-testid="share-row"] button')!.click();
     expect(q('[data-testid="share-files"]')!.textContent).toContain('0.avi');
-    q<HTMLButtonElement>('[data-testid="download"]')!.click();
-    await flush();
-    expect(mocks.shareDownloadUrl).toHaveBeenCalledWith('s1', '0.avi');
-    expect(tab.location.href).toBe('https://r2.example/get');
-    expect(tab.opener).toBeNull();
-    open.mockRestore();
+    expect(q('[data-testid="download"]')).toBeNull();
+    expect(qa('[data-testid="share-details"] button')).toHaveLength(0);
+    expect(q('[data-testid="cancel-upload"]')).toBeNull();
+    expect(q('[data-testid="delete-note"]')!.textContent).toBe(
+      'To delete this share, contact the CaLab team.',
+    );
   });
 
   it("shows a share's fields and credit in its details, no benchmark line", async () => {
@@ -155,12 +157,18 @@ describe('signed in', () => {
     expect(q('[data-testid="share-details"]')!.textContent).not.toMatch(/benchmark/i);
   });
 
-  it('deletes a share only after the confirmation, and shows the server error', async () => {
+  it('cancels an unfinished upload only after the confirmation, and shows the server error', async () => {
+    mocks.listShares.mockResolvedValue([
+      makeShare({ id: 'u1', status: 'uploading', title: 'Half done', uploaded_at: null }),
+      ...SHARES,
+    ]);
     mount();
     await flush();
     q<HTMLButtonElement>('[data-testid="share-row"] button')!.click();
-    // Cancel: nothing is deleted.
-    q<HTMLButtonElement>('[data-testid="delete-share"]')!.click();
+    expect(q('[data-testid="delete-note"]')).toBeNull();
+    expect(q('[data-testid="cancel-upload"]')!.textContent).toBe('Cancel upload');
+    // Cancel the dialog: nothing is deleted.
+    q<HTMLButtonElement>('[data-testid="cancel-upload"]')!.click();
     await flush(1);
     expect(q('[data-testid="confirm"]')!.textContent).toContain('cannot be undone');
     q<HTMLButtonElement>('[data-testid="confirm-cancel"]')!.click();
@@ -168,17 +176,17 @@ describe('signed in', () => {
     expect(mocks.deleteShare).not.toHaveBeenCalled();
 
     // Confirm, but the server refuses.
-    mocks.deleteShare.mockRejectedValueOnce(new Error('only the uploader or the CaLab team'));
-    q<HTMLButtonElement>('[data-testid="delete-share"]')!.click();
+    mocks.deleteShare.mockRejectedValueOnce(new Error('share status changed meanwhile'));
+    q<HTMLButtonElement>('[data-testid="cancel-upload"]')!.click();
     await flush(1);
     q<HTMLButtonElement>('[data-testid="confirm-ok"]')!.click();
     await flush();
-    expect(mocks.deleteShare).toHaveBeenCalledWith('s1');
-    expect(q('[data-testid="share-error"]')!.textContent).toContain('only the uploader');
+    expect(mocks.deleteShare).toHaveBeenCalledWith('u1');
+    expect(q('[data-testid="share-error"]')!.textContent).toContain('changed meanwhile');
 
-    // Confirm again: deleted and the list reloads.
+    // Confirm again: cancelled and the list reloads.
     const listed = mocks.listShares.mock.calls.length;
-    q<HTMLButtonElement>('[data-testid="delete-share"]')!.click();
+    q<HTMLButtonElement>('[data-testid="cancel-upload"]')!.click();
     await flush(1);
     q<HTMLButtonElement>('[data-testid="confirm-ok"]')!.click();
     await flush();

@@ -266,11 +266,15 @@ describe('My shared recordings', () => {
     dispose();
   });
 
-  it('Delete asks first, then deletes the share', () => {
+  it('Cancel upload asks first, then deletes an unfinished share', () => {
     const remove = vi.fn();
     const confirm = vi.spyOn(window, 'confirm');
-    const { host, dispose } = mountList(store({ shares: () => [row({ id: 'a' })], remove }));
-    const button = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Delete')!;
+    const { host, dispose } = mountList(
+      store({ shares: () => [row({ id: 'a', status: 'uploading' })], remove }),
+    );
+    const button = [...host.querySelectorAll('button')].find(
+      (b) => b.textContent === 'Cancel upload',
+    )!;
 
     confirm.mockReturnValueOnce(false);
     button.click();
@@ -279,6 +283,29 @@ describe('My shared recordings', () => {
     confirm.mockReturnValueOnce(true);
     button.click();
     expect(remove).toHaveBeenCalledWith('a');
+    dispose();
+  });
+
+  it('offers no delete for a finished share, nor for the upload this tab runs', () => {
+    const shares = [
+      row({ id: 'a', status: 'uploaded' }),
+      row({ id: 'b', status: 'approved' }),
+      row({ id: 'c', status: 'backed_up' }),
+      row({ id: 'd', status: 'rejected' }),
+      row({ id: 'live', status: 'uploading' }),
+    ];
+    const { host, dispose } = mountList(
+      store({
+        shares: () => shares,
+        phase: () => ({ kind: 'uploading', shareId: 'live' }),
+      }),
+    );
+    const labels = [...host.querySelectorAll('button')].map((b) => b.textContent);
+    expect(labels).not.toContain('Delete');
+    expect(labels).not.toContain('Cancel upload');
+    expect(host.querySelector('[data-testid="delete-note"]')!.textContent).toContain(
+      'To delete a finished share, contact the CaLab team.',
+    );
     dispose();
   });
 });
