@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import {
   SHARE_RIGHTS_TEXT,
+  SHARE_TERMS_AGREE_TEXT,
   SHARE_TERMS_TITLE,
   type Share,
   type ShareLimits,
@@ -55,6 +56,7 @@ function row(over: Partial<Share>): Share {
     rights_attested: true,
     protocol_attested: true,
     terms_version: '2026-12-v1',
+    terms_accepted: null,
     credit_name: null,
     credit_lab: null,
     contact_ok: true,
@@ -115,7 +117,7 @@ describe('Share data form', () => {
     const { host, dispose } = mount();
     expect(host.querySelectorAll('input[type="radio"]').length).toBe(0);
     const disclaimer = host.querySelector('[data-testid="share-disclaimer"]')!;
-    expect(disclaimer.textContent).toMatch(/never published or shared with anyone outside CaLab/);
+    expect(disclaimer.textContent).toMatch(/never shared outside the team without your permission/);
     expect(disclaimer.nextElementSibling!.querySelector('[data-testid="share-submit"]')).not.toBe(
       null,
     );
@@ -123,10 +125,14 @@ describe('Share data form', () => {
     expect(
       host.querySelector('[data-testid="share-rights"]')!.parentElement!.textContent,
     ).toContain(SHARE_RIGHTS_TEXT);
-    expect(SHARE_RIGHTS_TEXT).toMatch(/agree to the CaLab Data Sharing Terms/);
-    const terms = host.querySelector<HTMLAnchorElement>('[data-testid="share-terms-link"]')!;
-    expect(terms.getAttribute('href')).toMatch(/Storage\/#share-terms$/);
-    expect(terms.textContent).toBe(SHARE_TERMS_TITLE);
+    // The agree box, with the terms folded right under it (no trip to the Storage page).
+    const agree = host.querySelector('[data-testid="share-terms-accepted"]')!.closest('label')!;
+    expect(agree.textContent).toContain(SHARE_TERMS_AGREE_TEXT);
+    const terms = agree.nextElementSibling as HTMLDetailsElement;
+    expect(terms.tagName).toBe('DETAILS');
+    expect(terms.open).toBe(false);
+    expect(terms.querySelector('summary')!.textContent).toBe(`Read the ${SHARE_TERMS_TITLE}`);
+    expect(terms.querySelectorAll('ol > li')).toHaveLength(7);
     const submit = host.querySelector<HTMLButtonElement>('[data-testid="share-submit"]')!;
     expect(submit.disabled).toBe(true);
     expect(host.textContent).not.toMatch(/DANDI|donat/i);

@@ -476,6 +476,11 @@
   cursor: pointer;
 }
 
+/* The terms, folded under the agree checkbox. */
+.storage-terms {
+  margin: 0 0 var(--space-2) var(--space-6);
+}
+
 .storage-problems {
   margin: 0;
   padding: var(--space-2) var(--space-2) var(--space-2) var(--space-6);

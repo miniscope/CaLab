@@ -1,8 +1,7 @@
 import type { JSX } from 'solid-js';
-import { AuthGate } from '@calab/community-ui';
+import { AuthGate, ShareTerms } from '@calab/community-ui';
 import { api } from '../lib/api.ts';
 import { KindList } from './KindList.tsx';
-import { Terms } from './Terms.tsx';
 
 /** The page before sign-in: what sharing is, what it accepts, the limits and terms, and sign-in. */
 export function SignedOut(): JSX.Element {
@@ -11,8 +10,8 @@ export function SignedOut(): JSX.Element {
       <section class="storage-card storage-card--lead">
         <h2 class="storage-card__title">Share data with the CaLab team</h2>
         <p>
-          Send your calcium imaging recordings, behavior annotations, traces and results to the
-          CaLab team, privately. Only you and the CaLab team see your shares. Nothing is public.
+          Send your calcium imaging recordings, behavior data, traces and results to the CaLab team,
+          privately. Only you and the CaLab team see your shares. Nothing is public.
         </p>
         <ol class="storage-steps">
           <li>
@@ -52,7 +51,10 @@ export function SignedOut(): JSX.Element {
         <KindList />
       </section>
 
-      <Terms />
+      <section class="storage-card">
+        <h2 class="storage-card__title">Terms</h2>
+        <ShareTerms class="storage-help" />
+      </section>
     </div>
   );
 }

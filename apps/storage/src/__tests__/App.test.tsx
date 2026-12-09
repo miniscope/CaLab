@@ -53,16 +53,19 @@ describe('signed out', () => {
     expect(text).toContain('500 GB of storage per account');
     expect(text).not.toMatch(/personal space|lab manager|members of/i);
     expect(text).not.toContain('3 TB'); // bucket-wide figures are for the CaLab team
-    // The sharing terms in full: title and every numbered point; no public contact link.
-    const terms = q('[data-testid="terms"]')!;
+    // The sharing terms, folded: title in the summary, every numbered point; no public contact link.
+    const terms = q<HTMLDetailsElement>('[data-testid="share-terms"]')!;
+    expect(terms.tagName).toBe('DETAILS');
     expect(terms.id).toBe('share-terms');
-    expect(terms.querySelector('h2')!.textContent).toBe(SHARE_TERMS_TITLE);
+    expect(terms.open).toBe(false);
+    expect(terms.querySelector('summary')!.textContent).toBe(`Read the ${SHARE_TERMS_TITLE}`);
     const points = [...terms.querySelectorAll('ol > li')];
-    expect(points.map((p) => p.textContent)).toEqual([...SHARE_TERMS]);
+    expect(points.map((p) => p.textContent)).toEqual(
+      SHARE_TERMS.map((p) => `${p.heading}. ${p.text}`),
+    );
     expect(terms.querySelector('a')).toBeNull();
     expect(q('[data-testid="kind-list"]')!.textContent).toContain('.avi');
     expect(q('[data-testid="kind-list"]')!.textContent).toContain('timeStamps.csv');
-    expect(q('[data-testid="terms"]')).not.toBeNull();
     expect(q('.auth-gate__form input[type="email"]')).not.toBeNull();
     expect(text.toLowerCase()).not.toContain('donat');
     expect(mocks.listShares).not.toHaveBeenCalled();
@@ -100,8 +103,8 @@ describe('signed in', () => {
     );
     expect(q('.storage-usagebar')!.textContent).not.toMatch(/space|\blab/i);
     expect(q('[data-testid="tab-labs"]')).toBeNull();
-    // The terms are on the signed-in page too, where the form links to them.
-    expect(document.getElementById('share-terms')).not.toBeNull();
+    // The terms are on the signed-in page too, folded in the form's consent block.
+    expect(document.getElementById('share-terms')!.closest('form')).not.toBeNull();
     // Bucket-wide usage is admin information: no bar, no free-space figure.
     expect(q('[data-testid="usage-all"]')).toBeNull();
     expect(q('[data-testid="global-low"]')).toBeNull();

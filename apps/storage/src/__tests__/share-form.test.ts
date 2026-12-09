@@ -24,6 +24,7 @@ function filled(over: Partial<FormState> = {}): FormState {
     scope: 'UCLA Miniscope v4',
     credit_name: 'Jane Doe',
     credit_lab: 'Doe Lab',
+    terms_accepted: true,
     rights_attested: true,
     protocol_attested: true,
     ...over,
@@ -42,8 +43,9 @@ describe('share form', () => {
       'say what you are sharing',
       'your name',
       'your lab',
+      'agree to the sharing terms',
       'confirm that you are authorized to share the data',
-      'confirm the animal protocol',
+      'confirm the animal protocol and that there is no human data',
     ]);
     expect(consentReady(emptyForm())).toBe(false);
   });
@@ -75,12 +77,14 @@ describe('share form', () => {
     expect(rawMissing(filled({ pixel_size_um: '1.2', depth_um: '0' }))).toEqual([]);
   });
 
-  it('needs credit (trimmed) and both confirmations', () => {
+  it('needs credit (trimmed), the terms and both confirmations', () => {
     expect(formMissing(filled({ credit_name: '  ' }))).toEqual(['your name']);
     expect(formMissing(filled({ credit_lab: 'x'.repeat(201) }))).toEqual([
       'a lab name of at most 200 characters',
     ]);
     expect(consentReady(filled({ credit_lab: ' ' }))).toBe(false);
+    expect(consentReady(filled({ terms_accepted: false }))).toBe(false);
+    expect(formMissing(filled({ terms_accepted: false }))).toEqual(['agree to the sharing terms']);
     expect(consentReady(filled({ rights_attested: false }))).toBe(false);
     expect(consentReady(filled({ protocol_attested: false }))).toBe(false);
   });

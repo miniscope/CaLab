@@ -61,6 +61,7 @@ export function makeShare(p: Partial<Share> & Pick<Share, 'id' | 'status'>): Sha
     files: [{ name: '0.avi', bytes: 2 * GiB, sha256: 'a'.repeat(64), kind: 'raw-imaging' }],
     declared_bytes: 2 * GiB,
     benchmark_ok: false,
+    terms_accepted: true,
     rights_attested: true,
     protocol_attested: true,
     credit_name: null,

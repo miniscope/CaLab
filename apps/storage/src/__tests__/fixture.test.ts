@@ -60,6 +60,7 @@ describe('fixture backend', () => {
       meta: { data_types: ['analyzed'] },
       files: [{ name: 'x.npz', bytes: 1000, sha256: '0'.repeat(64), kind: 'traces' as const }],
       benchmark_ok: true,
+      terms_accepted: true,
       rights_attested: true,
       protocol_attested: true,
       credit_name: 'Jane Doe',
@@ -77,6 +78,11 @@ describe('fixture backend', () => {
     );
     await vi.advanceTimersByTimeAsync(10_000);
     await oldTerms;
+    const notAgreed = expect(
+      api.createShare({ ...newShare, terms_accepted: false }),
+    ).rejects.toThrow('terms_accepted');
+    await vi.advanceTimersByTimeAsync(10_000);
+    await notAgreed;
     const id = await settle(api.createShare(newShare));
     const progress: number[] = [];
     await settle(api.uploadShareFile(id, file, { onProgress: (s) => progress.push(s) }));

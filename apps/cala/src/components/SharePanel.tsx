@@ -12,7 +12,7 @@
 import { createEffect, createSignal, For, on, Show, type JSX } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { calabHomeUrl, ProgressBar } from '@calab/ui';
-import { AuthGate } from '@calab/community-ui';
+import { AuthGate, ShareTerms } from '@calab/community-ui';
 import {
   donationAuthLoading,
   donationUser,
@@ -31,7 +31,7 @@ import {
   SHARE_NOTES_MAX,
   SHARE_PROTOCOL_TEXT,
   SHARE_RIGHTS_TEXT,
-  SHARE_TERMS_TITLE,
+  SHARE_TERMS_AGREE_TEXT,
   SHARE_TERMS_VERSION,
   SHARE_TITLE_MAX,
   SHARE_USE_TEXT,
@@ -286,6 +286,7 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
           title: form.title.trim(),
           notes: optional(form.notes),
           meta,
+          terms_accepted: form.terms_accepted,
           rights_attested: form.rights_attested,
           protocol_attested: form.protocol_attested,
           terms_version: SHARE_TERMS_VERSION,
@@ -472,6 +473,16 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
         <label class="cala-share__check">
           <input
             type="checkbox"
+            checked={form.terms_accepted}
+            data-testid="share-terms-accepted"
+            onChange={(e) => setForm('terms_accepted', e.currentTarget.checked)}
+          />{' '}
+          {SHARE_TERMS_AGREE_TEXT} *
+        </label>
+        <ShareTerms class="cala-share__terms" />
+        <label class="cala-share__check">
+          <input
+            type="checkbox"
             checked={form.rights_attested}
             data-testid="share-rights"
             onChange={(e) => setForm('rights_attested', e.currentTarget.checked)}
@@ -487,18 +498,6 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
           />{' '}
           {SHARE_PROTOCOL_TEXT} *
         </label>
-        <p class="cala-muted">
-          Read the full{' '}
-          <a
-            href={`${storagePageUrl()}#share-terms`}
-            target="_blank"
-            rel="noopener"
-            data-testid="share-terms-link"
-          >
-            {SHARE_TERMS_TITLE}
-          </a>{' '}
-          on the Storage page.
-        </p>
       </fieldset>
 
       <Show when={blocked()}>

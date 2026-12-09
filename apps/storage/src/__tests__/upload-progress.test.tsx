@@ -18,6 +18,7 @@ const DRAFT: ShareDraft = {
   app: 'general',
   title: 'Progress test',
   benchmark_ok: true,
+  terms_accepted: true,
   rights_attested: true,
   protocol_attested: true,
   credit_name: 'Jane Doe',

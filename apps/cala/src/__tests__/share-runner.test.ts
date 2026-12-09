@@ -175,6 +175,7 @@ function job(
       title: 'rec-1',
       notes: 'a note',
       meta,
+      terms_accepted: true,
       rights_attested: true,
       protocol_attested: true,
       terms_version: SHARE_TERMS_VERSION,
@@ -252,9 +253,10 @@ describe('ShareRunner', () => {
       title: 'rec-1',
       notes: 'a note',
       benchmark_ok: true,
+      terms_accepted: true,
       rights_attested: true,
       protocol_attested: true,
-      terms_version: '2026-12-v1',
+      terms_version: SHARE_TERMS_VERSION,
       credit_name: 'Jane Doe',
       credit_lab: 'Doe Lab',
       contact_ok: true,
@@ -270,6 +272,7 @@ describe('ShareRunner', () => {
         'meta',
         'files',
         'benchmark_ok',
+        'terms_accepted',
         'rights_attested',
         'protocol_attested',
         'terms_version',
@@ -449,16 +452,19 @@ describe('ShareRunner', () => {
     expect(files.size).toBe(0);
   });
 
-  it('refuses without both consent boxes ticked, before asking for limits', async () => {
-    const worker = new FakeWorker([10]);
-    const { api, calls } = fakeApi();
-    const { store } = memStore();
-    const { r } = runner(worker, api, store);
-    const end = await r.run(job({ protocol_attested: false }));
-    expect(end.kind).toBe('error');
-    expect(worker.received).toEqual([]);
-    expect(calls.log).toEqual([]);
-  });
+  it.each([{ protocol_attested: false }, { terms_accepted: false }])(
+    'refuses without every consent box ticked (%o), before asking for limits',
+    async (over) => {
+      const worker = new FakeWorker([10]);
+      const { api, calls } = fakeApi();
+      const { store } = memStore();
+      const { r } = runner(worker, api, store);
+      const end = await r.run(job(over));
+      expect(end.kind).toBe('error');
+      expect(worker.received).toEqual([]);
+      expect(calls.log).toEqual([]);
+    },
+  );
 
   it('refuses without credit (name and lab), before asking for limits', async () => {
     for (const over of [{ credit_name: '  ' }, { credit_lab: '' }]) {

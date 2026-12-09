@@ -1561,6 +1561,14 @@
   display: block;
   margin: var(--space-xs) 0;
 }
+.cala-share__terms {
+  margin: 0 0 var(--space-xs) var(--space-lg);
+  font-size: 0.85rem;
+}
+.cala-share__terms summary {
+  color: var(--accent);
+  cursor: pointer;
+}
 .cala-share__actions {
   margin: var(--space-sm) 0 0;
 }
