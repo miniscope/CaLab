@@ -235,7 +235,8 @@ export function shareFileNameError(name: string): string | null {
 /** True if a file called `name` is accepted as `kind`. */
 export function kindAccepts(kind: ShareKind, name: string): boolean {
   const lower = name.toLowerCase();
-  if (SHARE_KIND_NAMES[kind]?.includes(lower)) return true;
+  // Whole names also match at the end of a folder path (`M1__day3__timeStamps.csv`).
+  if (SHARE_KIND_NAMES[kind]?.some((n) => lower === n || lower.endsWith(`_${n}`))) return true;
   return SHARE_KIND_EXTENSIONS[kind].some((e) => lower.length > e.length && lower.endsWith(e));
 }
 

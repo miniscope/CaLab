@@ -37,9 +37,9 @@ describe('stageFiles', () => {
       ],
     );
     expect(staged.map((s) => [s.name, s.kind])).toEqual([
-      ['0.avi', 'raw-imaging'],
-      ['timeStamps.csv', 'raw-imaging'],
-      ['metaData.json', 'raw-imaging'],
+      ['rec__0.avi', 'raw-imaging'],
+      ['rec__timeStamps.csv', 'raw-imaging'],
+      ['rec__metaData.json', 'raw-imaging'],
       ['mouse1DLC_resnet50.h5', 'behavior'],
       ['traces.npz', 'traces'],
       ['results.zip', 'results'],
@@ -48,7 +48,7 @@ describe('stageFiles', () => {
     ]);
   });
 
-  it('names a second file of the same name after its folder, then numbers it', () => {
+  it('names a file from a folder after its whole path, then numbers a taken name', () => {
     const { staged } = stageFiles(
       [],
       [
@@ -58,15 +58,24 @@ describe('stageFiles', () => {
       ],
     );
     expect(staged.map((s) => s.name)).toEqual([
-      'timeStamps.csv',
-      'BehavCam_0_timeStamps.csv',
-      'timeStamps-2.csv',
+      'My_V4_Miniscope__timeStamps.csv',
+      'BehavCam_0__timeStamps.csv',
+      'BehavCam_0__timeStamps-2.csv',
     ]);
+    expect(staged[0].kind).toBe('raw-imaging');
+  });
+
+  it('keeps animal and session folders apart', () => {
+    const { staged } = stageFiles(
+      [],
+      [inc('M1/day1/0.avi'), inc('M2/day1/0.avi'), inc('notes.txt')],
+    );
+    expect(staged.map((s) => s.name)).toEqual(['M1__day1__0.avi', 'M2__day1__0.avi', 'notes.txt']);
   });
 
   it('leaves out hidden files, OS clutter and the same file added twice', () => {
     const first = stageFiles([], [inc('a/0.avi'), inc('a/.DS_Store'), inc('a/Thumbs.db')]);
-    expect(first.staged.map((s) => s.name)).toEqual(['0.avi']);
+    expect(first.staged.map((s) => s.name)).toEqual(['a__0.avi']);
     expect(first.skipped).toEqual(['a/.DS_Store', 'a/Thumbs.db']);
     const again = stageFiles(first.staged, [{ file: first.staged[0].file, path: 'a/0.avi' }]);
     expect(again.staged).toHaveLength(1);

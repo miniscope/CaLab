@@ -508,7 +508,8 @@ export const formatBytes = (n: number): string =>
 /** Whether `name` is an accepted file of `kind` (extension or whole-name allow-list). */
 export function fileAllowed(name: string, kind: ShareKind): boolean {
   const lower = name.toLowerCase();
-  if (KIND_NAMES[kind]?.includes(lower)) return true;
+  // Whole names also match at the end of a folder path (`M1__day3__timeStamps.csv`).
+  if (KIND_NAMES[kind]?.some((n) => lower === n || lower.endsWith(`_${n}`))) return true;
   return KIND_EXTENSIONS[kind].some((ext) => lower.length > ext.length && lower.endsWith(ext));
 }
 

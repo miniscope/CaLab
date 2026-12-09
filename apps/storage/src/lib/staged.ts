@@ -78,9 +78,10 @@ function baseName(path: string): string {
 }
 
 /**
- * Add picked or dropped files to the staged list. Each keeps its own name when
- * it is free; a second `timeStamps.csv` from another folder is named after its
- * folder path (`BehavCam_0_timeStamps.csv`), then numbered. The same file added
+ * Add picked or dropped files to the staged list. A file from a folder is named
+ * after its whole path, folders joined by `__` (`M1/day3/Miniscope/0.avi` ->
+ * `M1__day3__Miniscope__0.avi`), so the animal / session folders survive; a
+ * single picked file keeps its name. A taken name is numbered. The same file added
  * twice is left out, and so are hidden files and OS clutter (`skipped`).
  */
 export function stageFiles(
@@ -99,9 +100,9 @@ export function stageFiles(
       continue;
     }
     if (staged.some((s) => same(s, inc))) continue;
-    let name = safeShareName(base);
-    if (taken.has(name.toLowerCase())) name = safeShareName(inc.path.replace(/\//g, '_'));
-    for (let n = 2; taken.has(name.toLowerCase()); n++) name = numbered(safeShareName(base), n);
+    const first = safeShareName(inc.path.includes('/') ? inc.path.replace(/\//g, '__') : base);
+    let name = first;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = numbered(first, n);
     taken.add(name.toLowerCase());
     staged.push({ id: nextId++, file: inc.file, path: inc.path, name, kind: guessKind(name) });
   }

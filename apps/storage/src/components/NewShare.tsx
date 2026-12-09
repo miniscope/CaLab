@@ -344,11 +344,12 @@ export function NewShare(props: NewShareProps): JSX.Element {
                 {text('led_power', 'LED power', 64)}
                 {text('gain', 'Gain', 64)}
                 <p class="storage-muted">
-                  Several sessions of the same animal are especially useful: share each session
-                  separately and give them the same animal ID.
+                  Several sessions of the same animal are especially useful. Several animals and
+                  sessions can go into one share: choose or drop their folders (e.g. M1/day1,
+                  M1/day2, M2/day1); the folder names are kept in the file names.
                 </p>
-                {text('animal_id', 'Animal ID', 64)}
-                {text('session_label', 'Session (e.g. day 3 of 5)', 64)}
+                {text('animal_id', 'Animals (e.g. M1, M2, M3)', 200)}
+                {text('session_label', 'Sessions (e.g. days 1 to 5)', 200)}
                 {yesNo('ephys', 'Electrophysiology recorded at the same time?')}
                 <Show when={form.ephys === 'yes'}>
                   <p class="storage-muted">
