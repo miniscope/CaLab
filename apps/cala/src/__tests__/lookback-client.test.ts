@@ -101,6 +101,12 @@ describe('look-back client', () => {
       session: 3,
       source: { stream: { width: 4, height: 3 } },
     });
+    // What Discover records for re-reading a file is not fed to a stream's worker.
+    const before = t.sent.length;
+    t.client.rows(3, 0, [0], [0], [0], [0], [1]);
+    t.client.flatField(3, null, 1);
+    t.client.backState(3, { frame: 0, state: new Uint8Array(4) });
+    expect(t.sent.length).toBe(before);
     expect(t.client.startPool!(3)).toBe(0);
     expect(t.client.startFactorPool!(3, { folder: 'f', windows: [], width: 4, height: 3 })).toBe(0);
     expect(t.workers()).toBe(1);

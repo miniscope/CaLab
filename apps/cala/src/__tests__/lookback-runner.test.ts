@@ -821,6 +821,8 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
     });
     expect(statuses(t).at(-1)!.lookback!.error).toBe('the factors were given up (backlog)');
     t.r.handle(frames(20, 20));
+    // Look-back has stopped, but the tap still hears what the slow loop has seen (it prunes).
+    expect(t.toLb.filter((m) => m.type === 'seen').at(-1)).toMatchObject({ at: 40 });
     t.r.handle({ type: 'end', session: 1 });
     expect(finals(t)).toHaveLength(0);
     expect(statuses(t).at(-1)!.lookback!.settle).toMatchObject({

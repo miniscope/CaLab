@@ -219,7 +219,13 @@ const App: Component = () => {
       const i = store.info();
       return i?.live ? { width: i.width, height: i.height } : null;
     },
-    blocked: () => (store.info() ? null : 'Open a recording first.'),
+    blocked: () => {
+      const i = store.info();
+      if (!i) return 'Open a recording first.';
+      if (i.live && !(pageFactors.factors || pageFactors.factorsDefault))
+        return "A live stream's look-back reads its factors, which ?factors=0 turns off.";
+      return null;
+    },
     onError: (session, message, worker) => {
       console.warn(`cala look-back worker ${worker} (session ${session}): ${message}`);
       runHistory.log({

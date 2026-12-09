@@ -52,9 +52,10 @@ export interface LookbackFeed {
    */
   begin(session: number, spatialBinning?: number): boolean;
   /**
-   * A live stream with `?factors` ends and its factors are ready: start
+   * A live stream without look-back ends and its factors are ready: start
    * look-back worker 0 on them (no pool, nothing recorded is fed), with the
    * run's resolved params (undefined: none yet; `params` sends them later).
+   * A stream with look-back is swapped to them by the slow worker instead.
    */
   beginFactors?(session: number, factors: FactorSource['factors'], params?: string): void;
   /** Discover recorded frames `start..start + dy.length` (the arrays are copied). */
@@ -229,6 +230,13 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     /** Pool workers started but not yet announced to the slow worker (they wait for a back state). */
     joining: number;
   } | null = null;
+  /**
+   * Run `session` is a live stream's: its look-back reads only the factors, so what Discover
+   * records for re-reading a file (rows, back states, flat-field maps) is neither fed nor kept.
+   */
+  function streamRun(session: number): boolean {
+    return run?.session === session && 'stream' in run.source;
+  }
   /** The same message to every worker in the run; `copy(i)` gives worker `i` its own payload and transfer list. */
   function postAll(copy: (i: number) => [MainToLookback, Transferable[]]): void {
     const n = run ? Math.min(run.active, workers.length) : workers.length;
@@ -332,6 +340,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       );
     },
     rows(session, start, dy, dx, flags, flickerOffset, flickerGain) {
+      if (streamRun(session)) return;
       // Kept for a pool worker that joins later (a few bytes a frame), while the pool may still start.
       if (run?.session === session && run.active === 1 && poolSize > 0)
         run.rows.push({
@@ -358,6 +367,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       });
     },
     backState(session, snap) {
+      if (streamRun(session)) return;
       // Kept for a pool that starts later (one copy, the newest only).
       if (run?.session === session && run.active === 1 && poolSize > 0)
         run.newest = { frame: snap.frame, state: snap.state.slice() };
@@ -385,6 +395,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
         workers[0]?.postMessage({ type: 'discover-factors', session } satisfies MainToLookback);
     },
     flatField(session, map, seq) {
+      if (streamRun(session)) return;
       if (run?.session === session) run.flats.push({ map, seq });
       // Copied (the pipeline store keeps its map).
       postAll(() => [{ type: 'flat', session, map, seq }, []]);

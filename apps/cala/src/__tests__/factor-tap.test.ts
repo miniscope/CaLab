@@ -1,7 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
 import { FactorReader, type FactorSolver } from '../lib/factor-reader.ts';
 import type { FactorWindowLike } from '../lib/factor-frames.ts';
-import { FactorsUnavailable, FactorTap, QUANT_MISSING } from '../lib/factor-tap.ts';
+import {
+  FactorsUnavailable,
+  FactorTap,
+  QUANT_MISSING,
+  TAP_FULL_TEXT,
+  TAP_MAX_WINDOWS,
+} from '../lib/factor-tap.ts';
 import type { CompressToLookback } from '../workers/compress-types.ts';
 
 const PX = 2;
@@ -31,6 +37,39 @@ const written = (index: number, start: number, n: number): CompressToLookback =>
 });
 
 describe('FactorTap', () => {
+  it('gives the factors up past its bound when nothing prunes it, and holds no more frames', async () => {
+    const t = new FactorTap();
+    const W = 4;
+    let at = 0;
+    // Windows close, but the slow loop never says what it has seen (no prune).
+    for (let k = 0; at + W <= TAP_MAX_WINDOWS * W; k++, at += W) {
+      t.handle(frames(at, W));
+      t.handle(closed(k, at, W));
+    }
+    expect(t.held).toBe(TAP_MAX_WINDOWS * W);
+    expect(t.gone).toBeNull();
+    t.handle(frames(at, 1));
+    expect(t.gone).toBe(TAP_FULL_TEXT);
+    expect(t.held).toBe(0);
+    t.handle(frames(at + 1, W));
+    expect(t.held).toBe(0);
+    // A waiting request resolves at once, and reads no frame.
+    await t.reach(at + 10);
+    expect(t.route(at + 1, at + 2).kind).toBe('missing');
+  });
+
+  it('stays within its bound while the slow loop says what it has seen', () => {
+    const t = new FactorTap();
+    const W = 4;
+    for (let k = 0; k < 10 * TAP_MAX_WINDOWS; k++) {
+      t.handle(frames(k * W, W));
+      t.handle(closed(k, k * W, W));
+      t.prune((k + 1) * W);
+    }
+    expect(t.gone).toBeNull();
+    expect(t.held).toBe(0);
+  });
+
   it('serves a window from its factors only once it closed by the request, by frame index', () => {
     const t = new FactorTap();
     t.handle(frames(0, 3));

@@ -239,6 +239,10 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   loop's lag, 2 bytes per pixel per frame. If the factors are given up (a
   compress backlog, the GPU lost), look-back reads the recording from that
   request on and the run record says why (`work.realised.lookback_source`).
+  The open buffer is bounded at `TAP_MAX_WINDOWS` (3) windows of frames: past
+  it (look-back stuck behind a window the compressor does not write, or the
+  slow loop no longer pruning), the tap gives the factors up for look-back
+  with that reason and holds no more frames.
   A live stream has no file: a request the factors cannot serve fails, and
   look-back stops for the rest of its Discover (its Final settle still reads
   the factors, through a server of its own). On a stream look-back runs behind

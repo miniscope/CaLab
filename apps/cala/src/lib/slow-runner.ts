@@ -1405,14 +1405,16 @@ export class SlowRunner {
           maxStep = this.now() - s;
           this.dispatch();
         }
+        // On factors: the open window's frames no later request reads can go (also once
+        // look-back has stopped, so the tap does not keep them).
+        if (this.init?.lookbackFactors && this.lbOn && this.run === 1 && this.lbPort) {
+          this.lbAt = Math.max(this.lbAt, msg.start + msg.count);
+          this.lbPort.postMessage({ type: 'seen', session: this.session, at: this.lbAt });
+        }
         if (this.lookbackLive) {
           const tn = this.dt ? this.now() : 0;
           this.sessionFloor(loop, msg.start);
           loop.lookbackNote(msg.start + msg.count, observed);
-          this.lbAt = Math.max(this.lbAt, msg.start + msg.count);
-          // On factors: the open window's frames no later request reads can go.
-          if (this.init?.lookbackFactors && this.lbPort && this.lbError === undefined)
-            this.lbPort.postMessage({ type: 'seen', session: this.session, at: this.lbAt });
           this.dt?.add('live.lookbackNote', this.now() - tn);
           const bgs = this.bgSettle.bgs;
           if (bgs) {
