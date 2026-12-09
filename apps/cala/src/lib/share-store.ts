@@ -1,133 +1,156 @@
 /**
- * The app's side of data donation (docs/data-donation.md): one
- * `DonationRunner` at a time over the real worker, the `@calab/community`
- * donation client and OPFS, its phase as a signal, and the donor's list of
- * donations. Lives as long as the app, so a donation keeps running when the
- * panel is hidden or another recording is opened.
+ * The app's side of sharing a recording (docs/data-sharing.md): one
+ * `ShareRunner` at a time over the real worker, the `@calab/community` share
+ * client and OPFS, its phase as a signal, the sharer's cala shares, labs and
+ * limits. Lives as long as the app, so a share keeps running when the panel is
+ * hidden or another recording is opened.
  *
- * Encoded files wait in OPFS as flat `cala-donation-<id>-<name>` files
- * (through `OpfsWriterClient`): each is locked while this tab owns it, so the
- * app's sweep of leftover `cala-*` files removes those of a crashed tab and
- * never those of a running donation.
+ * Encoded files wait in OPFS as flat `cala-share-<id>-<name>` files (through
+ * `OpfsWriterClient`): each is locked while this tab owns it, so the app's
+ * sweep of leftover `cala-*` files removes those of a crashed tab and never
+ * those of a running share.
  */
 import { errMsg } from './errors.ts';
 import { createSignal } from 'solid-js';
 import { useLeaveGuard } from '@calab/ui';
 import {
-  createDonation,
-  donationUploadUrl,
-  finishDonation,
-  listDonations,
-  putPresigned,
-  withdrawDonation,
-  type DonationRow,
+  createShare,
+  deleteShare,
+  donationUser,
+  finishShare,
+  getShareLimits,
+  listLabs,
+  listShares,
+  sha256File,
+  uploadShareFile,
+  type Lab,
+  type Share,
+  type ShareLimits,
+  type ShareStatus,
 } from '@calab/community';
 import { OPFS_PREFIX, OpfsWriterClient, opfsUsable } from './opfs-writer.ts';
 import {
-  DonationRunner,
-  type DonationApi,
-  type DonationJob,
-  type DonationPhase,
-  type DonationStore as DonationFiles,
+  ShareRunner,
+  type ShareFileStore,
+  type ShareJob,
+  type SharePhase,
+  type ShareRunnerApi,
   type WorkerLike,
-} from './donation-runner.ts';
+} from './share-runner.ts';
 
 /** Shown when the browser cannot keep the encoded files. */
 export const NO_OPFS_MESSAGE =
   'This browser cannot store the encoded recording before the upload (no usable origin private file system). Use a current Chrome, Edge or Firefox in a normal (not private) window.';
 
-/** Statuses a donor can still withdraw. */
-export const WITHDRAWABLE: ReadonlySet<DonationRow['status']> = new Set([
+/** Statuses a share can be deleted from (every one but `deleted`). */
+export const DELETABLE: ReadonlySet<ShareStatus> = new Set([
   'uploading',
   'uploaded',
   'approved',
+  'rejected',
+  'backed_up',
 ]);
 
-/** Encoded files of one donation, as flat OPFS files named after it. */
-export function opfsDonationFiles(localId: string): DonationFiles {
+/** The signed-in user's cala shares, newest first (`listShares` also returns lab-mates' shares). */
+export function myCalaShares(shares: readonly Share[], userId: string | null): Share[] {
+  return shares.filter((s) => s.app === 'cala' && userId !== null && s.user_id === userId);
+}
+
+/** Encoded files of one share, as flat OPFS files named after it. */
+export function opfsShareFiles(localId: string): ShareFileStore {
   const opfs = OpfsWriterClient.shared();
-  const full = (name: string) => `${OPFS_PREFIX}donation-${localId}-${name}`;
+  const full = (name: string) => `${OPFS_PREFIX}share-${localId}-${name}`;
   return {
     async write(name, bytes) {
       await opfs.open(full(name));
       await opfs.write(full(name), 0, bytes, true);
       await opfs.close(full(name));
     },
-    async read(name) {
-      const file = await opfs.getFile(full(name));
-      return new Uint8Array(await file.arrayBuffer());
-    },
+    file: (name) => opfs.getFile(full(name)),
     remove: (name) => opfs.remove(full(name)),
   };
 }
 
-const api: DonationApi = {
-  createDonation,
-  donationUploadUrl,
-  putPresigned,
-  finishDonation,
-  withdrawDonation,
+const api: ShareRunnerApi = {
+  getShareLimits,
+  sha256File,
+  createShare,
+  uploadShareFile,
+  finishShare,
+  deleteShare,
 };
 
 function newWorker(): WorkerLike {
-  return new Worker(new URL('../workers/donation-worker.ts', import.meta.url), {
+  return new Worker(new URL('../workers/share-worker.ts', import.meta.url), {
     type: 'module',
   }) as unknown as WorkerLike;
 }
 
-const ACTIVE: ReadonlySet<DonationPhase['kind']> = new Set([
+const ACTIVE: ReadonlySet<SharePhase['kind']> = new Set([
+  'checking',
   'encoding',
+  'hashing',
   'creating',
   'uploading',
   'finishing',
 ]);
 
-export function createDonationStore() {
-  const [phase, setPhase] = createSignal<DonationPhase>({ kind: 'idle' });
-  /** The label of the recording being donated (the panel may show another). */
+export function createShareStore() {
+  const [phase, setPhase] = createSignal<SharePhase>({ kind: 'idle' });
+  /** The label of the recording being shared (the panel may show another). */
   const [label, setLabel] = createSignal<string | null>(null);
-  const [donations, setDonations] = createSignal<DonationRow[]>([]);
+  const [shares, setShares] = createSignal<Share[]>([]);
+  const [labs, setLabs] = createSignal<Lab[]>([]);
+  const [limits, setLimits] = createSignal<ShareLimits | null>(null);
   const [listState, setListState] = createSignal<{ loading: boolean; error: string | null }>({
     loading: false,
     error: null,
   });
-  let runner: DonationRunner | null = null;
+  let runner: ShareRunner | null = null;
 
   const active = () => ACTIVE.has(phase().kind);
 
-  // Leaving the page drops the donation: ask first while one is running.
+  // Leaving the page drops the share: ask first while one is running.
   useLeaveGuard(active);
 
+  /** Reload the sharer's cala shares, their labs and their limits. */
   async function refresh(): Promise<void> {
     setListState({ loading: true, error: null });
     try {
-      setDonations(await listDonations());
+      const [all, myLabs, myLimits] = await Promise.all([
+        listShares(),
+        listLabs(),
+        getShareLimits(),
+      ]);
+      setShares(myCalaShares(all, donationUser()?.id ?? null));
+      setLabs(myLabs);
+      setLimits(myLimits);
       setListState({ loading: false, error: null });
     } catch (err) {
       setListState({ loading: false, error: errMsg(err) });
     }
   }
 
-  async function start(job: DonationJob, recording: string): Promise<void> {
+  async function start(job: ShareJob, recording: string): Promise<void> {
     if (active()) return;
     setLabel(recording);
     if (!(await opfsUsable())) {
       setPhase({ kind: 'error', message: NO_OPFS_MESSAGE, resumable: false });
       return;
     }
-    runner = new DonationRunner({
+    runner = new ShareRunner({
       worker: newWorker,
       api,
-      store: opfsDonationFiles(crypto.randomUUID()),
+      store: opfsShareFiles(crypto.randomUUID()),
       onState: setPhase,
     });
-    const end = await runner.run(job);
-    if (end.kind === 'done') void refresh();
+    await runner.run(job);
+    void refresh();
   }
 
   async function resume(): Promise<void> {
-    const end = await runner?.resume();
-    if (end?.kind === 'done') void refresh();
+    await runner?.resume();
+    void refresh();
   }
 
   async function discard(): Promise<void> {
@@ -136,9 +159,9 @@ export function createDonationStore() {
     void refresh();
   }
 
-  async function withdraw(id: string): Promise<void> {
+  async function remove(id: string): Promise<void> {
     try {
-      await withdrawDonation(id);
+      await deleteShare(id);
     } catch (err) {
       setListState({ loading: false, error: errMsg(err) });
       return;
@@ -150,19 +173,21 @@ export function createDonationStore() {
     phase,
     label,
     active,
-    donations,
+    shares,
+    labs,
+    limits,
     listState,
     start,
     cancel: () => runner?.cancel(),
     resume,
     discard,
-    /** Back to the form after a donation ended. */
+    /** Back to the form after a share ended. */
     reset: () => {
       if (!active()) setPhase({ kind: 'idle' });
     },
     refresh,
-    withdraw,
+    remove,
   };
 }
 
-export type DonationUiStore = ReturnType<typeof createDonationStore>;
+export type ShareUiStore = ReturnType<typeof createShareStore>;

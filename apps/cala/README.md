@@ -84,7 +84,7 @@ Miniscope V4 CA1 recording, CC0), through the URL in the repository variable
 (eligible for cache, edge TTL one month), so the files are served from
 Cloudflare's edge cache. Without the variable the deploy falls back to the
 bucket's r2.dev URL, which has no edge cache and streams too slowly for a
-smooth run. The bucket is separate from the private donation bucket. The
+smooth run. The bucket is separate from the private CaLab storage bucket. The
 same files are on Hugging Face,
 [`MarcelMB/cala-example-v4-ca1`](https://huggingface.co/datasets/MarcelMB/cala-example-v4-ca1),
 as a download mirror: its CDN is too slow over the single connection a browser
@@ -311,17 +311,19 @@ Every run is the run of a plan step (`lib/multi-run.ts`, `nextAutoAction` in
 - Boundaries: `onSessionBoundary` in `lib/session-boundary.ts` is called by both
   engines and does nothing yet; `session` events go to the run's event log.
 
-## Data donation
+## Share data
 
-**Donate data** (bottom of the Run tab; only with a Supabase backend
-configured, never for a live source) sends the open recording to the lab, CaLab only
-(only the CaLab team uses it), as designed in `docs/data-donation.md`. Nothing is encoded or uploaded until the
-donor is signed in (a real account, not the anonymous analytics session), has
-filled the metadata form and ticked both consent boxes. `workers/donation-worker.ts`
-opens its own `FrameSource` and encodes CALARAW1 chunks (`lib/donation-encode.ts`);
-`lib/donation-runner.ts` stores them in OPFS, then creates the donation with
-every file's exact size, uploads each file with a presigned PUT (3 retries) and
-finishes; `lib/donation-store.ts` and `components/DonatePanel.tsx` are the UI.
+**Share data** (bottom of the Run tab; only with a Supabase backend
+configured, never for a live source) shares the open recording through CaLab
+storage (app `cala`, kind `raw-imaging`), into the sharer's personal space or
+one of their labs, as described in `docs/data-sharing.md`. Nothing is encoded
+or uploaded until the sharer is signed in (a real account, not the anonymous
+analytics session), has filled the metadata form and ticked both consent boxes.
+`workers/share-worker.ts` opens its own `FrameSource` and encodes CALARAW1
+chunks (`lib/share-encode.ts`); `lib/share-runner.ts` checks the storage
+limits, stores the chunks in OPFS, hashes every file, creates the share,
+uploads each file with `uploadShareFile` (`@calab/community`) and finishes;
+`lib/share-store.ts` and `components/SharePanel.tsx` are the UI.
 
 ## Live source (beta)
 

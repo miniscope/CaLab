@@ -1,30 +1,30 @@
 /**
- * Donation worker (docs/data-donation.md): opens its own `FrameSource` over
+ * Share worker (docs/data-sharing.md): opens its own `FrameSource` over
  * the recording's files, encodes every frame as CALARAW1 chunks
- * (`lib/donation-encode.ts`) and posts each finished chunk back, transferred.
- * Messages: `donation-types.ts`. One donation per worker; the main thread
+ * (`lib/share-encode.ts`) and posts each finished chunk back, transferred.
+ * Messages: `share-types.ts`. One share per worker; the main thread
  * terminates it afterwards.
  *
  * Back-pressure: after posting a chunk the worker waits until no more than
- * `DONATION_CHUNKS_AHEAD` chunks are unacknowledged, so a slow store on the
+ * `SHARE_CHUNKS_AHEAD` chunks are unacknowledged, so a slow store on the
  * main thread never lets compressed chunks pile up here.
  */
 import { initCalaWasm } from '../lib/cala-wasm.ts';
-import { DonationCancelled, encodeRecording } from '../lib/donation-encode.ts';
+import { ShareCancelled, encodeRecording } from '../lib/share-encode.ts';
 import { FrameSource } from '../lib/frame-source.ts';
 import {
-  DONATION_CHUNKS_AHEAD,
-  type DonationEncodeInput,
-  type DonationEvent,
-  type DonationRequest,
-} from './donation-types.ts';
+  SHARE_CHUNKS_AHEAD,
+  type ShareEncodeInput,
+  type ShareWorkerEvent,
+  type ShareWorkerRequest,
+} from './share-types.ts';
 
 const workerScope = globalThis as unknown as {
   postMessage(msg: unknown, transfer?: Transferable[]): void;
-  onmessage: ((e: MessageEvent<DonationRequest>) => void) | null;
+  onmessage: ((e: MessageEvent<ShareWorkerRequest>) => void) | null;
 };
 
-function post(msg: DonationEvent, transfer: Transferable[] = []): void {
+function post(msg: ShareWorkerEvent, transfer: Transferable[] = []): void {
   workerScope.postMessage(msg, transfer);
 }
 
@@ -42,12 +42,12 @@ function nudge(): void {
 }
 
 async function waitForRoom(): Promise<void> {
-  while (!cancelled && posted - acked > DONATION_CHUNKS_AHEAD - 1) {
+  while (!cancelled && posted - acked > SHARE_CHUNKS_AHEAD - 1) {
     await new Promise<void>((resolve) => (wake = resolve));
   }
 }
 
-async function run(input: DonationEncodeInput): Promise<void> {
+async function run(input: ShareEncodeInput): Promise<void> {
   let source: FrameSource | null = null;
   try {
     await initCalaWasm();
@@ -94,10 +94,10 @@ async function run(input: DonationEncodeInput): Promise<void> {
         await waitForRoom();
       },
     });
-    if (cancelled) throw new DonationCancelled();
+    if (cancelled) throw new ShareCancelled();
     post({ type: 'done', chunks });
   } catch (err) {
-    if (err instanceof DonationCancelled || cancelled) post({ type: 'cancelled' });
+    if (err instanceof ShareCancelled || cancelled) post({ type: 'cancelled' });
     else post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
   } finally {
     source?.dispose();

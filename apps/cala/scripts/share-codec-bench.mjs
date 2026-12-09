@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * Local-only: size and speed of the data-donation codec (CALARAW1 + gzip,
+ * Local-only: size and speed of the data-sharing codec (CALARAW1 + gzip,
  * packages/io/src/calaraw.ts) on real frames, with and without the predictor.
  *
- *   node apps/cala/scripts/donation-codec-bench.mjs <frames.raw> <width> <height> [--bpp 1|2] [--fps 20]
+ *   node apps/cala/scripts/share-codec-bench.mjs <frames.raw> <width> <height> [--bpp 1|2] [--fps 20]
  *
  * `<frames.raw>` is raw row-major frames, e.g. from an AVI:
  *
@@ -25,7 +25,7 @@ const opt = (key, fallback) => {
 const [path, width, height] = [args[0], Number(args[1]), Number(args[2])];
 if (!path || !width || !height) {
   console.error(
-    'usage: donation-codec-bench.mjs <frames.raw> <width> <height> [--bpp 1|2] [--fps 20]',
+    'usage: share-codec-bench.mjs <frames.raw> <width> <height> [--bpp 1|2] [--fps 20]',
   );
   process.exit(1);
 }

@@ -7,12 +7,12 @@ import { decodeCalarawChunk, type CalarawChunk } from '@calab/io';
 import { initCalaWasm } from '../lib/cala-wasm.ts';
 import {
   bytesPerPixelFor,
-  DonationCancelled,
+  ShareCancelled,
   encodeRecording,
   sequentialFrames,
-} from '../lib/donation-encode.ts';
+} from '../lib/share-encode.ts';
 import { entriesFromFiles, FrameSource, recordingSidecars } from '../lib/frame-source.ts';
-import { baseName, buildMetaJson } from '../lib/donation-runner.ts';
+import { baseName, buildMetaJson } from '../lib/share-runner.ts';
 import { buildAvi, makeFile, type SynthOptions } from './synth-avi.ts';
 
 beforeAll(async () => {
@@ -41,7 +41,7 @@ async function encodeAll(source: FrameSource, chunkBytes: number) {
   return { n, chunks };
 }
 
-describe('donation encoding', () => {
+describe('share encoding', () => {
   it('round-trips an 8-bit recording frame for frame over several chunks', async () => {
     const files = recording({ width: 6, height: 4 }, [5, 4]);
     const source = await FrameSource.open(entriesFromFiles(files));
@@ -88,7 +88,7 @@ describe('donation encoding', () => {
     source.dispose();
   });
 
-  it('stops with DonationCancelled when cancelled', async () => {
+  it('stops with ShareCancelled when cancelled', async () => {
     const files = recording({ width: 6, height: 4 }, [5, 4]);
     const source = await FrameSource.open(entriesFromFiles(files));
     let chunks = 0;
@@ -99,7 +99,7 @@ describe('donation encoding', () => {
         cancelled: () => chunks >= 2,
         onChunk: async () => void chunks++,
       }),
-    ).rejects.toBeInstanceOf(DonationCancelled);
+    ).rejects.toBeInstanceOf(ShareCancelled);
     expect(chunks).toBe(2);
     source.dispose();
   });

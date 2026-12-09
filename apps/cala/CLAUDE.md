@@ -42,7 +42,7 @@ The engine is `crates/cala` (its own `CLAUDE.md`); the only WASM import point is
 | `flat-field-worker`                                             | the sensor flat field (`FlatFieldEstimator`)                                                    |
 | `compress-worker` (+ `compress-helper-worker`)                  | factors: compression, factor files, a live stream's Extract on factors                          |
 | `replay-frame-worker`                                           | the factors inspector's Raw view: single frames re-read and preprocessed by the replay path     |
-| `corr-distance-worker`, `opfs-writer-worker`, `donation-worker` | one job each                                                                                    |
+| `corr-distance-worker`, `opfs-writer-worker`, `share-worker` | one job each                                                                                    |
 
 Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
 

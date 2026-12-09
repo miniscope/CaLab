@@ -1,12 +1,15 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
-import { DonationFormView } from '../components/DonatePanel.tsx';
-import type { DonationUiStore } from '../lib/donation-store.ts';
+import type { Lab, Share, ShareLimits } from '@calab/community';
+import { MyShares, ShareFormView, STATUS_LABEL } from '../components/SharePanel.tsx';
+import { myCalaShares, type ShareUiStore } from '../lib/share-store.ts';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 
 // uPlot (pulled in through @calab/ui) needs a real browser (matchMedia).
 vi.mock('uplot', () => ({ default: class {} }));
 vi.mock('@dschz/solid-uplot', () => ({ SolidUplot: () => null }));
+
+const GiB = 1024 ** 3;
 
 const info = {
   width: 64,
@@ -18,22 +21,89 @@ const info = {
   files: [],
 } as unknown as FrameSourceInfo;
 
-const donation = {
-  active: () => false,
-  start: vi.fn(),
-} as unknown as DonationUiStore;
+function limits(over: Partial<ShareLimits> = {}): ShareLimits {
+  return {
+    max_share_bytes: 500 * GiB,
+    open_max: 3,
+    open_used: 1,
+    personal: { limit: 500 * GiB, used: 2 * GiB },
+    labs: [{ lab_id: 'lab-1', limit: 500 * GiB, used: 0 }],
+    global_free: 3000 * GiB,
+    lab_limit_default: 500 * GiB,
+    global_cap: 3000 * GiB,
+    global_used: 0,
+    ...over,
+  };
+}
 
-function mount() {
+const LAB: Lab = {
+  id: 'lab-1',
+  name: 'Doe Lab',
+  pi: null,
+  institution: null,
+  limit_bytes: null,
+  created_by: 'u1',
+  created_at: '2026-12-01T00:00:00Z',
+};
+
+function row(over: Partial<Share>): Share {
+  return {
+    id: 's1',
+    user_id: 'u1',
+    uploader_email: 'jane@example.org',
+    lab_id: null,
+    app: 'cala',
+    kinds: ['raw-imaging'],
+    title: 'rec-1',
+    notes: null,
+    meta: { indicator: 'GCaMP6f', brain_region: 'CA1', scope: 'UCLA Miniscope v4' },
+    files: [],
+    declared_bytes: 2 * GiB,
+    benchmark_ok: false,
+    rights_attested: true,
+    protocol_attested: true,
+    credit_name: null,
+    credit_lab: null,
+    contact_ok: true,
+    status: 'uploaded',
+    review_note: null,
+    backup_removed: false,
+    created_at: '2026-12-08T10:00:00Z',
+    updated_at: '2026-12-08T10:00:00Z',
+    uploaded_at: null,
+    reviewed_at: null,
+    backed_up_at: null,
+    deleted_at: null,
+    ...over,
+  };
+}
+
+function store(over: Partial<Record<keyof ShareUiStore, unknown>> = {}): ShareUiStore {
+  return {
+    active: () => false,
+    start: vi.fn(),
+    phase: () => ({ kind: 'idle' }),
+    labs: () => [LAB],
+    limits: () => limits(),
+    shares: () => [],
+    listState: () => ({ loading: false, error: null }),
+    refresh: vi.fn(),
+    remove: vi.fn(),
+    ...over,
+  } as unknown as ShareUiStore;
+}
+
+function mount(share: ShareUiStore = store()) {
   const host = document.createElement('div');
   document.body.append(host);
   const dispose = render(
     () => (
-      <DonationFormView
+      <ShareFormView
         info={info}
         source={{ entries: [] }}
-        label="rec"
+        label="rec-1"
         version="test"
-        donation={donation}
+        share={share}
         onClose={() => {}}
       />
     ),
@@ -42,16 +112,59 @@ function mount() {
   return { host, dispose };
 }
 
-describe('Donate form', () => {
-  it('says the recording is CaLab only, offers no sharing choice, and blocks submit', () => {
+afterEach(() => {
+  document.body.innerHTML = '';
+  vi.restoreAllMocks();
+});
+
+describe('Share data form', () => {
+  it('says who sees it, offers benchmark use (off), and blocks submit', () => {
     const { host, dispose } = mount();
     expect(host.querySelectorAll('input[type="radio"]').length).toBe(0);
-    expect(host.querySelector('[data-testid="donate-sharing-text"]')!.textContent).toMatch(
-      /^Only the CaLab team uses your recording/,
+    expect(host.querySelector('[data-testid="share-who-text"]')!.textContent).toMatch(
+      /Nothing is public/,
     );
-    const submit = host.querySelector<HTMLButtonElement>('[data-testid="donate-submit"]')!;
+    const bench = host.querySelector<HTMLInputElement>('[data-testid="share-benchmark"]')!;
+    expect(bench.checked).toBe(false);
+    expect(bench.parentElement!.textContent).toContain(
+      'The CaLab team may use this recording to develop and benchmark CaLab tools',
+    );
+    const submit = host.querySelector<HTMLButtonElement>('[data-testid="share-submit"]')!;
     expect(submit.disabled).toBe(true);
-    expect(host.textContent).not.toContain('DANDI');
+    expect(host.textContent).not.toMatch(/DANDI|donat/i);
+    dispose();
+  });
+
+  it('defaults the title to the recording and picks Personal or a lab', () => {
+    const { host, dispose } = mount();
+    const title = host.querySelector<HTMLInputElement>('input[maxlength="200"]')!;
+    expect(title.value).toBe('rec-1');
+    const space = host.querySelector<HTMLSelectElement>('[data-testid="share-space"]')!;
+    expect([...space.options].map((o) => [o.value, o.textContent])).toEqual([
+      ['', 'Personal'],
+      ['lab-1', 'Doe Lab'],
+    ]);
+    expect(host.querySelector('[data-testid="share-usage"]')!.textContent).toMatch(
+      /2\.0 GB of 500\.0 GB used.*1 of 3/,
+    );
+    dispose();
+  });
+
+  it('refuses early when the limits say no', () => {
+    const { host, dispose } = mount(store({ limits: () => limits({ open_used: 3 }) }));
+    expect(host.querySelector('[data-testid="share-blocked"]')!.textContent).toMatch(
+      /3 shares uploading or awaiting review/,
+    );
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="share-submit"]')!.disabled).toBe(
+      true,
+    );
+    dispose();
+  });
+
+  it('has no 10 GB cap', () => {
+    const { host, dispose } = mount();
+    expect(host.textContent).not.toContain('10 GB');
+    expect(host.querySelector('[data-testid="share-blocked"]')).toBeNull();
     dispose();
   });
 
@@ -60,12 +173,6 @@ describe('Donate form', () => {
     expect(host.textContent).not.toContain('Animal ID');
     expect(host.querySelector('input[type="date"]')).toBeNull();
     expect(host.querySelector('select[aria-label="Strain / genotype"]')).toBeNull();
-    dispose();
-  });
-
-  it('no longer mentions co-authorship', () => {
-    const { host, dispose } = mount();
-    expect(host.textContent?.toLowerCase()).not.toContain('co-authorship');
     dispose();
   });
 
@@ -109,6 +216,74 @@ describe('Donate form', () => {
     custom.dispatchEvent(new Event('input'));
     expect(scope.value).toBe('__other__');
     expect(custom.value).toBe('my own scope');
+    dispose();
+  });
+});
+
+describe('My shared recordings', () => {
+  function mountList(share: ShareUiStore) {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const dispose = render(() => <MyShares share={share} />, host);
+    return { host, dispose };
+  }
+
+  it("shows only the signed-in user's cala shares", () => {
+    const all = [
+      row({ id: 'mine' }),
+      row({ id: 'lab-mate', user_id: 'u2' }),
+      row({ id: 'other-app', app: 'cabana' }),
+    ];
+    expect(myCalaShares(all, 'u1').map((s) => s.id)).toEqual(['mine']);
+    expect(myCalaShares(all, null)).toEqual([]);
+  });
+
+  it('labels every status', () => {
+    expect(STATUS_LABEL).toEqual({
+      uploading: 'uploading',
+      uploaded: 'awaiting review',
+      approved: 'approved',
+      backed_up: 'backed up',
+      rejected: 'rejected',
+      deleted: 'deleted',
+    });
+  });
+
+  it('lists shares with their status, hides deleted ones, and links to the Storage page', () => {
+    const shares = [
+      row({ id: 'a', status: 'uploaded' }),
+      row({ id: 'b', status: 'backed_up', title: 'rec-2' }),
+      row({ id: 'c', status: 'deleted', title: 'rec-3' }),
+    ];
+    const { host, dispose } = mountList(store({ shares: () => shares }));
+    const items = host.querySelectorAll('[data-testid="my-share"]');
+    expect(items).toHaveLength(2);
+    expect(
+      [...host.querySelectorAll('[data-testid="my-share-status"]')].map((e) => e.textContent),
+    ).toEqual(['awaiting review', 'backed up']);
+    expect(items[0].textContent).toContain('rec-1');
+    expect(items[0].textContent).toContain('GCaMP6f, CA1, UCLA Miniscope v4');
+    expect(host.textContent).toContain('Show deleted (1)');
+    const link = host.querySelector<HTMLAnchorElement>('[data-testid="storage-link"]')!;
+    expect(link.textContent).toBe('Manage all your shares on the Storage page');
+    expect(link.getAttribute('href')).toMatch(/Storage\/$/);
+    expect(host.textContent).not.toMatch(/withdraw|donat/i);
+    dispose();
+  });
+
+  it('Delete asks first, then deletes the share', () => {
+    const remove = vi.fn();
+    const confirm = vi.spyOn(window, 'confirm');
+    const { host, dispose } = mountList(store({ shares: () => [row({ id: 'a' })], remove }));
+    const button = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Delete')!;
+
+    confirm.mockReturnValueOnce(false);
+    button.click();
+    expect(remove).not.toHaveBeenCalled();
+
+    confirm.mockReturnValueOnce(true);
+    button.click();
+    expect(remove).toHaveBeenCalledWith('a');
     dispose();
   });
 });

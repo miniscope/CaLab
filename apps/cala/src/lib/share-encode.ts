@@ -1,7 +1,7 @@
 /**
- * Encoding an opened recording as CALARAW1 chunks for data donation
- * (docs/data-donation.md). Pure: the donation worker
- * (`workers/donation-worker.ts`) drives it over its own `FrameSource`, and the
+ * Encoding an opened recording as CALARAW1 chunks for data sharing
+ * (docs/data-sharing.md). Pure: the share worker
+ * (`workers/share-worker.ts`) drives it over its own `FrameSource`, and the
  * tests drive it over a synthetic AVI.
  *
  * Frames are read in order, `MAX_FRAMES_PER_READ` at a time, and handed to
@@ -21,7 +21,7 @@ import {
 import { MAX_FRAMES_PER_READ, type RecordedPixels } from './frame-source.ts';
 
 /** What the encoder needs to know about the recording. */
-export interface DonationGeometry {
+export interface ShareGeometry {
   width: number;
   height: number;
   frameCount: number;
@@ -35,10 +35,10 @@ export interface SequentialReader {
 }
 
 /** Thrown out of `encodeRecording` when `cancelled()` turns true. */
-export class DonationCancelled extends Error {
+export class ShareCancelled extends Error {
   constructor() {
     super('Sharing cancelled');
-    this.name = 'DonationCancelled';
+    this.name = 'ShareCancelled';
   }
 }
 
@@ -50,7 +50,7 @@ export function bytesPerPixelFor(bitDepth: number): 1 | 2 {
 }
 
 /** The CALARAW1 meta of a recording (predictor "up"). */
-export function calarawMetaFor(g: DonationGeometry, fps: number): CalarawMeta {
+export function calarawMetaFor(g: ShareGeometry, fps: number): CalarawMeta {
   return {
     width: g.width,
     height: g.height,
@@ -64,13 +64,13 @@ export function calarawMetaFor(g: DonationGeometry, fps: number): CalarawMeta {
 /** Every frame of the recording, in order, as views into fresh read buffers. */
 export async function* sequentialFrames(
   reader: SequentialReader,
-  g: DonationGeometry,
+  g: ShareGeometry,
   opts: { span?: number; cancelled?: () => boolean; onRead?: (framesRead: number) => void } = {},
 ): AsyncGenerator<CalarawFrame> {
   const span = Math.max(1, Math.min(opts.span ?? MAX_FRAMES_PER_READ, MAX_FRAMES_PER_READ));
   const px = g.width * g.height;
   for (let start = 0; start < g.frameCount; start += span) {
-    if (opts.cancelled?.()) throw new DonationCancelled();
+    if (opts.cancelled?.()) throw new ShareCancelled();
     const count = Math.min(span, g.frameCount - start);
     const pixels = await reader.readFrames(start, count);
     if (pixels.length !== count * px) {
@@ -96,7 +96,7 @@ export interface EncodeOptions {
 /** Encode the whole recording; resolves with the number of chunks. */
 export async function encodeRecording(
   reader: SequentialReader,
-  g: DonationGeometry,
+  g: ShareGeometry,
   fps: number,
   opts: EncodeOptions,
 ): Promise<number> {
@@ -108,7 +108,7 @@ export async function encodeRecording(
   });
   let chunks = 0;
   for await (const chunk of encodeCalaraw(meta, frames, opts.chunkBytes ?? CALARAW_CHUNK_BYTES)) {
-    if (opts.cancelled?.()) throw new DonationCancelled();
+    if (opts.cancelled?.()) throw new ShareCancelled();
     await opts.onChunk(chunk);
     chunks += 1;
   }

@@ -1,8 +1,14 @@
-// The Donate form's fields and checks (apps/cala/docs/data-donation.md), kept
+// The Share data form's fields and checks (apps/cala/docs/data-sharing.md), kept
 // out of the component so they can be tested without a DOM.
 
+import { SHARE_NOTES_MAX, SHARE_TITLE_MAX } from '@calab/community';
+
 /** Form fields (strings as typed; converted on submit). */
-export interface DonationForm {
+export interface ShareForm {
+  /** The share's title; starts as the recording's name. */
+  title: string;
+  /** Lab id, or '' for the personal space. */
+  lab_id: string;
   indicator: string;
   species: string;
   brain_region: string;
@@ -15,17 +21,25 @@ export interface DonationForm {
   fps: string;
   rights_attested: boolean;
   protocol_attested: boolean;
+  benchmark_ok: boolean;
   credit_name: string;
   credit_lab: string;
   notes: string;
 }
 
-/** Who may use a shared recording: every one is CaLab only. */
-export const CALAB_ONLY_TEXT =
-  'Only the CaLab team uses your recording, to develop and benchmark cala. The raw data is never shared; results computed from it may appear in papers, which acknowledge your lab. You can have it deleted at any time.';
+/** Who sees a shared recording, and what happens to it. */
+export const WHO_SEES_TEXT =
+  'You, the members of the lab you share it with (if you pick a lab), and the CaLab team. Nothing is public. The CaLab team reviews each share, then backs it up to the lab server. You can delete it at any time.';
 
-export function emptyForm(fps: number | null): DonationForm {
+/** The `benchmark_ok` checkbox. */
+export const BENCHMARK_OK_TEXT =
+  'The CaLab team may use this recording to develop and benchmark CaLab tools';
+
+/** An empty form; `title` is the recording's name, cut to the longest title allowed. */
+export function emptyForm(fps: number | null, title = ''): ShareForm {
   return {
+    title: title.slice(0, SHARE_TITLE_MAX),
+    lab_id: '',
     indicator: '',
     species: '',
     brain_region: '',
@@ -38,17 +52,23 @@ export function emptyForm(fps: number | null): DonationForm {
     fps: fps === null ? '' : String(fps),
     rights_attested: false,
     protocol_attested: false,
+    benchmark_ok: false,
     credit_name: '',
     credit_lab: '',
     notes: '',
   };
 }
 
-/** What still blocks the Donate button, as words for "Still needed: ...". */
-export function missingFields(form: DonationForm): string[] {
+/** What still blocks the Share button, as words for "Still needed: ...". */
+export function missingFields(form: ShareForm): string[] {
   const m: string[] = [];
   const fps = Number(form.fps);
   const depth = Number(form.depth_um);
+  const title = form.title.trim();
+  if (!title) m.push('a title');
+  else if (title.length > SHARE_TITLE_MAX) {
+    m.push(`a title of at most ${SHARE_TITLE_MAX} characters`);
+  }
   if (!form.indicator.trim()) m.push('indicator');
   if (!form.species.trim()) m.push('species');
   if (!form.brain_region.trim()) m.push('brain region');
@@ -59,6 +79,9 @@ export function missingFields(form: DonationForm): string[] {
   }
   if (!form.credit_name.trim()) m.push('your name (for credit)');
   if (!form.credit_lab.trim()) m.push('your lab (for credit)');
+  if (form.notes.length > SHARE_NOTES_MAX) {
+    m.push(`notes of at most ${SHARE_NOTES_MAX} characters`);
+  }
   if (!form.rights_attested || !form.protocol_attested) m.push('both confirmations');
   return m;
 }

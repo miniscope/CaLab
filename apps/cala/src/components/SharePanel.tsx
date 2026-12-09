@@ -1,16 +1,17 @@
 /**
- * "Share recording" (docs/data-donation.md): send the open recording, lossless,
- * with its metadata, to the CaLab team (CaLab only). Collapsed to one button
- * at the bottom of the Run tab; nothing is encoded or uploaded until the
- * donor is signed in, has filled the form and ticked both consent boxes.
+ * "Share data" (docs/data-sharing.md): share the open recording, lossless, with
+ * its metadata, through CaLab storage (app `cala`, kind `raw-imaging`), into the
+ * sharer's personal space or one of their labs. Collapsed to one button at the
+ * bottom of the Run tab; nothing is encoded or uploaded until the sharer is
+ * signed in, has filled the form and ticked both consent boxes.
  *
- * The donation itself runs in the app-level `DonationUiStore` (so it keeps
- * going while the tab is hidden); this panel is its form, progress and the
- * donor's "My donations" list.
+ * The share itself runs in the app-level `ShareUiStore` (so it keeps going
+ * while the tab is hidden); this panel is its form, progress and the sharer's
+ * "My shared recordings" list.
  */
 import { createEffect, createSignal, For, on, Show, type JSX } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import { ProgressBar } from '@calab/ui';
+import { calabHomeUrl, ProgressBar } from '@calab/ui';
 import { AuthGate } from '@calab/community-ui';
 import {
   donationAuthLoading,
@@ -19,148 +20,158 @@ import {
   loadFieldOptions,
   signInForDonation,
   signOutDonation,
-  type DonationMeta,
-  type DonationRow,
+  type Share,
+  type ShareStatus,
   BEHAVIOR_OPTIONS,
   EXPRESSION_OPTIONS,
   PREPARATION_OPTIONS,
   SCOPE_MODEL_OPTIONS,
+  SHARE_NOTES_MAX,
+  SHARE_TITLE_MAX,
 } from '@calab/community';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import { PresetField } from './PresetField.tsx';
 import { recordingSidecars } from '../lib/frame-source.ts';
-import { bytesPerPixelFor } from '../lib/donation-encode.ts';
+import { bytesPerPixelFor } from '../lib/share-encode.ts';
 import {
   buildMetaJson,
-  estimateDonationBytes,
+  estimateShareBytes,
   formatBytes,
-  MAX_DONATION_BYTES,
-  type DonationJob,
-  type DonationPhase,
-} from '../lib/donation-runner.ts';
+  limitsError,
+  type RecordingMeta,
+  type ShareJob,
+  type SharePhase,
+} from '../lib/share-runner.ts';
 import {
-  CALAB_ONLY_TEXT,
+  BENCHMARK_OK_TEXT,
+  WHO_SEES_TEXT,
   emptyForm,
   missingFields,
-  type DonationForm,
-} from '../lib/donation-form.ts';
-import { WITHDRAWABLE, type DonationUiStore } from '../lib/donation-store.ts';
-import type { DonationSource } from '../workers/donation-types.ts';
+  type ShareForm,
+} from '../lib/share-form.ts';
+import { DELETABLE, type ShareUiStore } from '../lib/share-store.ts';
+import type { ShareSource } from '../workers/share-types.ts';
 
-const STATUS_LABEL: Record<DonationRow['status'], string> = {
+/** Status labels of the "My shared recordings" list. */
+export const STATUS_LABEL: Record<ShareStatus, string> = {
   uploading: 'uploading',
-  uploaded: 'uploaded, awaiting review',
+  uploaded: 'awaiting review',
   approved: 'approved',
+  backed_up: 'backed up',
   rejected: 'rejected',
-  ingested: 'received by the lab',
-  withdrawn: 'withdrawn',
+  deleted: 'deleted',
 };
+
+/** The Storage page, beside this app on every CaLab site (`../Storage/` past a release folder). */
+export function storagePageUrl(): string {
+  return `${calabHomeUrl(window.location.href, import.meta.env.BASE_URL)}Storage/`;
+}
 
 const optional = (s: string): string | null => (s.trim() === '' ? null : s.trim());
 
-export interface DonatePanelProps {
-  donation: DonationUiStore;
+export interface SharePanelProps {
+  share: ShareUiStore;
   info: FrameSourceInfo;
-  /** The open recording's files (null: nothing that can be donated). */
-  source: DonationSource | null;
+  /** The open recording's files (null: nothing that can be shared). */
+  source: ShareSource | null;
   label: string;
   version: string;
 }
 
-export function DonatePanel(props: DonatePanelProps): JSX.Element {
-  const [open, setOpen] = createSignal(false);
-  const signedIn = () => {
-    const u = donationUser();
-    return u && !u.is_anonymous ? u : null;
-  };
+function signedInUser() {
+  const u = donationUser();
+  return u && !u.is_anonymous ? u : null;
+}
 
-  // Field options and the donor's list, once the panel is open and someone is signed in.
+function SignIn(props: { prompt: string }): JSX.Element {
+  return (
+    <div class="cala-share__auth">
+      <p class="cala-muted">{props.prompt}</p>
+      <AuthGate
+        user={donationUser}
+        authLoading={donationAuthLoading}
+        signInWithEmail={signInForDonation}
+        signOut={signOutDonation}
+        prompt="Sign in to share or to see your shared recordings"
+      />
+    </div>
+  );
+}
+
+export function SharePanel(props: SharePanelProps): JSX.Element {
+  const [open, setOpen] = createSignal(false);
+
+  // Field options, and the sharer's list, labs and limits, once the panel is open and someone is signed in.
   createEffect(
-    on([open, signedIn], ([o, u]) => {
+    on([open, signedInUser], ([o, u]) => {
       if (!o) return;
       void loadFieldOptions();
-      if (u) void props.donation.refresh();
+      if (u) void props.share.refresh();
     }),
   );
 
-  const expanded = () => open() || props.donation.phase().kind !== 'idle';
+  const expanded = () => open() || props.share.phase().kind !== 'idle';
 
   return (
-    <section class="cala-donate" aria-labelledby="cala-donate-title" data-testid="donate">
-      <div class="cala-donate__cta">
-        <h2 id="cala-donate-title" class="cala-donate__title">
-          Share this recording
+    <section class="cala-share" aria-labelledby="cala-share-title" data-testid="share">
+      <div class="cala-share__cta">
+        <h2 id="cala-share-title" class="cala-share__title">
+          Share data
         </h2>
-        <p class="cala-donate__lead">
-          Send this recording to the cala benchmark set (only after you fill in a form). A single
-          recording is enough: the raw video as recorded, no processing needed. Up to{' '}
-          {Math.round(MAX_DONATION_BYTES / 1024 ** 3)} GB after compression, about 40 minutes of 600
-          x 600 Miniscope V4 video.
+        <p class="cala-share__lead">
+          Share this recording with the CaLab team through CaLab storage (only after you fill in a
+          form). A single recording is enough: the raw video as recorded, no processing needed.
         </p>
-        <ul class="cala-donate__why">
+        <ul class="cala-share__why">
           <li>
-            <strong>cala gets better on your kind of data.</strong> Shared recordings go into the
-            benchmark set that cala is developed and tuned against.
+            <strong>cala gets better on your kind of data.</strong> If you allow it, the CaLab team
+            develops and benchmarks the tools on your recording.
           </li>
           <li>
-            <strong>CaLab only.</strong> Only the CaLab team uses it, to improve cala; the raw data
-            is never shared.
+            <strong>Private.</strong> Only you, your lab (if you pick one) and the CaLab team see
+            it. Nothing is public.
           </li>
           <li>
-            <strong>Credit.</strong> Our own papers acknowledge every lab whose data they use. To
-            have a shared recording removed after the lab has taken it in, contact the CaLab team.
+            <strong>Credit.</strong> Our own papers acknowledge every lab whose data they use.
           </li>
         </ul>
         <Show when={!expanded()}>
           <button
             type="button"
-            class="cala-donate__button"
-            data-testid="donate-open"
+            class="cala-share__button"
+            data-testid="share-open"
             onClick={() => setOpen(true)}
           >
-            Share recording
+            Share data
           </button>
         </Show>
       </div>
       <Show when={expanded()}>
         <p class="cala-muted">
           The raw frames are compressed without loss in this browser and uploaded with the metadata
-          below. File paths are never sent, only file names. The lab reviews each shared recording
-          first. Withdraw it under "My shared recordings" below until the lab has taken it in; after
-          that, contact the CaLab team, naming the recording and the date you sent it.
+          below. File paths are never sent, only file names. Delete a share at any time under "My
+          shared recordings" below or on the Storage page.
         </p>
         <Show
-          when={signedIn()}
+          when={signedInUser()}
           fallback={
-            <div class="cala-donate__auth">
-              <p class="cala-muted">
-                Sharing needs a sign-in with your email address (separate from other CaLab
-                sign-ins).
-              </p>
-              <AuthGate
-                user={donationUser}
-                authLoading={donationAuthLoading}
-                signInWithEmail={signInForDonation}
-                signOut={signOutDonation}
-                prompt="Sign in to share or to see your shared recordings"
-              />
-            </div>
+            <SignIn prompt="Sharing needs a sign-in with your email address (separate from other CaLab sign-ins)." />
           }
         >
           <Show
-            when={props.donation.phase().kind === 'idle'}
-            fallback={<DonationProgress donation={props.donation} />}
+            when={props.share.phase().kind === 'idle'}
+            fallback={<ShareProgress share={props.share} />}
           >
-            <DonationFormView
+            <ShareFormView
               info={props.info}
               source={props.source}
               label={props.label}
               version={props.version}
-              donation={props.donation}
+              share={props.share}
               onClose={() => setOpen(false)}
             />
           </Show>
-          <MyDonations donation={props.donation} />
+          <MyShares share={props.share} />
         </Show>
       </Show>
     </section>
@@ -168,42 +179,27 @@ export function DonatePanel(props: DonatePanelProps): JSX.Element {
 }
 
 /**
- * "My donations" on the start page: a donor can check their donations
- * (status, "in benchmark", withdraw) without opening a recording.
+ * "My shared recordings" on the start page: a sharer can check their cala
+ * shares (status, delete) without opening a recording.
  */
-export function MyDonationsEntry(props: { donation: DonationUiStore }): JSX.Element {
+export function MySharesEntry(props: { share: ShareUiStore }): JSX.Element {
   const [open, setOpen] = createSignal(false);
-  const signedIn = () => {
-    const u = donationUser();
-    return u && !u.is_anonymous ? u : null;
-  };
   createEffect(
-    on([open, signedIn], ([o, u]) => {
-      if (o && u) void props.donation.refresh();
+    on([open, signedInUser], ([o, u]) => {
+      if (o && u) void props.share.refresh();
     }),
   );
   return (
-    <section class="cala-donate-entry" data-testid="my-donations-entry">
-      <button type="button" class="cala-donate__link" onClick={() => setOpen((v) => !v)}>
+    <section class="cala-share-entry" data-testid="my-shares-entry">
+      <button type="button" class="cala-share__link" onClick={() => setOpen((v) => !v)}>
         {open() ? 'Hide my shared recordings' : 'My shared recordings'}
       </button>
       <Show when={open()}>
         <Show
-          when={signedIn()}
-          fallback={
-            <div class="cala-donate__auth">
-              <p class="cala-muted">Sign in with the email you shared with.</p>
-              <AuthGate
-                user={donationUser}
-                authLoading={donationAuthLoading}
-                signInWithEmail={signInForDonation}
-                signOut={signOutDonation}
-                prompt="Sign in to share or to see your shared recordings"
-              />
-            </div>
-          }
+          when={signedInUser()}
+          fallback={<SignIn prompt="Sign in with the email you shared with." />}
         >
-          <MyDonations donation={props.donation} />
+          <MyShares share={props.share} />
         </Show>
       </Show>
     </section>
@@ -214,10 +210,11 @@ export function MyDonationsEntry(props: { donation: DonationUiStore }): JSX.Elem
 // Form
 // ---------------------------------------------------------------------------
 
-export function DonationFormView(props: DonatePanelProps & { onClose: () => void }): JSX.Element {
-  // eslint-disable-next-line solid/reactivity -- initial value only
+export function ShareFormView(props: SharePanelProps & { onClose: () => void }): JSX.Element {
+  // eslint-disable-next-line solid/reactivity -- initial values only
   const fpsKnown = props.info.fps;
-  const [form, setForm] = createStore<DonationForm>(emptyForm(fpsKnown));
+  // eslint-disable-next-line solid/reactivity -- initial values only
+  const [form, setForm] = createStore<ShareForm>(emptyForm(fpsKnown, props.label));
   const [submitError, setSubmitError] = createSignal<string | null>(null);
 
   const bpp = (): 1 | 2 | null => {
@@ -228,21 +225,30 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
     }
   };
   const estimate = () =>
-    estimateDonationBytes(props.info.frameCount, props.info.width, props.info.height, bpp() ?? 1);
-  const tooBig = () => estimate() > MAX_DONATION_BYTES;
+    estimateShareBytes(props.info.frameCount, props.info.width, props.info.height, bpp() ?? 1);
+  const labId = (): string | null => (form.lab_id === '' ? null : form.lab_id);
+  const space = () => {
+    const l = props.share.limits();
+    if (!l) return null;
+    const id = labId();
+    return id === null ? l.personal : (l.labs.find((x) => x.lab_id === id) ?? null);
+  };
+  const limitsBlock = (): string | null => {
+    const l = props.share.limits();
+    return l ? limitsError(l, labId(), estimate(), true) : null;
+  };
   const fps = () => Number(form.fps);
   const missing = (): string[] => missingFields(form);
   const blocked = (): string | null => {
     if (!props.source) return 'This recording cannot be shared (no files to read).';
     if (bpp() === null) return `${props.info.bitDepth}-bit video cannot be shared.`;
-    if (tooBig()) {
-      return `About ${formatBytes(estimate())} compressed: above the ${formatBytes(MAX_DONATION_BYTES)} limit per shared recording.`;
-    }
-    if (props.donation.active()) return 'Another share is running.';
+    const refused = limitsBlock();
+    if (refused) return refused;
+    if (props.share.active()) return 'Another share is running.';
     return null;
   };
 
-  async function timestampsOf(source: DonationSource): Promise<Uint8Array | undefined> {
+  async function timestampsOf(source: ShareSource): Promise<Uint8Array | undefined> {
     const entries =
       'entries' in source
         ? source.entries
@@ -262,7 +268,7 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
     const b = bpp();
     if (!source || b === null || blocked() || missing().length > 0) return;
     const i = props.info;
-    const meta: DonationMeta = {
+    const meta: RecordingMeta = {
       indicator: form.indicator.trim(),
       species: form.species.trim(),
       brain_region: form.brain_region.trim(),
@@ -279,17 +285,22 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
       bytes_per_pixel: b,
       cala_version: props.version,
       dataset_hash: null,
-      rights_attested: form.rights_attested,
-      protocol_attested: form.protocol_attested,
-      // Signing in with an email already lets the team reach the sharer (no separate opt-in).
-      contact_ok: true,
-      credit_name: optional(form.credit_name),
-      credit_lab: optional(form.credit_lab),
-      notes: optional(form.notes),
     };
     try {
-      const job: DonationJob = {
-        meta,
+      const job: ShareJob = {
+        share: {
+          lab_id: labId(),
+          title: form.title.trim(),
+          notes: optional(form.notes),
+          meta,
+          benchmark_ok: form.benchmark_ok,
+          rights_attested: form.rights_attested,
+          protocol_attested: form.protocol_attested,
+          credit_name: optional(form.credit_name),
+          credit_lab: optional(form.credit_lab),
+          // Signing in with an email already lets the team reach the sharer (no separate opt-in).
+          contact_ok: true,
+        },
         encode: {
           source,
           fps: fps(),
@@ -303,18 +314,18 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
         timestamps: await timestampsOf(source),
         metaJson: buildMetaJson(i, props.version, fps()),
       };
-      await props.donation.start(job, props.label);
+      await props.share.start(job, props.label);
     } catch (err) {
       setSubmitError(err instanceof Error ? err.message : String(err));
     }
   }
 
   const text = (
-    key: Exclude<keyof DonationForm, 'rights_attested' | 'protocol_attested'>,
+    key: 'title' | 'led_power' | 'credit_name' | 'credit_lab',
     label: string,
     opts: { required?: boolean; max?: number; placeholder?: string } = {},
   ) => (
-    <label class="cala-donate__field">
+    <label class="cala-share__field">
       <span>
         {label}
         {opts.required ? ' *' : ''}
@@ -356,8 +367,8 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
   ];
 
   return (
-    <form class="cala-donate__form" onSubmit={(e) => void submit(e)} data-testid="donate-form">
-      <fieldset class="cala-donate__group">
+    <form class="cala-share__form" onSubmit={(e) => void submit(e)} data-testid="share-form">
+      <fieldset class="cala-share__group">
         <legend>Recording</legend>
         <dl class="cala-info">
           <dt>Frame size</dt>
@@ -374,7 +385,7 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
               fallback={`${fpsKnown!.toFixed(2)} Hz (from ${props.info.fpsSource})`}
             >
               <input
-                class="cala-donate__fps"
+                class="cala-share__fps"
                 type="number"
                 min="0.1"
                 max="1000"
@@ -388,20 +399,54 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
             </Show>
           </dd>
           <dt>Upload</dt>
-          <dd data-testid="donate-estimate">
+          <dd data-testid="share-estimate">
             about {formatBytes(estimate())}{' '}
             <span class="cala-muted">(lossless, ~1.65x smaller than the raw frames)</span>
           </dd>
         </dl>
-        <Show when={tooBig()}>
-          <p class="cala-warning" data-testid="donate-too-big">
-            This is above the {formatBytes(MAX_DONATION_BYTES)} limit per shared recording. Contact
-            the lab to share longer recordings.
-          </p>
-        </Show>
       </fieldset>
 
-      <fieldset class="cala-donate__group">
+      <fieldset class="cala-share__group">
+        <legend>Share</legend>
+        {text('title', 'Title', { required: true, max: SHARE_TITLE_MAX })}
+        <label class="cala-share__field">
+          <span>Space</span>
+          <select
+            value={form.lab_id}
+            aria-label="Space"
+            data-testid="share-space"
+            onChange={(e) => setForm('lab_id', e.currentTarget.value)}
+          >
+            <option value="">Personal</option>
+            <For each={props.share.labs()}>
+              {(lab) => <option value={lab.id}>{lab.name}</option>}
+            </For>
+          </select>
+        </label>
+        <Show when={props.share.limits()}>
+          {(l) => (
+            <p class="cala-muted" data-testid="share-usage">
+              <Show when={space()}>
+                {(s) => (
+                  <>
+                    {formatBytes(s().used)} of {formatBytes(s().limit)} used in this space.{' '}
+                  </>
+                )}
+              </Show>
+              Shares uploading or awaiting review: {l().open_used} of {l().open_max}.
+            </p>
+          )}
+        </Show>
+        <p class="cala-muted">
+          Create a lab or add members on the{' '}
+          <a href={storagePageUrl()} target="_blank" rel="noopener">
+            Storage page
+          </a>
+          .
+        </p>
+      </fieldset>
+
+      <fieldset class="cala-share__group">
         <legend>Biology</legend>
         {preset('indicator', 'Indicator', fieldOptions().indicators, { required: true })}
         {preset('species', 'Species', fieldOptions().species, { required: true })}
@@ -413,10 +458,10 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
         {preset('behavior', 'Behavior', BEHAVIOR_OPTIONS, { max: 256 })}
       </fieldset>
 
-      <fieldset class="cala-donate__group">
+      <fieldset class="cala-share__group">
         <legend>Optics</legend>
         {preset('scope', 'Scope', scopeOptions(), { required: true })}
-        <label class="cala-donate__field">
+        <label class="cala-share__field">
           <span>Depth (um)</span>
           <input
             type="number"
@@ -430,36 +475,45 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
         {text('led_power', 'LED power', { max: 64 })}
       </fieldset>
 
-      <fieldset class="cala-donate__group" data-testid="donate-sharing">
-        <legend>Who may use it?</legend>
-        <p class="cala-donate__note" data-testid="donate-sharing-text">
-          {CALAB_ONLY_TEXT}
+      <fieldset class="cala-share__group" data-testid="share-who">
+        <legend>Who sees it?</legend>
+        <p class="cala-share__note" data-testid="share-who-text">
+          {WHO_SEES_TEXT}
         </p>
+        <label class="cala-share__check">
+          <input
+            type="checkbox"
+            checked={form.benchmark_ok}
+            data-testid="share-benchmark"
+            onChange={(e) => setForm('benchmark_ok', e.currentTarget.checked)}
+          />{' '}
+          {BENCHMARK_OK_TEXT}
+        </label>
       </fieldset>
 
-      <fieldset class="cala-donate__group">
+      <fieldset class="cala-share__group">
         <legend>Consent</legend>
-        <label class="cala-donate__check">
+        <label class="cala-share__check">
           <input
             type="checkbox"
             checked={form.rights_attested}
-            data-testid="donate-rights"
+            data-testid="share-rights"
             onChange={(e) => setForm('rights_attested', e.currentTarget.checked)}
           />{' '}
           I have the right to share this data with the CaLab team. *
         </label>
-        <label class="cala-donate__check">
+        <label class="cala-share__check">
           <input
             type="checkbox"
             checked={form.protocol_attested}
-            data-testid="donate-protocol"
+            data-testid="share-protocol"
             onChange={(e) => setForm('protocol_attested', e.currentTarget.checked)}
           />{' '}
           The recordings were made under an approved animal protocol. *
         </label>
       </fieldset>
 
-      <fieldset class="cala-donate__group">
+      <fieldset class="cala-share__group">
         <legend>Credit</legend>
         {text('credit_name', 'Name', { required: true, max: 100 })}
         {text('credit_lab', 'Lab', {
@@ -467,10 +521,10 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
           max: 100,
           placeholder: 'lab name, institution',
         })}
-        <label class="cala-donate__field">
+        <label class="cala-share__field">
           <span>Notes</span>
           <textarea
-            maxLength={1000}
+            maxLength={SHARE_NOTES_MAX}
             rows={2}
             value={form.notes}
             onInput={(e) => setForm('notes', e.currentTarget.value)}
@@ -478,7 +532,13 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
         </label>
       </fieldset>
 
-      <Show when={blocked()}>{(b) => <p class="cala-warning">{b()}</p>}</Show>
+      <Show when={blocked()}>
+        {(b) => (
+          <p class="cala-warning" data-testid="share-blocked">
+            {b()}
+          </p>
+        )}
+      </Show>
       <Show when={!blocked() && missing().length > 0}>
         <p class="cala-muted">Still needed: {missing().join(', ')}.</p>
       </Show>
@@ -489,11 +549,11 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
           </div>
         )}
       </Show>
-      <p class="cala-donate__actions">
+      <p class="cala-share__actions">
         <button
           type="submit"
           class="btn-primary btn-small"
-          data-testid="donate-submit"
+          data-testid="share-submit"
           disabled={blocked() !== null || missing().length > 0}
         >
           Compress and upload
@@ -514,21 +574,28 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
 // Progress
 // ---------------------------------------------------------------------------
 
-function phaseText(p: DonationPhase): { text: string; fraction: number | null } {
+function phaseText(p: SharePhase): { text: string; fraction: number | null } {
   switch (p.kind) {
+    case 'checking':
+      return { text: 'Checking your storage limits...', fraction: null };
     case 'encoding':
       return {
         text: `Compressing: frame ${p.frames.toLocaleString()} of ${p.totalFrames.toLocaleString()}, ${p.chunks} chunk${p.chunks === 1 ? '' : 's'} (${formatBytes(p.bytes)})`,
         fraction: p.totalFrames > 0 ? p.frames / p.totalFrames : 0,
       };
+    case 'hashing':
+      return {
+        text: `Checksumming file ${p.index + 1} of ${p.count} (${p.name}): ${formatBytes(p.doneBytes)} of ${formatBytes(p.totalBytes)}`,
+        fraction: p.totalBytes > 0 ? p.doneBytes / p.totalBytes : 0,
+      };
     case 'creating':
       return {
-        text: `Registering the shared recording (${formatBytes(p.bytes)})...`,
+        text: `Registering the share (${formatBytes(p.bytes)})...`,
         fraction: null,
       };
     case 'uploading':
       return {
-        text: `Uploading file ${p.index + 1} of ${p.count} (${p.name}): ${formatBytes(p.sentBytes)} of ${formatBytes(p.totalBytes)}${p.attempt > 1 ? `, retry ${p.attempt - 1}` : ''}`,
+        text: `Uploading file ${p.index + 1} of ${p.count} (${p.name}): ${formatBytes(p.sentBytes)} of ${formatBytes(p.totalBytes)}`,
         fraction: p.totalBytes > 0 ? p.sentBytes / p.totalBytes : 0,
       };
     case 'finishing':
@@ -538,15 +605,15 @@ function phaseText(p: DonationPhase): { text: string; fraction: number | null } 
   }
 }
 
-function DonationProgress(props: { donation: DonationUiStore }): JSX.Element {
-  const d = () => props.donation;
+function ShareProgress(props: { share: ShareUiStore }): JSX.Element {
+  const d = () => props.share;
   const p = () => d().phase();
   return (
-    <div class="cala-donate__progress" data-testid="donate-progress">
+    <div class="cala-share__progress" data-testid="share-progress">
       <Show when={d().label()}>
         {(l) => (
           <p class="cala-muted">
-            Recording: <span class="cala-donate__label">{l()}</span>
+            Recording: <span class="cala-share__label">{l()}</span>
           </p>
         )}
       </Show>
@@ -556,13 +623,13 @@ function DonationProgress(props: { donation: DonationUiStore }): JSX.Element {
           state="running"
           label={phaseText(p()).text}
           showPct={phaseText(p()).fraction !== null}
-          testid="donate-progress-bar"
+          testid="share-progress-bar"
         />
-        <p class="cala-donate__actions">
+        <p class="cala-share__actions">
           <button
             type="button"
             class="btn-secondary btn-small"
-            data-testid="donate-cancel"
+            data-testid="share-cancel"
             onClick={() => d().cancel()}
           >
             Cancel
@@ -571,9 +638,9 @@ function DonationProgress(props: { donation: DonationUiStore }): JSX.Element {
       </Show>
       <Show when={p().kind === 'done' ? (p() as { bytes: number }) : null}>
         {(done) => (
-          <p class="cala-donate__done" role="status">
-            Thank you! Your shared recording ({formatBytes(done().bytes)}) arrived. The lab reviews
-            it before it is used.{' '}
+          <p class="cala-share__done" role="status">
+            Thank you! Your share ({formatBytes(done().bytes)}) arrived and awaits review by the
+            CaLab team.{' '}
             <button type="button" class="btn-secondary btn-small" onClick={() => d().reset()}>
               Done
             </button>
@@ -590,9 +657,9 @@ function DonationProgress(props: { donation: DonationUiStore }): JSX.Element {
       </Show>
       <Show when={p().kind === 'error' ? (p() as { message: string; resumable: boolean }) : null}>
         {(err) => (
-          <div class="error-card" role="alert" data-testid="donate-error">
+          <div class="error-card" role="alert" data-testid="share-error">
             <span>{err().message}</span>
-            <p class="cala-donate__actions">
+            <p class="cala-share__actions">
               <Show
                 when={err().resumable}
                 fallback={
@@ -604,7 +671,7 @@ function DonationProgress(props: { donation: DonationUiStore }): JSX.Element {
                 <button
                   type="button"
                   class="btn-primary btn-small"
-                  data-testid="donate-resume"
+                  data-testid="share-resume"
                   onClick={() => void d().resume()}
                 >
                   Try again
@@ -626,38 +693,47 @@ function DonationProgress(props: { donation: DonationUiStore }): JSX.Element {
 }
 
 // ---------------------------------------------------------------------------
-// My donations
+// My shared recordings
 // ---------------------------------------------------------------------------
 
-export function MyDonations(props: { donation: DonationUiStore }): JSX.Element {
-  const d = () => props.donation;
-  const [showWithdrawn, setShowWithdrawn] = createSignal(false);
-  const withdrawnCount = () =>
+/** A short description of a cala share from its meta: indicator, region, scope. */
+function describe(row: Share): string {
+  const m = row.meta ?? {};
+  return ['indicator', 'brain_region', 'scope']
+    .map((k) => m[k])
+    .filter((v): v is string => typeof v === 'string' && v !== '')
+    .join(', ');
+}
+
+export function MyShares(props: { share: ShareUiStore }): JSX.Element {
+  const d = () => props.share;
+  const [showDeleted, setShowDeleted] = createSignal(false);
+  const deletedCount = () =>
     d()
-      .donations()
-      .filter((r) => r.status === 'withdrawn').length;
+      .shares()
+      .filter((r) => r.status === 'deleted').length;
   const shown = () =>
     d()
-      .donations()
-      .filter((r) => showWithdrawn() || r.status !== 'withdrawn');
-  /** The donation this tab is uploading right now (its row says "uploading"). */
+      .shares()
+      .filter((r) => showDeleted() || r.status !== 'deleted');
+  /** The share this tab is uploading right now (its row says "uploading"). */
   const liveId = () => {
     const p = d().phase();
-    return p.kind === 'uploading' || p.kind === 'finishing' ? p.donationId : null;
+    return p.kind === 'uploading' || p.kind === 'finishing' ? p.shareId : null;
   };
-  const statusLabel = (row: DonationRow): string =>
+  const statusLabel = (row: Share): string =>
     row.status === 'uploading' && row.id !== liveId()
-      ? 'upload not finished (withdraw to remove it)'
+      ? 'upload not finished (delete to remove it)'
       : (STATUS_LABEL[row.status] ?? row.status);
-  function withdraw(row: DonationRow): void {
+  function remove(row: Share): void {
     const ok = window.confirm(
-      `Withdraw the shared recording of ${row.created_at.slice(0, 10)}? Its uploaded files are deleted.`,
+      `Delete the share "${row.title}" of ${row.created_at.slice(0, 10)}? Its files are deleted from CaLab storage and from the lab server's backup.`,
     );
-    if (ok) void d().withdraw(row.id);
+    if (ok) void d().remove(row.id);
   }
   return (
-    <section class="cala-donate__mine" aria-label="My shared recordings" data-testid="my-donations">
-      <h3 class="cala-donate__subtitle">
+    <section class="cala-share__mine" aria-label="My shared recordings" data-testid="my-shares">
+      <h3 class="cala-share__subtitle">
         My shared recordings{' '}
         <button
           type="button"
@@ -683,32 +759,28 @@ export function MyDonations(props: { donation: DonationUiStore }): JSX.Element {
           </p>
         }
       >
-        <ul class="cala-donate__list">
+        <ul class="cala-share__list">
           <For each={shown()}>
             {(row) => (
-              <li class="cala-donate__item" data-testid="my-donation">
+              <li class="cala-share__item" data-testid="my-share">
                 <span>
-                  {row.created_at.slice(0, 10)}: {row.indicator}, {row.brain_region}, {row.scope}{' '}
+                  {row.created_at.slice(0, 10)}: {row.title}{' '}
                   <span class="cala-muted">
-                    ({row.n_frames.toLocaleString()} frames, {formatBytes(row.declared_bytes)})
+                    ({[describe(row), formatBytes(row.declared_bytes)].filter(Boolean).join(', ')})
                   </span>
                 </span>
-                <span class="cala-donate__status">
-                  {statusLabel(row)}
-                  <Show when={row.in_benchmark}>
-                    {' '}
-                    <span class="cala-donate__badge" title={row.benchmark_note ?? undefined}>
-                      in benchmark
-                    </span>
-                  </Show>
-                  <Show when={WITHDRAWABLE.has(row.status)}>
+                <span class="cala-share__status">
+                  <span title={row.review_note ?? undefined} data-testid="my-share-status">
+                    {statusLabel(row)}
+                  </span>
+                  <Show when={DELETABLE.has(row.status)}>
                     {' '}
                     <button
                       type="button"
                       class="btn-secondary btn-small"
-                      onClick={() => withdraw(row)}
+                      onClick={() => remove(row)}
                     >
-                      Withdraw
+                      Delete
                     </button>
                   </Show>
                 </span>
@@ -717,11 +789,16 @@ export function MyDonations(props: { donation: DonationUiStore }): JSX.Element {
           </For>
         </ul>
       </Show>
-      <Show when={withdrawnCount() > 0}>
-        <button type="button" class="cala-donate__link" onClick={() => setShowWithdrawn((v) => !v)}>
-          {showWithdrawn() ? 'Hide' : 'Show'} withdrawn ({withdrawnCount()})
+      <Show when={deletedCount() > 0}>
+        <button type="button" class="cala-share__link" onClick={() => setShowDeleted((v) => !v)}>
+          {showDeleted() ? 'Hide' : 'Show'} deleted ({deletedCount()})
         </button>
       </Show>
+      <p class="cala-muted">
+        <a href={storagePageUrl()} target="_blank" rel="noopener" data-testid="storage-link">
+          Manage all your shares on the Storage page
+        </a>
+      </p>
     </section>
   );
 }

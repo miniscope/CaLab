@@ -1,53 +1,48 @@
 /**
- * Data donation, end to end (docs/data-donation.md), without the DOM:
+ * Sharing a recording, end to end (docs/data-sharing.md), without the DOM:
  *
- *   1. encode: the donation worker turns the recording into CALARAW1 chunks;
+ *   1. limits: `getShareLimits` up front; a recording that cannot fit (per
+ *      share, open shares, the chosen space, the bucket) is refused before
+ *      anything is encoded;
+ *   2. encode: the share worker turns the recording into CALARAW1 chunks;
  *      each is stored locally (OPFS) before the worker may run further ahead;
- *   2. create: with every file's exact size known, register the donation
- *      (`createDonation`; the edge function checks the caps);
- *   3. upload: each file with its own presigned PUT, retried on failure;
- *   4. finish: the edge function checks the files; the local copies go.
+ *   3. hash: SHA-256 of every file (`sha256File`);
+ *   4. create: with every file's exact size and hash known, register the share
+ *      (`createShare`, app `cala`, kind `raw-imaging`; the edge function
+ *      checks lab membership and every limit again);
+ *   5. upload: each file with `uploadShareFile` (one PUT, or multipart with
+ *      resume), in order;
+ *   6. finish: the edge function checks the files (`finishShare`); the local
+ *      copies go.
  *
- * Two steps (encode everything, then create) because the donation's files and
- * their exact sizes must be declared up front, and a chunk's size is only
- * known once it is compressed.
+ * Encoding comes first because a share declares its files, their exact sizes
+ * and hashes up front, and a chunk's size is only known once it is compressed.
  *
- * Everything outside is injected (the worker, the donation API, the local
- * store), so the tests drive it with fakes. Cancel stops at the next step and
- * withdraws a donation already created. A failed create, upload or finish
+ * Everything outside is injected (the worker, the share API, the local store),
+ * so the tests drive it with fakes. Cancel aborts the step under way and
+ * deletes a share already created. A failed hash, create, upload or finish
  * keeps the local files and can be resumed (`resume`) or dropped (`discard`).
  */
-import {
-  DONATION_MAX_BYTES,
-  DONATION_MAX_CHUNK_BYTES,
-  DONATION_MAX_META_BYTES,
-  DONATION_MAX_TIMESTAMPS_BYTES,
-  type DonationFile,
-  type DonationMeta,
-  type PresignedRequest,
+import type {
+  NewShare,
+  ShareLimits,
+  ShareStatus,
+  Sha256FileOptions,
+  UploadShareFileOptions,
 } from '@calab/community';
 import { calarawChunkName } from '@calab/io';
 import type { FrameSourceInfo } from './frame-source.ts';
 import type {
-  DonationEncodeInput,
-  DonationEvent,
-  DonationRequest,
-} from '../workers/donation-types.ts';
+  ShareEncodeInput,
+  ShareWorkerEvent,
+  ShareWorkerRequest,
+} from '../workers/share-types.ts';
 
-// Caps of the edge function, mirrored in `@calab/community` so the app can
-// refuse before anything is uploaded (the edge function stays the authority).
-export const MAX_DONATION_BYTES = DONATION_MAX_BYTES;
-export const MAX_CHUNK_BYTES = DONATION_MAX_CHUNK_BYTES;
-export const MAX_TIMESTAMPS_BYTES = DONATION_MAX_TIMESTAMPS_BYTES;
-export const MAX_META_BYTES = DONATION_MAX_META_BYTES;
-
-/** Expected lossless compression ratio of miniscope video (docs/data-donation.md, Codec). */
+/** Expected lossless compression ratio of miniscope video (docs/data-sharing.md, Codec). */
 export const EXPECTED_COMPRESSION = 1.65;
-/** Retries of a failed upload (each with a fresh presigned URL) before giving up. */
-export const UPLOAD_RETRIES = 3;
 
 /** Expected compressed size of a recording, bytes. */
-export function estimateDonationBytes(
+export function estimateShareBytes(
   frames: number,
   width: number,
   height: number,
@@ -60,27 +55,33 @@ export function estimateDonationBytes(
 // Injected parts
 // ---------------------------------------------------------------------------
 
-/** The donation worker as the runner uses it (a `Worker`, or a fake). */
+/** The share worker as the runner uses it (a `Worker`, or a fake). */
 export interface WorkerLike {
-  postMessage(msg: DonationRequest, transfer?: Transferable[]): void;
-  onmessage: ((e: MessageEvent<DonationEvent>) => void) | null;
+  postMessage(msg: ShareWorkerRequest, transfer?: Transferable[]): void;
+  onmessage: ((e: MessageEvent<ShareWorkerEvent>) => void) | null;
   onerror: ((e: ErrorEvent) => void) | null;
   terminate(): void;
 }
 
-/** The donation client calls the runner needs (`@calab/community`). */
-export interface DonationApi {
-  createDonation(meta: DonationMeta, files: DonationFile[]): Promise<string>;
-  donationUploadUrl(donationId: string, name: string): Promise<PresignedRequest>;
-  putPresigned(req: PresignedRequest, bytes: Uint8Array): Promise<void>;
-  finishDonation(donationId: string): Promise<void>;
-  withdrawDonation(donationId: string): Promise<void>;
+/** The `@calab/community` share calls the runner needs. */
+export interface ShareRunnerApi {
+  getShareLimits(): Promise<ShareLimits>;
+  sha256File(blob: Blob, opts?: Sha256FileOptions): Promise<string>;
+  createShare(share: NewShare): Promise<string>;
+  uploadShareFile(
+    shareId: string,
+    file: Blob & { name: string },
+    opts?: UploadShareFileOptions,
+  ): Promise<void>;
+  finishShare(shareId: string): Promise<ShareStatus>;
+  deleteShare(shareId: string): Promise<void>;
 }
 
 /** Where the encoded files wait for the upload (OPFS in the app). */
-export interface DonationStore {
+export interface ShareFileStore {
   write(name: string, bytes: Uint8Array): Promise<void>;
-  read(name: string): Promise<Uint8Array>;
+  /** A stored file, read lazily (only the slices asked for are loaded). */
+  file(name: string): Promise<Blob>;
   /** Delete one file; a missing file is fine. */
   remove(name: string): Promise<void>;
 }
@@ -89,46 +90,82 @@ export interface DonationStore {
 // State
 // ---------------------------------------------------------------------------
 
-export type DonationPhase =
+export type SharePhase =
   | { kind: 'idle' }
+  | { kind: 'checking' }
   | { kind: 'encoding'; frames: number; totalFrames: number; chunks: number; bytes: number }
+  | {
+      kind: 'hashing';
+      /** 0-based index of the file being hashed, of `count`. */
+      index: number;
+      count: number;
+      name: string;
+      /** Bytes hashed so far over every file, of `totalBytes`. */
+      doneBytes: number;
+      totalBytes: number;
+    }
   | { kind: 'creating'; files: number; bytes: number }
   | {
       kind: 'uploading';
-      donationId: string;
+      shareId: string;
       /** 0-based index of the file being sent, of `count`. */
       index: number;
       count: number;
       name: string;
-      /** Bytes of the files already sent, of `totalBytes`. */
+      /** Bytes stored so far over every file, of `totalBytes`. */
       sentBytes: number;
       totalBytes: number;
-      /** 1 for the first try. */
-      attempt: number;
     }
-  | { kind: 'finishing'; donationId: string }
-  | { kind: 'done'; donationId: string; bytes: number }
+  | { kind: 'finishing'; shareId: string }
+  | { kind: 'done'; shareId: string; bytes: number }
   | { kind: 'cancelled' }
   /** `resumable`: the encoded files are kept, `resume` continues where it failed. */
   | { kind: 'error'; message: string; resumable: boolean };
 
-/** What to donate. */
-export interface DonationJob {
-  /** The donor's metadata (consent included), with the recording's facts filled in. */
-  meta: DonationMeta;
+/** The biology and optics fields of a cala share (its `meta`), with the recording's facts. */
+export type RecordingMeta = {
+  indicator: string;
+  species: string;
+  brain_region: string;
+  scope: string;
+  expression: string | null;
+  preparation: string | null;
+  behavior: string | null;
+  depth_um: number | null;
+  led_power: string | null;
+  fps: number;
+  width: number;
+  height: number;
+  n_frames: number;
+  bytes_per_pixel: 1 | 2;
+  cala_version: string;
+  dataset_hash: string | null;
+};
+
+/** What `create` gets besides the files; app and kinds are always `cala` / `raw-imaging`. */
+export type ShareRequest = Omit<NewShare, 'app' | 'kinds' | 'files' | 'meta' | 'lab_id'> & {
+  /** The lab, or null for the uploader's personal space. */
+  lab_id: string | null;
+  meta: RecordingMeta;
+};
+
+/** What to share. */
+export interface ShareJob {
+  /** The sharer's answers (consent included), with the recording's facts in `meta`. */
+  share: ShareRequest;
   /** The worker's input: the recording and its expected geometry. */
-  encode: DonationEncodeInput;
+  encode: ShareEncodeInput;
   /** The contents of `timeStamps.csv`, if the recording has one (uploaded as is). */
   timestamps?: Uint8Array;
   /** `meta.json` (see `buildMetaJson`). */
   metaJson: Uint8Array;
 }
 
-/** Thrown for a donation the runner refuses before anything is uploaded. */
-export class DonationRefused extends Error {
+/** Thrown for a share the runner refuses before anything is uploaded. */
+export class ShareRefused extends Error {
   constructor(message: string) {
     super(message);
-    this.name = 'DonationRefused';
+    this.name = 'ShareRefused';
   }
 }
 
@@ -145,17 +182,19 @@ function messageOf(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Checks that need nothing but the job: consent, the recording's facts, the estimated size. */
-export function checkJob(job: DonationJob): void {
-  const m = job.meta;
+/** Checks that need nothing but the job: consent, the required fields, the recording's facts. */
+export function checkJob(job: ShareJob): void {
+  const s = job.share;
+  const m = s.meta;
   const e = job.encode.expect;
-  if (!m.rights_attested || !m.protocol_attested) {
-    throw new DonationRefused(
+  if (!s.rights_attested || !s.protocol_attested) {
+    throw new ShareRefused(
       'Confirm that you may share the data and that it was recorded under an approved protocol.',
     );
   }
+  if (!s.title.trim()) throw new ShareRefused('The share needs a title.');
   if (!m.indicator.trim() || !m.species.trim() || !m.brain_region.trim() || !m.scope.trim()) {
-    throw new DonationRefused('Indicator, species, brain region and scope are required.');
+    throw new ShareRefused('Indicator, species, brain region and scope are required.');
   }
   const bpp = e.bitDepth === 16 ? 2 : 1;
   if (
@@ -164,29 +203,44 @@ export function checkJob(job: DonationJob): void {
     m.n_frames !== e.frameCount ||
     m.bytes_per_pixel !== bpp
   ) {
-    throw new DonationRefused('The metadata does not match the recording.');
+    throw new ShareRefused('The metadata does not match the recording.');
   }
   if (!(Number.isFinite(job.encode.fps) && job.encode.fps > 0) || m.fps !== job.encode.fps) {
-    throw new DonationRefused('The frame rate must be a positive number.');
-  }
-  const estimate = estimateDonationBytes(e.frameCount, e.width, e.height, bpp);
-  if (estimate > MAX_DONATION_BYTES) {
-    throw new DonationRefused(
-      `This recording would be about ${formatBytes(estimate)} compressed, above the ${formatBytes(MAX_DONATION_BYTES)} limit per shared recording.`,
-    );
-  }
-  if (job.timestamps && job.timestamps.length > MAX_TIMESTAMPS_BYTES) {
-    throw new DonationRefused(
-      `timeStamps.csv is larger than ${formatBytes(MAX_TIMESTAMPS_BYTES)}.`,
-    );
-  }
-  if (job.metaJson.length > MAX_META_BYTES) {
-    throw new DonationRefused(`meta.json is larger than ${formatBytes(MAX_META_BYTES)}.`);
+    throw new ShareRefused('The frame rate must be a positive number.');
   }
 }
 
-/** "1.2 GB", "340 MB", "12 kB". */
+/**
+ * Why a share of `bytes` cannot be created now, or null if it fits every limit.
+ * `about`: `bytes` is an estimate (the message says "about").
+ */
+export function limitsError(
+  limits: ShareLimits,
+  labId: string | null,
+  bytes: number,
+  about = false,
+): string | null {
+  const size = `${about ? 'about ' : ''}${formatBytes(bytes)}`;
+  if (bytes > limits.max_share_bytes) {
+    return `This recording is ${size} compressed, above the ${formatBytes(limits.max_share_bytes)} limit per share.`;
+  }
+  if (limits.open_used >= limits.open_max) {
+    return `You already have ${limits.open_used} shares uploading or awaiting review, the most allowed at a time. Wait for the review, or delete one on the Storage page.`;
+  }
+  const space = labId === null ? limits.personal : limits.labs.find((l) => l.lab_id === labId);
+  if (space && space.used + bytes > space.limit) {
+    const where = labId === null ? 'your personal space' : "the lab's space";
+    return `This recording (${size}) does not fit ${where}: ${formatBytes(space.used)} of ${formatBytes(space.limit)} used.`;
+  }
+  if (bytes > limits.global_free) {
+    return 'CaLab storage is full right now; please try again in a few days.';
+  }
+  return null;
+}
+
+/** "1.2 TB", "1.2 GB", "340 MB", "12 kB" (binary units). */
 export function formatBytes(n: number): string {
+  if (n >= 1024 ** 4) return `${(n / 1024 ** 4).toFixed(1)} TB`;
   if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GB`;
   if (n >= 1024 ** 2) return `${Math.round(n / 1024 ** 2)} MB`;
   return `${Math.max(1, Math.round(n / 1024))} kB`;
@@ -201,7 +255,10 @@ export function baseName(path: string): string {
   return path.slice(Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1);
 }
 
-/** `meta.json`: cala version, the source files' base names and the frame source's facts. */
+/**
+ * `meta.json`: cala version, the source files' base names and the frame source's
+ * facts. `format` is the file format's id, kept as is for every reader.
+ */
 export function buildMetaJson(info: FrameSourceInfo, calaVersion: string, fps: number): Uint8Array {
   const doc = {
     format: 'cala-donation-meta',
@@ -232,40 +289,46 @@ export function buildMetaJson(info: FrameSourceInfo, calaVersion: string, fps: n
 // Runner
 // ---------------------------------------------------------------------------
 
-export interface DonationRunnerDeps {
-  /** A fresh donation worker (one per donation). */
+export interface ShareRunnerDeps {
+  /** A fresh share worker (one per share). */
   worker: () => WorkerLike;
-  api: DonationApi;
-  store: DonationStore;
-  onState?: (s: DonationPhase) => void;
-  retries?: number;
-  /** Wait before retry `attempt` (default: 1 s, 2 s, 4 s ...). */
-  sleep?: (ms: number) => Promise<void>;
+  api: ShareRunnerApi;
+  store: ShareFileStore;
+  onState?: (s: SharePhase) => void;
+}
+
+/** One file of the share as kept locally: its hash once computed. */
+interface LocalFile {
+  name: string;
+  bytes: number;
+  sha256: string | null;
 }
 
 interface Stored {
-  files: DonationFile[];
+  files: LocalFile[];
   /** Files in memory (timestamps, meta.json): not written to the store. */
   inline: Map<string, Uint8Array>;
 }
 
-export class DonationRunner {
-  private readonly deps: DonationRunnerDeps;
-  private state: DonationPhase = { kind: 'idle' };
+export class ShareRunner {
+  private readonly deps: ShareRunnerDeps;
+  private state: SharePhase = { kind: 'idle' };
   private worker: WorkerLike | null = null;
+  private abort: AbortController | null = null;
   private cancelled = false;
   private running = false;
-  private job: DonationJob | null = null;
+  private job: ShareJob | null = null;
+  private limits: ShareLimits | null = null;
   private stored: Stored | null = null;
-  private donationId: string | null = null;
+  private shareId: string | null = null;
   /** Files uploaded so far, in order. */
   private sent = 0;
 
-  constructor(deps: DonationRunnerDeps) {
+  constructor(deps: ShareRunnerDeps) {
     this.deps = deps;
   }
 
-  phase(): DonationPhase {
+  phase(): SharePhase {
     return this.state;
   }
 
@@ -274,28 +337,32 @@ export class DonationRunner {
     return this.running;
   }
 
-  private set(s: DonationPhase): void {
+  private set(s: SharePhase): void {
     this.state = s;
     this.deps.onState?.(s);
   }
 
-  /** Encode, create, upload and finish. Resolves with the final phase (never rejects). */
-  async run(job: DonationJob): Promise<DonationPhase> {
+  /** Check the limits, encode, hash, create, upload and finish. Resolves with the final phase (never rejects). */
+  async run(job: ShareJob): Promise<SharePhase> {
     if (this.running) throw new Error('A share is already running.');
-    try {
-      checkJob(job);
-    } catch (err) {
-      this.set({ kind: 'error', message: messageOf(err), resumable: false });
-      return this.state;
-    }
     this.job = job;
+    this.limits = null;
     this.stored = null;
-    this.donationId = null;
+    this.shareId = null;
     this.sent = 0;
     this.cancelled = false;
     this.running = true;
     try {
-      this.stored = await this.encode(job);
+      checkJob(job);
+      this.set({ kind: 'checking' });
+      this.limits = await this.deps.api.getShareLimits();
+      this.checkCancel();
+      const e = job.encode.expect;
+      const bpp = e.bitDepth === 16 ? 2 : 1;
+      const estimate = estimateShareBytes(e.frameCount, e.width, e.height, bpp);
+      const refused = limitsError(this.limits, job.share.lab_id, estimate, true);
+      if (refused) throw new ShareRefused(refused);
+      this.stored = await this.encode(job, this.limits);
     } catch (err) {
       this.running = false;
       await this.dropLocal();
@@ -307,50 +374,54 @@ export class DonationRunner {
     return this.resume();
   }
 
-  /** After an error with `resumable`: create (if not yet), upload what is left, finish. */
-  async resume(): Promise<DonationPhase> {
+  /** After an error with `resumable`: hash what is left, create (if not yet), upload what is left, finish. */
+  async resume(): Promise<SharePhase> {
     const job = this.job;
     const stored = this.stored;
     if (this.running || !job || !stored) return this.state;
     this.running = true;
     this.cancelled = false;
+    this.abort = new AbortController();
     try {
-      await this.upload(job, stored);
+      await this.upload(job, stored, this.abort.signal);
       this.running = false;
       const bytes = stored.files.reduce((a, f) => a + f.bytes, 0);
-      const id = this.donationId!;
+      const id = this.shareId!;
       await this.dropLocal();
-      this.set({ kind: 'done', donationId: id, bytes });
+      this.set({ kind: 'done', shareId: id, bytes });
     } catch (err) {
       this.running = false;
       if (err instanceof Cancelled || this.cancelled) {
         await this.discard();
         this.set({ kind: 'cancelled' });
-      } else if (err instanceof DonationRefused) {
+      } else if (err instanceof ShareRefused) {
         await this.dropLocal();
         this.set({ kind: 'error', message: err.message, resumable: false });
       } else {
         this.set({ kind: 'error', message: messageOf(err), resumable: true });
       }
+    } finally {
+      this.abort = null;
     }
     return this.state;
   }
 
-  /** Stop at the next step; a donation already created is withdrawn. */
+  /** Stop the step under way; a share already created is deleted. */
   cancel(): void {
     this.cancelled = true;
     this.worker?.postMessage({ type: 'cancel' });
+    this.abort?.abort(new Cancelled());
   }
 
-  /** Drop a failed donation: withdraw it if created, delete the local files. */
+  /** Drop a failed share: delete it if created, delete the local files. */
   async discard(): Promise<void> {
-    const id = this.donationId;
-    this.donationId = null;
+    const id = this.shareId;
+    this.shareId = null;
     if (id) {
       try {
-        await this.deps.api.withdrawDonation(id);
+        await this.deps.api.deleteShare(id);
       } catch {
-        // It stays in "My donations", where it can be withdrawn by hand.
+        // It stays in "My shared recordings" and on the Storage page, where it can be deleted.
       }
     }
     await this.dropLocal();
@@ -373,9 +444,9 @@ export class DonationRunner {
 
   // ---- encode ----
 
-  private encode(job: DonationJob): Promise<Stored> {
+  private encode(job: ShareJob, limits: ShareLimits): Promise<Stored> {
     const total = job.encode.expect.frameCount;
-    const files: DonationFile[] = [];
+    const files: LocalFile[] = [];
     // Partly written chunks are tracked here so a failure can delete them.
     this.stored = { files, inline: new Map() };
     let bytes = 0;
@@ -418,15 +489,11 @@ export class DonationRunner {
           case 'chunk': {
             const name = calarawChunkName(msg.index);
             const size = msg.bytes.length;
-            if (size > MAX_CHUNK_BYTES) {
-              fail(new DonationRefused(`${name} is ${formatBytes(size)}, above the chunk limit.`));
-              return;
-            }
             bytes += size;
-            if (bytes > MAX_DONATION_BYTES) {
+            if (bytes > limits.max_share_bytes) {
               fail(
-                new DonationRefused(
-                  `The compressed recording is larger than the ${formatBytes(MAX_DONATION_BYTES)} limit per shared recording.`,
+                new ShareRefused(
+                  `The compressed recording is larger than the ${formatBytes(limits.max_share_bytes)} limit per share.`,
                 ),
               );
               return;
@@ -434,7 +501,7 @@ export class DonationRunner {
             const index = msg.index;
             writes = writes.then(async () => {
               if (settled) return;
-              files.push({ name, bytes: size });
+              files.push({ name, bytes: size, sha256: null });
               await this.deps.store.write(name, msg.bytes);
               worker.postMessage({ type: 'ack', index });
               progress();
@@ -454,7 +521,7 @@ export class DonationRunner {
                 const inline = new Map<string, Uint8Array>();
                 if (job.timestamps) inline.set('timestamps.csv', job.timestamps);
                 inline.set('meta.json', job.metaJson);
-                for (const [name, b] of inline) files.push({ name, bytes: b.length });
+                for (const [name, b] of inline) files.push({ name, bytes: b.length, sha256: null });
                 finish(null, { files, inline });
               },
               (err: unknown) => fail(err),
@@ -473,74 +540,104 @@ export class DonationRunner {
     });
   }
 
-  // ---- create, upload, finish ----
+  // ---- hash, create, upload, finish ----
 
-  private async upload(job: DonationJob, stored: Stored): Promise<void> {
-    const { api } = this.deps;
-    const totalBytes = stored.files.reduce((a, f) => a + f.bytes, 0);
-    if (totalBytes > MAX_DONATION_BYTES) {
-      throw new DonationRefused(
-        `The shared recording is ${formatBytes(totalBytes)}, above the ${formatBytes(MAX_DONATION_BYTES)} limit.`,
-      );
+  /** A local file as a named Blob, checked against the size it was encoded with. */
+  private async fileOf(stored: Stored, file: LocalFile): Promise<File> {
+    const inline = stored.inline.get(file.name);
+    const blob = inline ? new Blob([inline as BlobPart]) : await this.deps.store.file(file.name);
+    if (blob.size !== file.bytes) {
+      throw new ShareRefused(`${file.name} changed size since it was encoded.`);
     }
-    if (!this.donationId) {
-      this.set({ kind: 'creating', files: stored.files.length, bytes: totalBytes });
-      this.checkCancel();
-      this.donationId = await api.createDonation(job.meta, stored.files);
-      this.sent = 0;
-    }
-    const id = this.donationId;
-    for (; this.sent < stored.files.length; this.sent++) {
-      const file = stored.files[this.sent];
-      const sentBytes = stored.files.slice(0, this.sent).reduce((a, f) => a + f.bytes, 0);
-      await this.uploadOne(id, file, sentBytes, totalBytes, stored);
-    }
-    this.checkCancel();
-    this.set({ kind: 'finishing', donationId: id });
-    await api.finishDonation(id);
+    // Wrapping a Blob in a File references its bytes; nothing is read here.
+    return new File([blob], file.name);
   }
 
-  private async uploadOne(
-    id: string,
-    file: DonationFile,
-    sentBytes: number,
-    totalBytes: number,
-    stored: Stored,
-  ): Promise<void> {
+  private async upload(job: ShareJob, stored: Stored, signal: AbortSignal): Promise<void> {
     const { api } = this.deps;
-    const retries = this.deps.retries ?? UPLOAD_RETRIES;
-    const sleep = this.deps.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
-    for (let attempt = 1; ; attempt++) {
-      this.checkCancel();
-      this.set({
-        kind: 'uploading',
-        donationId: id,
-        index: this.sent,
-        count: stored.files.length,
-        name: file.name,
-        sentBytes,
-        totalBytes,
-        attempt,
-      });
-      try {
-        const bytes = stored.inline.get(file.name) ?? (await this.deps.store.read(file.name));
-        if (bytes.length !== file.bytes) {
-          throw new DonationRefused(`${file.name} changed size since it was encoded.`);
-        }
-        const req = await api.donationUploadUrl(id, file.name);
-        this.checkCancel();
-        await api.putPresigned(req, bytes);
-        return;
-      } catch (err) {
-        if (err instanceof Cancelled || err instanceof DonationRefused) throw err;
-        if (attempt > retries) {
-          throw new Error(`Uploading ${file.name} failed ${attempt} times: ${messageOf(err)}`, {
-            cause: err,
-          });
-        }
-        await sleep(1000 * 2 ** (attempt - 1));
-      }
+    const totalBytes = stored.files.reduce((a, f) => a + f.bytes, 0);
+    const count = stored.files.length;
+    if (this.limits && totalBytes > this.limits.max_share_bytes) {
+      throw new ShareRefused(
+        `The shared recording is ${formatBytes(totalBytes)}, above the ${formatBytes(this.limits.max_share_bytes)} limit per share.`,
+      );
     }
+
+    let hashed = 0;
+    for (let i = 0; i < count; i++) {
+      const f = stored.files[i];
+      if (f.sha256 === null) {
+        this.checkCancel();
+        const before = hashed;
+        const progress = (done: number): void =>
+          this.set({
+            kind: 'hashing',
+            index: i,
+            count,
+            name: f.name,
+            doneBytes: before + done,
+            totalBytes,
+          });
+        progress(0);
+        f.sha256 = await api.sha256File(await this.fileOf(stored, f), {
+          signal,
+          onProgress: progress,
+        });
+      }
+      hashed += f.bytes;
+    }
+
+    if (!this.shareId) {
+      this.set({ kind: 'creating', files: count, bytes: totalBytes });
+      this.checkCancel();
+      const s = job.share;
+      this.shareId = await api.createShare({
+        lab_id: s.lab_id,
+        app: 'cala',
+        kinds: ['raw-imaging'],
+        title: s.title.trim(),
+        notes: s.notes ?? null,
+        meta: s.meta,
+        files: stored.files.map((f) => ({
+          name: f.name,
+          bytes: f.bytes,
+          sha256: f.sha256!,
+          kind: 'raw-imaging' as const,
+        })),
+        benchmark_ok: s.benchmark_ok,
+        rights_attested: s.rights_attested,
+        protocol_attested: s.protocol_attested,
+        credit_name: s.credit_name ?? null,
+        credit_lab: s.credit_lab ?? null,
+        contact_ok: s.contact_ok,
+      });
+      this.sent = 0;
+    }
+    const id = this.shareId;
+    for (; this.sent < count; this.sent++) {
+      const f = stored.files[this.sent];
+      const index = this.sent;
+      const before = stored.files.slice(0, index).reduce((a, x) => a + x.bytes, 0);
+      const progress = (sent: number): void =>
+        this.set({
+          kind: 'uploading',
+          shareId: id,
+          index,
+          count,
+          name: f.name,
+          sentBytes: before + sent,
+          totalBytes,
+        });
+      this.checkCancel();
+      progress(0);
+      await api.uploadShareFile(id, await this.fileOf(stored, f), {
+        signal,
+        onProgress: progress,
+      });
+    }
+    this.checkCancel();
+    this.set({ kind: 'finishing', shareId: id });
+    await api.finishShare(id);
   }
 
   private checkCancel(): void {

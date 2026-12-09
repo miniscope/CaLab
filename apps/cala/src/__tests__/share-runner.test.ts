@@ -1,30 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import type { DonationMeta, PresignedRequest } from '@calab/community';
+import type { NewShare, ShareLimits } from '@calab/community';
 import {
-  DonationRunner,
-  MAX_CHUNK_BYTES,
-  MAX_DONATION_BYTES,
-  type DonationApi,
-  type DonationJob,
-  type DonationPhase,
-  type DonationStore,
+  ShareRunner,
+  limitsError,
+  type RecordingMeta,
+  type ShareFileStore,
+  type ShareJob,
+  type SharePhase,
+  type ShareRunnerApi,
   type WorkerLike,
-} from '../lib/donation-runner.ts';
-import type { DonationEvent, DonationRequest } from '../workers/donation-types.ts';
+} from '../lib/share-runner.ts';
+import type { ShareWorkerEvent, ShareWorkerRequest } from '../workers/share-types.ts';
 
 // ---------------------------------------------------------------------------
 // Fakes
 // ---------------------------------------------------------------------------
 
 /**
- * A donation worker that emits `chunks` (their sizes in bytes) after `start`,
+ * A share worker that emits `chunks` (their sizes in bytes) after `start`,
  * one more each time the previous one is acked, then `done`. `cancel` makes it
  * answer `cancelled`.
  */
 class FakeWorker implements WorkerLike {
-  onmessage: ((e: MessageEvent<DonationEvent>) => void) | null = null;
+  onmessage: ((e: MessageEvent<ShareWorkerEvent>) => void) | null = null;
   onerror: ((e: ErrorEvent) => void) | null = null;
-  readonly received: DonationRequest[] = [];
+  readonly received: ShareWorkerRequest[] = [];
   terminated = false;
   private next = 0;
   private readonly sizes: number[];
@@ -39,8 +39,8 @@ class FakeWorker implements WorkerLike {
     this.fakeBytes = opts.fakeBytes ?? false;
   }
 
-  private emit(msg: DonationEvent): void {
-    queueMicrotask(() => this.onmessage?.({ data: msg } as MessageEvent<DonationEvent>));
+  private emit(msg: ShareWorkerEvent): void {
+    queueMicrotask(() => this.onmessage?.({ data: msg } as MessageEvent<ShareWorkerEvent>));
   }
 
   private sendNext(): void {
@@ -56,7 +56,7 @@ class FakeWorker implements WorkerLike {
     this.emit({ type: 'chunk', index: i, firstFrame: i, frames: 1, bytes });
   }
 
-  postMessage(msg: DonationRequest): void {
+  postMessage(msg: ShareWorkerRequest): void {
     this.received.push(msg);
     if (msg.type === 'start') this.sendNext();
     else if (msg.type === 'ack') this.sendNext();
@@ -70,87 +70,135 @@ class FakeWorker implements WorkerLike {
 
 function memStore() {
   const files = new Map<string, Uint8Array>();
-  const store: DonationStore = {
+  const store: ShareFileStore = {
     write: async (name, bytes) => void files.set(name, bytes),
-    read: async (name) => {
+    file: async (name) => {
       const b = files.get(name);
       if (!b) throw new Error(`no ${name}`);
-      return b;
+      return new Blob([b as BlobPart]);
     },
     remove: async (name) => void files.delete(name),
   };
   return { files, store };
 }
 
-interface Calls {
-  log: string[];
-  created: { meta: DonationMeta; files: { name: string; bytes: number }[] }[];
-  puts: { name: string; bytes: number }[];
+const GiB = 1024 ** 3;
+
+function limits(over: Partial<ShareLimits> = {}): ShareLimits {
+  return {
+    max_share_bytes: 500 * GiB,
+    open_max: 3,
+    open_used: 0,
+    personal: { limit: 500 * GiB, used: 0 },
+    labs: [{ lab_id: 'lab-1', limit: 500 * GiB, used: 0 }],
+    global_free: 3000 * GiB,
+    lab_limit_default: 500 * GiB,
+    global_cap: 3000 * GiB,
+    global_used: 0,
+    ...over,
+  };
 }
 
-/** An API that records every call; `failPut(name, attempt)` makes that PUT throw. */
-function fakeApi(opts: { failPut?: (name: string, attempt: number) => boolean } = {}) {
-  const calls: Calls = { log: [], created: [], puts: [] };
+interface Calls {
+  log: string[];
+  created: NewShare[];
+  uploads: { name: string; bytes: number }[];
+}
+
+/** An API that records every call; `failUpload(name, attempt)` makes that upload throw. */
+function fakeApi(
+  opts: {
+    limits?: ShareLimits;
+    failUpload?: (name: string, attempt: number) => boolean;
+  } = {},
+) {
+  const calls: Calls = { log: [], created: [], uploads: [] };
   const attempts = new Map<string, number>();
-  const api: DonationApi = {
-    createDonation: async (meta, files) => {
+  const api: ShareRunnerApi = {
+    getShareLimits: async () => {
+      calls.log.push('limits');
+      return opts.limits ?? limits();
+    },
+    sha256File: async (blob) => {
+      const name = (blob as File).name;
+      calls.log.push(`hash ${name}`);
+      return `sha-${name}-${blob.size}`;
+    },
+    createShare: async (share) => {
       calls.log.push('create');
-      calls.created.push({ meta, files: files.map((f) => ({ ...f })) });
-      return 'don-1';
+      calls.created.push(structuredClone(share));
+      return 'share-1';
     },
-    donationUploadUrl: async (id, name) => {
-      calls.log.push(`url ${name}`);
-      return { url: `https://r2.test/${id}/${name}`, headers: {}, expires_in: 900 };
+    uploadShareFile: async (_id, file, o) => {
+      const attempt = (attempts.get(file.name) ?? 0) + 1;
+      attempts.set(file.name, attempt);
+      calls.log.push(`upload ${file.name}`);
+      if (opts.failUpload?.(file.name, attempt)) throw new Error('network down');
+      o?.onProgress?.(file.size, file.size);
+      calls.uploads.push({ name: file.name, bytes: file.size });
     },
-    putPresigned: async (req: PresignedRequest, bytes) => {
-      const name = req.url.slice(req.url.lastIndexOf('/') + 1);
-      const attempt = (attempts.get(name) ?? 0) + 1;
-      attempts.set(name, attempt);
-      calls.log.push(`put ${name}`);
-      if (opts.failPut?.(name, attempt)) throw new Error('network down');
-      calls.puts.push({ name, bytes: bytes.length });
+    finishShare: async () => {
+      calls.log.push('finish');
+      return 'uploaded';
     },
-    finishDonation: async () => void calls.log.push('finish'),
-    withdrawDonation: async () => void calls.log.push('withdraw'),
+    deleteShare: async () => void calls.log.push('delete'),
   };
   return { api, calls };
 }
 
 const GEOMETRY = { width: 4, height: 3, frameCount: 10, bitDepth: 8 };
 
-function job(over: Partial<DonationMeta> = {}, geometry = GEOMETRY): DonationJob {
-  const meta: DonationMeta = {
+function job(
+  over: Partial<ShareJob['share']> = {},
+  geometry = GEOMETRY,
+  metaOver: Partial<RecordingMeta> = {},
+): ShareJob {
+  const meta: RecordingMeta = {
     indicator: 'GCaMP6f',
     species: 'mouse',
     brain_region: 'CA1',
     scope: 'UCLA Miniscope v4',
+    expression: null,
+    preparation: null,
+    behavior: null,
+    depth_um: null,
+    led_power: null,
     fps: 20,
     width: geometry.width,
     height: geometry.height,
     n_frames: geometry.frameCount,
     bytes_per_pixel: geometry.bitDepth === 16 ? 2 : 1,
     cala_version: 'test',
-    rights_attested: true,
-    protocol_attested: true,
-    contact_ok: false,
-    ...over,
+    dataset_hash: null,
+    ...metaOver,
   };
   return {
-    meta,
+    share: {
+      lab_id: null,
+      title: 'rec-1',
+      notes: 'a note',
+      meta,
+      benchmark_ok: false,
+      rights_attested: true,
+      protocol_attested: true,
+      credit_name: 'Jane Doe',
+      credit_lab: 'Doe Lab',
+      contact_ok: true,
+      ...over,
+    },
     encode: { source: { entries: [] }, fps: 20, expect: geometry },
     timestamps: new TextEncoder().encode('Frame Number,Time Stamp (ms)\n0,0\n'),
     metaJson: new TextEncoder().encode('{"cala_version":"test"}'),
   };
 }
 
-function runner(worker: FakeWorker, api: DonationApi, store: DonationStore) {
-  const states: DonationPhase[] = [];
-  const r = new DonationRunner({
+function runner(worker: FakeWorker, api: ShareRunnerApi, store: ShareFileStore) {
+  const states: SharePhase[] = [];
+  const r = new ShareRunner({
     worker: () => worker,
     api,
     store,
     onState: (s) => states.push(s),
-    sleep: () => Promise.resolve(),
   });
   return { r, states };
 }
@@ -159,8 +207,8 @@ function runner(worker: FakeWorker, api: DonationApi, store: DonationStore) {
 // Tests
 // ---------------------------------------------------------------------------
 
-describe('DonationRunner', () => {
-  it('encodes, creates with the exact sizes, uploads in order and finishes once', async () => {
+describe('ShareRunner', () => {
+  it('checks limits, encodes, hashes every file, creates, uploads in order and finishes once', async () => {
     const worker = new FakeWorker([100, 70, 30]);
     const { api, calls } = fakeApi();
     const { files, store } = memStore();
@@ -169,34 +217,96 @@ describe('DonationRunner', () => {
 
     const end = await r.run(j);
 
-    const extras = j.timestamps!.length + j.metaJson.length;
-    expect(end).toEqual({ kind: 'done', donationId: 'don-1', bytes: 200 + extras });
-    expect(calls.created).toHaveLength(1);
-    expect(calls.created[0].files).toEqual([
-      { name: 'frames-0000.calaraw.gz', bytes: 100 },
-      { name: 'frames-0001.calaraw.gz', bytes: 70 },
-      { name: 'frames-0002.calaraw.gz', bytes: 30 },
-      { name: 'timestamps.csv', bytes: j.timestamps!.length },
-      { name: 'meta.json', bytes: j.metaJson.length },
+    const ts = j.timestamps!.length;
+    const mj = j.metaJson.length;
+    expect(end).toEqual({ kind: 'done', shareId: 'share-1', bytes: 200 + ts + mj });
+    const names = [
+      'frames-0000.calaraw.gz',
+      'frames-0001.calaraw.gz',
+      'frames-0002.calaraw.gz',
+      'timestamps.csv',
+      'meta.json',
+    ];
+    // Order: limits, every hash, create, every upload in order, finish.
+    expect(calls.log).toEqual([
+      'limits',
+      ...names.map((n) => `hash ${n}`),
+      'create',
+      ...names.map((n) => `upload ${n}`),
+      'finish',
     ]);
-    expect(calls.created[0].meta).toBe(j.meta);
-    // Upload sizes are the chunk byte lengths, in the declared order.
-    expect(calls.puts).toEqual(calls.created[0].files);
-    expect(calls.log.filter((c) => c === 'finish')).toHaveLength(1);
-    expect(calls.log.at(-1)).toBe('finish');
-    expect(calls.log.indexOf('create')).toBeLessThan(
-      calls.log.indexOf('put frames-0000.calaraw.gz'),
+    expect(calls.created).toHaveLength(1);
+    const created = calls.created[0];
+    expect(created.files).toEqual([
+      { name: names[0], bytes: 100, sha256: `sha-${names[0]}-100`, kind: 'raw-imaging' },
+      { name: names[1], bytes: 70, sha256: `sha-${names[1]}-70`, kind: 'raw-imaging' },
+      { name: names[2], bytes: 30, sha256: `sha-${names[2]}-30`, kind: 'raw-imaging' },
+      {
+        name: 'timestamps.csv',
+        bytes: ts,
+        sha256: `sha-timestamps.csv-${ts}`,
+        kind: 'raw-imaging',
+      },
+      { name: 'meta.json', bytes: mj, sha256: `sha-meta.json-${mj}`, kind: 'raw-imaging' },
+    ]);
+    expect(created).toMatchObject({
+      lab_id: null,
+      app: 'cala',
+      kinds: ['raw-imaging'],
+      title: 'rec-1',
+      notes: 'a note',
+      benchmark_ok: false,
+      rights_attested: true,
+      protocol_attested: true,
+      credit_name: 'Jane Doe',
+      credit_lab: 'Doe Lab',
+      contact_ok: true,
+    });
+    expect(created.meta).toEqual(j.share.meta);
+    // Only the fields `create` knows (the edge function rejects any other).
+    expect(Object.keys(created).sort()).toEqual(
+      [
+        'lab_id',
+        'app',
+        'kinds',
+        'title',
+        'notes',
+        'meta',
+        'files',
+        'benchmark_ok',
+        'rights_attested',
+        'protocol_attested',
+        'credit_name',
+        'credit_lab',
+        'contact_ok',
+      ].sort(),
     );
+    expect(calls.uploads).toEqual(created.files.map((f) => ({ name: f.name, bytes: f.bytes })));
     // Every chunk was acked, the worker is gone, and the local files are deleted.
     expect(
       worker.received.filter((m) => m.type === 'ack').map((m) => (m as { index: number }).index),
     ).toEqual([0, 1, 2]);
     expect(worker.terminated).toBe(true);
     expect(files.size).toBe(0);
-    expect(states.some((s) => s.kind === 'encoding')).toBe(true);
-    expect(
-      states.filter((s) => s.kind === 'uploading').map((s) => (s as { index: number }).index),
-    ).toEqual([0, 1, 2, 3, 4]);
+    const kinds = states.map((s) => s.kind);
+    expect(kinds).toContain('checking');
+    expect(kinds).toContain('encoding');
+    expect(kinds).toContain('hashing');
+    expect(kinds.indexOf('hashing')).toBeLessThan(kinds.indexOf('creating'));
+    const uploading = states.filter((s) => s.kind === 'uploading') as Extract<
+      SharePhase,
+      { kind: 'uploading' }
+    >[];
+    expect([...new Set(uploading.map((s) => s.index))]).toEqual([0, 1, 2, 3, 4]);
+    expect(uploading.at(-1)!.sentBytes).toBe(200 + ts + mj);
+  });
+
+  it('shares into the chosen lab', async () => {
+    const { api, calls } = fakeApi();
+    const { store } = memStore();
+    const { r } = runner(new FakeWorker([10]), api, store);
+    await r.run(job({ lab_id: 'lab-1', benchmark_ok: true }));
+    expect(calls.created[0]).toMatchObject({ lab_id: 'lab-1', benchmark_ok: true });
   });
 
   it('declares no timestamps.csv when the recording has none', async () => {
@@ -211,64 +321,38 @@ describe('DonationRunner', () => {
     ]);
   });
 
-  it('retries a failed upload with a fresh URL and then succeeds', async () => {
-    const { api, calls } = fakeApi({
-      failPut: (name, attempt) => name === 'frames-0001.calaraw.gz' && attempt <= 2,
-    });
-    const { store } = memStore();
-    const { r, states } = runner(new FakeWorker([10, 20]), api, store);
-
-    const end = await r.run(job());
-
-    expect(end.kind).toBe('done');
-    expect(calls.log.filter((c) => c === 'url frames-0001.calaraw.gz')).toHaveLength(3);
-    expect(calls.puts.map((p) => p.name)).toEqual([
-      'frames-0000.calaraw.gz',
-      'frames-0001.calaraw.gz',
-      'timestamps.csv',
-      'meta.json',
-    ]);
-    expect(calls.log.filter((c) => c === 'finish')).toHaveLength(1);
-    const attempts = states
-      .filter((s) => s.kind === 'uploading' && s.name === 'frames-0001.calaraw.gz')
-      .map((s) => (s as { attempt: number }).attempt);
-    expect(attempts).toEqual([1, 2, 3]);
-  });
-
-  it('gives up after 3 retries: error, no finish, local files kept for a resume', async () => {
+  it('a failed upload keeps the local files; resume continues without hashing or creating again', async () => {
     let down = true;
     const { api, calls } = fakeApi({
-      failPut: (name) => down && name === 'frames-0001.calaraw.gz',
+      failUpload: (name) => down && name === 'frames-0001.calaraw.gz',
     });
     const { files, store } = memStore();
     const { r } = runner(new FakeWorker([10, 20]), api, store);
 
     const end = await r.run(job());
 
-    expect(end.kind).toBe('error');
-    expect(end).toMatchObject({ resumable: true });
-    expect((end as { message: string }).message).toMatch(/frames-0001\.calaraw\.gz failed 4 times/);
-    expect(calls.log.filter((c) => c === 'put frames-0001.calaraw.gz')).toHaveLength(4);
+    expect(end).toMatchObject({ kind: 'error', resumable: true, message: 'network down' });
     expect(calls.log).not.toContain('finish');
     expect(files.size).toBe(2);
 
-    // Resume continues with the failed file, without creating the donation again.
     down = false;
     const resumed = await r.resume();
     expect(resumed.kind).toBe('done');
     expect(calls.log.filter((c) => c === 'create')).toHaveLength(1);
-    expect(calls.puts.filter((p) => p.name === 'frames-0000.calaraw.gz')).toHaveLength(1);
+    expect(calls.log.filter((c) => c.startsWith('hash '))).toHaveLength(4);
+    expect(calls.uploads.filter((p) => p.name === 'frames-0000.calaraw.gz')).toHaveLength(1);
+    expect(calls.log.filter((c) => c === 'upload frames-0001.calaraw.gz')).toHaveLength(2);
     expect(calls.log.filter((c) => c === 'finish')).toHaveLength(1);
     expect(files.size).toBe(0);
   });
 
-  it('discard after a failed upload withdraws the donation and deletes the local files', async () => {
-    const { api, calls } = fakeApi({ failPut: () => true });
+  it('discard after a failed upload deletes the share and the local files', async () => {
+    const { api, calls } = fakeApi({ failUpload: () => true });
     const { files, store } = memStore();
     const { r } = runner(new FakeWorker([10]), api, store);
     await r.run(job());
     await r.discard();
-    expect(calls.log).toContain('withdraw');
+    expect(calls.log).toContain('delete');
     expect(files.size).toBe(0);
     expect(r.phase().kind).toBe('idle');
   });
@@ -278,7 +362,7 @@ describe('DonationRunner', () => {
     const { api, calls } = fakeApi();
     const { files, store } = memStore();
     // The store cancels the run once the first chunk is written.
-    const r: DonationRunner = new DonationRunner({
+    const r: ShareRunner = new ShareRunner({
       worker: () => worker,
       api,
       store: {
@@ -293,68 +377,90 @@ describe('DonationRunner', () => {
 
     expect(end.kind).toBe('cancelled');
     expect(worker.received.some((m) => m.type === 'cancel')).toBe(true);
-    expect(calls.log).toEqual([]);
+    expect(calls.log).toEqual(['limits']);
     expect(files.size).toBe(0);
     expect(worker.terminated).toBe(true);
   });
 
-  it('cancel while uploading withdraws the created donation', async () => {
+  it('cancel while uploading aborts the upload and deletes the created share', async () => {
     const { store, files } = memStore();
     const base = fakeApi();
-    // The API cancels the run once the first file is sent.
-    const r: DonationRunner = new DonationRunner({
+    // The upload hangs until it is aborted; the test cancels once it started.
+    let started: () => void = () => {};
+    const uploadStarted = new Promise<void>((resolve) => (started = resolve));
+    const r: ShareRunner = new ShareRunner({
       worker: () => new FakeWorker([10, 20]),
       api: {
         ...base.api,
-        putPresigned: async (req, bytes) => {
-          await base.api.putPresigned(req, bytes);
-          r.cancel();
-        },
+        uploadShareFile: (_id, _file, o) =>
+          new Promise<void>((_resolve, reject) => {
+            started();
+            o?.signal?.addEventListener('abort', () => reject(o.signal!.reason));
+          }),
       },
       store,
-      sleep: async () => {},
     });
-    const end = await r.run(job());
+    const run = r.run(job());
+    await uploadStarted;
+    r.cancel();
+    const end = await run;
     expect(end.kind).toBe('cancelled');
-    expect(base.calls.puts).toHaveLength(1);
-    expect(base.calls.log).toContain('withdraw');
+    expect(base.calls.log).toContain('create');
+    expect(base.calls.log).toContain('delete');
     expect(base.calls.log).not.toContain('finish');
     expect(files.size).toBe(0);
   });
 
-  it('refuses a recording whose estimated size is above the cap before encoding or creating', async () => {
-    // 2048 x 2048 x 16-bit x 3000 frames ~ 15 GB compressed.
+  it('refuses before encoding when the limits say no: too many open shares', async () => {
+    const worker = new FakeWorker([10]);
+    const { api, calls } = fakeApi({ limits: limits({ open_used: 3 }) });
+    const { store } = memStore();
+    const { r } = runner(worker, api, store);
+    const end = await r.run(job());
+    expect(end).toMatchObject({ kind: 'error', resumable: false });
+    expect((end as { message: string }).message).toMatch(/3 shares uploading or awaiting review/);
+    expect(worker.received).toEqual([]);
+    expect(calls.log).toEqual(['limits']);
+  });
+
+  it('refuses before encoding a recording estimated above the per-share limit', async () => {
+    // 2048 x 2048 x 16-bit x 3000 frames ~ 15 GB compressed, over a 10 GiB limit.
     const big = { width: 2048, height: 2048, frameCount: 3000, bitDepth: 16 };
     const worker = new FakeWorker([10]);
-    const { api, calls } = fakeApi();
+    const { api, calls } = fakeApi({ limits: limits({ max_share_bytes: 10 * GiB }) });
     const { store } = memStore();
     const { r } = runner(worker, api, store);
     const end = await r.run(job({}, big));
     expect(end.kind).toBe('error');
-    expect((end as { message: string }).message).toMatch(/limit per shared recording/);
+    expect((end as { message: string }).message).toMatch(/above the 10\.0 GB limit per share/);
     expect(worker.received).toEqual([]);
-    expect(calls.log).toEqual([]);
+    expect(calls.log).toEqual(['limits']);
   });
 
-  it('refuses before create when the compressed chunks pass the cap', async () => {
-    // 103 chunks at the 100 MiB chunk limit: 10.06 GiB, over the 10 GiB cap.
-    const worker = new FakeWorker(new Array<number>(103).fill(MAX_CHUNK_BYTES), {
-      fakeBytes: true,
-    });
+  it('a 15 GB recording fits the default 500 GB limit (no 10 GB cap)', async () => {
+    const big = { width: 2048, height: 2048, frameCount: 3000, bitDepth: 16 };
     const { api, calls } = fakeApi();
+    const { store } = memStore();
+    const { r } = runner(new FakeWorker([10]), api, store);
+    const end = await r.run(job({}, big));
+    expect(end.kind).toBe('done');
+    expect(calls.log).toContain('create');
+  });
+
+  it('refuses before create when the compressed chunks pass the per-share limit', async () => {
+    const worker = new FakeWorker(new Array<number>(3).fill(GiB), { fakeBytes: true });
+    const { api, calls } = fakeApi({ limits: limits({ max_share_bytes: 2.5 * GiB }) });
     const { files, store } = memStore();
     const { r } = runner(worker, api, store);
     const end = await r.run(job());
-    expect(end.kind).toBe('error');
-    expect(end).toMatchObject({ resumable: false });
-    expect((end as { message: string }).message).toMatch(/larger than the 10\.0 GB limit/);
-    expect(102 * MAX_CHUNK_BYTES).toBeLessThanOrEqual(MAX_DONATION_BYTES);
-    expect(calls.log).toEqual([]);
+    expect(end).toMatchObject({ kind: 'error', resumable: false });
+    expect((end as { message: string }).message).toMatch(/larger than the 2\.5 GB limit per share/);
+    expect(calls.log).toEqual(['limits']);
     expect(worker.received.some((m) => m.type === 'cancel')).toBe(true);
     expect(files.size).toBe(0);
   });
 
-  it('refuses without both consent boxes ticked', async () => {
+  it('refuses without both consent boxes ticked, before asking for limits', async () => {
     const worker = new FakeWorker([10]);
     const { api, calls } = fakeApi();
     const { store } = memStore();
@@ -367,13 +473,13 @@ describe('DonationRunner', () => {
 
   it('reports an encoder error without creating anything', async () => {
     const worker = new FakeWorker([10]);
-    worker.postMessage = (msg: DonationRequest) => {
+    worker.postMessage = (msg: ShareWorkerRequest) => {
       worker.received.push(msg);
       if (msg.type === 'start') {
         queueMicrotask(() =>
           worker.onmessage?.({
             data: { type: 'error', message: '0.avi: bad frame' },
-          } as MessageEvent<DonationEvent>),
+          } as MessageEvent<ShareWorkerEvent>),
         );
       }
     };
@@ -382,6 +488,33 @@ describe('DonationRunner', () => {
     const { r } = runner(worker, api, store);
     const end = await r.run(job());
     expect(end).toEqual({ kind: 'error', message: '0.avi: bad frame', resumable: false });
-    expect(calls.log).toEqual([]);
+    expect(calls.log).toEqual(['limits']);
+  });
+});
+
+describe('limitsError', () => {
+  it('passes a share that fits', () => {
+    expect(limitsError(limits(), null, GiB)).toBeNull();
+    expect(limitsError(limits(), 'lab-1', GiB)).toBeNull();
+  });
+
+  it('names the limit that refuses', () => {
+    expect(limitsError(limits(), null, 600 * GiB, true)).toBe(
+      'This recording is about 600.0 GB compressed, above the 500.0 GB limit per share.',
+    );
+    expect(limitsError(limits({ open_used: 3 }), null, GiB)).toMatch(/Storage page/);
+    expect(
+      limitsError(limits({ personal: { limit: 500 * GiB, used: 499.5 * GiB } }), null, GiB),
+    ).toMatch(/does not fit your personal space: 499\.5 GB of 500\.0 GB used/);
+    expect(
+      limitsError(
+        limits({ labs: [{ lab_id: 'lab-1', limit: 10 * GiB, used: 9.5 * GiB }] }),
+        'lab-1',
+        GiB,
+      ),
+    ).toMatch(/does not fit the lab's space/);
+    expect(limitsError(limits({ global_free: 0.5 * GiB }), null, GiB)).toMatch(
+      /CaLab storage is full/,
+    );
   });
 });

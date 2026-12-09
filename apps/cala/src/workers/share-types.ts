@@ -1,22 +1,22 @@
 /**
- * Messages between the main thread and the donation worker
- * (`donation-worker.ts`, docs/data-donation.md). One worker per donation: it
+ * Messages between the main thread and the share worker
+ * (`share-worker.ts`, docs/data-sharing.md). One worker per share: it
  * opens its own `FrameSource` over the recording's files, encodes every frame
  * as CALARAW1 chunks and posts each chunk back (transferred). It stays at most
- * `DONATION_CHUNKS_AHEAD` chunks ahead of the acks, so memory stays at a few
+ * `SHARE_CHUNKS_AHEAD` chunks ahead of the acks, so memory stays at a few
  * chunks however long the recording is.
  */
 import type { FolderEntry, SessionInput } from '../lib/frame-source.ts';
 
 /** Chunks the worker may have posted without an ack. */
-export const DONATION_CHUNKS_AHEAD = 2;
+export const SHARE_CHUNKS_AHEAD = 2;
 
 /** The recording to encode: a folder's files, or sessions opened as one recording. */
-export type DonationSource = { entries: FolderEntry[] } | { sessions: SessionInput[] };
+export type ShareSource = { entries: FolderEntry[] } | { sessions: SessionInput[] };
 
-/** What the donation worker needs to open and encode a recording. */
-export interface DonationEncodeInput {
-  source: DonationSource;
+/** What the share worker needs to open and encode a recording. */
+export interface ShareEncodeInput {
+  source: ShareSource;
   /** Frame rate written into every chunk header, Hz. */
   fps: number;
   /** What the main thread saw when it opened the recording: the worker refuses a mismatch. */
@@ -25,15 +25,15 @@ export interface DonationEncodeInput {
   chunkBytes?: number;
 }
 
-/** Main thread -> donation worker. */
-export type DonationRequest =
-  | { type: 'start'; input: DonationEncodeInput }
+/** Main thread -> share worker. */
+export type ShareWorkerRequest =
+  | { type: 'start'; input: ShareEncodeInput }
   /** Chunk `index` is stored: the worker may run further ahead. */
   | { type: 'ack'; index: number }
   | { type: 'cancel' };
 
-/** Donation worker -> main thread. */
-export type DonationEvent =
+/** Share worker -> main thread. */
+export type ShareWorkerEvent =
   /** Frames read so far. */
   | { type: 'progress'; frames: number }
   | {
