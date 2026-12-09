@@ -511,7 +511,7 @@ card at the top of the tab; the rail's alert line names it too.
   failed) and, in a Joint run, each boundary's health badge. A session is written only once
   its file is on disk; when the project's files cannot be updated after a run file is
   written, a red card under the status says so (the run goes on).
-- **Share recording** (a recording opened from files, when the app is connected to the
+- **Share data** (a recording opened from files, when the app is connected to the
   CaLab community backend): see [Sharing a recording](#sharing-a-recording).
 
 **Export** is on the rail, in the place of the run's buttons, once there is a result
@@ -986,15 +986,21 @@ never changed. See the README for the protocol and the full option list.
 
 ## Sharing a recording
 
-The **Run** tab of an opened recording (not a live source) has a **Share recording**
-button, shown when the app is connected to the CaLab community backend. A shared recording is
-**CaLab only**: only the CaLab team uses it, to develop and benchmark cala, and the raw data is
-never shared. Nothing is uploaded until you sign in with your email, fill in the form (indicator,
-species, brain region, scope) and tick both consent boxes. The raw frames are
-then compressed without loss in the browser (about 1.65x smaller, up to 10 GB per shared recording) and
-uploaded with `timeStamps.csv` (if the recording has one) and the file names, never folder paths.
-**My shared recordings** lists what you sent, whether it is in the benchmark, and lets you withdraw
-it until the lab has taken it in. After that, contact the CaLab team to have it removed.
+The **Run** tab of an opened recording (not a live source) has a **Share data**
+button, shown when the app is connected to the CaLab community backend. It shares the
+recording through CaLab storage, into your personal space or one of your labs. Who sees it:
+you, the members of that lab (if you pick one) and the CaLab team; nothing is public. The
+CaLab team reviews each share, then backs it up to the lab server. Tick **The CaLab team may
+use this recording to develop and benchmark CaLab tools** to allow that (off by default).
+
+Nothing is uploaded until you sign in with your email, fill in the form (title, indicator,
+species, brain region, scope) and tick both consent boxes. The raw frames are then compressed
+without loss in the browser (about 1.65x smaller) and uploaded with `timeStamps.csv` (if the
+recording has one) and the file names, never folder paths. A share holds up to 500 GB, and
+you can have 3 shares uploading or awaiting review at a time; the form says when a limit is
+reached. **My shared recordings** lists your cala shares with their status (uploading,
+awaiting review, approved, backed up, rejected, deleted) and lets you delete one at any time;
+the Storage page (linked there) manages all your shares and your labs.
 
 ## Known limitations
 

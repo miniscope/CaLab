@@ -9,6 +9,8 @@
 --   - analytics_sessions, analytics_events     (INSERT, UPDATE, SELECT)
 --   - field_options                            (INSERT as anon — denied)
 --   - cala_donations                           (SELECT, INSERT, UPDATE, DELETE)
+--   - shares                                   (SELECT, INSERT, UPDATE, DELETE;
+--                                                share_create and objects_purged, 023)
 --
 -- Failures RAISE EXCEPTION; a clean run ends with the final NOTICE. The
 -- scripts/test-rls.sh runner grep's stderr for EXCEPTION to set exit code.
@@ -1208,6 +1210,279 @@ SELECT assert_denied(
 SELECT assert_allowed(
   $sql$UPDATE cala_donations SET subject_age = 'P1Y2M' WHERE id = 'd0000000-0000-0000-0000-00000000000d'$sql$,
   'cala_donations combined ISO age allowed');
+ROLLBACK;
+
+-- ── shares (022) ─────────────────────────────────────────────────────────
+-- Rows are written only by the `share` edge function (service_role). A user
+-- reads their own shares only; an admin reads everything; nobody writes
+-- through the API.
+--
+-- Shares: s1 + s5 alice, s2 bob, s3 + s4 carol.
+
+INSERT INTO auth.users (id, email, raw_app_meta_data, is_anonymous) VALUES
+  ('55555555-5555-5555-5555-555555555555', 'carol@test', '{}', false);
+
+BEGIN;
+SET LOCAL ROLE service_role;
+INSERT INTO shares (
+  id, user_id, app, kinds, title, files, declared_bytes,
+  rights_attested, protocol_attested, contact_ok, terms_version, status
+) VALUES
+  ('5a000000-0000-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111',
+   'cala', '{raw-imaging}', 's1', '[{"name":"a.avi","bytes":100,"sha256":"x","kind":"raw-imaging"}]',
+   100, true, true, false, '2026-12-v1', 'uploaded'),
+  ('5a000000-0000-0000-0000-000000000002', '22222222-2222-2222-2222-222222222222',
+   'cabana', '{behavior,traces}', 's2', '[{"name":"b.csv","bytes":200,"sha256":"x","kind":"behavior"}]',
+   200, true, true, true, '2026-12-v1', 'approved'),
+  ('5a000000-0000-0000-0000-000000000005', '11111111-1111-1111-1111-111111111111',
+   'general', '{other}', 's5', '[{"name":"c.txt","bytes":50,"sha256":"x","kind":"other"}]',
+   50, true, true, true, '2026-12-v1', 'rejected'),
+  ('5a000000-0000-0000-0000-000000000003', '55555555-5555-5555-5555-555555555555',
+   'cala', '{raw-imaging}', 's3', '[{"name":"d.avi","bytes":400,"sha256":"x","kind":"raw-imaging"}]',
+   400, true, true, true, '2026-12-v1', 'uploading'),
+  ('5a000000-0000-0000-0000-000000000004', '55555555-5555-5555-5555-555555555555',
+   'catune', '{results}', 's4', '[{"name":"e.zip","bytes":800,"sha256":"x","kind":"results"}]',
+   800, true, true, true, '2026-12-v1', 'deleted');
+COMMIT;
+
+-- alice: her own two shares, nobody else's.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares$sql$, 2,
+  'shares alice sees her own shares');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE user_id <> '11111111-1111-1111-1111-111111111111'$sql$, 0,
+  'shares alice cannot see other users'' shares');
+ROLLBACK;
+
+-- bob: only his share.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated"}';
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares$sql$, 1,
+  'shares bob sees only his own share');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$, 0,
+  'shares bob cannot see alice''s share');
+ROLLBACK;
+
+-- carol: only her own shares.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"55555555-5555-5555-5555-555555555555","role":"authenticated"}';
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares$sql$, 2,
+  'shares carol sees only her own shares');
+ROLLBACK;
+
+-- admin: everything.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"33333333-3333-3333-3333-333333333333","role":"authenticated","app_metadata":{"role":"admin"}}';
+SELECT assert_row_count($sql$SELECT COUNT(*)::int FROM shares$sql$, 5, 'shares admin sees every share');
+ROLLBACK;
+
+-- anon: nothing, and no writes.
+BEGIN;
+SET LOCAL ROLE anon;
+SELECT assert_row_count($sql$SELECT COUNT(*)::int FROM shares$sql$, 0, 'shares anon sees nothing');
+SELECT assert_denied(
+  $sql$INSERT INTO shares (user_id, app, kinds, title, files, declared_bytes, rights_attested,
+    protocol_attested, contact_ok, terms_version) VALUES ('11111111-1111-1111-1111-111111111111',
+    'cala', '{other}', 'x', '[{}]', 1, true, true, true, '2026-12-v1')$sql$,
+  'shares anon INSERT denied');
+SELECT assert_denied(
+  $sql$DELETE FROM shares$sql$,
+  'shares anon DELETE denied');
+ROLLBACK;
+
+-- authenticated (even the owner): no INSERT, UPDATE or DELETE.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+SELECT assert_denied(
+  $sql$INSERT INTO shares (user_id, app, kinds, title, files, declared_bytes, rights_attested,
+    protocol_attested, contact_ok, terms_version) VALUES ('11111111-1111-1111-1111-111111111111',
+    'cala', '{other}', 'x', '[{}]', 1, true, true, true, '2026-12-v1')$sql$,
+  'shares owner INSERT denied');
+SELECT assert_denied(
+  $sql$UPDATE shares SET status = 'approved' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares owner UPDATE of status denied');
+SELECT assert_denied(
+  $sql$UPDATE shares SET declared_bytes = 1 WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares owner UPDATE of declared_bytes denied');
+SELECT assert_denied(
+  $sql$DELETE FROM shares WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares owner DELETE denied');
+SELECT assert_denied(
+  $sql$SELECT public.share_usage_user('11111111-1111-1111-1111-111111111111')$sql$,
+  'share_usage_user() not callable by authenticated');
+SELECT assert_denied(
+  $sql$SELECT public.share_usage_total()$sql$,
+  'share_usage_total() not callable by authenticated');
+SELECT assert_denied(
+  $sql$SELECT public.share_upload_claim('5a000000-0000-0000-0000-000000000003', 'd.avi', 'u')$sql$,
+  'share_upload_claim() not callable by authenticated');
+ROLLBACK;
+
+-- Admin reads everything but writes nothing either (the edge function does).
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"33333333-3333-3333-3333-333333333333","role":"authenticated","app_metadata":{"role":"admin"}}';
+SELECT assert_denied(
+  $sql$UPDATE shares SET status = 'approved' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares admin UPDATE denied');
+ROLLBACK;
+
+-- Helpers (service role) and CHECKs.
+BEGIN;
+SET LOCAL ROLE service_role;
+SELECT assert_row_count(
+  $sql$SELECT public.share_usage_user('11111111-1111-1111-1111-111111111111')::int$sql$, 100,
+  'share_usage_user counts a user''s shares, not rejected ones');
+SELECT assert_row_count(
+  $sql$SELECT public.share_usage_user('55555555-5555-5555-5555-555555555555')::int$sql$, 400,
+  'share_usage_user skips deleted shares');
+SELECT assert_row_count(
+  $sql$SELECT public.share_usage_total()::int$sql$, 700,
+  'share_usage_total skips rejected and deleted');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_upload_claim('5a000000-0000-0000-0000-000000000003', 'd.avi', 'up-1') AS id) x WHERE id = 'up-1'$sql$, 1,
+  'share_upload_claim records the first upload id');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_upload_claim('5a000000-0000-0000-0000-000000000003', 'd.avi', 'up-2') AS id) x WHERE id = 'up-1'$sql$, 1,
+  'share_upload_claim keeps the recorded upload id');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_upload_claim('5a000000-0000-0000-0000-000000000001', 'a.avi', 'up-3') AS id) x WHERE id IS NULL$sql$, 1,
+  'share_upload_claim refuses a share that is not uploading');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_upload_release('5a000000-0000-0000-0000-000000000003', 'd.avi', 'up-2') AS ok) x WHERE NOT ok$sql$, 1,
+  'share_upload_release ignores a different upload id');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_upload_release('5a000000-0000-0000-0000-000000000003', 'd.avi', 'up-1') AS ok) x WHERE ok$sql$, 1,
+  'share_upload_release forgets the recorded upload id');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE id = '5a000000-0000-0000-0000-000000000003' AND uploads = '{}'::jsonb$sql$, 1,
+  'share_upload_release leaves no entry');
+SELECT assert_denied(
+  $sql$UPDATE shares SET status = 'published' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares unknown status denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET app = 'imagej' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares unknown app denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET kinds = '{video}' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares unknown kind denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET kinds = '{}' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares empty kinds denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET title = '  ' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares blank title denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET notes = repeat('x', 4001) WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares notes > 4000 chars denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET meta = '[1]' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares non-object meta denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET meta = jsonb_build_object('x', repeat('y', 30000)) WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares oversized meta denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET files = '[]' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares empty files denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET declared_bytes = 0 WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares zero declared_bytes denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET rights_attested = false WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares rights_attested false denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET terms_version = ' ' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares blank terms_version denied', '23514');
+SELECT assert_denied(
+  $sql$UPDATE shares SET uploads = '[]' WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
+  'shares non-object uploads denied', '23514');
+ROLLBACK;
+
+-- ── shares hardening (023) ───────────────────────────────────────────────
+-- share_create checks every limit and inserts under one lock; service role
+-- only. objects_purged starts false and is not writable through the API.
+-- Fixture state: alice has s1 (uploaded, 100 B) and s5 (rejected), both
+-- created today; all shares not rejected / deleted hold 700 B.
+
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+SELECT assert_denied(
+  $sql$SELECT public.share_create(jsonb_build_object('user_id', '11111111-1111-1111-1111-111111111111', 'declared_bytes', 1), 3, 1000, 1000, 10)$sql$,
+  'share_create() not callable by authenticated');
+SELECT assert_denied(
+  $sql$UPDATE shares SET objects_purged = true WHERE id = '5a000000-0000-0000-0000-000000000005'$sql$,
+  'shares owner UPDATE of objects_purged denied');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE NOT objects_purged$sql$, 2,
+  'shares objects_purged readable, false by default');
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE anon;
+SELECT assert_denied(
+  $sql$SELECT public.share_create(jsonb_build_object('user_id', '11111111-1111-1111-1111-111111111111', 'declared_bytes', 1), 3, 1000, 1000, 10)$sql$,
+  'share_create() not callable by anon');
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE service_role;
+CREATE TEMP TABLE new_share (p JSONB) ON COMMIT DROP;
+INSERT INTO new_share VALUES (jsonb_build_object(
+  'user_id', '11111111-1111-1111-1111-111111111111',
+  'uploader_email', 'alice@test',
+  'app', 'general',
+  'kinds', jsonb_build_array('other'),
+  'title', 'new',
+  'notes', null,
+  'meta', '{}'::jsonb,
+  'files', jsonb_build_array(jsonb_build_object('name', 'n.txt', 'bytes', 10, 'sha256', 'x', 'kind', 'other')),
+  'declared_bytes', 10,
+  'benchmark_ok', true,
+  'rights_attested', true,
+  'protocol_attested', true,
+  'credit_name', 'A',
+  'credit_lab', 'L',
+  'contact_ok', false,
+  'terms_version', '2026-12-v1',
+  'status', 'approved'));
+SELECT assert_row_count(
+  $sql$SELECT (public.share_create((SELECT p FROM new_share), 1, 1000, 1000, 10) ->> 'open')::int$sql$, 1,
+  'share_create refuses at the open-shares limit');
+SELECT assert_row_count(
+  $sql$SELECT (public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 2) ->> 'count')::int$sql$, 2,
+  'share_create refuses at the daily create limit (rejected shares count too)');
+SELECT assert_row_count(
+  $sql$SELECT (public.share_create((SELECT p FROM new_share), 3, 105, 1000, 10) ->> 'used')::int$sql$, 100,
+  'share_create refuses above the user storage limit');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 705, 10) AS r) x WHERE r ->> 'reason' = 'global'$sql$, 1,
+  'share_create refuses above the global cap');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE title = 'new'$sql$, 0,
+  'share_create inserts nothing when refused');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 10) AS r) x WHERE r ? 'id'$sql$, 1,
+  'share_create inserts when every limit allows');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE title = 'new' AND status = 'uploading' AND kinds = '{other}' AND NOT objects_purged AND declared_bytes = 10$sql$, 1,
+  'share_create stores the row as uploading, whatever status it was given');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 3) AS r) x WHERE r ->> 'reason' = 'daily'$sql$, 1,
+  'share_create counts the share it just created against the daily limit');
+SELECT assert_allowed(
+  $sql$UPDATE shares SET objects_purged = true WHERE id = '5a000000-0000-0000-0000-000000000005'$sql$,
+  'shares service role sets objects_purged');
 ROLLBACK;
 
 DO $$ BEGIN RAISE NOTICE 'ALL RLS ASSERTIONS PASSED'; END $$;

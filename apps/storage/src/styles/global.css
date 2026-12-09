@@ -1,0 +1,532 @@
+/* Storage page. Built on the shared tokens (packages/ui/src/styles/tokens.css). */
+
+:root {
+  /* Slate-blue accent: selection and focus only. */
+  --accent: #3b5b8c;
+  --accent-hover: #2f4a73;
+  --accent-muted: rgba(59, 91, 140, 0.1);
+}
+
+.storage-main {
+  height: 100%;
+  overflow: auto;
+  background: var(--ground);
+}
+
+.storage-page {
+  max-width: 1080px;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4) var(--space-8);
+  font-size: var(--font-size-md);
+  color: var(--ink-1);
+}
+
+.storage-muted {
+  color: var(--ink-2);
+}
+
+.storage-note,
+.storage-error,
+.storage-ok {
+  margin: var(--space-2) 0;
+}
+
+.storage-error {
+  color: var(--status-critical);
+}
+
+.storage-ok {
+  color: var(--status-ok);
+}
+
+.storage-danger {
+  color: var(--status-critical);
+}
+
+.storage-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.storage-link:hover {
+  text-decoration: underline;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---- Cards ---- */
+
+.storage-intro,
+.storage-new {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.storage-card {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.storage-card--lead {
+  border-left: 4px solid var(--accent);
+}
+
+.storage-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.storage-card__title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-title);
+  font-weight: var(--font-weight-semibold);
+}
+
+.storage-card p {
+  margin: 0 0 var(--space-2);
+}
+
+.storage-steps,
+.storage-list {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-6);
+}
+
+.storage-steps li,
+.storage-list li {
+  margin: var(--space-1) 0;
+}
+
+.storage-signin {
+  margin-top: var(--space-4);
+  max-width: 480px;
+}
+
+.storage-kinds {
+  display: grid;
+  grid-template-columns: minmax(12rem, max-content) 1fr;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-2) 0;
+}
+
+.storage-kinds dt {
+  font-weight: var(--font-weight-medium);
+}
+
+.storage-kinds dd {
+  margin: 0;
+}
+
+.storage-kinds code {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+
+/* ---- Header ---- */
+
+.storage-account {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.storage-account__email {
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+}
+
+/* ---- Signed in ---- */
+
+.storage-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.storage-usagebar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-8);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.storage-usagebar__help {
+  flex: 1 1 280px;
+  max-width: 420px;
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.storage-usage {
+  flex: 1 1 360px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.storage-usage__note {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-sm);
+}
+
+.storage-panel {
+  min-height: 200px;
+}
+
+/* ---- Tables ---- */
+
+.storage-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+
+.storage-table th,
+.storage-table td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.storage-table th {
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.storage-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-table__row--open td {
+  border-bottom-color: transparent;
+}
+
+.storage-table__toggle {
+  display: inline-flex;
+  gap: var(--space-2);
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--ink-1);
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.storage-table__toggle:hover {
+  color: var(--accent);
+}
+
+.storage-table__caret {
+  color: var(--ink-3);
+}
+
+.storage-table__details td {
+  background: var(--inset);
+}
+
+.storage-empty {
+  padding: var(--space-8) var(--space-4);
+  border: 1px dashed var(--line-control);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  text-align: center;
+}
+
+.storage-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.storage-details__notes {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.storage-details__meta {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px var(--space-3);
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.storage-details__meta dt {
+  color: var(--ink-2);
+}
+
+.storage-details__meta dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.storage-details__actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.storage-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.storage-files__item {
+  display: grid;
+  grid-template-columns: 1fr 8rem 6rem 7rem;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.storage-files__name {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  word-break: break-all;
+}
+
+.storage-files__path {
+  display: block;
+  font-size: var(--font-size-xs);
+}
+
+/* ---- New share ---- */
+
+.storage-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.storage-group {
+  margin: 0;
+  padding: var(--space-2) var(--space-4) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.storage-group legend {
+  padding: 0 var(--space-1);
+  color: var(--ink-2);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.storage-field {
+  display: grid;
+  grid-template-columns: 10rem 1fr;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+
+.storage-field__note {
+  margin: calc(-1 * var(--space-1)) 0 var(--space-2) calc(10rem + var(--space-2));
+  font-size: var(--font-size-sm);
+}
+
+.storage-field__label {
+  color: var(--ink-2);
+}
+
+.storage-field input,
+.storage-field select,
+.storage-field textarea {
+  min-width: 0;
+  max-width: 36rem;
+  font: inherit;
+}
+
+.storage-field select {
+  width: 100%;
+  max-width: 24rem;
+}
+
+.storage-field__preset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.storage-check {
+  display: block;
+  margin: var(--space-2) 0;
+}
+
+/* "What are you sharing?": what CaLab wants most, then one checkable section per data type. */
+.storage-wanted {
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--accent-muted);
+}
+
+.storage-wanted__title {
+  margin: 0 0 var(--space-1);
+  font-weight: var(--font-weight-medium);
+}
+
+.storage-wanted ul {
+  margin: 0;
+  padding-left: var(--space-6);
+}
+
+.storage-section {
+  margin: var(--space-2) 0;
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.storage-section--open {
+  border-color: var(--accent);
+}
+
+.storage-section__toggle {
+  margin: var(--space-1) 0;
+}
+
+.storage-section__fields {
+  padding: 0 0 var(--space-2) var(--space-6);
+}
+
+/* How shared data is used, right above the submit button. */
+.storage-disclaimer {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+
+.storage-drop {
+  padding: var(--space-6) var(--space-4);
+  border: 2px dashed var(--line-control);
+  border-radius: var(--radius-panel);
+  background: var(--inset);
+  text-align: center;
+}
+
+.storage-drop p {
+  margin: 0 0 var(--space-2);
+}
+
+.storage-drop--over {
+  border-color: var(--accent);
+  background: var(--accent-muted);
+}
+
+.storage-drop .storage-actions {
+  justify-content: center;
+}
+
+.storage-table--files {
+  margin-top: var(--space-3);
+}
+
+.storage-help {
+  margin-top: var(--space-3);
+}
+
+.storage-help summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.storage-problems {
+  margin: 0;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-6);
+  border: 1px solid var(--status-critical);
+  border-radius: var(--radius-control);
+  background: var(--status-critical-tint);
+  color: var(--status-critical);
+}
+
+.storage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.storage-upload__files {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.storage-upload__file {
+  display: grid;
+  grid-template-columns: minmax(10rem, 1fr) 2fr minmax(11rem, auto);
+  align-items: center;
+  column-gap: var(--space-3);
+  row-gap: 0;
+  padding: var(--space-1) 0;
+}
+
+.storage-upload__bytes {
+  text-align: right;
+  white-space: nowrap;
+}
+
+/* Speed and time left of the file being sent, under its bar. */
+.storage-upload__rate {
+  grid-column: 2 / -1;
+  font-size: 0.85em;
+}
+
+.storage-resume {
+  border-left: 4px solid var(--status-warning-mark);
+}
+
+@media (max-width: 700px) {
+  .storage-field {
+    grid-template-columns: 1fr;
+  }
+  .storage-field__note {
+    margin-left: 0;
+  }
+  .storage-files__item,
+  .storage-upload__file {
+    grid-template-columns: 1fr;
+  }
+  .storage-upload__bytes {
+    text-align: left;
+  }
+  .storage-upload__rate {
+    grid-column: auto;
+  }
+}
