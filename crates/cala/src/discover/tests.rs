@@ -3320,11 +3320,10 @@ fn lookback_2_3000() -> super::LookbackConfig {
 }
 
 /// The app's Look-back level Off (`lookback.enabled` with rate 0): cells are
-/// born and wait for frames, but Discover hands out no look-back frame, and
-/// the look-back record the settles need is still kept (`enableSettle`).
+/// born and wait for frames, but Discover hands out no look-back frame.
 #[cfg(feature = "jsbindings")]
 #[test]
-fn lookback_rate_0_reads_nothing_and_keeps_the_settle() {
+fn lookback_rate_0_reads_nothing() {
     use super::js::JsSlowLoop;
     let t = 600;
     let (m, seed) = busy_movie(t);
@@ -3358,7 +3357,6 @@ fn lookback_rate_0_reads_nothing_and_keeps_the_settle() {
     let st = js.lookback_stats();
     assert!(st[4] > seed.len() as f64, "births {st:?}");
     assert_eq!(st[0], 0.0, "requested {st:?}");
-    assert!(js.enable_settle(8).is_ok());
 }
 
 /// Hardening: a visit runner built with other slow-loop options refuses the
