@@ -163,7 +163,6 @@ export interface FinalSettleHost {
     kind: LookbackReq['kind'],
     flat: Float64Array,
     items: LookbackItem[],
-    skip?: Uint8Array,
     hold?: boolean,
   ): void;
   /** The window engine: factor window `w` to look-back worker `port` (a request out, kind `end`). */
@@ -172,8 +171,6 @@ export interface FinalSettleHost {
   dropHeld(): void;
   cancelRequests(): void;
   releaseFrames(msg: Extract<LookbackToSlow, { type: 'frames' }>, port: number): void;
-  /** Background settle: answers still being fed in pieces are dropped. */
-  bgSettleStop(): void;
   settleView(d: Settle, done: boolean): SettleStatus;
 }
 
@@ -330,7 +327,6 @@ export class FinalSettleDriver {
     const loop = this.r.loop!;
     loop.setEditScope('refine');
     this.r.scope = 'refine';
-    this.r.bgSettleStop();
     // Requests of Discover's look-back still out are dropped (their late answers are ignored).
     this.r.cancelRequests();
     // The frames Discover read: the recording (stream index = file frame).
@@ -966,7 +962,7 @@ export class FinalSettleDriver {
       flat[3 * i + 1] = f.block;
     });
     const items = frames.map((f) => ({ frame: f.frame, ids: new Float64Array(0) }));
-    this.r.sendRequest(port, 'end', flat, items, undefined, hold);
+    this.r.sendRequest(port, 'end', flat, items, hold);
   }
 
   /**

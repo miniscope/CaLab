@@ -1,6 +1,6 @@
 /**
  * The smart floor of the Speed control: the highest speed at which every user of spare
- * compute (Background settle, need-driven look-back, the slow loop, the visit workers)
+ * compute (need-driven look-back, the slow loop, the visit workers)
  * is fully served.
  * Below it, going slower only adds idle time.
  *
@@ -16,22 +16,18 @@ import { LOOKBACK_KINDS, type LookbackWork, type WorkStatus } from './work-meter
 
 /** What `speedFloor` is worked from. */
 export interface FloorInputs {
-  /** Re-read frames per live frame; 0 = Background settle off. */
-  cap: number;
   /** Need-driven frames asked per observed frame (`LOOKBACK.rate`), and the share of recent time cells were in need (0..1). */
   needRate: number;
   needActive: number;
-  /** Settle look-back workers besides worker 0 (0: one worker takes turns). */
+  /** Settle pool look-back workers besides worker 0 (0: none). */
   settleWorkers: number;
   /** Frames per second one look-back worker delivers while busy; null = not measured. */
   needFpsPerWorker: number | null;
-  settleFpsPerWorker: number | null;
   /** Slow worker, ms per observed live frame: observing, housekeeping, publishing; visit hand-out and apply. */
   slowLiveMs: number | null;
   slowVisitMs: number | null;
   /** Slow worker, ms per re-read frame it takes in. */
   slowNeedMs: number | null;
-  slowSettleMs: number | null;
   /** Visit workers, and their summed busy ms per observed live frame; null = saturated or not measured. */
   visitWorkers: number;
   visitMs: number | null;
@@ -45,14 +41,13 @@ export interface FloorInputs {
 export interface FloorEstimate {
   /** The floor, fps, after the hard minimum and the Max clamp. */
   fps: number;
-  /** The rate below which the slow loop sees every live frame (the slow-worker term with the cap at 0), same clamps. */
+  /** The rate below which the slow loop sees every live frame (the slow-worker term), same clamps. */
   seeAllFps: number;
   /** Which user set it. */
   limiting: 'look-back' | 'slow-worker' | 'visits' | 'minimum' | 'max' | 'prior';
   /** Each term's saturation rate, fps (null = not known or dropped), for the tooltip, the record and the tests. */
   terms: {
     lookbackNeed: number | null;
-    lookbackSettle: number | null;
     slowWorker: number | null;
     visits: number | null;
   };
@@ -86,51 +81,33 @@ const pos = (x: number | null): x is number => x !== null && Number.isFinite(x) 
 /** The smart floor, fps, from the capacities and settings in `i`. */
 export function speedFloor(i: FloorInputs, k: FloorConstants = FLOOR): FloorEstimate {
   const n = i.needRate * i.needActive;
-  const c = i.cap;
   const S = i.settleWorkers;
   const unpaced = i.measuredAt === 'unpaced' ? k.unpacedFactor : 1;
 
-  // Look-back terms. A term with nothing asking (n = 0 or c = 0 in its denominator) is dropped.
-  let lookbackNeed: number | null = null;
-  let lookbackSettle: number | null = null;
+  // The look-back term (worker 0's need-driven reads); dropped with nothing asking (n = 0).
   const L = i.needFpsPerWorker;
-  if (S <= 0) {
-    if (pos(L) && n + c > 0) lookbackNeed = (k.lookbackUtil * L) / (n + c);
-  } else {
-    if (pos(L) && n > 0) lookbackNeed = (k.lookbackUtil * L) / n;
-    if (pos(i.settleFpsPerWorker) && c > 0)
-      lookbackSettle = (k.lookbackUtil * S * i.settleFpsPerWorker) / c;
-  }
+  const lookbackNeed = pos(L) && n > 0 ? (k.lookbackUtil * L) / n : null;
 
   // Slow worker: ms per observed live frame at full service. A needed cost that is
   // unknown makes the term unknown (never silently zero).
-  const slowDenom = (cap: number): number | null => {
+  const slowDenom = (): number | null => {
     if (i.slowLiveMs === null || i.slowVisitMs === null) return null;
     let d = i.slowLiveMs + i.slowVisitMs;
     if (n > 0) {
       if (i.slowNeedMs === null) return null;
       d += n * i.slowNeedMs;
     }
-    if (cap > 0) {
-      if (i.slowSettleMs === null) return null;
-      d += cap * i.slowSettleMs;
-    }
     return d;
   };
-  const slowRate = (cap: number): number | null => {
-    const d = slowDenom(cap);
-    return d !== null && d > 0 ? ((k.slowUtil * 1000) / d) * unpaced : null;
-  };
-  const slowWorker = slowRate(c);
-  const seeAllRaw = slowRate(0);
+  const d = slowDenom();
+  const slowWorker = d !== null && d > 0 ? ((k.slowUtil * 1000) / d) * unpaced : null;
 
   const visits =
     pos(i.visitMs) && i.visitWorkers > 0 ? (k.visitUtil * i.visitWorkers * 1000) / i.visitMs : null;
 
-  const terms = { lookbackNeed, lookbackSettle, slowWorker, visits };
+  const terms = { lookbackNeed, slowWorker, visits };
   const binding: [number, FloorEstimate['limiting']][] = [];
   if (lookbackNeed !== null) binding.push([lookbackNeed, 'look-back']);
-  if (lookbackSettle !== null) binding.push([lookbackSettle, 'look-back']);
   if (slowWorker !== null) binding.push([slowWorker, 'slow-worker']);
   if (k.visitsBind && visits !== null) binding.push([visits, 'visits']);
 
@@ -162,7 +139,7 @@ export function speedFloor(i: FloorInputs, k: FloorConstants = FLOOR): FloorEsti
   };
   const main = clamp(raw, limiting);
   // Not known (a cost missing): no better than the floor itself.
-  const seeAll = clamp(seeAllRaw ?? raw, limiting).out;
+  const seeAll = clamp(slowWorker ?? raw, limiting).out;
   return {
     aboveMax: pos(i.maxFps) && main.out > i.maxFps,
     fps: main.out,
@@ -179,11 +156,9 @@ export function speedFloor(i: FloorInputs, k: FloorConstants = FLOOR): FloorEsti
 export type WorkCapacities = Pick<
   FloorInputs,
   | 'needFpsPerWorker'
-  | 'settleFpsPerWorker'
   | 'slowLiveMs'
   | 'slowVisitMs'
   | 'slowNeedMs'
-  | 'slowSettleMs'
   | 'visitWorkers'
   | 'visitMs'
   | 'settleWorkers'
@@ -199,12 +174,8 @@ export const CAPACITY = {
   minSpanMs: 5000,
   /** Worker 0 must have been busy on need answers at least this long to give a rate, ms. */
   needMinBusyMs: 250,
-  /** The settle pool must have been busy at least this long to give a rate, ms. */
-  settleMinBusyMs: 250,
   /** Mean visit busy share above this counts as saturated: the cost is not known. */
   visitSaturated: 0.85,
-  /** `slowSettleMs` with no settle and no end figure, as a share of `slowLiveMs`. */
-  settleFallbackShare: 0.55,
 } as const;
 
 const lbBusyMs = (w: LookbackWork) => w.readMs + w.preprocessMs + w.solveMs + w.otherMs;
@@ -213,13 +184,11 @@ const lbBusyMs = (w: LookbackWork) => w.readMs + w.preprocessMs + w.solveMs + w.
  * The measured capacities between two snapshots of the same run (`prev` before
  * `cur`, at least `minSpanMs` apart). `null` when the pair is too close, went
  * backwards (a new run), lacks `observedFrames`, or saw no observed frame.
- * `priorSettleFps`: the Final settle's `end` rate from an earlier run, used
- * when no settle answer was measured here.
  */
 export function workCapacities(
   prev: WorkStatus,
   cur: WorkStatus,
-  opts: { minSpanMs?: number; priorSettleFps?: number | null } = {},
+  opts: { minSpanMs?: number } = {},
 ): WorkCapacities | null {
   const spanMs = cur.wallMs - prev.wallMs;
   if (!(spanMs >= (opts.minSpanMs ?? CAPACITY.minSpanMs))) return null;
@@ -236,8 +205,6 @@ export function workCapacities(
     };
   };
   const need = lb('need');
-  const csettle = lb('csettle');
-  const end = lb('end');
 
   const settleWorkers =
     cur.settleWorkers ?? Math.max(0, (cur.lookbackWorkerBusyMs?.length ?? 1) - 1);
@@ -245,28 +212,10 @@ export function workCapacities(
     need.frames > 0 && need.busyMs >= CAPACITY.needMinBusyMs
       ? (need.frames * 1000) / need.busyMs
       : null;
-  const settleMeasured =
-    csettle.frames > 0 && csettle.busyMs >= CAPACITY.settleMinBusyMs
-      ? (csettle.frames * 1000) / csettle.busyMs
-      : null;
-  // With no pool, worker 0 does both kinds: when it gave too little need time (paced runs, few
-  // cells in need), its settle rate, or its combined frames over combined busy time, stands in.
-  // Leaving the term out instead would let the slow-worker term set a floor far too high.
-  const bothBusy = need.busyMs + csettle.busyMs;
-  const combined =
-    need.frames + csettle.frames > 0 && bothBusy >= CAPACITY.needMinBusyMs
-      ? ((need.frames + csettle.frames) * 1000) / bothBusy
-      : null;
-  const needFps = needMeasured ?? (settleWorkers <= 0 ? (settleMeasured ?? combined) : null);
-  const settleFps = settleMeasured ?? opts.priorSettleFps ?? needFps;
 
   const slowLiveMs = (busy('live') + busy('housekeep') + busy('publish')) / obs;
   // Per frame of that kind the slow worker took in.
   const perFrame = (ms: number, frames: number) => (frames > 0 ? ms / frames : null);
-  const slowSettleMs =
-    perFrame(busy('csettle'), csettle.frames) ??
-    perFrame(busy('end'), end.frames) ??
-    CAPACITY.settleFallbackShare * slowLiveMs;
 
   const visitWorkers = cur.visitBusyMs.length;
   let visitMs: number | null = null;
@@ -279,12 +228,10 @@ export function workCapacities(
   }
 
   return {
-    needFpsPerWorker: needFps,
-    settleFpsPerWorker: settleFps,
+    needFpsPerWorker: needMeasured,
     slowLiveMs,
     slowVisitMs: busy('visit') / obs,
     slowNeedMs: perFrame(busy('need'), need.frames),
-    slowSettleMs,
     visitWorkers,
     visitMs,
     settleWorkers,
@@ -319,11 +266,9 @@ export const TRACKER = {
 
 const NUMERIC_NULLABLE = [
   'needFpsPerWorker',
-  'settleFpsPerWorker',
   'slowLiveMs',
   'slowVisitMs',
   'slowNeedMs',
-  'slowSettleMs',
   'visitMs',
   'maxFps',
   'needActive',
@@ -455,16 +400,12 @@ export interface FloorFeed {
   work: WorkStatus;
   /** Cells that still need look-back frames (`LookbackStatus.inNeed`). */
   inNeed: number;
-  /** The settle cap, re-read frames per live frame (0: Background settle off). */
-  cap: number;
   /** The look-back request rate, frames per observed frame (`LOOKBACK.rate`). */
   needRate: number;
   /** Pacer target in fps (0: Max). */
   target: number;
   maxFps: number | null;
   paused: boolean;
-  /** The governor's limit; `discover` and `backing-off` freeze the floor. */
-  governorLimit?: string;
   /** A library has been published. */
   haveLibrary: boolean;
   /** The slow loop's run number (`SlowStatus.run`): 1 = Discover, above 1 = a later run (the floor freezes). */
@@ -512,7 +453,6 @@ export class FloorMeter {
     private readonly opts: {
       needWindowMs: number;
       everyMs: number;
-      priorSettleFps?: number | null;
     } = {
       needWindowMs: 60_000,
       everyMs: 1000,
@@ -558,30 +498,22 @@ export class FloorMeter {
       this.needSeen.shift();
     }
 
-    const frozen =
-      f.paused ||
-      !f.haveLibrary ||
-      (f.run ?? 1) > 1 ||
-      f.governorLimit === 'discover' ||
-      f.governorLimit === 'backing-off';
+    const frozen = f.paused || !f.haveLibrary || (f.run ?? 1) > 1;
 
     let ref: WorkStatus | undefined;
     for (const s of this.snaps) if (t - s.wallMs >= CAPACITY.minSpanMs) ref = s;
-    const cap = ref ? workCapacities(ref, w, { priorSettleFps: this.opts.priorSettleFps }) : null;
+    const cap = ref ? workCapacities(ref, w) : null;
     if (!cap) return false;
     const spanStart = t - cap.spanMs;
     const wholeSpan = f.target > 0 && this.pacedSince !== null && this.pacedSince <= spanStart;
     const inputs: FloorInputs = {
-      cap: f.cap,
       needRate: f.needRate,
       needActive: this.needSeen.length > 0 ? this.needCount / this.needSeen.length : 0,
       settleWorkers: cap.settleWorkers,
       needFpsPerWorker: cap.needFpsPerWorker,
-      settleFpsPerWorker: cap.settleFpsPerWorker,
       slowLiveMs: cap.slowLiveMs,
       slowVisitMs: cap.slowVisitMs,
       slowNeedMs: cap.slowNeedMs,
-      slowSettleMs: cap.slowSettleMs,
       visitWorkers: cap.visitWorkers,
       visitMs: cap.visitMs,
       maxFps: this.lastMax,
@@ -597,16 +529,13 @@ export class FloorMeter {
       this.tracker.estimate ??
       speedFloor(
         {
-          cap: 0,
           needRate: 0,
           needActive: 0,
           settleWorkers: this.lastSettleWorkers,
           needFpsPerWorker: null,
-          settleFpsPerWorker: null,
           slowLiveMs: null,
           slowVisitMs: null,
           slowNeedMs: null,
-          slowSettleMs: null,
           visitWorkers: 0,
           visitMs: null,
           maxFps: this.lastMax,
@@ -655,6 +584,6 @@ export function floorText(m: FloorMeter | null): string {
   const above = d.aboveMax ? ' · ABOVE MAX' : '';
   return (
     `floor ${d.published ?? '-'} fps (raw ${e.fps.toFixed(1)}) · set by ${e.limiting} · ${conf}${above} · sees every frame below ${e.seeAllFps.toFixed(0)}\n` +
-    `        terms: look-back need ${rate(t.lookbackNeed)} settle ${rate(t.lookbackSettle)} · slow worker ${rate(t.slowWorker)} · visits ${rate(t.visits)} (reported only)`
+    `        terms: look-back need ${rate(t.lookbackNeed)} · slow worker ${rate(t.slowWorker)} · visits ${rate(t.visits)} (reported only)`
   );
 }

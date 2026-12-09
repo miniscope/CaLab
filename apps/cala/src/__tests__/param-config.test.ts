@@ -658,7 +658,6 @@ describe('params ranges', () => {
       { discover: { accept_z: -1 } },
       { compute: { visit_workers: 65 } },
       { motion: { max_shift_um: -1 } },
-      { settle: { background: { cap: 0.667 } } },
       { preprocess: { fov: { rel_threshold: 0 } } },
       { preprocess: { fov: { rel_threshold: 1 } } },
       { discover: { support_alpha: 0 } },
@@ -678,23 +677,21 @@ describe('params ranges', () => {
       for (const factorSettle of [false, true])
         for (const visitMode of ['fixed', 'auto'] as const)
           for (const finalSettleLevel of ['thorough', 'standard', 'quick'] as const)
-            for (const settleCap of [0, 0.5, 1, 2] as const)
-              for (const repeatable of [false, true]) {
-                const layer = runParamsLayer({
-                  lookback,
-                  factorSettle,
-                  visitMode,
-                  flatField: true,
-                  finalSettleLevel,
-                  settleCap,
-                  repeatable,
-                  findNewCells: true,
-                  extract: !repeatable,
-                  qc: true,
-                });
-                expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
-                expect(wasmRefusal(layer)).toBeNull();
-              }
+            for (const repeatable of [false, true]) {
+              const layer = runParamsLayer({
+                lookback,
+                factorSettle,
+                visitMode,
+                flatField: true,
+                finalSettleLevel,
+                repeatable,
+                findNewCells: true,
+                extract: !repeatable,
+                qc: true,
+              });
+              expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+              expect(wasmRefusal(layer)).toBeNull();
+            }
   });
 
   it('the engine refuses a derived footprint out of range, as the form does', () => {
@@ -741,7 +738,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 2,
         app: 'cala',
-        params_version: 9,
+        params_version: 10,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: {
           '/scales/cell_diameter_px': 'file:v4.json',

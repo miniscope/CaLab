@@ -39,30 +39,13 @@ export interface RunCells {
    */
   lookbackFactors?: boolean;
   /**
-   * Background settle (frames only; needs `lookback`; absent = off for the run): the run may
-   * settle while Discover runs. It starts the first time the target is below Max with a cap
-   * above 0; the settle governor (`SettleGovernor` in `lib/settle.ts`) sets its rate. The cap
-   * comes from `SlowSettleCap`, the target from `SlowSettlePace` (see `SlowRunner`).
-   */
-  csettle?: boolean;
-  /**
-   * With `csettle`: the slow worker handles an answer of re-read frames this many frames at a
-   * time and gives way in between (absent or 0: the whole answer in one go).
-   */
-  csettleYield?: number;
-  /**
-   * With `csettle`, one look-back worker (no settle pool): need-driven look-back first, the
-   * settle only when it asks for nothing (`?debug&needfirst`; absent: the two take turns).
-   */
-  csettleNeedFirst?: boolean;
-  /**
    * With `lookback` or `factorSettle`: the share of the final settle pass to read, in plan order
    * (a Final-settle level, `FINAL_SETTLE_LEVELS`), in (0, 1); absent = the whole pass.
    */
   settleFraction?: number;
   /**
    * With `lookback`, a Joint run: the first stream frame of sessions 1.. (the plan's boundaries).
-   * While Discover runs, look-back and Background settle re-read frames of the current session
+   * While Discover runs, look-back re-reads frames of the current session
    * only (`SlowLoop.setLookbackFloor`); the Final settle covers every session.
    */
   sessionStarts?: readonly number[];
@@ -95,25 +78,19 @@ export interface RunCells {
 
 /**
  * The run options with their rules applied: `factorSettle` only without `factorFile`;
- * `factorFile`, `lookbackFactors`, `csettle*` and `sessionStarts` only with `lookback`; `settleFraction` only with
- * `lookback` or `factorSettle` and below 1; `csettleYield` and `settleVisitRate` only above 0.
+ * `factorFile`, `lookbackFactors` and `sessionStarts` only with `lookback`; `settleFraction` only with
+ * `lookback` or `factorSettle` and below 1; `settleVisitRate` only above 0.
  * Fields that are off or at their default are absent. Idempotent; other keys of `c` are dropped.
  */
 export function normalizeRunCells(c: RunCells): RunCells {
   const lookback = c.lookback === true;
   const factorFile = lookback && c.factorFile === true;
   const factorSettle = c.factorSettle === true && !factorFile;
-  const csettle = lookback && c.csettle === true;
   return {
     ...(lookback ? { lookback } : {}),
     ...(factorSettle ? { factorSettle } : {}),
     ...(factorFile ? { factorFile } : {}),
     ...(lookback && c.lookbackFactors === true ? { lookbackFactors: true } : {}),
-    ...(csettle ? { csettle } : {}),
-    ...(csettle && c.csettleYield !== undefined && c.csettleYield > 0
-      ? { csettleYield: c.csettleYield }
-      : {}),
-    ...(csettle && c.csettleNeedFirst === true ? { csettleNeedFirst: true } : {}),
     ...((lookback || factorSettle) && c.settleFraction !== undefined && c.settleFraction < 1
       ? { settleFraction: c.settleFraction }
       : {}),

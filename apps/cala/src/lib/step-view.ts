@@ -1,8 +1,8 @@
 /**
  * The three main steps of a run as the run rail and the step panels show them: Discover, Final
  * settle, Extract (docs/stages.md). Pure: numbers in, words and fractions out, so the rail and
- * the panels agree and are tested without a DOM. Look-back and Background settle run inside
- * Discover and are its sub-line, not steps of their own.
+ * the panels agree and are tested without a DOM. Look-back runs inside Discover and is its
+ * sub-line, not a step of its own.
  */
 
 /** The main steps of a run. */
@@ -92,11 +92,7 @@ export function stepViews(i: StepInput): StepView[] {
     fraction: i.live ? null : dState === 'done' ? 1 : frac(i.processed, i.total),
     fps: dRun && i.discoverFps > 0 ? i.discoverFps : null,
     secondsLeft: dRun && !i.live ? left(i.total - i.processed, i.discoverFps) : null,
-    note: i.live
-      ? 'live stream'
-      : i.lookbackRun && busy
-        ? 'with look-back and Background settle'
-        : '',
+    note: i.live ? 'live stream' : i.lookbackRun && busy ? 'with look-back' : '',
   };
   if (busy && !i.live && i.visitHold != null && i.visitHold > 0) {
     const held = `held at ${Math.round(i.visitHold)} fps to keep refinement`;

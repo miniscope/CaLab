@@ -106,8 +106,7 @@ import { PACE_SLACK } from './lib/frame-pacer.ts';
 import { PACE_BATCH } from './lib/pipeline-plan.ts';
 import { FLOOR, TRACKER } from './lib/speed-floor.ts';
 import { LOOKBACK } from './lib/slow-runner.ts';
-import { BG_SETTLE, noiseMap, SETTLE, settleChange, unitFootprints } from './lib/settle.ts';
-import { GOVERNOR } from './lib/settle-governor.ts';
+import { noiseMap, SETTLE, settleChange, unitFootprints } from './lib/settle.ts';
 import {
   gatherRunRecord,
   primeRunRecordContext,
@@ -336,7 +335,7 @@ const App: Component = () => {
       }),
     );
   }
-  // The Speed block's saved settings (mode, last Fixed speed, Background settle cap); the URL
+  // The Speed block's saved settings (mode, last Fixed speed, curve preset, Auto budget); the URL
   // parameters below win for this page.
   const speed = loadSpeedSettings();
   // Each mode's value first (remembered while another mode is chosen), then the mode.
@@ -344,8 +343,6 @@ const App: Component = () => {
   pipeline.setSpeedParam('curve', speed.preset, 'setting');
   pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
   pipeline.setSpeedParam('mode', speed.mode, 'setting');
-  if (speed.cap === 0) pipeline.setBgSettleOn(false);
-  else pipeline.setBgSettleCeiling(speed.cap);
   // Look-back (with its Final settle) is on by default for recordings; `?lookback=0` turns it off.
   if (flags.lookbackOff) pipeline.setLookback(false);
   if (pageFactors.factors) pipeline.setFactors(true);
@@ -356,7 +353,7 @@ const App: Component = () => {
   if (flags.cbacklogGb > 0) pipeline.setCompressBacklogCap(flags.cbacklogGb * 2 ** 30);
   // `?debug&fextract=0`: Extract on factors on rebuilt frames, (measurement).
   pipeline.setFrameExtract(flags.frameExtract);
-  // `?debug&lbpoolmax`: the settle pool starts at Max too (measurement: the pooled Final settle at Max).
+  // `?debug&lbpoolmax`: the settle pool starts with Discover (measurement: the pooled Final settle).
   pipeline.setPoolAtMax(flags.poolAtMax);
   if (pageFactors.factorsFile)
     pipeline.setFactorsFile(true, () => {
@@ -369,19 +366,6 @@ const App: Component = () => {
   pipeline.setFactorsGpu(pageFactors.factorsGpu);
   // `?debug&gpucheck=N`: the GPU's factors of the first N windows against the CPU's (measurement).
   pipeline.setGpuCheck(flags.gpucheck > 0 ? flags.gpucheck : 0);
-  // Background settle (settle during Discover) is on under look-back whenever the target is
-  // below Max; `csettle=0` turns it off, `csettle=yield` or `csettle=yieldN` feeds each answer
-  // N frames at a time (1 by default), `csrate=1|0.5` lowers the cap from 2 re-read frames
-  // per live frame.
-  // The URL decides the settle when it says anything about it, over the Speed block's saved cap.
-  if (flags.csettle) {
-    pipeline.setBgSettleOn(flags.csettle.on, 'url');
-    if (flags.csettle.yield !== null) pipeline.setBgSettleYield(flags.csettle.yield);
-    if (flags.csettle.ceiling !== null) pipeline.setBgSettleCeiling(flags.csettle.ceiling, 'url');
-  }
-  // `?debug&needfirst` (measurement only): with one look-back worker, need-driven look-back
-  // goes first and Background settle asks only when it has nothing to ask.
-  if (flags.needFirst) pipeline.setBgSettleNeedFirst(true);
   // `?debug&repeatable=0|1` (measurement only): every start is not / is repeatable, whatever the
   // Repeatable setting says.
   if (flags.repeatable !== null) pipeline.setRepeatableDebug(flags.repeatable);
@@ -900,7 +884,6 @@ const App: Component = () => {
   // ---- Run record (docs/run-record.md): how this run was made, saved with every result ----
   const runTrace = new RunTrace();
   pipeline.onPaceChange((fps, frame, source) => runTrace.noteTargetSpeed(fps, frame, source));
-  pipeline.onCapChange((cap, frame, source) => runTrace.noteCap(cap, frame, source));
   pipeline.onPoolStart((workers, frame, forFinal) =>
     runTrace.notePoolStart(workers, frame, forFinal),
   );
@@ -920,7 +903,6 @@ const App: Component = () => {
         runTrace.reset();
         // What is applied: a live stream is not paced by a target, and has no settle.
         runTrace.noteTargetSpeed(pipeline.targetNow(), 0, 'run start');
-        runTrace.noteCap(pipeline.capNow(), 0, 'run start');
         // The curve armed at the start (before this reset) is the run's.
         runTrace.noteCurve(pipeline.curveNow());
         runTrace.noteAuto(pipeline.autoNow());
@@ -952,10 +934,6 @@ const App: Component = () => {
       lookbackRun: pipeline.lookbackRun,
       repeatableRun: pipeline.repeatableRun,
       repeatableLost: pipeline.repeatableLost,
-      bgSettleOn: pipeline.bgSettleOn,
-      bgSettleCeiling: pipeline.bgSettleCeiling,
-      bgSettleYield: pipeline.bgSettleYield,
-      bgSettleNeedFirst: pipeline.bgSettleNeedFirst,
       finalSettleLevel: pipeline.runFinalSettleLevel,
       paceFps: pipeline.paceFps,
       smoothPlayback: pipeline.smoothPlayback,
@@ -991,8 +969,6 @@ const App: Component = () => {
       const e = pipeline.runParams()?.engine;
       return {
         settle: { ...SETTLE, maxFrames: e?.settle.final_max_frames ?? null },
-        csettle: BG_SETTLE,
-        governor: GOVERNOR,
         lookback: {
           ...LOOKBACK,
           jointUpdate: e?.slow_loop.joint_update ?? null,
@@ -1488,10 +1464,6 @@ const App: Component = () => {
         if (a.flatField !== undefined) pipeline.setFlatEnabled(a.flatField);
         if (a.discover !== undefined) pipeline.setDiscover(a.discover);
         if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
-        if (a.bgSettleOn !== undefined) pipeline.setBgSettleOn(a.bgSettleOn);
-        if (a.bgSettleCeiling !== undefined) pipeline.setBgSettleCeiling(a.bgSettleCeiling);
-        if (a.bgSettleYield !== undefined) pipeline.setBgSettleYield(a.bgSettleYield);
-        if (a.bgSettleNeedFirst !== undefined) pipeline.setBgSettleNeedFirst(a.bgSettleNeedFirst);
         if (a.repeatable !== undefined) pipeline.params.set('/compute/repeatable', a.repeatable);
         if (a.finalSettleLevel !== undefined) pipeline.setFinalSettleLevel(a.finalSettleLevel);
         if (a.paceFps !== undefined) pipeline.setPaceFps(a.paceFps, 'run record');
@@ -1504,10 +1476,6 @@ const App: Component = () => {
         if (a.refineUsed)
           warnings.push(
             'The record ran a Refine stage, which has been removed: look-back and the Final settle replace it, so look-back is kept on for this replay and no Refine run happens.',
-          );
-        if (a.capChangedDuringRun)
-          warnings.push(
-            'The record changed the settle cap during the run; cap changes are not replayed (the starting cap is applied).',
           );
         if (a.lookbackPoolPlanned !== undefined && a.lookbackPoolPlanned !== lbPool)
           warnings.push(

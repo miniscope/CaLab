@@ -15,19 +15,6 @@ import { visitRateSetting, type VisitRateSetting } from './visit-rate.ts';
 
 // ---- What the flags do (App.tsx) ----
 
-/** `?csettle=yield` or `yieldN`: Background settle feeds each answer N frames at a time. */
-const BG_SETTLE_YIELD = /^yield(\d*)$/;
-
-/** The URL's say on Background settle (null: the URL says nothing; the Speed block's saved cap holds). */
-export interface PageBgSettle {
-  /** On unless `csettle=0`. */
-  on: boolean;
-  /** `csettle=yield` (1) or `csettle=yieldN` (N); null otherwise. */
-  yield: number | null;
-  /** `csrate=R`: the cap, re-read frames per live frame; null without `csrate`. */
-  ceiling: number | null;
-}
-
 /** What the page's flags ask of the app (each as `App.tsx` applies it). */
 export interface PageFlags {
   /** `?debug`. */
@@ -60,14 +47,10 @@ export interface PageFlags {
   cbacklogGb: number;
   /** `?debug&fextract=0`: Extract on factors on rebuilt frames. */
   frameExtract: boolean;
-  /** `?debug&lbpoolmax`: the settle pool starts at Max too. */
+  /** `?debug&lbpoolmax`: the settle pool starts with Discover. */
   poolAtMax: boolean;
   /** `?debug&gpucheck=N`: GPU factors of the first N windows against the CPU's (NaN: not set; applied only when > 0). */
   gpucheck: number;
-  /** `?csettle`, `?csrate` (null: neither is present). */
-  csettle: PageBgSettle | null;
-  /** `?debug&needfirst` (not `=0`): need-driven look-back goes first. */
-  needFirst: boolean;
   /**
    * `?debug&repeatable=0|1`: every start is not / is repeatable, over the params'
    * `compute.repeatable` (null: not set, the params decide).
@@ -104,8 +87,6 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
   const p = typeof search === 'string' ? new URLSearchParams(search) : search;
   const debug = p.has('debug');
   const visits = p.get('visits');
-  const cs = p.get('csettle');
-  const y = cs !== null && cs !== '0' ? BG_SETTLE_YIELD.exec(cs) : null;
   return {
     debug,
     gpu: switchFlag(p, 'gpu'),
@@ -121,15 +102,6 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
     frameExtract: debug && p.get('fextract') === '0',
     poolAtMax: debug && p.has('lbpoolmax'),
     gpucheck: debug ? Math.floor(Number(p.get('gpucheck'))) : NaN,
-    csettle:
-      cs !== null || p.has('csrate')
-        ? {
-            on: cs !== '0',
-            yield: y ? (y[1] ? Number(y[1]) : 1) : null,
-            ceiling: p.has('csrate') ? Number(p.get('csrate')) : null,
-          }
-        : null,
-    needFirst: debug && p.has('needfirst') && p.get('needfirst') !== '0',
     repeatable:
       debug && (p.get('repeatable') === '0' || p.get('repeatable') === '1')
         ? p.get('repeatable') === '1'
@@ -193,8 +165,9 @@ const DEFAULT_FACTORS = JSON.stringify(factorsFromPage(new URLSearchParams()));
 /**
  * Whether a flag changes the run, from `parsePageFlags` (the app's own reading): a debug-only flag
  * needs `?debug`, `gpu` and `relay` when given, the off switches (`flatfield`, `lookback`) only at
- * `0`, `visitrate` only as `off` or `auto`. Background
- * settle (`csettle`, `csrate`) needs look-back.
+ * `0`, `visitrate` only as `off` or `auto`. `csettle`, `csrate` and `needfirst` are recorded and
+ * change nothing (they set older builds' Background settle; measurement scripts and results notes
+ * still pass them).
  */
 function inEffect(name: string, p: URLSearchParams): boolean {
   const f = parsePageFlags(p);
@@ -205,7 +178,8 @@ function inEffect(name: string, p: URLSearchParams): boolean {
       return f.lookbackOff;
     case 'csettle':
     case 'csrate':
-      return !f.lookbackOff && f.csettle !== null;
+    case 'needfirst':
+      return false;
     case 'pacefps':
       return f.paceFps !== null;
     case 'lbpool':
@@ -226,8 +200,6 @@ function inEffect(name: string, p: URLSearchParams): boolean {
       return f.detlog;
     case 'gpucheck':
       return f.gpucheck > 0;
-    case 'needfirst':
-      return f.needFirst;
     case 'repeatable':
       return f.repeatable !== null;
     case 'smooth':

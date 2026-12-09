@@ -103,9 +103,7 @@ function input(over: Partial<RunRecordInput> = {}): RunRecordInput {
     },
     settleTimes: { started_at: 'a', ended_at: 'b' },
     targetSpeed: [{ at: 't0', frame: 0, fps: 30, source: 'run start' }],
-    capChanges: [{ at: 't0', frame: 0, cap: 2, source: 'run start' }],
-    work: { cap: 1, pool: 3, visit_workers: 4 },
-    governor: null,
+    work: { pool: 3, visit_workers: 4 },
     achievedFps: 29.5,
     machine: machineContext(),
     ...over,
@@ -116,10 +114,10 @@ describe('urlFlags', () => {
   it('records known flags, their effect, and only the names of others', () => {
     const f = urlFlags(input().search);
     expect(f.debug).toBe(true);
-    expect(f.flags.csettle).toEqual({ value: 'yield4', in_effect: true });
+    expect(f.flags.csettle).toEqual({ value: 'yield4', in_effect: false });
     expect(f.flags.pacefps).toEqual({ value: '30', in_effect: true });
     expect(f.flags.lbpool.value).toBe('2');
-    expect(f.flags.needfirst).toEqual({ value: '', in_effect: true });
+    expect(f.flags.needfirst).toEqual({ value: '', in_effect: false });
     expect(f.flags.live).toEqual({ value: '(redacted)', in_effect: true });
     expect(f.other_flags).toEqual(['x']);
     expect(JSON.stringify(f)).not.toContain('10.0.0.5');
@@ -186,8 +184,10 @@ describe('buildRunRecord', () => {
       ended_at: 'b',
     });
     expect(r.target_speed.changes).toEqual([{ at: 't0', frame: 0, fps: 30, source: 'run start' }]);
-    expect(r.work).toMatchObject({ cap: 1, pool: 3, achieved_fps: 29.5, governor: null });
-    expect(r.work.cap_changes).toEqual([{ at: 't0', frame: 0, cap: 2, source: 'run start' }]);
+    expect(r.work).toMatchObject({ pool: 3, achieved_fps: 29.5 });
+    expect(r.work).not.toHaveProperty('cap');
+    expect(r.work).not.toHaveProperty('cap_changes');
+    expect(r.work).not.toHaveProperty('governor');
     expect(r.machine).toHaveProperty('hardware_concurrency');
   });
 
@@ -200,30 +200,12 @@ describe('buildRunRecord', () => {
     expect(filled.slots.curve_schedule).toBeNull();
   });
 
-  it('says plainly when no settle ran, and carries the governor summary', () => {
+  it('says plainly when no settle ran', () => {
     const r = buildRunRecord(
-      input({
-        settle: null,
-        settleTimes: { started_at: null, ended_at: null },
-        governor: {
-          rate: 32,
-          limit: 'cap',
-          target: 30,
-          paused: false,
-          achieved: 30,
-          capFps: 30,
-          cap: 1,
-          deliveredFps: 31,
-          busy: 0.5,
-          credit: 0,
-          halvings: 2,
-          slowHalvings: 1,
-        } as never,
-      }),
+      input({ settle: null, settleTimes: { started_at: null, ended_at: null } }),
     ) as Rec;
     expect(r.final_settle.frames_fed).toBeNull();
     expect(r.final_settle.done).toBe(false);
-    expect(r.work.governor).toMatchObject({ rate_fps: 32, halvings: 2, cap: 1 });
   });
 
   it('survives a JSON round trip and holds no address', () => {
@@ -247,21 +229,6 @@ describe('RunTrace', () => {
     expect(t.targetSpeedChanges()[0].at).toBe('2026-11-22T10:00:00.000Z');
     t.reset();
     expect(t.targetSpeedChanges()).toEqual([]);
-  });
-
-  it('time-stamps settle cap changes, skipping repeats, and clears them on reset', () => {
-    let n = 0;
-    const t = new RunTrace(() => new Date(Date.UTC(2026, 10, 22, 10, 0, n++)));
-    t.noteCap(2, 0, 'run start');
-    t.noteCap(2, 5, 'setting');
-    t.noteCap(0, 900, 'setting');
-    expect(t.capChanges().map((c) => [c.cap, c.frame, c.source])).toEqual([
-      [2, 0, 'run start'],
-      [0, 900, 'setting'],
-    ]);
-    expect(t.capChanges()[1].at).toBe('2026-11-22T10:00:01.000Z');
-    t.reset();
-    expect(t.capChanges()).toEqual([]);
   });
 
   it('stamps the settle start once and its end once', () => {
@@ -290,10 +257,6 @@ const gatherSources = (): RunRecordSources => ({
     discover: () => true,
     residual: () => false,
     lookback: () => true,
-    bgSettleOn: () => false,
-    bgSettleCeiling: () => 2,
-    bgSettleYield: () => 0,
-    bgSettleNeedFirst: () => false,
     finalSettleLevel: () => 'standard',
     paceFps: () => 0,
     smoothPlayback: () => true,
@@ -481,7 +444,6 @@ describe('gatherRunRecord', () => {
       residual_preview: false,
       background_settle: 'off',
       settle_cap: 'off',
-      need_first: false,
       lookback_pool: { planned_S: 1, started_S: 0, started_at_frame: null },
       final_settle_level: 'standard',
       target_speed_fps: 0,
@@ -492,27 +454,24 @@ describe('gatherRunRecord', () => {
     expect(r.input.files).toEqual([]);
     expect(r.input.sessions[0]).toMatchObject({ name: 's0', frames: 100, files: [] });
     expect(r.final_settle).toMatchObject({ frames_fed: 10, stopped_early_by_user: false });
-    expect(r.work).toMatchObject({ cap: 0, pool: 1, visit_workers: 3, achieved_fps: 6000 / 300 });
+    expect(r.work).toMatchObject({ pool: 1, visit_workers: 3, achieved_fps: 6000 / 300 });
     expect(r.work).not.toHaveProperty('governor_on');
     expect(r.settings).not.toHaveProperty('settle_during_discover');
+    expect(r.settings).not.toHaveProperty('settle_yield_frames');
+    expect(r.settings).not.toHaveProperty('need_first');
     expect(r.software.git_commit).toBeNull();
   });
 
-  it('records Background settle as off, and the pool actually started', () => {
+  it('records the settle keys of earlier records as off, and the pool actually started', () => {
     const src = sources();
-    src.pipeline.bgSettleOn = () => true;
-    src.pipeline.bgSettleCeiling = () => 0.5;
-    src.pipeline.bgSettleNeedFirst = () => true;
     // At Max all run: the pool never started.
     let r = gatherRunRecord(src) as Rec;
-    // Background settle never runs, whatever the store says.
     expect(r.settings).toMatchObject({
       background_settle: 'off',
       settle_cap: 'off',
-      need_first: true,
       lookback_pool: { planned_S: 1, started_S: 0, started_at_frame: null },
     });
-    expect(r.work).toMatchObject({ cap: 0.5, pool: 1 });
+    expect(r.work).toMatchObject({ pool: 1 });
     // Paced from frame 640: the first start counts.
     src.trace.notePoolStart(1, 640);
     src.trace.notePoolStart(1, 900);
@@ -521,7 +480,7 @@ describe('gatherRunRecord', () => {
       planned_S: 1,
       started_S: 1,
       started_at_frame: 640,
-      started_for: 'background-settle',
+      started_for: 'discover',
     });
     expect(r.work).toMatchObject({ pool: 2 });
     // A new run starts with no pool.
@@ -740,19 +699,10 @@ describe('url flags against the app', () => {
   });
 
   it('marks inert combinations', () => {
-    // Look-back is on by default, so the settle flags apply without `?lookback`.
-    expect(urlFlags('?csettle&csrate=1').flags.csettle.in_effect).toBe(true);
-    expect(urlFlags('?csettle&csrate=1').flags.csrate.in_effect).toBe(true);
-    // ... and are inert once it is turned off.
-    expect(urlFlags('?lookback=0&csettle=0&csrate=1').flags.csettle.in_effect).toBe(false);
-    expect(urlFlags('?lookback=0&csrate=1').flags.csrate.in_effect).toBe(false);
-    // Background settle is on by default under look-back: a bare `csettle` changes nothing,
-    // `csettle=0` (off) and `csettle=yieldN` do.
-    expect(urlFlags('?lookback&csettle&csrate=1').flags.csettle.in_effect).toBe(true);
-    expect(urlFlags('?lookback&csettle=0').flags.csettle.in_effect).toBe(true);
-    expect(urlFlags('?lookback&csettle=yield2').flags.csettle.in_effect).toBe(true);
-    expect(urlFlags('?needfirst').flags.needfirst.in_effect).toBe(false);
-    expect(urlFlags('?debug&needfirst').flags.needfirst.in_effect).toBe(true);
+    // The Background settle flags are recorded and change nothing.
+    expect(urlFlags('?csettle&csrate=1').flags.csettle.in_effect).toBe(false);
+    expect(urlFlags('?csettle&csrate=1').flags.csrate.in_effect).toBe(false);
+    expect(urlFlags('?debug&needfirst').flags.needfirst.in_effect).toBe(false);
     expect(urlFlags('?lookback=0&csettle').flags.lookback.in_effect).toBe(true);
   });
 });
@@ -766,6 +716,7 @@ describe('settingsFromRecord', () => {
           lookback: true,
           background_settle: 'auto-below-max',
           settle_cap: 0.5,
+          settle_yield_frames: 4,
           need_first: true,
           repeatable: false,
           lookback_pool: { planned_S: 1, started_S: 1, started_at_frame: 300 },
@@ -779,9 +730,6 @@ describe('settingsFromRecord', () => {
       finalSettleLevel: 'quick',
       flatField: false,
       lookback: true,
-      bgSettleOn: true,
-      bgSettleCeiling: 0.5,
-      bgSettleNeedFirst: true,
       repeatable: false,
       lookbackPoolPlanned: 1,
       paceFps: 30,
@@ -822,32 +770,17 @@ describe('settingsFromRecord', () => {
     expect(clean.refineUsed).toBeUndefined();
   });
 
-  it('maps the cap Off of a v2 record', () => {
+  it('ignores the Background settle keys of older records and still writes them off', () => {
     const rec = buildRunRecord(
       input({ settings: { lookback: true, background_settle: 'off', settle_cap: 'off' } }),
     );
-    expect(settingsFromRecord(rec)).toEqual({ lookback: true, bgSettleOn: false });
-  });
-
-  it('still reads v1 records: settle during Discover false is the cap Off, true the default', () => {
+    expect(settingsFromRecord(rec)).toEqual({ lookback: true });
+    const written = (rec as Rec).settings;
+    expect(written.background_settle).toBe('off');
+    expect(written.settle_cap).toBe('off');
     const v1 = (settings: Record<string, unknown>) => ({
       record_version: 1,
-      settings: { lookback: true, settle_yield_frames: 0, target_speed_fps: 60, ...settings },
-    });
-    expect(
-      settingsFromRecord(
-        v1({
-          settle_during_discover: false,
-          settle_ceiling_per_live_frame: 2,
-          settle_governor: true,
-        }),
-      ),
-    ).toEqual({
-      lookback: true,
-      bgSettleOn: false,
-      bgSettleCeiling: 2,
-      bgSettleYield: 0,
-      paceFps: 60,
+      settings: { lookback: true, target_speed_fps: 60, ...settings },
     });
     expect(
       settingsFromRecord(
@@ -855,22 +788,16 @@ describe('settingsFromRecord', () => {
           settle_during_discover: true,
           settle_ceiling_per_live_frame: 1,
           settle_governor: false,
+          settle_yield_frames: 0,
         }),
       ),
-    ).toEqual({
-      lookback: true,
-      bgSettleOn: true,
-      bgSettleCeiling: 1,
-      bgSettleYield: 0,
-      paceFps: 60,
-    });
+    ).toEqual({ lookback: true, paceFps: 60 });
     expect(settingsFromRecord({ ...v1({}), record_version: 0 })).toBeNull();
   });
 });
 
 const sample = (over: Partial<WorkSample> = {}): WorkSample => ({
   frame: 100,
-  limit: 'cap',
   maxFps: 200,
   floor: {
     fps: 30,
@@ -878,7 +805,7 @@ const sample = (over: Partial<WorkSample> = {}): WorkSample => ({
     seeAllFps: 62,
     limiting: 'look-back',
     confidence: 'prior',
-    terms: { lookbackNeed: 40, lookbackSettle: null, slowWorker: 70, visits: null },
+    terms: { lookbackNeed: 40, slowWorker: 70, visits: null },
   },
   floorInputs: null,
   floorChanged: false,
@@ -886,12 +813,9 @@ const sample = (over: Partial<WorkSample> = {}): WorkSample => ({
   counters: {
     processed: 1000,
     observed: 950,
-    settledFrames: 1500,
     forwardDrops: 7,
     paceLateMs: 120,
     paceReanchors: 4,
-    halvings: 3,
-    slowHalvings: 1,
     lookbackSource: { written: 900, open: 50, file: 0 },
   },
   ...over,
@@ -902,7 +826,7 @@ describe('speed record fields', () => {
     const t = new RunTrace(() => new Date('2026-11-22T10:00:00.000Z'));
     expect(t.floorEstimate()).toBeNull();
     t.noteSample(sample());
-    const inputs = { cap: 2 } as unknown as WorkSample['floorInputs'];
+    const inputs = { needRate: 2 } as unknown as WorkSample['floorInputs'];
     t.noteSample(
       sample({
         frame: 900,
@@ -913,7 +837,7 @@ describe('speed record fields', () => {
     );
     // Not a change: no row, but the inputs move on.
     t.noteSample(
-      sample({ frame: 1200, floorInputs: { cap: 1 } as unknown as WorkSample['floorInputs'] }),
+      sample({ frame: 1200, floorInputs: { needRate: 1 } as unknown as WorkSample['floorInputs'] }),
     );
     const f = t.floorEstimate()!;
     expect(f.start).toEqual({ fps: 30, confidence: 'prior' });
@@ -926,25 +850,17 @@ describe('speed record fields', () => {
       confidence: 'paced',
       at: '2026-11-22T10:00:00.000Z',
     });
-    expect(f.last_inputs).toEqual({ cap: 1 });
+    expect(f.last_inputs).toEqual({ needRate: 1 });
     t.reset();
     expect(t.floorEstimate()).toBeNull();
   });
 
-  it('counts the governor limits as shares and takes the median Max estimate', () => {
+  it('takes the median Max estimate', () => {
     const t = new RunTrace();
-    for (const [limit, max] of [
-      ['cap', 100],
-      ['cap', 300],
-      ['look-back', 200],
-      [null, null],
-    ] as const)
-      t.noteSample(sample({ limit, maxFps: max }));
-    expect(t.limitShares()).toEqual({ cap: 2 / 3, 'look-back': 1 / 3 });
+    for (const max of [100, 300, 200, null]) t.noteSample(sample({ maxFps: max }));
     expect(t.maxFpsMedian()).toBe(200);
     t.noteSample(sample({ maxFps: 400 }));
     expect(t.maxFpsMedian()).toBe(250);
-    expect(new RunTrace().limitShares()).toEqual({});
     expect(new RunTrace().maxFpsMedian()).toBeNull();
     // Without a separate fast-loop reading the fast median is the same as Max's.
     expect(t.fastMaxFpsMedian()).toBe(250);
@@ -963,22 +879,20 @@ describe('speed record fields', () => {
     expect(t.fastMaxFpsMedian()).toBe(300);
   });
 
-  it('keeps the counts of Discover for later: the last reading wins, and the limit counts stop at its end', () => {
+  it('keeps the counts of Discover for later: the last reading wins, and the Max readings stop at its end', () => {
     const t = new RunTrace();
     expect(t.counters()).toBeNull();
     t.noteSample(sample());
     t.noteSample(sample({ counters: { ...sample().counters, processed: 2000 } }));
-    // Discover over, the Final settle going: counts still move, limit and Max shares do not.
+    // Discover over, the Final settle going: counts still move, the Max readings do not.
     t.noteSample(
       sample({
         running: false,
-        limit: 'idle',
         maxFps: 999,
         counters: { ...sample().counters, processed: 2400 },
       }),
     );
     expect(t.counters()?.processed).toBe(2400);
-    expect(t.limitShares()).toEqual({ cap: 1 });
     expect(t.maxFpsMedian()).toBe(200);
     t.reset();
     expect(t.counters()).toBeNull();
@@ -1013,20 +927,6 @@ describe('speed record fields', () => {
     const trace = new RunTrace();
     trace.noteTargetSpeed(60, 0, 'run start');
     trace.noteSample(sample({ floorChanged: true, floor: { ...sample().floor, published: 40 } }));
-    const gov = {
-      rate: 100,
-      limit: 'cap',
-      target: 60,
-      paused: false,
-      achieved: 58,
-      capFps: 116,
-      cap: 2,
-      deliveredFps: 100,
-      busy: 0.5,
-      credit: 0,
-      halvings: 3,
-      slowHalvings: 1,
-    };
     const src: RunRecordSources = {
       ...gatherSources(),
       trace,
@@ -1034,20 +934,13 @@ describe('speed record fields', () => {
         ...gatherSources().pipeline,
         paceFps: () => 60,
       },
-      slowStatus: () => ({
-        lookback: { csettle: { governor: gov as never } },
-      }),
     };
     const r = gatherRunRecord(src) as Rec;
     expect(r.settings.speed_mode).toBe('fixed');
     expect(r.work.realised).toMatchObject({
       achieved_fps_mean: 20,
-      dose_per_live_frame: 1.5,
       frames_missed_by_slow_loop: 50,
       forward_drops: 7,
-      halvings: 3,
-      slow_halvings: 1,
-      limit_shares: { cap: 1 },
       pace_late_ms: 120,
       pace_reanchors: 4,
       max_fps_median: 200,
@@ -1062,8 +955,6 @@ describe('speed record fields', () => {
     // A source with none of the new readouts still gathers; the fields are null.
     const old = gatherRunRecord(gatherSources()) as Rec;
     expect(old.work.realised.forward_drops).toBeNull();
-    expect(old.work.realised.halvings).toBeNull();
-    expect(old.work.realised.dose_per_live_frame).toBeNull();
     expect(old.work.realised.lookback_source).toBeNull();
     expect(old.slots.floor_estimate).toBeNull();
   });
@@ -1248,20 +1139,13 @@ describe('replaying a curve', () => {
     const trace = new RunTrace();
     trace.noteTargetSpeed(0, 0, 'run start');
     trace.noteTargetSpeed(60, 500, 'setting');
-    trace.noteCap(1, 0, 'run start');
-    trace.noteCap(0, 500, 'setting');
     const r = gatherRunRecord({
       ...gatherSources(),
       trace,
-      pipeline: { ...gatherSources().pipeline, paceFps: () => 60, bgSettleOn: () => false },
+      pipeline: { ...gatherSources().pipeline, paceFps: () => 60 },
     }) as Rec;
     expect(r.settings.target_speed_fps).toBe(0);
-    expect(r.settings.settle_cap).toBe('off');
-    expect(settingsFromRecord(JSON.parse(JSON.stringify(r)))).toMatchObject({
-      paceFps: 0,
-      bgSettleOn: false,
-      capChangedDuringRun: true,
-    });
+    expect(settingsFromRecord(JSON.parse(JSON.stringify(r)))).toMatchObject({ paceFps: 0 });
   });
 });
 

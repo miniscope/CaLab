@@ -23,14 +23,6 @@ export type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends object | null ? DeepPartial<T[K]> | null : T[K];
 };
 
-/** `settle.background.cap`'s choices. */
-export type BackgroundCap = CalaParams['settle']['background']['cap'];
-
-/** True for a value `settle.background.cap` takes. */
-export function isBackgroundCap(v: number): v is BackgroundCap {
-  return v === 0 || v === 0.5 || v === 1 || v === 2;
-}
-
 /** A partial params object: the keys it leaves out keep their default. */
 export type ParamsLayer = DeepPartial<CalaParams>;
 
@@ -77,8 +69,6 @@ export interface RunParamsSettings {
   qc?: boolean;
   /** A repeatable run (`compute.repeatable`; absent: the default). */
   repeatable?: boolean;
-  /** Background settle's cap (`settle.background.cap`; absent: the default). */
-  settleCap?: BackgroundCap;
   /** Global flicker correction (`preprocess.flicker`; absent: the default). */
   flicker?: Flicker;
   /** The Speed block as the start paces it (`compute.speed`; absent: the default). */
@@ -119,14 +109,7 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
         : {}),
     },
     flat_field: { enabled: s.flatField },
-    ...(s.finalSettleLevel || s.settleCap !== undefined
-      ? {
-          settle: {
-            ...(s.finalSettleLevel ? { final: { level: s.finalSettleLevel } } : {}),
-            ...(s.settleCap !== undefined ? { background: { cap: s.settleCap } } : {}),
-          },
-        }
-      : {}),
+    ...(s.finalSettleLevel ? { settle: { final: { level: s.finalSettleLevel } } } : {}),
     ...(s.findNewCells !== undefined || s.extract !== undefined
       ? {
           stages: {

@@ -88,9 +88,7 @@ export interface SpeedControlDeps {
   identity: () => { live?: boolean; frames?: number } | null | undefined;
   /** The look-back worker's feed (absent: look-back is not offered). */
   lookbackFeed?: LookbackFeed;
-  /** Background settle's cap now (0 = Off). */
-  settleCap: () => number;
-  /** Tell the settle governor the pace (and start the settle pool if it may now run). */
+  /** Tell the slow worker the pace (and start the settle pool under `?debug&lbpoolmax`). */
   tellSettlePace: () => void;
   /** The smart floor as the Speed control's mark shows it. */
   floor: Accessor<FloorDisplay>;
@@ -100,7 +98,7 @@ export interface SpeedControlDeps {
 
 /** The target speed, the visit rate's hold, the speed curve and Auto. */
 export function createSpeedControl(deps: SpeedControlDeps) {
-  const { client, clock, status, processed, runHistory, lookbackFeed, settleCap } = deps;
+  const { client, clock, status, processed, runHistory, lookbackFeed } = deps;
   /**
    * The target speed (the Speed control, or `?debug&pacefps=N`): read a recording
    * no faster than `paceFps` frames a second, one batch per period, as a stream
@@ -263,7 +261,6 @@ export function createSpeedControl(deps: SpeedControlDeps) {
     const norm = a.normalize
       ? normalizeCurve(a.curve, {
           totalFrames: total,
-          cap: settleCap(),
           floorFps: live.floorFps,
           seeAllFps: live.seeAllFps,
           maxFps: live.maxFps,
@@ -439,7 +436,7 @@ export function createSpeedControl(deps: SpeedControlDeps) {
     tellVisitRate();
   }
 
-  /** The run paused: the pause clock stops and the gate and the settle governor are told. */
+  /** The run paused: the pause clock stops and the gate and the slow worker are told. */
   function pause(): void {
     pauseClock.pause(clock());
     // Requests already in the worker must not be released while paused.
@@ -447,7 +444,7 @@ export function createSpeedControl(deps: SpeedControlDeps) {
     deps.tellSettlePace();
   }
 
-  /** The run resumed: the pause clock runs and the gate and the settle governor are told. */
+  /** The run resumed: the pause clock runs and the gate and the slow worker are told. */
   function resume(): void {
     pauseClock.resume(clock());
     if (paceEver) sendPace({ paused: false });

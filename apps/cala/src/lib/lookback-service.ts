@@ -87,7 +87,7 @@ export interface LookbackReaderLike extends FrameServer {
     out: Float32Array,
     pins?: LookbackPins,
   ): Promise<LookbackPrepared>;
-  solve(p: LookbackPrepared, skip?: ArrayLike<number>): LookbackSolved;
+  solve(p: LookbackPrepared): LookbackSolved;
 }
 
 /** What the service needs of `StagePool`. */
@@ -601,7 +601,7 @@ export class LookbackService {
             disc.server = s;
           }
           out = await pool.acquire();
-          solved = await disc.server.serve(frames, out, msg.skip, {
+          solved = await disc.server.serve(frames, out, {
             at,
             ...(msg.version !== undefined ? { version: msg.version } : {}),
             ...(msg.keepVersion !== undefined ? { keepVersion: msg.keepVersion } : {}),
@@ -660,7 +660,7 @@ export class LookbackService {
         }
         // (Another request may have been served under another keep while this one waited.)
         reader.useKeep(msg.keepVersion);
-        solved = reader.solve(prepared!, msg.skip);
+        solved = reader.solve(prepared!);
       } else {
         // A factor server: nothing to prepare ahead; a held request is served whole on its cue.
         if (msg.hold) {
@@ -669,7 +669,7 @@ export class LookbackService {
           if (cue === 'fail') throw r.cueErrors.get(id) ?? new Error('look-back failed');
         }
         out = await pool.acquire();
-        solved = await server.serve(frames, out, msg.skip);
+        solved = await server.serve(frames, out);
         if (this.run !== r) {
           pool.release(out);
           return;

@@ -98,7 +98,6 @@
     "max_frames": 3000
   },
   "settle": {
-    "background_cap": 2.0,
     "final_level": "thorough",
     "final_max_frames": 18000,
     "on_factors_joint_update": "refine",

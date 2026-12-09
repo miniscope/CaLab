@@ -343,7 +343,7 @@ const KIND_SERIES: [WorkKind, string, string][] = WORK_KINDS.map((k) => [
 
 /** The history key of a kind's series. */
 export const kindSeriesKey = (k: WorkKind): string =>
-  `kind_${k === 'bgSettle' ? 'bg_settle' : k === 'finalSettle' ? 'final_settle' : k}`;
+  `kind_${k === 'finalSettle' ? 'final_settle' : k}`;
 
 /**
  * The series of work by kind (fixed range 0 to the number of workers the app started), the speed
@@ -360,8 +360,6 @@ function displaySeries(workers: number): SeriesSpec[] {
       range: [0, Math.max(1, workers)],
       rangeRule: 'fixed',
       color,
-      // Background settle shares the Final settle hue; the dash tells the lines apart.
-      ...(kind === 'bgSettle' ? { dash: [4, 3] } : {}),
       digits: 2,
       hint: 'Worker-seconds of work per second of wall time.',
     })),
@@ -520,13 +518,12 @@ export interface HistoryBatch {
 }
 
 /** The `setting` events of the speed control. */
-export type SpeedSettingKey = 'target_speed' | 'speed_floor' | 'speed_auto' | 'settle_cap';
+export type SpeedSettingKey = 'target_speed' | 'speed_floor' | 'speed_auto';
 
 const SPEED_SETTING_LABEL: Record<SpeedSettingKey, string> = {
   target_speed: 'Speed target',
   speed_floor: 'Speed floor',
   speed_auto: 'Auto speed',
-  settle_cap: 'Settle cap',
 };
 
 /** A speed as the log words it: a number is fps, 0 is Max; a word is left as it is. */
@@ -756,7 +753,7 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
     history.push('work_live', t, s.live);
     history.push('work_visit', t, s.visit);
     history.push('work_need', t, s.need);
-    history.push('work_settle', t, s.csettle + s.end);
+    history.push('work_settle', t, s.end);
     history.push('work_publish', t, s.publish);
     history.push('work_other', t, s.housekeep + s.setup);
     history.push('work_idle', t, s.idle);

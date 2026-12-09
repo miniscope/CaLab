@@ -16,8 +16,6 @@
 //!   `_per_d`); tissue lengths that do not follow the cell are µm (`_um`),
 //!   resolved through the optics; absolute pixel sizes end in `_px`.
 //! * `null` means "derived" or "off", as the field's description says.
-//!   The one number that means off is `settle.background.cap: 0`, a
-//!   labelled choice of its enum.
 //! * Every block is `#[serde(default)]`: a partial params object (any subset
 //!   of keys, at any depth) deserialises to the defaults plus what it sets.
 //!   Unknown keys are ignored by serde; the app lists them to the user.
@@ -46,7 +44,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A params file of any other
 /// `params_version` is refused: params are never migrated.
-pub const PARAMS_VERSION: u32 = 9;
+pub const PARAMS_VERSION: u32 = 10;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -197,7 +195,7 @@ pub struct CalaParams {
     /// Re-reading past frames for the slow loop during Discover.
     #[schemars(title = "Look-back")]
     pub lookback: Lookback,
-    /// Background settle and Final settle.
+    /// The Final settle.
     #[schemars(title = "Settle")]
     pub settle: Settle,
     /// The per-frame trace solve.
@@ -1448,13 +1446,10 @@ impl Default for Lookback {
 
 // ---- settle ----
 
-/// Background settle and Final settle.
+/// The Final settle.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Settle {
-    /// Background settle during Discover.
-    #[schemars(title = "Background settle")]
-    pub background: BackgroundSettle,
     /// The Final settle at the end of Discover.
     #[schemars(title = "Final settle")]
     #[serde(rename = "final")]
@@ -1462,29 +1457,6 @@ pub struct Settle {
     /// The slow-loop options of a Final settle on factors.
     #[schemars(title = "Settle on factors")]
     pub on_factors: OnFactors,
-}
-
-/// Background settle during Discover.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
-pub struct BackgroundSettle {
-    /// Most frames re-read per live frame to settle footprints. 0: off.
-    #[schemars(
-        title = "Background settle cap",
-        extend(
-            "x-unit" = "ratio",
-            "x-level" = "main",
-            "enum" = [0.0, 0.5, 1.0, 2.0],
-            "x-enum-labels" = ["Off", "0.5×", "1×", "2×"]
-        )
-    )]
-    pub cap: f64,
-}
-
-impl Default for BackgroundSettle {
-    fn default() -> BackgroundSettle {
-        BackgroundSettle { cap: 2.0 }
-    }
 }
 
 /// The Final settle at the end of Discover.

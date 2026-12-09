@@ -33,7 +33,6 @@ import type {
 } from '../workers/lookback-types.ts';
 import type { SettleEngine } from '../params/cala-params.d.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from './settle.ts';
-import type { GovernorStatus } from './settle-governor.ts';
 import type { StageRun } from './run-stages.ts';
 import type { QcBasis } from './qc-view.ts';
 import { stageMeta } from './export.ts';
@@ -197,17 +196,6 @@ export interface TargetSpeedChange {
   source: string;
 }
 
-export interface CapChange {
-  /** ISO time of the change. */
-  at: string;
-  /** Frame the run had processed when it changed. */
-  frame: number;
-  /** The settle cap, re-read frames per live frame (0: Off). */
-  cap: number;
-  /** What set it (`run start`, `setting`, `url`, ...). */
-  source: string;
-}
-
 /** One published change of the smart floor (`FloorTracker.published`), with what the raw estimate rested on. */
 export interface FloorChange {
   /** ISO time of the change. */
@@ -231,7 +219,7 @@ export interface CurveRecord {
   preset: string;
   /** As set. */
   points: SpeedCurve['points'];
-  /** As run: steps too short for the governor's ramp merged (equal to `points` for a replay). */
+  /** As run: steps too short merged (equal to `points` for a replay). */
   effective_points: SpeedCurve['points'];
   /** The frame the curve took over at (0: from the start). */
   armed_at_frame: number;
@@ -241,8 +229,6 @@ export interface CurveRecord {
 export interface WorkSample {
   /** Frame the run had processed. */
   frame: number;
-  /** The settle governor's current limit (null: no governor, e.g. a run at Max). */
-  limit: string | null;
   /**
    * The run's top speed as the Speed block shows it (Max), fps (null: not known yet): the fast
    * loop's, lowered to what the visits allow while the visit rate holds the run.
@@ -278,15 +264,11 @@ export interface RunCounters {
   processed: number;
   /** Live frames the slow loop has observed (null: not reported). */
   observed: number | null;
-  /** Re-read frames Background settle has delivered. */
-  settledFrames: number | null;
   /** Frames the fast loop did not forward to the slow loop. */
   forwardDrops: number | null;
   /** Pacer: lateness dropped at re-anchors (ms) and the re-anchors (null: it never paced). */
   paceLateMs: number | null;
   paceReanchors: number | null;
-  halvings: number | null;
-  slowHalvings: number | null;
   /** Discover's look-back frames by source (`LookbackStatus.source`; absent or null: no answer yet). */
   lookbackSource?: LookbackSourceCounts | null;
 }
@@ -315,11 +297,9 @@ export class RunTrace {
   private speed: TargetSpeedChange[] = [];
   private settle: SettleTimes = { started_at: null, ended_at: null };
   private pool: { workers: number; frame: number; forFinal: boolean } | null = null;
-  private caps: CapChange[] = [];
   private floorStart: { fps: number; confidence: string } | null = null;
   private floorRows: FloorChange[] = [];
   private floorLast: FloorInputs | null = null;
-  private limitCounts: Record<string, number> = {};
   private maxSamples: number[] = [];
   private fastMaxSamples: number[] = [];
   private counts: RunCounters | null = null;
@@ -333,11 +313,9 @@ export class RunTrace {
     this.speed = [];
     this.settle = { started_at: null, ended_at: null };
     this.pool = null;
-    this.caps = [];
     this.floorStart = null;
     this.floorRows = [];
     this.floorLast = null;
-    this.limitCounts = {};
     this.maxSamples = [];
     this.fastMaxSamples = [];
     this.counts = null;
@@ -389,7 +367,7 @@ export class RunTrace {
 
   /**
    * One reading of the work and the floor. The first sets the floor's start value (usually the
-   * prior); a published change adds a row; the governor's limit and the Max estimate are counted
+   * prior); a published change adds a row; the Max estimates are kept
    * for the run's realised summary.
    */
   noteSample(s: WorkSample): void {
@@ -409,7 +387,6 @@ export class RunTrace {
     }
     this.counts = { ...s.counters };
     if (!s.running) return;
-    if (s.limit !== null) this.limitCounts[s.limit] = (this.limitCounts[s.limit] ?? 0) + 1;
     if (s.maxFps !== null && s.maxFps > 0) {
       this.maxSamples.push(s.maxFps);
       this.maxSamples = thinOldest(this.maxSamples);
@@ -435,14 +412,6 @@ export class RunTrace {
     };
   }
 
-  /** Share of the readings each governor limit held (sums to 1; empty without a governor). */
-  limitShares(): Record<string, number> {
-    const total = Object.values(this.limitCounts).reduce((a, b) => a + b, 0);
-    const out: Record<string, number> = {};
-    if (total > 0) for (const [k, n] of Object.entries(this.limitCounts)) out[k] = n / total;
-    return out;
-  }
-
   /** The median of the Max estimates read (the run's top speed, as shown), fps (null: none). */
   maxFpsMedian(): number | null {
     return median(this.maxSamples);
@@ -453,21 +422,10 @@ export class RunTrace {
     return median(this.fastMaxSamples);
   }
 
-  /** The settle cap becomes `cap` (0: Off). Repeats of the same value are not recorded again. */
-  noteCap(cap: number, frame: number, source: string): void {
-    const last = this.caps[this.caps.length - 1];
-    if (last && last.cap === cap) return;
-    this.caps.push({ at: this.now().toISOString(), frame, cap, source });
-  }
-
-  capChanges(): readonly CapChange[] {
-    return this.caps;
-  }
-
   /**
    * The run's settle pool started with `workers` workers at `frame` (the first start counts);
-   * `forFinal`: at Discover's end, for the Final settle on the factors (else below Max, for the
-   * Background settle).
+   * `forFinal`: at Discover's end, for the Final settle on the factors (else with Discover,
+   * under `?debug&lbpoolmax`).
    */
   notePoolStart(workers: number, frame: number, forFinal = false): void {
     this.pool ??= { workers, frame, forFinal };
@@ -547,16 +505,10 @@ function settleVisitsRecord(v: SettleVisits, fed: number): Record<string, number
 export interface RealisedWork {
   /** Discover's frames over its wall time, fps. */
   achieved_fps_mean: number | null;
-  /** Re-read frames the Background settle delivered per live frame of Discover. */
-  dose_per_live_frame: number | null;
   /** Live frames the slow loop never observed (the fast loop ran ahead of it). */
   frames_missed_by_slow_loop: number | null;
   /** Frames the fast loop did not forward to the slow loop. */
   forward_drops: number | null;
-  halvings: number | null;
-  slow_halvings: number | null;
-  /** Share of the readings each governor limit held. */
-  limit_shares: Record<string, number>;
   /** Lateness the pacer dropped at re-anchors, ms, and how often it re-anchored. */
   pace_late_ms: number | null;
   pace_reanchors: number | null;
@@ -569,8 +521,6 @@ export interface RealisedWork {
   fast_max_fps_median?: number | null;
   /** Look-back and settle requests given up or failed, each with the stream frame the run had reached (every run, empty: none). */
   lookback_drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
-  /** Why Background settle stopped (a worker lost or off for the rest of Discover); null: it did not. */
-  background_settle_stopped: string | null;
   /**
    * Discover's look-back frames by source: `written` from the factor windows, `open` from the
    * compressor's quantized frames of the open window, `file` from the recording; `file_reason`
@@ -773,14 +723,11 @@ export interface RunRecordInput {
   settle: SettleSummary | null;
   settleTimes: SettleTimes;
   targetSpeed: readonly TargetSpeedChange[];
-  capChanges: readonly CapChange[];
-  /** Work shape: the settle cap (0: Off), look-back workers in the run (1 + the pool started), visit workers. */
+  /** Work shape: look-back workers in the run (1 + the pool started), visit workers. */
   work: {
-    cap: number | null;
     pool: number | null;
     visit_workers: number | null;
   };
-  governor: GovernorStatus | null;
   /** What the run realised (null: not known); `work.realised`. */
   realised?: RealisedWork | null;
   /** The Discover visit rate: its floor, target and cap and what the run achieved (`work.visit_rate`; null: not a Discover run). */
@@ -846,7 +793,6 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
   const flags = urlFlags(i.search);
   const slots: Record<string, unknown> = {};
   for (const k of WORK_SLIDER_SLOTS) slots[k] = i.slots?.[k] ?? null;
-  const gov = i.governor;
   return {
     record_version: RUN_RECORD_VERSION,
     created: i.createdAt,
@@ -900,23 +846,7 @@ export function buildRunRecord(i: RunRecordInput): Record<string, unknown> {
       ...i.work,
       realised: i.realised ?? null,
       visit_rate: i.visitRate ?? null,
-      /** Time-stamped; cap 0 is Off. The first entry is the cap at the run's start. */
-      cap_changes: i.capChanges.map((c) => ({ ...c })),
       achieved_fps: i.achievedFps,
-      governor: gov
-        ? {
-            rate_fps: gov.rate,
-            limit: gov.limit,
-            target_fps: gov.target,
-            achieved_fps: gov.achieved,
-            cap: gov.cap,
-            cap_fps: gov.capFps,
-            delivered_fps: gov.deliveredFps,
-            busy_share: gov.busy,
-            halvings: gov.halvings,
-            slow_halvings: gov.slowHalvings,
-          }
-        : null,
     },
     machine: i.machine,
     slots,
@@ -946,10 +876,6 @@ export interface RunRecordSources {
     repeatableRun?(): boolean;
     /** Where the current repeatable run lost its guarantee in the frame worker. */
     repeatableLost?(): readonly { cause: 'flat-field'; frame: number }[];
-    bgSettleOn(): boolean;
-    bgSettleCeiling(): number;
-    bgSettleYield(): number;
-    bgSettleNeedFirst(): boolean;
     finalSettleLevel(): string;
     paceFps(): number;
     smoothPlayback(): boolean;
@@ -988,7 +914,6 @@ export interface RunRecordSources {
         visits?: SettleVisits;
       };
       settling?: boolean;
-      csettle?: { governor?: GovernorStatus; error?: string };
       source?: LookbackSourceCounts;
     };
   } | null;
@@ -1131,12 +1056,11 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
   const sizes = src.fileSizes();
   const perSession = src.sessionFiles();
   const pool = src.trace.poolStart();
-  const gov = st?.lookback?.csettle?.governor ?? null;
   const achieved = achievedFps(src.stageRuns());
   const n = src.trace.counters();
   const floor = src.trace.floorEstimate();
   // The settings hold what the run STARTED with; what changed after is `target_speed.changes`
-  // and `work.cap_changes` (the first entry of each is the start value).
+  // (its first entry is the start value).
   const startFps = src.trace.targetSpeedChanges()[0]?.fps ?? p.paceFps();
   const auto = src.trace.auto();
   const speedMode = speedModeOf({
@@ -1164,12 +1088,10 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       // The setting above is on by default; this says whether the run really had look-back
       // (not for a live stream; a Joint run has it).
       lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
-      // Background settle never runs: Discover's look-back on the factors refines footprints
-      // instead. The keys stay so records compare.
+      // The app has no Background settle (Discover's look-back reads the factors); the keys stay
+      // so records compare with older ones, which may say `auto-below-max` and a cap.
       background_settle: 'off',
       settle_cap: 'off',
-      settle_yield_frames: p.bgSettleYield(),
-      need_first: p.bgSettleNeedFirst(),
       ...(p.repeatableRun ? { repeatable: p.repeatableRun() } : {}),
       // Whether a run that started repeatable kept its guarantee to the end, and if not, why.
       ...(p.repeatableRun?.()
@@ -1189,9 +1111,10 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
         planned_S: src.lookbackPoolSize(),
         started_S: pool?.workers ?? 0,
         started_at_frame: pool?.frame ?? null,
-        // Why it started: below Max for the Background settle, or at Discover's end for the
-        // Final settle on the factors (null: never started).
-        started_for: pool ? (pool.forFinal ? 'final-settle' : 'background-settle') : null,
+        // Why it started: with Discover (`?debug&lbpoolmax`), or at Discover's end for the Final
+        // settle on the factors (null: never started). Older records say `background-settle`
+        // for a pool started below Max.
+        started_for: pool ? (pool.forFinal ? 'final-settle' : 'discover') : null,
       },
       final_settle_level: p.finalSettleLevel(),
       speed_mode: speedMode,
@@ -1268,30 +1191,21 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       : null,
     settleTimes: src.trace.settleTimes(),
     targetSpeed: src.trace.targetSpeedChanges(),
-    capChanges: src.trace.capChanges(),
     work: {
-      cap: p.bgSettleOn() ? p.bgSettleCeiling() : 0,
       pool: 1 + (pool?.workers ?? 0),
       visit_workers: src.visitWorkers(),
     },
-    governor: gov,
     visitRate: src.trace.visitRate(),
     realised: {
       achieved_fps_mean: achieved,
-      dose_per_live_frame:
-        n && n.settledFrames !== null && n.processed > 0 ? n.settledFrames / n.processed : null,
       frames_missed_by_slow_loop:
         n && n.observed !== null ? Math.max(0, n.processed - n.observed) : null,
       forward_drops: n?.forwardDrops ?? null,
-      halvings: n?.halvings ?? null,
-      slow_halvings: n?.slowHalvings ?? null,
-      limit_shares: src.trace.limitShares(),
       pace_late_ms: n?.paceLateMs ?? null,
       pace_reanchors: n?.paceReanchors ?? null,
       max_fps_median: src.trace.maxFpsMedian(),
       fast_max_fps_median: src.trace.fastMaxFpsMedian(),
       lookback_drops: st?.drops ?? [],
-      background_settle_stopped: st?.lookback?.csettle?.error ?? null,
       lookback_source: lookbackSource(n?.lookbackSource ?? st?.lookback?.source),
     },
     achievedFps: achieved,
@@ -1321,11 +1235,6 @@ export interface AppliedSettings {
   flatField?: boolean;
   discover?: boolean;
   lookback?: boolean;
-  /** Background settle on (false: cap Off). */
-  bgSettleOn?: boolean;
-  bgSettleCeiling?: number;
-  bgSettleYield?: number;
-  bgSettleNeedFirst?: boolean;
   /** Repeatable runs (`RunCells.repeatable`; recordings only). */
   repeatable?: boolean;
   finalSettleLevel?: FinalSettleLevel;
@@ -1350,8 +1259,6 @@ export interface AppliedSettings {
    * has no Refine run: look-back and the Final settle cover it, so `lookback` is forced on.
    */
   refineUsed?: boolean;
-  /** The run changed its settle cap part-way (`work.cap_changes` has more than one distinct value); not replayed. */
-  capChangedDuringRun?: boolean;
 }
 
 /** A schedule of target speeds over the recording (`speed-schedule.ts`). */
@@ -1404,25 +1311,15 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
   bool('flat_field', 'flatField');
   bool('discovery', 'discover');
   bool('lookback', 'lookback');
-  if (v === 1) {
-    // Record version 1: `settle_during_discover` false is the cap Off; true is Background settle
-    // (the default), at the recorded ceiling. `settle_governor` is ignored.
-    bool('settle_during_discover', 'bgSettleOn');
-    num('settle_ceiling_per_live_frame', 'bgSettleCeiling');
-  } else {
-    if (o.background_settle === 'off' || o.settle_cap === 'off') out.bgSettleOn = false;
-    else if (o.background_settle === 'auto-below-max') out.bgSettleOn = true;
-    if (finite(o.settle_cap) && o.settle_cap > 0) {
-      out.bgSettleOn ??= true;
-      out.bgSettleCeiling = o.settle_cap;
-    }
-    bool('need_first', 'bgSettleNeedFirst');
+  // Background settle's keys (`settle_during_discover`, `settle_ceiling_per_live_frame`,
+  // `background_settle`, `settle_cap`, `settle_yield_frames`, `need_first`) are ignored: the app
+  // has no Background settle.
+  if (v !== 1) {
     bool('repeatable', 'repeatable');
     const pool = o.lookback_pool as Record<string, unknown> | null | undefined;
     if (pool && typeof pool === 'object' && finite(pool.planned_S))
       out.lookbackPoolPlanned = pool.planned_S;
   }
-  num('settle_yield_frames', 'bgSettleYield');
   // Only a known level is restored (a record from a newer build with another name is left alone).
   if (
     typeof o.final_settle_level === 'string' &&
@@ -1460,15 +1357,6 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
     out.refineUsed = true;
   // Look-back with its Final settle covers what a Refine run did: keep it on for such a record.
   if (out.refineUsed) out.lookback = true;
-  const work = r.work as { cap_changes?: unknown } | undefined;
-  if (Array.isArray(work?.cap_changes)) {
-    const caps = new Set(
-      (work.cap_changes as unknown[])
-        .map((c) => (c as Record<string, unknown> | null)?.cap)
-        .filter(finite),
-    );
-    if (caps.size > 1) out.capChangedDuringRun = true;
-  }
   return out;
 }
 

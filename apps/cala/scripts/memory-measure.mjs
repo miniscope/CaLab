@@ -21,29 +21,24 @@
  *   settle pass fed its whole plan (or was stopped). `--toggle`: instead of leaving it on from the start, open with
  *   `?lookback=0`, tick the look-back checkbox once Discover runs and restart it. `--extract`:
  *   then press Extract once and wait for it.
- *   Background settle (settle during Discover) is on by default under look-back and runs only
- *   below Max; `--csettle` adds a bare `&csettle`, which changes nothing now (kept so old
- *   command lines run). `--csettle-yield N` (`&csettle=yieldN`): answers fed N frames at a
- *   time; `--csrate R`: the cap. Every look-back run also logs exact
+ *   `--csettle`, `--csettle-yield N`, `--csrate R`, `--csettle-off` and `--needfirst` add
+ *   `&csettle`, `&csettle=yieldN`, `&csrate=R`, `&csettle=0` and `&needfirst`: the app records
+ *   them and they change nothing (they set older builds' Background settle; kept so old command
+ *   lines run). Every look-back run also logs exact
  *   times (an in-page probe every 100 ms: last frame, settled, the longest
  *   stretch without a new frame, every settle checkpoint), the frames
  *   dropped for the slow loop, and how far the end settle moved the library
  *   Discover ended with; both libraries are written as `<tag>-live.json` and
  *   `<tag>-final.json`.
- *   `--pace-after S:N`: set the target to N fps (0 = Max) once Discover has run S seconds; logs
- *   `POOL_JOINED` with the seconds from that change to the first `settleWorkers` >= 1 and the
- *   frames dropped for the slow loop by then (total, and since the change).
+ *   `--pace-after S:N`: set the target to N fps (0 = Max) once Discover has run S seconds (the
+ *   `POOL_JOINED` line it logs needs older builds' Background settle status, so it never fires).
  *   `--finish-after S`: press "End Discover" once Discover has run S seconds (a short run: the end
  *   settle then covers the frames read so far). `--stop-settle-after S`: press "Stop Final
  *   settle" once the settle has run S seconds; `--restart-after-settle S`: once settled, start
  *   Discover again and log look-back after S seconds (smoke tests). Every run also records the work readout
  *   (`__cala.pipeline.work()`, once a second) as `<tag>-work.json` and logs the `?debug` text
  *   readout at each sample.
- *   Background settle (the settle governor) runs by default in a look-back run below Max
- *   (`--pacefps`), with the settle pool from the core count; the governor's state is kept with
- *   each work reading and logged. `--lbpool S` overrides the pool size (`?debug&lbpool=S`, 0
- *   included); `--needfirst`: one worker, need-driven look-back first (`?debug&needfirst`);
- *   `--csettle-off`: no Background settle (`&csettle=0`).
+ *   `--lbpool S` overrides the settle pool size (`?debug&lbpool=S`, 0 included).
  *   `--detlog`: the slow worker's determinism log (`?debug&detlog`), saved as `<tag>-detlog.json`
  *   once Discover has settled (`scripts/detlog-diff.mjs` names where two runs first differ).
  *   Every run prints the page URL it opened and fails when `--pacefps`, `visits=` or `--lbpool`

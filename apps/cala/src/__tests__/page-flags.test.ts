@@ -18,7 +18,6 @@ describe('parsePageFlags', () => {
       visits: null,
       lookbackOff: false,
       noqc: false,
-      csettle: null,
       visitRate: null,
       paceFps: null,
       live: null,
@@ -27,7 +26,7 @@ describe('parsePageFlags', () => {
 
   it('debug-only flags need ?debug', () => {
     const q =
-      'lbpool=3&cpool=2,3&cbacklog=4&fextract=0&lbpoolmax&gpucheck=5&needfirst&visitrate=auto&settlevisits=off&pacefps=30&smooth=0&fwait';
+      'lbpool=3&cpool=2,3&cbacklog=4&fextract=0&lbpoolmax&gpucheck=5&visitrate=auto&settlevisits=off&pacefps=30&smooth=0&fwait';
     expect(parsePageFlags(`?${q}`)).toMatchObject({
       lbpool: null,
       cpool: null,
@@ -35,7 +34,6 @@ describe('parsePageFlags', () => {
       frameExtract: false,
       poolAtMax: false,
       gpucheck: NaN,
-      needFirst: false,
       visitRate: null,
       settleVisits: null,
       paceFps: null,
@@ -49,7 +47,6 @@ describe('parsePageFlags', () => {
       frameExtract: true,
       poolAtMax: true,
       gpucheck: 5,
-      needFirst: true,
       visitRate: 'auto',
       settleVisits: 0,
       paceFps: 30,
@@ -58,17 +55,10 @@ describe('parsePageFlags', () => {
     });
   });
 
-  it('Background settle: the URL speaks only with csettle or csrate', () => {
-    expect(parsePageFlags('?csettle').csettle).toEqual({ on: true, yield: null, ceiling: null });
-    expect(parsePageFlags('?csettle=0').csettle).toEqual({ on: false, yield: null, ceiling: null });
-    expect(parsePageFlags('?csettle=yield').csettle).toEqual({ on: true, yield: 1, ceiling: null });
-    expect(parsePageFlags('?csettle=yield4&csrate=0.5').csettle).toEqual({
-      on: true,
-      yield: 4,
-      ceiling: 0.5,
-    });
-    // `csrate` alone turns the settle on (over a saved cap of 0); a bare `csrate` is a cap of 0.
-    expect(parsePageFlags('?csrate').csettle).toEqual({ on: true, yield: null, ceiling: 0 });
+  it('csettle, csrate and needfirst are recorded but in effect nowhere', () => {
+    for (const q of ['?csettle', '?csettle=0', '?csettle=yield4&csrate=0.5', '?debug&needfirst'])
+      for (const name of ['csettle', 'csrate', 'needfirst'])
+        if (new URLSearchParams(q).has(name)) expect(urlFlags(q).flags[name].in_effect).toBe(false);
   });
 
   it('keeps the old reads: visits as a number, lbpool 0 for junk, off switches only at 0', () => {
@@ -120,15 +110,6 @@ describe('urlFlags', () => {
     expect(inEffect('?debug&cpool=2,3', 'cpool')).toBe(true);
   });
 
-  it('Background settle: bare, `=1`, `=0`, `=yieldN` and `csrate` all act (with look-back)', () => {
-    for (const q of ['?csettle', '?csettle=1', '?csettle=0', '?csettle=yield', '?csettle=yield4']) {
-      expect(inEffect(q, 'csettle')).toBe(true);
-    }
-    expect(inEffect('?csrate=0.5', 'csrate')).toBe(true);
-    expect(inEffect('?lookback=0&csettle', 'csettle')).toBe(false);
-    expect(inEffect('?lookback=0&csrate=1', 'csrate')).toBe(false);
-  });
-
   it('no-op values are not in effect', () => {
     expect(inEffect('?flatfield=1', 'flatfield')).toBe(false);
     expect(inEffect('?lookback', 'lookback')).toBe(false);
@@ -136,7 +117,6 @@ describe('urlFlags', () => {
     expect(inEffect('?pass2=x', 'pass2')).toBe(false);
     expect(inEffect('?debug&smooth=1', 'smooth')).toBe(false);
     expect(inEffect('?debug&smooth', 'smooth')).toBe(false);
-    expect(inEffect('?debug&needfirst=0', 'needfirst')).toBe(false);
     expect(inEffect('?debug&repeatable=x', 'repeatable')).toBe(false);
     expect(inEffect('?repeatable=0', 'repeatable')).toBe(false);
     expect(inEffect('?debug&repeatable=0', 'repeatable')).toBe(true);
@@ -159,7 +139,6 @@ describe('urlFlags', () => {
       'fwait',
       'detlog',
       'gpucheck=5',
-      'needfirst',
       'pacefps=30',
       'smooth=0',
       'visitrate=auto',
@@ -172,6 +151,8 @@ describe('urlFlags', () => {
 
   it('in_effect matches what parsePageFlags reads, so the record cannot drift from the app', () => {
     expect(inEffect('?gpu=0', 'gpu')).toBe(!parsePageFlags('?gpu=0').gpu);
-    expect(inEffect('?csettle', 'csettle')).toBe(parsePageFlags('?csettle').csettle?.on);
+    expect(inEffect('?debug&lbpoolmax', 'lbpoolmax')).toBe(
+      parsePageFlags('?debug&lbpoolmax').poolAtMax,
+    );
   });
 });

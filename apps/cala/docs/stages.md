@@ -247,8 +247,7 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   look-back stops for the rest of its Discover (its Final settle still reads
   the factors, through a server of its own). On a stream look-back runs behind
   like the rest of the slow loop: a request waits for the compressor in the
-  look-back worker, never in the fast loop, so frame intake is not held.
-  Background settle does not run. See
+  look-back worker, never in the fast loop, so frame intake is not held. See
   `tools/cala-eval/results/2026-12-09-lookback-on-factors.md`.
 - **Extract after Discover** (`stages.extract`, on by default for recordings)
   starts Extract when Discover finishes (its Final settle included). Off, the
@@ -326,7 +325,7 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   view is left out of the settle's solve (not of the footprints) for the whole
   run.
 - **The window settle engine (the default; internal param).** A Final
-  settle on factors (a live stream's, or a recording's with `?factors=file`)
+  settle on factors (a live stream's, or a recording's on either factor route)
   steps one factor window at a time (`settle.on_factors.engine` `window`);
   `frame` (set it in a config file) feeds the slow loop frame by frame
   instead, each frame rebuilt and solved. The window engine: look-back worker 0 solves every frame of a window, as
