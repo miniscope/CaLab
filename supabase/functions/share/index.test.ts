@@ -427,12 +427,13 @@ function createBody(extra: Record<string, unknown> = {}) {
       file('dlc tracking.h5', 1234, 'behavior'),
     ],
     benchmark_ok: true,
+    terms_accepted: true,
     rights_attested: true,
     protocol_attested: true,
     credit_name: 'A. Uploader',
     credit_lab: 'Some Lab',
     contact_ok: false,
-    terms_version: '2026-12-v1',
+    terms_version: '2026-12-v2',
     ...extra,
   };
 }
@@ -620,7 +621,8 @@ Deno.test('create stores the row, status uploading, total and normalised fields'
   assertEquals(row.meta, { indicator: 'GCaMP6f', fps: 20 });
   assertEquals([row.benchmark_ok, row.contact_ok], [true, false]);
   assertEquals([row.credit_name, row.credit_lab], ['A. Uploader', 'Some Lab']);
-  assertEquals(row.terms_version, '2026-12-v1');
+  assertEquals(row.terms_version, '2026-12-v2');
+  assertEquals(row.terms_accepted, true);
   assertEquals(row.uploads, {});
 });
 
@@ -648,6 +650,9 @@ Deno.test('create rejects bad fields', async () => {
     [{ contact_ok: null }, 400, 'contact_ok'],
     [{ rights_attested: false }, 400, 'rights_attested'],
     [{ protocol_attested: 'true' }, 400, 'protocol_attested'],
+    [{ terms_accepted: undefined }, 400, 'terms_accepted must be true'],
+    [{ terms_accepted: false }, 400, 'agree to the sharing terms'],
+    [{ terms_version: '2026-12-v1' }, 400, 'please reload: the sharing terms changed'],
     [{ credit_name: 'x'.repeat(121) }, 400, 'credit_name'],
     [{ credit_lab: 'x'.repeat(201) }, 400, 'credit_lab'],
     [{ credit_name: undefined }, 400, 'credit_name is required: your name'],
@@ -2031,7 +2036,7 @@ Deno.test('notification config, text and Resend request', async () => {
   assertStringIncludes(text, 'App:        cala');
   assertStringIncludes(text, 'Data types: raw-imaging, behavior');
   assertStringIncludes(text, 'Credit:     A. Uploader, Some Lab');
-  assertStringIncludes(text, 'Terms:      2026-12-v1');
+  assertStringIncludes(text, 'Terms:      2026-12-v2');
   assertStringIncludes(text, 'in 3 file(s)');
   assertStringIncludes(text, 'https://admin.test/shares');
   assertEquals(text.includes('Benchmark'), false);

@@ -1,6 +1,7 @@
 import { createEffect, createSignal, createUniqueId, For, on, Show, type JSX } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { confirmAction } from '@calab/ui';
+import { ShareTerms } from '@calab/community-ui';
 import {
   EXPRESSION_OPTIONS,
   fieldOptions,
@@ -12,6 +13,7 @@ import {
   SHARE_NOTES_MAX,
   SHARE_PROTOCOL_TEXT,
   SHARE_RIGHTS_TEXT,
+  SHARE_TERMS_AGREE_TEXT,
   SHARE_TITLE_MAX,
   SHARE_USE_TEXT,
   type ShareKind,
@@ -53,7 +55,6 @@ import {
 import type { StorageStore } from '../lib/storage-store.ts';
 import type { UploadJob } from '../lib/upload-job.ts';
 import { PresetField } from './PresetField.tsx';
-import { TERMS_ID } from './Terms.tsx';
 import { UploadPanel } from './UploadPanel.tsx';
 import { KindList } from './KindList.tsx';
 
@@ -68,7 +69,7 @@ type TextKey =
   'title' | 'credit_name' | 'credit_lab' | 'led_power' | 'gain' | 'animal_id' | 'session_label';
 type NumberKey = 'pixel_size_um' | 'depth_um';
 type LongKey = 'notes' | 'task_details' | 'analysis_settings';
-type CheckKey = 'rights_attested' | 'protocol_attested' | 'contact_ok';
+type CheckKey = 'terms_accepted' | 'rights_attested' | 'protocol_attested' | 'contact_ok';
 type YesNoKey = 'ephys' | 'synced' | 'curated' | 'deconvolved';
 
 /** The "New share" tab: resume an unfinished upload, the form, and the upload's progress. */
@@ -540,11 +541,8 @@ export function NewShare(props: NewShareProps): JSX.Element {
 
           <fieldset class="storage-group">
             <legend>Consent</legend>
-            <p class="storage-muted storage-terms-link">
-              <a href={`#${TERMS_ID}`} data-testid="terms-link">
-                Read the CaLab Data Sharing Terms
-              </a>
-            </p>
+            {check('terms_accepted', `${SHARE_TERMS_AGREE_TEXT} *`)}
+            <ShareTerms class="storage-help storage-terms" />
             {check('rights_attested', `${SHARE_RIGHTS_TEXT} *`)}
             {check('protocol_attested', `${SHARE_PROTOCOL_TEXT} *`)}
             {check('contact_ok', 'The CaLab team may email me with questions about this share')}

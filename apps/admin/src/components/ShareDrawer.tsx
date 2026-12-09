@@ -87,6 +87,10 @@ function fields(s: Share): [string, string | JSX.Element][] {
     ['Rights attested', yesNo(s.rights_attested)],
     ['Protocol attested', yesNo(s.protocol_attested)],
     ['Terms', orDash(s.terms_version)],
+    [
+      'Terms accepted',
+      s.terms_accepted === null ? 'in the rights box (v1)' : yesNo(s.terms_accepted),
+    ],
     ['Credit', formatCredit(s) || '-'],
     ['Notes', orDash(s.notes)],
     ['Review note', orDash(s.review_note)],

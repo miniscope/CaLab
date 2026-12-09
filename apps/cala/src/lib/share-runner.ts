@@ -150,7 +150,7 @@ export type RecordingMeta = {
 
 /** What `create` gets besides the files; app and kinds are always `cala` / `raw-imaging`. */
 /** `benchmark_ok` is not asked: the use disclaimer covers it, so the runner always sends true. */
-/** `terms_version`: the sharing terms the sharer agreed to with the rights box (`SHARE_TERMS_VERSION`). */
+/** `terms_version`: the sharing terms the sharer agreed to with the terms box (`SHARE_TERMS_VERSION`). */
 export type ShareRequest = Omit<NewShare, 'app' | 'kinds' | 'files' | 'meta' | 'benchmark_ok'> & {
   meta: RecordingMeta;
 };
@@ -193,9 +193,9 @@ export function checkJob(job: ShareJob): void {
   const s = job.share;
   const m = s.meta;
   const e = job.encode.expect;
-  if (!s.rights_attested || !s.protocol_attested) {
+  if (!s.terms_accepted || !s.rights_attested || !s.protocol_attested) {
     throw new ShareRefused(
-      'Confirm that you may share the data and that it was recorded under an approved protocol.',
+      'Agree to the sharing terms, and confirm that you may share the data and that it was recorded under an approved protocol.',
     );
   }
   if (!s.title.trim()) throw new ShareRefused('The share needs a title.');
@@ -609,6 +609,7 @@ export class ShareRunner {
           kind: 'raw-imaging' as const,
         })),
         benchmark_ok: true,
+        terms_accepted: s.terms_accepted,
         rights_attested: s.rights_attested,
         protocol_attested: s.protocol_attested,
         terms_version: s.terms_version,

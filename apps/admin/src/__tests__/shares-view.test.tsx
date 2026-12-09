@@ -39,6 +39,7 @@ function share(over: Partial<Share>): Share {
     rights_attested: true,
     protocol_attested: true,
     terms_version: '2026-12-v1',
+    terms_accepted: null,
     credit_name: null,
     credit_lab: null,
     contact_ok: true,

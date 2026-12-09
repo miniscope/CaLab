@@ -77,12 +77,13 @@ describe('edge function calls', () => {
       title: 't',
       files: [{ name: 'a.avi', bytes: 3, sha256: 'ab', kind: 'raw-imaging' }],
       benchmark_ok: true,
+      terms_accepted: true,
       rights_attested: true,
       protocol_attested: true,
       credit_name: 'A. Sharer',
       credit_lab: 'Sharer Lab',
       contact_ok: false,
-      terms_version: '2026-12-v1',
+      terms_version: '2026-12-v2',
     };
     invoke.mockResolvedValueOnce({ data: { share_id: 'S' }, error: null });
     expect(await createShare(share)).toBe('S');

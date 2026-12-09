@@ -1,12 +1,12 @@
 import { createSignal, Match, onMount, Show, Switch, type JSX } from 'solid-js';
 import { showToast, TabStrip, useLeaveGuard } from '@calab/ui';
 import { loadFieldOptions } from '@calab/community';
+import { SHARE_TERMS_ID } from '@calab/community-ui';
 import { createStorageStore } from '../lib/storage-store.ts';
 import { createUploadJob } from '../lib/upload-job.ts';
 import { UsageBar } from './UsageBar.tsx';
 import { SharesTable } from './SharesTable.tsx';
 import { NewShare } from './NewShare.tsx';
-import { Terms } from './Terms.tsx';
 
 type TabId = 'shares' | 'new';
 
@@ -18,7 +18,10 @@ export interface StorageViewProps {
 export function StorageView(props: StorageViewProps): JSX.Element {
   // eslint-disable-next-line solid/reactivity -- keyed on the user id: fixed for the component's life
   const store = createStorageStore(props.userId);
-  const [tab, setTab] = createSignal<TabId>('shares');
+  // A link to the terms (#share-terms) opens the form, where they are.
+  const [tab, setTab] = createSignal<TabId>(
+    window.location.hash === `#${SHARE_TERMS_ID}` ? 'new' : 'shares',
+  );
   const job = createUploadJob({
     userId: () => props.userId,
     onFinished: () => {
@@ -75,7 +78,6 @@ export function StorageView(props: StorageViewProps): JSX.Element {
           <NewShare store={store} job={job} onDone={() => setTab('shares')} />
         </div>
       </div>
-      <Terms />
     </div>
   );
 }

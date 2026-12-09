@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { createRoot } from 'solid-js';
 import { ConfirmHost } from '@calab/ui';
-import { SHARE_PROTOCOL_TEXT, SHARE_RIGHTS_TEXT, SHARE_TERMS_VERSION } from '@calab/community';
+import {
+  SHARE_PROTOCOL_TEXT,
+  SHARE_RIGHTS_TEXT,
+  SHARE_TERMS_AGREE_TEXT,
+  SHARE_TERMS_VERSION,
+} from '@calab/community';
 import { NewShare } from '../components/NewShare.tsx';
 import { SECTION_LABEL } from '../lib/share-form.ts';
 import { createStorageStore } from '../lib/storage-store.ts';
@@ -107,6 +112,7 @@ function fillRaw(): void {
 function fillCreditAndConsent(): void {
   type('[data-testid="field-credit_name"]', ' Jane Doe ');
   type('[data-testid="field-credit_lab"]', 'Doe Lab');
+  click('[data-testid="check-terms_accepted"]');
   click('[data-testid="check-rights_attested"]');
   click('[data-testid="check-protocol_attested"]');
 }
@@ -159,20 +165,20 @@ describe('New share form', () => {
     expect(q('[data-testid="field-app"]')).toBeNull();
     expect(q('[data-testid="check-benchmark_ok"]')).toBeNull();
     const disclaimer = q('[data-testid="use-disclaimer"]')!;
-    expect(disclaimer.textContent).toContain('used only inside the CaLab team');
-    expect(disclaimer.textContent).toContain('never published or shared with anyone outside CaLab');
+    expect(disclaimer.textContent).toContain('stays inside the CaLab team');
+    expect(disclaimer.textContent).toContain(
+      'never shared outside the team without your permission',
+    );
     expect(disclaimer.nextElementSibling!.querySelector('[data-testid="submit-share"]')).not.toBe(
       null,
     );
     expect(q('[data-testid="check-rights_attested"]')!.parentElement!.textContent).toContain(
       SHARE_RIGHTS_TEXT,
     );
-    expect(SHARE_RIGHTS_TEXT).toContain('CaLab Data Sharing Terms');
-    // The consent block links to the terms on the page.
-    expect(q<HTMLAnchorElement>('[data-testid="terms-link"]')!.getAttribute('href')).toBe(
-      '#share-terms',
-    );
-    expect(q('[data-testid="terms-link"]')!.textContent).toBe('Read the CaLab Data Sharing Terms');
+    // The agree box, with the terms folded right under it.
+    const agree = q('[data-testid="check-terms_accepted"]')!.closest('label')!;
+    expect(agree.textContent).toContain(SHARE_TERMS_AGREE_TEXT);
+    expect(agree.nextElementSibling!.getAttribute('data-testid')).toBe('share-terms');
     expect(q('[data-testid="wanted"]')!.textContent).toContain('Raw calcium imaging, unprocessed');
     expect(document.body.textContent?.toLowerCase()).not.toContain('donat');
   });
@@ -185,6 +191,7 @@ describe('New share form', () => {
     expect(nameOf('section-raw')).toBe(SECTION_LABEL.raw);
     expect(nameOf('section-behavior')).toBe(SECTION_LABEL.behavior);
     expect(nameOf('section-analyzed')).toBe(SECTION_LABEL.analyzed);
+    expect(nameOf('check-terms_accepted')).toBe(`${SHARE_TERMS_AGREE_TEXT} *`);
     expect(nameOf('check-rights_attested')).toBe(`${SHARE_RIGHTS_TEXT} *`);
     expect(nameOf('check-protocol_attested')).toBe(`${SHARE_PROTOCOL_TEXT} *`);
     expect(nameOf('check-contact_ok')).toBe(
@@ -197,12 +204,13 @@ describe('New share form', () => {
     }
   });
 
-  it('keeps the button disabled until credit is filled and both boxes are ticked', async () => {
+  it('keeps the button disabled until credit is filled and the three boxes are ticked', async () => {
     await mount();
     const button = () => q<HTMLButtonElement>('[data-testid="submit-share"]')!;
     expect(button().disabled).toBe(true);
     type('[data-testid="field-credit_name"]', 'Jane Doe');
     type('[data-testid="field-credit_lab"]', '   ');
+    click('[data-testid="check-terms_accepted"]');
     click('[data-testid="check-rights_attested"]');
     click('[data-testid="check-protocol_attested"]');
     expect(button().disabled).toBe(true);
@@ -211,6 +219,9 @@ describe('New share form', () => {
     expect(button().disabled).toBe(false);
     expect(q('[data-testid="submit-hint"]')).toBeNull();
     click('[data-testid="check-protocol_attested"]');
+    expect(button().disabled).toBe(true);
+    click('[data-testid="check-protocol_attested"]');
+    click('[data-testid="check-terms_accepted"]');
     expect(button().disabled).toBe(true);
   });
 
@@ -263,6 +274,7 @@ describe('New share form', () => {
         scope: 'UCLA Miniscope v4',
       },
       benchmark_ok: true,
+      terms_accepted: true,
       rights_attested: true,
       protocol_attested: true,
       credit_name: 'Jane Doe',

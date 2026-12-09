@@ -85,6 +85,8 @@ export interface NewShare {
   benchmark_ok: boolean;
   rights_attested: true;
   protocol_attested: true;
+  /** The agree-to-the-terms box; null only on v1 shares (agreed in the rights box). */
+  terms_accepted: true | null;
   /** Required on create; null only on rows made before credit was required. */
   credit_name: string | null;
   credit_lab: string | null;
@@ -158,7 +160,7 @@ export const SHARE_MAX_CREATES_PER_DAY = 10;
  * The sharing terms in force (packages/community SHARE_TERMS_VERSION holds the
  * same value). `create` refuses any other version, so a stale page reloads.
  */
-export const SHARE_TERMS_VERSION = '2026-12-v1';
+export const SHARE_TERMS_VERSION = '2026-12-v2';
 
 /** Fixed multipart part size (the last part is smaller). */
 export const PART_SIZE = 64 * MiB;
@@ -626,6 +628,7 @@ const CREATE_KEYS = new Set([
   'benchmark_ok',
   'rights_attested',
   'protocol_attested',
+  'terms_accepted',
   'credit_name',
   'credit_lab',
   'contact_ok',
@@ -664,6 +667,8 @@ export function validateCreate(
   }
   if (body.rights_attested !== true) fail(400, 'rights_attested must be true');
   if (body.protocol_attested !== true) fail(400, 'protocol_attested must be true');
+  if (body.terms_accepted !== true)
+    fail(400, 'terms_accepted must be true: agree to the sharing terms');
   if (body.terms_version !== SHARE_TERMS_VERSION) {
     fail(400, 'please reload: the sharing terms changed');
   }
@@ -680,6 +685,7 @@ export function validateCreate(
     benchmark_ok: requiredBool(body, 'benchmark_ok'),
     rights_attested: true,
     protocol_attested: true,
+    terms_accepted: true,
     credit_name: creditText(body, 'credit_name', 'your name', 120),
     credit_lab: creditText(body, 'credit_lab', 'the name of your lab', 200),
     contact_ok: requiredBool(body, 'contact_ok'),
