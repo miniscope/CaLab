@@ -85,13 +85,13 @@ any status → deleted (by uploader, lab manager or admin; files deleted in R2 a
 
 ## Limits
 
-| Limit                            | Default            | Set by                                |
-| -------------------------------- | ------------------ | ------------------------------------- |
-| Per share                        | 300 GB (= per lab) | env `SHARE_MAX_BYTES`                 |
-| Shares awaiting review, per user | 3                  | env `SHARE_MAX_OPEN_PER_USER`         |
-| Per lab (or personal space)      | 300 GB             | env default; admin can change per lab |
-| Whole bucket                     | 1 TB, later 2 TB   | env `SHARE_GLOBAL_CAP_BYTES`          |
-| Unfinished upload                | removed after 48 h | as now                                |
+| Limit                            | Default                  | Set by                                |
+| -------------------------------- | ------------------------ | ------------------------------------- |
+| Per share                        | 500 GB (= per lab)       | env `SHARE_MAX_BYTES`                 |
+| Shares awaiting review, per user | 3                        | env `SHARE_MAX_OPEN_PER_USER`         |
+| Per lab (or personal space)      | 500 GB                   | env default; admin can change per lab |
+| Whole bucket                     | 3 TB (about 6 full labs) | env `SHARE_GLOBAL_CAP_BYTES`          |
+| Unfinished upload                | removed after 48 h       | as now                                |
 
 Limits are checked before any upload URL is signed, and each signed URL fixes
 its content length, so a client cannot upload more than it declared. A
@@ -197,7 +197,7 @@ Env names move from `DONATION_*` to `SHARE_*`.
 ## Cost
 
 R2 Standard: $0.015 per GB-month now, $0.0185 after 15 March 2027. At the
-1 TB limit ≈ $15–19 per month, at 2 TB ≈ $30–37. Egress is free; operations
+3 TB limit ≈ $45–56 per month when full. Egress is free; operations
 are negligible at this scale. solaris disk is the other long-term cost.
 
 ## Security
@@ -216,7 +216,7 @@ are negligible at this scale. solaris disk is the other long-term cost.
 1. **Remove the DANDI route** (one PR): cala shares go to the CaLab team
    exactly as today.
 2. **Rename donation → share** in UI, code, env and docs, and raise the limits
-   (300 GB per share, 3 awaiting review, 1 TB bucket).
+   (500 GB per share and per lab, 3 awaiting review, 3 TB bucket).
 3. **Shares and labs in the database + `share` edge function** with multipart
    upload; cala's Share data moves onto it.
 4. **`apps/storage`** page and the admin Shares and Labs views; deploy the
