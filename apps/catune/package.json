@@ -38,10 +38,10 @@
     "@calab/io": "*",
     "@calab/tutorials": "*",
     "@calab/ui": "*",
-    "@dschz/solid-uplot": "^0.6.1",
+    "@dschz/solid-uplot": "^0.6.3",
     "solid-js": "^1.9.20",
     "uplot": "^1.6.32",
-    "valibot": "^1.5.0"
+    "valibot": "^1.6.0"
   },
   "devDependencies": {
     "@calab/vite-config": "*",
