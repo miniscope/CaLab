@@ -43,24 +43,23 @@ function mount() {
 }
 
 describe('Donate form', () => {
-  it('offers both sharing choices with neither preselected, and blocks submit', () => {
+  it('says the recording is CaLab only, offers no sharing choice, and blocks submit', () => {
     const { host, dispose } = mount();
-    const radios = host.querySelectorAll<HTMLInputElement>('input[name="donate-sharing"]');
-    expect([...radios].map((r) => r.value)).toEqual(['public', 'lab']);
-    expect([...radios].some((r) => r.checked)).toBe(false);
-    const submit = host.querySelector<HTMLButtonElement>('[data-testid="donate-submit"]')!;
-    expect(submit.disabled).toBe(true);
-    expect(host.textContent).toContain('a choice: public on DANDI or CaLab only');
-    dispose();
-  });
-
-  it('shows the text of the chosen option', () => {
-    const { host, dispose } = mount();
-    const lab = host.querySelector<HTMLInputElement>('input[value="lab"]')!;
-    lab.click();
+    expect(host.querySelectorAll('input[type="radio"]').length).toBe(0);
     expect(host.querySelector('[data-testid="donate-sharing-text"]')!.textContent).toMatch(
       /^Only the CaLab team uses your recording/,
     );
+    const submit = host.querySelector<HTMLButtonElement>('[data-testid="donate-submit"]')!;
+    expect(submit.disabled).toBe(true);
+    expect(host.textContent).not.toContain('DANDI');
+    dispose();
+  });
+
+  it('no longer asks for the animal and session', () => {
+    const { host, dispose } = mount();
+    expect(host.textContent).not.toContain('Animal ID');
+    expect(host.querySelector('input[type="date"]')).toBeNull();
+    expect(host.querySelector('select[aria-label="Strain / genotype"]')).toBeNull();
     dispose();
   });
 
@@ -81,7 +80,6 @@ describe('Donate form', () => {
       'Expression',
       'Preparation',
       'Behavior',
-      'Strain / genotype',
       'Scope',
     ]) {
       const s = select(label);

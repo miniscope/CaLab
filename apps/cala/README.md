@@ -314,9 +314,8 @@ Every run is the run of a plan step (`lib/multi-run.ts`, `nextAutoAction` in
 ## Data donation
 
 **Donate data** (bottom of the Run tab; only with a Supabase backend
-configured, never for a live source) sends the open recording to the lab, either
-public on DANDI (CC BY 4.0, citable, listed on the start page under "Browse donated
-recordings") or CaLab only, as designed in `docs/data-donation.md`. Nothing is encoded or uploaded until the
+configured, never for a live source) sends the open recording to the lab, CaLab only
+(only the CaLab team uses it), as designed in `docs/data-donation.md`. Nothing is encoded or uploaded until the
 donor is signed in (a real account, not the anonymous analytics session), has
 filled the metadata form and ticked both consent boxes. `workers/donation-worker.ts`
 opens its own `FrameSource` and encodes CALARAW1 chunks (`lib/donation-encode.ts`);
