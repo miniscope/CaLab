@@ -1,6 +1,6 @@
 /**
  * "Share recording" (docs/data-donation.md): send the open recording, lossless,
- * with its metadata, to the CaLab team, public on DANDI or CaLab only. Collapsed to one button
+ * with its metadata, to the CaLab team (CaLab only). Collapsed to one button
  * at the bottom of the Run tab; nothing is encoded or uploaded until the
  * donor is signed in, has filled the form and ticked both consent boxes.
  *
@@ -19,17 +19,12 @@ import {
   loadFieldOptions,
   signInForDonation,
   signOutDonation,
-  donationDandi,
-  dandiFolderUrl,
   type DonationMeta,
   type DonationRow,
   BEHAVIOR_OPTIONS,
   EXPRESSION_OPTIONS,
-  GENOTYPE_OPTIONS,
   PREPARATION_OPTIONS,
   SCOPE_MODEL_OPTIONS,
-  type DonationSharing,
-  type SubjectSex,
 } from '@calab/community';
 import type { FrameSourceInfo } from '../lib/frame-source.ts';
 import { PresetField } from './PresetField.tsx';
@@ -44,11 +39,9 @@ import {
   type DonationPhase,
 } from '../lib/donation-runner.ts';
 import {
-  ageToIso,
+  CALAB_ONLY_TEXT,
   emptyForm,
   missingFields,
-  SHARING_TEXT,
-  type AgeUnit,
   type DonationForm,
 } from '../lib/donation-form.ts';
 import { WITHDRAWABLE, type DonationUiStore } from '../lib/donation-store.ts';
@@ -61,12 +54,9 @@ const STATUS_LABEL: Record<DonationRow['status'], string> = {
   rejected: 'rejected',
   ingested: 'received by the lab',
   withdrawn: 'withdrawn',
-  published: 'published on DANDI',
 };
 
 const optional = (s: string): string | null => (s.trim() === '' ? null : s.trim());
-
-const CC_BY_URL = 'https://creativecommons.org/licenses/by/4.0/';
 
 export interface DonatePanelProps {
   donation: DonationUiStore;
@@ -113,23 +103,12 @@ export function DonatePanel(props: DonatePanelProps): JSX.Element {
             benchmark set that cala is developed and tuned against.
           </li>
           <li>
-            <strong>Share it with everyone, or only with us.</strong> Public recordings are
-            published on{' '}
-            <a href="https://dandiarchive.org" target="_blank" rel="noopener noreferrer">
-              DANDI
-            </a>{' '}
-            under{' '}
-            <a href={CC_BY_URL} target="_blank" rel="noopener noreferrer">
-              CC BY 4.0
-            </a>
-            , where anyone can use them to test and improve their pipelines. Or keep it CaLab only:
-            then only the CaLab team uses it, to improve cala.
+            <strong>CaLab only.</strong> Only the CaLab team uses it, to improve cala; the raw data
+            is never shared.
           </li>
           <li>
-            <strong>Credit.</strong> Labs that share publicly are listed as contributors on the
-            collection's citable DOI, and everyone using the data is asked to cite it and
-            acknowledge your lab. Our own papers acknowledge every lab whose data they use. To have
-            a shared recording removed after the lab has taken it in, contact the CaLab team.
+            <strong>Credit.</strong> Our own papers acknowledge every lab whose data they use. To
+            have a shared recording removed after the lab has taken it in, contact the CaLab team.
           </li>
         </ul>
         <Show when={!expanded()}>
@@ -148,9 +127,7 @@ export function DonatePanel(props: DonatePanelProps): JSX.Element {
           The raw frames are compressed without loss in this browser and uploaded with the metadata
           below. File paths are never sent, only file names. The lab reviews each shared recording
           first. Withdraw it under "My shared recordings" below until the lab has taken it in; after
-          that, contact the CaLab team, naming the recording and the date you sent it. A public
-          recording can be removed until the next version of the DANDI collection is published;
-          published versions are permanent.
+          that, contact the CaLab team, naming the recording and the date you sent it.
         </p>
         <Show
           when={signedIn()}
@@ -254,7 +231,7 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
     estimateDonationBytes(props.info.frameCount, props.info.width, props.info.height, bpp() ?? 1);
   const tooBig = () => estimate() > MAX_DONATION_BYTES;
   const fps = () => Number(form.fps);
-  const missing = (): string[] => missingFields(form, new Date());
+  const missing = (): string[] => missingFields(form);
   const blocked = (): string | null => {
     if (!props.source) return 'This recording cannot be shared (no files to read).';
     if (bpp() === null) return `${props.info.bitDepth}-bit video cannot be shared.`;
@@ -302,12 +279,6 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
       bytes_per_pixel: b,
       cala_version: props.version,
       dataset_hash: null,
-      sharing: form.sharing!,
-      subject_id: form.subject_id.trim(),
-      subject_sex: form.subject_sex as SubjectSex,
-      subject_age: ageToIso(form.age_value, form.age_unit)!,
-      session_date: form.session_date,
-      genotype: optional(form.genotype),
       rights_attested: form.rights_attested,
       protocol_attested: form.protocol_attested,
       // Signing in with an email already lets the team reach the sharer (no separate opt-in).
@@ -330,7 +301,7 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
           },
         },
         timestamps: await timestampsOf(source),
-        metaJson: buildMetaJson(i, props.version, fps(), form.sharing!),
+        metaJson: buildMetaJson(i, props.version, fps()),
       };
       await props.donation.start(job, props.label);
     } catch (err) {
@@ -339,10 +310,7 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
   }
 
   const text = (
-    key: Exclude<
-      keyof DonationForm,
-      'sharing' | 'subject_sex' | 'age_unit' | 'rights_attested' | 'protocol_attested'
-    >,
+    key: Exclude<keyof DonationForm, 'rights_attested' | 'protocol_attested'>,
     label: string,
     opts: { required?: boolean; max?: number; placeholder?: string } = {},
   ) => (
@@ -364,14 +332,7 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
 
   /** Fields with presets: a dropdown, or "Other…" for a custom value. */
   type PresetKey =
-    | 'indicator'
-    | 'species'
-    | 'brain_region'
-    | 'expression'
-    | 'preparation'
-    | 'behavior'
-    | 'genotype'
-    | 'scope';
+    'indicator' | 'species' | 'brain_region' | 'expression' | 'preparation' | 'behavior' | 'scope';
   const preset = (
     key: PresetKey,
     label: string,
@@ -453,63 +414,6 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
       </fieldset>
 
       <fieldset class="cala-donate__group">
-        <legend>Animal and session (DANDI needs these)</legend>
-        {text('subject_id', 'Animal ID', {
-          required: true,
-          max: 64,
-          placeholder: 'your label, e.g. m7 (letters, digits, dashes)',
-        })}
-        <label class="cala-donate__field">
-          <span>Sex *</span>
-          <select
-            value={form.subject_sex}
-            onChange={(e) =>
-              setForm('subject_sex', e.currentTarget.value as DonationForm['subject_sex'])
-            }
-          >
-            <option value="">choose</option>
-            <option value="F">female</option>
-            <option value="M">male</option>
-            <option value="U">unknown</option>
-            <option value="O">other</option>
-          </select>
-        </label>
-        <label class="cala-donate__field">
-          <span>Age at recording *</span>
-          <span class="cala-donate__age">
-            <input
-              type="number"
-              min="1"
-              step="1"
-              value={form.age_value}
-              aria-label="Age"
-              onInput={(e) => setForm('age_value', e.currentTarget.value)}
-            />
-            <select
-              value={form.age_unit}
-              aria-label="Age unit"
-              onChange={(e) => setForm('age_unit', e.currentTarget.value as AgeUnit)}
-            >
-              <option value="D">days</option>
-              <option value="W">weeks</option>
-              <option value="M">months</option>
-              <option value="Y">years</option>
-            </select>
-          </span>
-        </label>
-        <label class="cala-donate__field">
-          <span>Recording date *</span>
-          <input
-            type="date"
-            min="1990-01-01"
-            value={form.session_date}
-            onInput={(e) => setForm('session_date', e.currentTarget.value)}
-          />
-        </label>
-        {preset('genotype', 'Strain / genotype', GENOTYPE_OPTIONS)}
-      </fieldset>
-
-      <fieldset class="cala-donate__group">
         <legend>Optics</legend>
         {preset('scope', 'Scope', scopeOptions(), { required: true })}
         <label class="cala-donate__field">
@@ -527,28 +431,10 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
       </fieldset>
 
       <fieldset class="cala-donate__group" data-testid="donate-sharing">
-        <legend>Who may use it? *</legend>
-        <For each={['public', 'lab'] as DonationSharing[]}>
-          {(choice) => (
-            <label class="cala-donate__choice">
-              <input
-                type="radio"
-                name="donate-sharing"
-                value={choice}
-                checked={form.sharing === choice}
-                onChange={() => setForm('sharing', choice)}
-              />{' '}
-              <strong>{SHARING_TEXT[choice].label}</strong>
-            </label>
-          )}
-        </For>
-        <Show when={form.sharing}>
-          {(c) => (
-            <p class="cala-donate__note" data-testid="donate-sharing-text">
-              {SHARING_TEXT[c()].text}
-            </p>
-          )}
-        </Show>
+        <legend>Who may use it?</legend>
+        <p class="cala-donate__note" data-testid="donate-sharing-text">
+          {CALAB_ONLY_TEXT}
+        </p>
       </fieldset>
 
       <fieldset class="cala-donate__group">
@@ -560,7 +446,7 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
             data-testid="donate-rights"
             onChange={(e) => setForm('rights_attested', e.currentTarget.checked)}
           />{' '}
-          I have the right to share this data under the option chosen above. *
+          I have the right to share this data with the CaLab team. *
         </label>
         <label class="cala-donate__check">
           <input
@@ -574,7 +460,7 @@ export function DonationFormView(props: DonatePanelProps & { onClose: () => void
       </fieldset>
 
       <fieldset class="cala-donate__group">
-        <legend>Credit (public for public recordings)</legend>
+        <legend>Credit</legend>
         {text('credit_name', 'Name', { required: true, max: 100 })}
         {text('credit_lab', 'Lab', {
           required: true,
@@ -687,7 +573,7 @@ function DonationProgress(props: { donation: DonationUiStore }): JSX.Element {
         {(done) => (
           <p class="cala-donate__done" role="status">
             Thank you! Your shared recording ({formatBytes(done().bytes)}) arrived. The lab reviews
-            it before it is used or published.{' '}
+            it before it is used.{' '}
             <button type="button" class="btn-secondary btn-small" onClick={() => d().reset()}>
               Done
             </button>
@@ -809,30 +695,6 @@ export function MyDonations(props: { donation: DonationUiStore }): JSX.Element {
                 </span>
                 <span class="cala-donate__status">
                   {statusLabel(row)}
-                  <Show when={row.sharing === 'lab'}>
-                    {' '}
-                    <span class="cala-donate__badge">CaLab only</span>
-                  </Show>
-                  <Show
-                    when={
-                      row.status === 'published' && row.dandi_path && donationDandi
-                        ? row.dandi_path
-                        : null
-                    }
-                  >
-                    {(path) => (
-                      <>
-                        {' '}
-                        <a
-                          href={dandiFolderUrl(donationDandi!, path())}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                        >
-                          on DANDI
-                        </a>
-                      </>
-                    )}
-                  </Show>
                   <Show when={row.in_benchmark}>
                     {' '}
                     <span class="cala-donate__badge" title={row.benchmark_note ?? undefined}>

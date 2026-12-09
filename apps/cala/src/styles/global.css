@@ -1470,17 +1470,6 @@
 .cala-donate__lead {
   margin: var(--space-xs) 0 0;
 }
-.cala-donate__choice {
-  display: block;
-  margin: 0.25rem 0;
-}
-.cala-donate__age {
-  display: flex;
-  gap: 0.5rem;
-}
-.cala-donate__age input {
-  width: 6rem;
-}
 .cala-donate__button {
   margin-top: var(--space-xs);
   padding: 6px 16px;
@@ -1610,16 +1599,6 @@
   }
 }
 
-.cala-browse__filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin: 0.5rem 0;
-}
-.cala-browse__cite {
-  margin: 0.5rem 0;
-  font-size: 0.9em;
-}
 .cala-donate__preset {
   display: flex;
   flex-wrap: wrap;
