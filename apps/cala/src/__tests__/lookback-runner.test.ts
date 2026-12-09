@@ -803,6 +803,48 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
     expect(finals(t)).toHaveLength(1);
   });
 
+  it('with look-back: Discover asks on factors; at the end it drops its requests, waits, and swaps worker 0 to the factors', () => {
+    const t = setup(10);
+    t.r.handle({ ...FINIT, lookback: true, lookbackFactors: true });
+    expect(t.created[0]).toMatchObject({ factorSettle: true, lookback: true });
+    t.r.handle(frames(0, 20));
+    const reqs = () => t.toLb.flatMap((m) => (m.type === 'request' ? [m] : []));
+    const discover = reqs();
+    expect(discover.length).toBeGreaterThan(0);
+    expect(discover[0].at).toBe(20);
+    // A Discover request fails (a stream has no file to fall back on): look-back stops for Discover.
+    t.r.handleLookback({
+      type: 'error',
+      session: 1,
+      id: discover[0].id,
+      message: 'the factors were given up (backlog)',
+    });
+    expect(statuses(t).at(-1)!.lookback!.error).toBe('the factors were given up (backlog)');
+    t.r.handle(frames(20, 20));
+    t.r.handle({ type: 'end', session: 1 });
+    expect(finals(t)).toHaveLength(0);
+    expect(statuses(t).at(-1)!.lookback!.settle).toMatchObject({
+      waiting: true,
+      source: 'factors',
+    });
+    const before = t.toLb.length;
+    t.r.factors({
+      ...ready(40),
+      source: { folder: 'f', windows: factorWindows(40, 16), width: 2, height: 1 },
+    });
+    // The same worker run swaps to the factors, gets the library, then the settle's requests.
+    const after = t.toLb.slice(before).map((m) => m.type);
+    expect(after.slice(0, 2)).toEqual(['factors', 'library']);
+    expect(after).toContain('request');
+    for (const q of reqs().filter((q) => !discover.includes(q))) expect(q.at).toBeUndefined();
+    t.run();
+    expect(finals(t)).toHaveLength(1);
+    const st = statuses(t).at(-1)!.lookback!;
+    // Discover's error is still shown, and did not stop the settle.
+    expect(st.error).toBe('the factors were given up (backlog)');
+    expect(st.settle).toMatchObject({ fed: 40, done: true, source: 'factors' });
+  });
+
   it('a stream without factorSettle ends at once, as today', () => {
     const t = setup(0);
     t.r.handle(INIT);

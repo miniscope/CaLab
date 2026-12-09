@@ -3,7 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { createLookbackClient, type LookbackWorkerLike } from '../lib/lookback-client.ts';
 import type { MainToLookback } from '../workers/lookback-types.ts';
 
-function setup(blocked: string | null = null, pool = 0) {
+function setup(
+  blocked: string | null = null,
+  pool = 0,
+  live: { width: number; height: number } | null = null,
+) {
   const sent: { msg: MainToLookback; transfer: Transferable[]; worker: number }[] = [];
   let workers = 0;
   const ports: unknown[] = [];
@@ -26,7 +30,8 @@ function setup(blocked: string | null = null, pool = 0) {
       settlePool: (session, workers) => pools.push([session, workers]),
     },
     pool,
-    source: () => ({ entries: [] }),
+    source: () => (live ? null : { entries: [] }),
+    stream: () => live,
     blocked: () => blocked,
     makeWorker: () => {
       const worker = workers++;
@@ -85,6 +90,20 @@ describe('look-back client', () => {
     expect(t.sent.at(-1)!.msg).toEqual({ type: 'reset', session: 7 });
     // Run 8 is still the client's: its pool can start.
     expect(t.client.startPool!(8)).toBe(2);
+  });
+
+  it('a live stream: worker 0 begins on the stream (its binned size), and no pool ever starts', () => {
+    const t = setup(null, 2, { width: 9, height: 7 });
+    expect(t.client.blocked()).toBeNull();
+    expect(t.client.begin(3, 2)).toBe(true);
+    expect(t.sent[0].msg).toEqual({
+      type: 'begin',
+      session: 3,
+      source: { stream: { width: 4, height: 3 } },
+    });
+    expect(t.client.startPool!(3)).toBe(0);
+    expect(t.client.startFactorPool!(3, { folder: 'f', windows: [], width: 4, height: 3 })).toBe(0);
+    expect(t.workers()).toBe(1);
   });
 
   it('starts nothing while blocked', () => {

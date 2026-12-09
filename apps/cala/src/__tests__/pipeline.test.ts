@@ -953,6 +953,59 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       ]
     )[1];
 
+  it('a live stream gets look-back on its factors only: none with `?factors=0`', async () => {
+    for (const factorsOn of [true, false]) {
+      const { client } = manualClient();
+      const begun: number[] = [];
+      const told: number[] = [];
+      const f: LookbackFeed = {
+        ...feed(),
+        begin: (session) => {
+          begun.push(session);
+          return true;
+        },
+        discoverFactors: (session) => told.push(session),
+      };
+      await createRoot(async (dispose) => {
+        const store = createPipelineStore(
+          client,
+          {},
+          undefined,
+          undefined,
+          true,
+          undefined,
+          { identity: () => ({ live: true }) as never },
+          undefined,
+          { reset: () => {}, skip: () => {}, heldBytes: () => 0 },
+          f,
+        );
+        store.setFactorsDefault(factorsOn);
+        await store.start();
+        const cells = (
+          client.startPipeline.mock.calls[0] as unknown as [
+            unknown,
+            { lookback?: boolean; lookbackFactors?: boolean; factorSettle?: boolean },
+          ]
+        )[1];
+        if (factorsOn) {
+          expect(cells).toMatchObject({
+            lookback: true,
+            lookbackFactors: true,
+            factorSettle: true,
+          });
+          expect(begun).toHaveLength(1);
+          expect(told).toEqual(begun);
+          expect(store.lookbackRun()).toBe(true);
+        } else {
+          expect(cells.lookback).toBeUndefined();
+          expect(begun).toEqual([]);
+          expect(store.lookbackRun()).toBe(false);
+        }
+        dispose();
+      });
+    }
+  });
+
   it('a fresh store has look-back and the Thorough Final settle on', () => {
     const { client } = manualClient();
     createRoot((dispose) => {

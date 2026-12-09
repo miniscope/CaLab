@@ -38,7 +38,9 @@ import type {
   LookbackSource,
   LookbackToMain,
   MainToLookback,
+  StreamSource,
 } from '../workers/lookback-types.ts';
+import { binnedSize } from './run-params.ts';
 
 /** What the pipeline store feeds look-back (all per Discover `session`). */
 export interface LookbackFeed {
@@ -135,7 +137,12 @@ export interface LookbackClientOptions {
   pool?: number;
   /** The open recording's files (null: none, or a live source). */
   source: () => LookbackSource | null;
-  /** Why look-back cannot run besides the source (e.g. a live stream; null: it can). */
+  /**
+   * The open live source's frame size, unbinned (null: not a live source). A stream's look-back
+   * reads only the factors it compresses (`StreamSource`).
+   */
+  stream?: () => { width: number; height: number } | null;
+  /** Why look-back cannot run besides the source (null: it can). */
   blocked: () => string | null;
   /** A look-back worker error (worker 0: it stops look-back for the run; a pool worker: that worker only; Discover goes on). */
   onError?: (session: number, message: string, worker: number) => void;
@@ -205,7 +212,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
   let run: {
     session: number;
     active: number;
-    source: LookbackSource | FactorSource;
+    source: LookbackSource | FactorSource | StreamSource;
     rows: RowsChunk[];
     /** Every flat-field map of the run so far with its seq (a pinned request may name an older one). */
     flats: { map: FlatFieldMap | null; seq: number }[];
@@ -277,12 +284,17 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
 
   return {
     blocked() {
-      return o.blocked() ?? (o.source() ? null : 'Open a recording on disk first.');
+      return o.blocked() ?? (o.source() || o.stream?.() ? null : 'Open a recording on disk first.');
     },
     begin(session, spatialBinning = 1) {
       const recording = o.source();
-      const source =
+      const live = o.stream?.() ?? null;
+      let source: LookbackSource | StreamSource | null =
         recording && spatialBinning !== 1 ? { ...recording, spatialBinning } : recording;
+      if (!source && live) {
+        const [width, height] = binnedSize(live.width, live.height, spatialBinning);
+        source = { stream: { width, height } };
+      }
       if (!source || o.blocked() !== null) return false;
       run = {
         session,
@@ -412,7 +424,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     startPool(session) {
       const r = run;
       if (!r || r.session !== session) return 0;
-      if ('factors' in r.source) return 0;
+      if ('factors' in r.source || 'stream' in r.source) return 0;
       if (r.active > 1 || poolSize === 0) return r.active - 1;
       const rows = joinRows(r.rows);
       r.rows = [];
@@ -461,7 +473,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     startFactorPool(session, factors) {
       const r = run;
       if (!r || r.session !== session) return 0;
-      if ('factors' in r.source) return 0;
+      if ('factors' in r.source || 'stream' in r.source) return 0;
       if (r.active > 1 || poolSize === 0) return r.active - 1;
       // Nothing recorded is needed now: the rows kept for a late pool go.
       r.rows = [];

@@ -55,8 +55,9 @@ export interface RunParamsSettings {
    */
   lookback: boolean;
   /**
-   * A live stream's Final settle on factors (never with look-back): the slow loop runs the
-   * cluster replay and merge guard of `settle.on_factors`, which act in refine-scope visits only.
+   * A live stream's Final settle on factors. Without look-back the slow loop runs the cluster
+   * replay and merge guard of `settle.on_factors`, which act in refine-scope visits only; with
+   * look-back, the options look-back is validated with, as on a recording.
    */
   factorSettle: boolean;
   /** The Discover visit rate's schedule (`discover.visit.mode`). */

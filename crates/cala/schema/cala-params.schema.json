@@ -1752,11 +1752,10 @@
         "enabled": {
           "type": "boolean",
           "title": "Look-back",
-          "description": "Re-read earlier frames of the recording for each new cell.",
+          "description": "Re-read earlier frames for each new cell (a live stream reads them from its factors).",
           "default": true,
           "x-unit": "none",
           "x-level": "main",
-          "x-when": "recording",
           "x-scope": "run",
           "x-affects": "results"
         },

@@ -15,8 +15,9 @@ bottom. Developer notes are in [README.md](README.md).
   motion and divides it out.
 - Finds cells while the recording streams by, adds and prunes them as evidence
   accumulates, and extracts a trace for each.
-- On a recording, lets the footprints converge with look-back and a Final settle during
-  Discover, then solves every frame with the final cell set (**Extract**).
+- Lets the footprints converge with look-back and a Final settle during Discover (a
+  live stream re-reads its past frames from the factors it compresses), then solves every
+  frame with the final cell set (**Extract**).
 - Shows quality-control indicators while it runs, and exports the result as NumPy
   `.npz` files.
 
@@ -210,7 +211,8 @@ streamed recording (the example) keeps its factors however long Discover waits, 
 it again (its Extract does). The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
 recordings: Discover only for a stream, and a recording's settle reads the file too.
 `?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back runs inside Discover and
-re-reads frames rebuilt from the factors (the window still open from the compressor's frames), not the file.
+re-reads frames rebuilt from the factors (the window still open from the compressor's frames), not the file; a live
+stream's look-back does the same while it streams.
 
 **Field of view.**
 
@@ -695,15 +697,17 @@ A run has two named stages: **Discover** and **Extract** (see
    to keep refinement up"; a slow or paced run no
    longer over-visits. The same recording then gives about the same cells at any speed
    and on any machine. A live stream cannot slow down, so it keeps only the upper limit.
-3. **The Final settle ends Discover (recordings).** For a recording, Discover runs with
-   **look-back**: it also re-reads earlier frames for each new cell, so footprints
-   converge as it goes, and after the last frame it runs a **Final settle** (Thorough by
-   default; pick Quick, Standard or Thorough under **Final settle**) before it publishes
-   the final library. The stage track shows **Final settle** while that runs, and **Stop Final
-   settle** on the rail keeps what was refined so far. Look-back needs a recording on disk with
-   one session; on a live stream or a Joint run of several sessions
-   it is off and the Run tab says why (the footprints then get no refinement after
-   Discover). Untick **Look-back refinement** or open the page with `?lookback=0` to
+3. **The Final settle ends Discover.** Discover runs with **look-back**: it also
+   re-reads earlier frames for each new cell, so footprints converge as it goes, and
+   after the last frame it runs a **Final settle** (Thorough by default; pick Quick,
+   Standard or Thorough under **Final settle**) before it publishes the final library.
+   The stage track shows **Final settle** while that runs, and **Stop Final settle** on
+   the rail keeps what was refined so far. A live stream has no file to re-read: its
+   look-back reads the factors it compresses while it streams (the window still open from
+   the compressor's frames) and runs behind the stream like the rest of the cell model,
+   so frames are never held for it. If those factors are given up, look-back stops for the
+   rest of the stream and the Run tab says why; with `?factors=0` a stream has no
+   look-back. Untick **Look-back refinement** or open the page with `?lookback=0` to
    turn it off. There is no separate Refine stage any more: look-back and the Final
    settle replaced it.
 4. **Extract extracts traces.** It replays the recording with the final library, using

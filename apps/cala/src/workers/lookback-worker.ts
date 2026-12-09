@@ -23,7 +23,7 @@ import {
   TraceLibrary,
 } from '../lib/cala-wasm.ts';
 import { LookbackReader } from '../lib/lookback-reader.ts';
-import { LookbackService } from '../lib/lookback-service.ts';
+import { LookbackService, streamServer } from '../lib/lookback-service.ts';
 import { paramsHandle } from '../lib/params-handle.ts';
 import { LOOKBACK } from '../lib/slow-runner.ts';
 import { StagePool } from '../lib/stage-pool.ts';
@@ -132,6 +132,14 @@ const service = new LookbackService({
         server: factorServer(f),
         reader: null,
         pool: new StagePool(buffers, LOOKBACK.takeMax * f.width * f.height),
+      };
+    }
+    if ('stream' in msg.source) {
+      const s = msg.source.stream;
+      return {
+        server: streamServer(),
+        reader: null,
+        pool: new StagePool(buffers, LOOKBACK.takeMax * s.width * s.height),
       };
     }
     const src =
