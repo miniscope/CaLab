@@ -96,10 +96,7 @@ export interface StagePlan {
   finalSettle: boolean;
   /** Extract follows Discover. */
   extract: boolean;
-  /**
-   * A live stream: Discover has no known end, there is no Final settle, and whether an Extract
-   * follows is the source's to decide, so none is shown as planned.
-   */
+  /** Live post-processing starts when the stream ends. */
   live: boolean;
 }
 
@@ -120,8 +117,8 @@ export function stagePreview(plan: StagePlan): StageSegment[] {
     }) satisfies StageSegment;
   return [
     seg('discover', 'Discover', 'discover', true),
-    seg('settle', 'Final settle', 'settle', plan.finalSettle && !plan.live),
-    seg('extract', 'Extract', 'extract', plan.extract && !plan.live),
+    seg('settle', 'Final settle', 'settle', plan.finalSettle),
+    seg('extract', 'Extract', 'extract', plan.extract),
   ];
 }
 
@@ -130,7 +127,8 @@ export function stageWords(plan: StagePlan): string {
   const names = stagePreview(plan)
     .filter((s) => s.state !== 'off')
     .map((s) => s.label);
-  if (plan.live) return 'Discover, live';
+  if (plan.live)
+    return names.length === 1 ? 'Discover, live' : 'Discover live → ' + names.slice(1).join(' → ');
   return names.length === 1 ? 'Discover only' : names.join(' → ');
 }
 

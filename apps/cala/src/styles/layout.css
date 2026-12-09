@@ -1420,80 +1420,6 @@
   gap: var(--space-2);
 }
 
-/* The footprint the run will use: the figure, its place on the declared range, how it is found. */
-.cala-fpgauge {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: var(--space-2) var(--space-4);
-  align-items: center;
-  padding: var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-}
-
-.cala-fpgauge__figure {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.cala-fpgauge__label {
-  font-size: var(--font-size-xs);
-  font-weight: var(--font-weight-semibold);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--ink-2);
-}
-
-.cala-fpgauge__value {
-  font-size: var(--font-size-hero);
-  font-weight: var(--font-weight-medium);
-  line-height: 1;
-  font-variant-numeric: tabular-nums;
-  color: var(--ink-1);
-}
-
-.cala-fpgauge--bad .cala-fpgauge__value {
-  color: var(--status-critical);
-}
-
-.cala-fpgauge__value small {
-  font-size: var(--font-size-md);
-  font-weight: var(--font-weight-normal);
-  color: var(--ink-2);
-}
-
-.cala-fpgauge__um {
-  font-size: var(--font-size-sm);
-  color: var(--ink-2);
-}
-
-.cala-fpgauge__scale {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.cala-fpgauge__ends {
-  display: flex;
-  justify-content: space-between;
-  font-size: var(--font-size-xs);
-  color: var(--ink-2);
-}
-
-.cala-fpgauge__how {
-  grid-column: 1 / -1;
-  font-size: var(--font-size-sm);
-  color: var(--ink-2);
-}
-
-.cala-fpgauge__how b {
-  font-weight: var(--font-weight-medium);
-  color: var(--ink-1);
-  font-variant-numeric: tabular-nums;
-}
-
 /* The run bar: its top edge is the run's stages in their hues (one that will not run is grey). */
 .cala-project > .cala-runbar {
   max-width: 76rem;
@@ -1654,12 +1580,6 @@
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   color: var(--ink-2);
-}
-
-.cala-sheet__preset-note {
-  margin: 0;
-  font-size: var(--font-size-xs);
-  color: var(--ink-3);
 }
 
 /* The key to a QC bar's markers: dashed tick = threshold, triangle = median of the measured cells. */

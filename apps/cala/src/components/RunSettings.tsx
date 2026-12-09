@@ -1,9 +1,8 @@
 /**
  * The run's settings. The setup page (`SetupSettings`) edits them before Run: one schema-rendered
- * form per section (`SettingsForm`), the footprint the cell size gives (`FootprintGauge`), the
- * microscope preset and config files. The Run tab shows
- * what the run started with, read-only (`SettingsSummary`): one line of chips that opens to each
- * value asked for and where it came from.
+ * form per section (`SettingsForm`), Spatial binning, Repeatable and config files; the microscope
+ * and cell size card is `MicroscopeCard`. The Run tab shows what the run started with, read-only
+ * (`SettingsSummary`): one line of chips that opens to each value asked for and where it came from.
  */
 import { createSignal, For, Show, type JSX } from 'solid-js';
 import {
@@ -11,7 +10,6 @@ import {
   formatParam,
   Icon,
   ParamForm,
-  RangeBar,
   SegmentedControl,
   type ParamFieldExtras,
 } from '@calab/ui';
@@ -34,9 +32,8 @@ import {
 import { mergeLayers, NOT_APPLIED, type ParamsLayer } from '../lib/run-params.ts';
 import { SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
 import { FPS_OVERRIDE_POINTER, sectionOfBlock, type SetupSection } from '../lib/setup-view.ts';
-import { assumedPreset, SCOPE_PRESETS, scopePreset } from '../params/presets.ts';
-import { assumedScopeLabel, diameterPlan, layerIssue, pixelScale } from '../lib/param-layers.ts';
-import type { CalaParams } from '../params/cala-params.d.ts';
+import { scopePreset } from '../params/presets.ts';
+import { assumedScopeLabel, diameterPlan, layerIssue } from '../lib/param-layers.ts';
 
 /**
  * Why a loaded file's value at `ptr` is not used: a setting of the app sets it at each start
@@ -46,13 +43,6 @@ const notUsed = (ptr: string): { setAtStart: string } | { notApplied: string } |
   if (SET_AT_START[ptr]) return { setAtStart: SET_AT_START[ptr] };
   const why = Object.entries(NOT_APPLIED).find(([p]) => ptr === p || ptr.startsWith(`${p}/`));
   return why ? { notApplied: why[1] } : null;
-};
-
-const EMPTY_OPTICS = {
-  sensor_pixel_um: null,
-  magnification: null,
-  binning: null,
-  sensor_width_px: null,
 };
 
 export interface RunSettingsProps {
@@ -69,6 +59,12 @@ export interface RunSettingsProps {
 export interface SettingsFormProps extends RunSettingsProps {
   /** The fields rendered: a section of the main level (`sectionOfBlock`), or the advanced level. */
   section: SetupSection | 'advanced';
+  /** Only the fields of this stage's card (`/stages/extract` is Extract's); all when unset. */
+  stage?: 'discover' | 'settle' | 'extract';
+  /** Only these fields of the section (all when unset). */
+  fields?: readonly string[];
+  /** Why the optics fields are read-only now (null or unset: they are editable). */
+  opticsLocked?: string | null;
   /** A field starts or stops holding text that is not a valid value (`ParamForm.onInvalid`). */
   onInvalid?: (pointer: string, message: string | null) => void;
   testid: string;
@@ -90,7 +86,6 @@ const DIAMETER_PX = '/scales/cell_diameter_px';
 const SPREAD = '/scales/footprint_spread';
 
 const px1 = (v: number): string => (Math.round(v * 10) / 10).toString();
-const whole = (v: number): string => Math.round(v).toString();
 
 const FIELDS = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
 
@@ -152,6 +147,7 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
     return ptr === LOOKBACK_ENABLED && src === 'default' ? params().source(LOOKBACK_RATE) : src;
   };
   const fieldReset = (ptr: string): void => {
+    if (props.opticsLocked && ptr.startsWith('/optics/')) return;
     params().reset(ptr);
     if (ptr === LOOKBACK_ENABLED) params().reset(LOOKBACK_RATE);
   };
@@ -162,42 +158,6 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
     running() && s().lookbackRun() && s().runFinalSettleLevel() !== s().finalSettleLevel();
 
   const value = (ptr: string): unknown => params().value(ptr);
-
-  /** The footprint the run uses, shown under the cell body and spread (`diameterPlan`). */
-  const footprintNote = (): JSX.Element => {
-    const d = plan();
-    const issue = d.issues[0];
-    return (
-      <span data-testid="footprint-readout" data-source={d.source}>
-        <Show when={issue} fallback={<>Footprint ≈ </>}>
-          <span class="cala-sheet__issue">{issue?.message}</span>{' '}
-        </Show>
-        <b>{px1(d.px)} px</b>
-        <Show when={d.um !== null}> ({whole(d.um!)} µm)</Show>
-        {d.source === 'px'
-          ? ', set in pixels (Advanced): the cell body and spread are not used.'
-          : d.source === 'assumed'
-            ? ` at ${d.umPerPx!.toPrecision(3)} µm per pixel, assuming a ${assumedScopeLabel()}${
-                d.partialOptics
-                  ? ' (the optics need both the sensor pixel size and the magnification)'
-                  : ''
-              }.`
-            : ` at ${d.umPerPx!.toPrecision(3)} µm per pixel${
-                d.binningPending
-                  ? ' (binning 1 until a recording gives the frame width)'
-                  : d.binningNote
-                    ? ` (${d.binningNote})`
-                    : ''
-              }.`}
-        <Show when={d.sensorMismatch}>
-          {' '}
-          <span class="cala-sheet__issue" data-testid="footprint-sensor-mismatch">
-            {d.sensorMismatch}
-          </span>
-        </Show>
-      </span>
-    );
-  };
 
   const extras = (f: ParamField): ParamFieldExtras | undefined => {
     switch (f.pointer) {
@@ -273,7 +233,10 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
           disabled: props.extractRunning === true ? 'Extract is running.' : null,
         };
       case SPREAD:
-        return { testid: 'footprint-spread', note: footprintNote() };
+        return {
+          testid: 'footprint-spread',
+          note: 'How much larger the footprint is than the cell body. When unsure, err large.',
+        };
       case '/scales/cell_body_diameter_um':
         return { testid: 'cell-body-diameter' };
       case DIAMETER_PX: {
@@ -290,7 +253,9 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
         };
       }
       default:
-        return undefined;
+        return f.pointer.startsWith('/optics/') && props.opticsLocked
+          ? { disabled: props.opticsLocked }
+          : undefined;
     }
   };
 
@@ -315,96 +280,24 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
       onReset={fieldReset}
       onInvalid={(ptr, m) => props.onInvalid?.(ptr, m)}
       include={(f) =>
+        (!props.fields || props.fields.includes(f.pointer)) &&
+        (!props.stage ||
+          props.stage ===
+            (f.pointer === '/stages/extract'
+              ? 'extract'
+              : f.block === 'settle'
+                ? 'settle'
+                : 'discover')) &&
         sheetShows(f, lookbackOn()) &&
         (props.section === 'advanced' || sectionOfBlock(f.block) === props.section)
       }
       groupTitles={GROUP_TITLES}
       groupOrder={GROUP_ORDER}
-      flat={props.section === 'run'}
+      flat={props.section !== 'advanced'}
       extras={extras}
       widgets={{ [LOOKBACK_ENABLED]: lookbackPicker }}
       testid={props.testid}
     />
-  );
-}
-
-const PX_FIELD = FIELDS.get(DIAMETER_PX);
-/** The footprint diameter's declared range, px (the schema's). */
-const PX_RANGE = { min: PX_FIELD?.minimum ?? 4, max: PX_FIELD?.maximum ?? 64 };
-
-/**
- * The footprint diameter the run will use, as a figure on the schema's range, with how it is
- * found: the cell body × the spread through the optics, a value set in pixels, or the default
- * when the microscope is not set (said so, never shown as measured).
- */
-export function FootprintGauge(props: {
-  pipeline: PipelineStore;
-  frameWidth: number;
-}): JSX.Element {
-  const params = () => props.pipeline.params;
-  const d = () => params().diameter(props.frameWidth);
-  const num = (ptr: string) => Number(params().value(ptr));
-  return (
-    <div
-      class="cala-fpgauge"
-      classList={{ 'cala-fpgauge--bad': d().issues.length > 0 }}
-      data-testid="footprint-gauge"
-      data-source={d().source}
-    >
-      <div class="cala-fpgauge__figure">
-        <span class="cala-fpgauge__label">Footprint</span>
-        <span class="cala-fpgauge__value">
-          {px1(d().px)} <small>px</small>
-        </span>
-        <Show when={d().um !== null}>
-          <span class="cala-fpgauge__um">{whole(d().um!)} µm at the sample</span>
-        </Show>
-      </div>
-      <div class="cala-fpgauge__scale">
-        <RangeBar
-          lo={d().px}
-          hi={d().px}
-          mark={d().px}
-          min={PX_RANGE.min}
-          max={PX_RANGE.max}
-          tone={d().issues.length > 0 ? 'critical' : 'neutral'}
-          label="Footprint diameter"
-          format={(v) => `${px1(v)} px`}
-        />
-        <div class="cala-fpgauge__ends" aria-hidden="true">
-          <span>{PX_RANGE.min} px</span>
-          <span>{PX_RANGE.max} px</span>
-        </div>
-      </div>
-      <div class="cala-fpgauge__how">
-        {d().source === 'px' ? (
-          'Set in pixels (Advanced)'
-        ) : (
-          <>
-            <b>{num('/scales/cell_body_diameter_um')} µm</b> body × <b>{num(SPREAD)}</b> spread ÷{' '}
-            <b>{d().umPerPx!.toPrecision(3)} µm/px</b>
-            {d().binningPending
-              ? ' (binning 1 until a recording gives the frame width)'
-              : d().binningNote
-                ? ` (${d().binningNote})`
-                : ''}
-            <Show when={d().source === 'assumed'}>
-              {' '}
-              <Badge
-                tone="warning"
-                title={
-                  d().sensorMismatch ??
-                  'No microscope is named by the recording or set here: this one sizes the footprint.'
-                }
-              >
-                {d().sensorMismatch ? 'Check: ' : 'Assumed: '}
-                {assumedScopeLabel()}
-              </Badge>
-            </Show>
-          </>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -511,9 +404,10 @@ export function spatialBinningRefusal(requested: ParamsLayer, frameWidth: number
 }
 
 /**
- * Spatial binning (`input.spatial_binning`): Off or 2 × 2. 2 × 2 is offered when the binned
- * scales stay in the engine's range (`spatialBinningRefusal`); a request already at 2 × 2 keeps
- * the control so it can go back to Off.
+ * Spatial binning (`input.spatial_binning`, Off or 2 × 2) as one switch, "Process at half
+ * resolution (2 × 2)": a processing choice, apart from the microscope's Sensor binning. 2 × 2 is
+ * offered when the binned scales stay in the engine's range (`spatialBinningRefusal`); a request
+ * already at 2 × 2 keeps the switch so it can go back to Off.
  */
 export function SpatialBinningField(props: {
   pipeline: PipelineStore;
@@ -522,9 +416,27 @@ export function SpatialBinningField(props: {
   const params = () => props.pipeline.params;
   const on = () => params().value(SPATIAL_BINNING) === 2;
   const refusal = () => spatialBinningRefusal(params().requested(), props.frameWidth);
+  const blocked = () =>
+    !on() && refusal() !== null ? `Not for this recording: ${refusal()}` : null;
   const d = () => params().diameter(props.frameWidth);
+  const halfSwitch = (): JSX.Element => (
+    <label class="param-form__check" title={blocked() ?? undefined}>
+      <input
+        type="checkbox"
+        data-testid="spatial-binning"
+        disabled={blocked() !== null}
+        checked={on()}
+        onChange={(e) => params().set(SPATIAL_BINNING, e.currentTarget.checked ? 2 : 1)}
+      />
+      Process at half resolution (2 × 2)
+    </label>
+  );
   return (
-    <section class="cala-sheet__slot" aria-label="Spatial binning" data-slot="spatial-binning">
+    <section
+      class="cala-sheet__slot"
+      aria-label="Process at half resolution"
+      data-slot="spatial-binning"
+    >
       <ParamForm
         schema={PARAMS_SCHEMA}
         level="main"
@@ -533,24 +445,23 @@ export function SpatialBinningField(props: {
         onChange={(ptr, v) => params().set(ptr, v)}
         onReset={(ptr) => params().reset(ptr)}
         include={(f) => f.pointer === SPATIAL_BINNING}
-        groupTitles={{ input: 'Spatial binning' }}
+        groupTitles={{ input: 'Resolution' }}
+        widgets={{ [SPATIAL_BINNING]: halfSwitch }}
         extras={(f) =>
           f.pointer === SPATIAL_BINNING
             ? {
-                testid: 'spatial-binning',
-                disabled:
-                  !on() && refusal() !== null ? `Not for this recording: ${refusal()}` : null,
+                disabled: blocked(),
                 note: (
                   <span data-testid="spatial-binning-note">
                     {on() && refusal() !== null
                       ? `Too coarse for this recording: ${refusal()}`
                       : on()
-                        ? `Every stage reads the frames averaged 2 × 2: about 4× fewer pixels, faster and lighter. Footprints and exports are on the binned grid${
+                        ? `Spatial binning: every stage reads the frames averaged 2 × 2, about 4× fewer pixels, faster and lighter. Footprints and exports are on the binned grid${
                             d().umPerPx !== null
                               ? ` (${d().umPerPx!.toPrecision(3)} µm per pixel)`
                               : ''
                           }.`
-                        : 'Average 2 × 2 pixels before every stage, for speed and memory.'}
+                        : "Spatial binning: average 2 × 2 pixels before every stage, for speed and memory. Not the microscope's Sensor binning."}
                   </span>
                 ),
               }
@@ -565,74 +476,6 @@ export function SpatialBinningField(props: {
 /** The label of preset `id` (the id itself when no preset has it). */
 function presetLabel(id: string): string {
   return scopePreset(id)?.label ?? id;
-}
-
-/**
- * The microscope preset: picking one fills the optics and the cell body diameter (each stays
- * editable); the run file records those values' source as `preset:<id>`. With none picked, the
- * microscope the recording names fills them (`detected:<id>`), unless the optics are set some
- * other way; with neither, Miniscope V4 is assumed, and the page says so.
- */
-export function ScopePresetPicker(props: { pipeline: PipelineStore }): JSX.Element {
-  const params = () => props.pipeline.params;
-  const current = () => params().preset();
-  const detected = () => params().detectedInForce();
-  /** No preset, no detection and no optics from any layer: the assumed microscope sizes cells. */
-  const assumed = () => {
-    if (current() !== null || detected() !== null) return false;
-    const o = params().requested().optics ?? {};
-    return pixelScale({ ...EMPTY_OPTICS, ...o } as CalaParams['optics'], 0).assumed;
-  };
-  const noneLabel = () => {
-    const d = detected();
-    if (d) return `Detected: ${d.preset.label}`;
-    if (assumed()) return `Not identified: assuming ${assumedScopeLabel()}`;
-    return 'None: give the optics below';
-  };
-  return (
-    <div class="cala-sheet__preset" data-testid="scope-preset-row">
-      <label class="cala-sheet__preset-label">
-        <span>Microscope</span>
-        <select
-          class="param-form__select"
-          data-testid="scope-preset"
-          value={current()?.id ?? ''}
-          onChange={(e) => params().pickPreset(scopePreset(e.currentTarget.value) ?? null)}
-        >
-          <option value="">{noneLabel()}</option>
-          <For each={SCOPE_PRESETS}>{(p) => <option value={p.id}>{p.label}</option>}</For>
-        </select>
-      </label>
-      <Show when={current()}>
-        {(p) => (
-          <p class="cala-sheet__preset-note" data-testid="scope-preset-note">
-            {p().description} Every value stays editable.
-          </p>
-        )}
-      </Show>
-      <Show when={current() === null ? detected() : null}>
-        {(d) => (
-          <p
-            class="cala-sheet__preset-note"
-            data-testid="scope-detected-note"
-            data-scope={d().preset.id}
-          >
-            Detected {d().preset.label} from the recording ({d().evidence}). Change it if this is
-            wrong.
-          </p>
-        )}
-      </Show>
-      <Show when={assumed()}>
-        <p
-          class="cala-sheet__preset-note cala-sheet__preset-note--assumed"
-          data-testid="scope-assumed-note"
-          data-scope={assumedPreset().id}
-        >
-          Microscope not identified — assuming {assumedScopeLabel()}. Change it if this is wrong.
-        </p>
-      </Show>
-    </div>
-  );
 }
 
 /**

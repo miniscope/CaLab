@@ -271,6 +271,25 @@ describe('App', () => {
     expect(root.querySelector('[data-testid="frame-readout"]')?.textContent).toContain('26 / 50');
   });
 
+  it('previews live defaults before connecting and keeps explicit levels', async () => {
+    const root = mount();
+    const url = root.querySelector<HTMLInputElement>('[data-testid="live-url"]')!;
+    url.value = 'ws://127.0.0.1:9';
+    url.dispatchEvent(new Event('input', { bubbles: true }));
+    root.querySelector<HTMLButtonElement>('[data-testid="live-connect"]')!.click();
+    const choice = () =>
+      root.querySelector('[data-testid="lookback-level"] [aria-checked="true"]')?.textContent;
+    await vi.waitFor(() => expect(choice()).toBe('Standard'));
+    expect(root.querySelector('[data-testid="run-mode"]')?.textContent).toBe('Live stream');
+    expect(root.querySelector('[data-testid="extract-after-discover"]')).toBeNull();
+    root.querySelector<HTMLButtonElement>('[data-testid="lookback-level-off"]')!.click();
+    expect(choice()).toBe('Off');
+    expect(root.querySelector('[data-testid="run-fact-stages"]')?.textContent).toContain(
+      'Final settle',
+    );
+    expect(fake.startPipeline).not.toHaveBeenCalled();
+  });
+
   it('shows the settings on the setup page, runs on Run, and shows progress and the history', async () => {
     fake.open.mockResolvedValue(INFO);
     fake.readFrame.mockImplementation(async () => new Uint8Array(12));
@@ -295,6 +314,39 @@ describe('App', () => {
       'Microscope not identified — assuming Miniscope V4. Change it if this is wrong.',
     );
     expect(root.querySelector('[data-testid="scope-preset"]')).not.toBeNull();
+    // The card leads with the footprint as a chain: microscope × cell × spread → footprint.
+    const chain = () => root.querySelector('[data-testid="footprint-chain"]')?.textContent ?? '';
+    expect(chain()).toMatch(/Miniscope V4.*1\.60 µm\/px.*cell 10 µm.*spread 1\.6.*footprint 10 px/);
+    expect(root.querySelector('[data-testid="footprint-gauge"]')?.getAttribute('data-source')).toBe(
+      'assumed',
+    );
+    // Picking a preset shows its optics read-only until Edit optics.
+    const pick = root.querySelector<HTMLSelectElement>('[data-testid="scope-preset"]')!;
+    pick.value = 'miniscope-v4';
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+    const pixel = () =>
+      root.querySelector<HTMLInputElement>('[data-pointer="/optics/sensor_pixel_um"] input')!;
+    expect(pixel().value).toBe('4.8');
+    expect(pixel().disabled).toBe(true);
+    // A locked row has no reset, so the preset's value cannot be cleared from it.
+    expect(
+      root
+        .querySelector('[data-pointer="/optics/sensor_pixel_um"]')
+        ?.classList.contains('param-form__field--off'),
+    ).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-testid="scope-optics-edit"]')!.click();
+    expect(pixel().disabled).toBe(false);
+    pick.value = '';
+    pick.dispatchEvent(new Event('change', { bubbles: true }));
+    // Spatial binning is a processing choice under Advanced, not a microscope value; on, the
+    // chain shows the footprint after it.
+    const binning = root.querySelector<HTMLInputElement>('[data-testid="spatial-binning"]')!;
+    expect(binning.closest('[data-testid="params-advanced"]')).not.toBeNull();
+    expect(binning.closest('.cala-optics')).toBeNull();
+    binning.click();
+    expect(chain()).toMatch(/footprint 10 px.*5 px after 2 × 2/);
+    binning.click();
+    expect(chain()).not.toContain('after 2 × 2');
     // Look-back is a level picker: Off (a recording's default), Light, Standard and Thorough.
     const lookback = main?.querySelector('[data-testid="lookback-level"]');
     expect(
@@ -314,7 +366,7 @@ describe('App', () => {
     expect(
       root.querySelector('[data-testid="params-advanced"] [data-testid="cell-diameter-px"]'),
     ).not.toBeNull();
-    // The seed slot holds the seed picker; the crop slot is still empty.
+    // Starting footprints belong to Discover. The automatic crop has no settings.
     expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-seed"]')?.hidden).toBe(false);
     expect(root.querySelector('[data-testid="seed-picker"]')).not.toBeNull();
     // The picker sits in a settings card (Stages: it sets the cells Discover starts with), not
@@ -328,7 +380,17 @@ describe('App', () => {
     expect(root.querySelector('[data-testid="project-scroll-hint"]')?.textContent).toContain(
       'sideways',
     );
-    expect(root.querySelector<HTMLElement>('[data-testid="prerun-slot-crop"]')?.hidden).toBe(true);
+    expect(root.querySelector('[data-testid="prerun-slot-crop"]')).toBeNull();
+    expect(root.querySelector('[data-testid="source-mode"]')?.textContent).toBe('Recording');
+    expect(
+      root.querySelector('[data-testid="params-settle"] [data-testid="final-settle-level"]'),
+    ).not.toBeNull();
+    expect(root.querySelectorAll('.cala-setup-step')).toHaveLength(3);
+    expect(root.querySelectorAll('.cala-flow-arrow')).toHaveLength(2);
+    expect(root.querySelector('[data-testid="work-per-frame"]')).toBeNull();
+    expect(
+      root.querySelector('[data-testid="params-advanced"] [data-testid="setup-speed"]'),
+    ).not.toBeNull();
     // Repeatable sits under Speed, off by default (the schema's default), with its note.
     const repeatable = root.querySelector<HTMLInputElement>('[data-testid="repeatable-toggle"]');
     expect(repeatable?.checked).toBe(false);
@@ -877,7 +939,7 @@ describe('App: animal project', () => {
     expect(first.querySelector('[data-testid="cell-refine"]')).toBeNull();
     expect(first.querySelector('[data-testid="cell-current"]')!.textContent).toContain('run r2');
     expect(first.querySelector('[data-testid="cell-ids"]')!.textContent).toBe('own');
-    expect(second.querySelector('[data-testid="cell-current"]')!.textContent).toBe('—');
+    expect(second.querySelector('[data-testid="cell-current"]')!.textContent).toBe('Not run');
     expect(root.querySelector('[data-testid="project-warning"]')).toBeNull();
     expect(fake.open).not.toHaveBeenCalled();
     // The same setup page as one recording: the settings, with Save as project defaults.

@@ -25,7 +25,7 @@ import { cluesOf, sharedScope } from '../lib/scope-detect.ts';
 import { FPS_OVERRIDE_POINTER, runHold, runScope, type StagePlan } from '../lib/setup-view.ts';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
 import { schemaFields } from '@calab/core';
-import { SetupData } from './SetupData.tsx';
+import { paintThumb, SetupData } from './SetupData.tsx';
 import { SetupRunBar } from './SetupRunBar.tsx';
 
 interface ProjectViewProps {
@@ -148,9 +148,12 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
   const planSteps = () => (single() ? null : p().plan());
   const scope = createMemo(() => runScope(setupRows(), planSteps()));
   const stages = (): StagePlan => ({
-    // Every Look-back level keeps the Final settle; a run that finds no new cells has none.
-    finalSettle: props.pipeline.discover(),
-    extract: props.pipeline.params.value('/stages/extract') === true,
+    // Every Look-back level keeps the Final settle; a run that finds no new cells has none. A
+    // stream finishes after its last frame only from the factors it saves.
+    finalSettle: live() ? props.pipeline.livePostProcessing() : props.pipeline.discover(),
+    extract: live()
+      ? props.pipeline.livePostProcessing()
+      : props.pipeline.params.value('/stages/extract') === true,
     live: live(),
   });
   /** Fields holding text that is not a valid value: pointer to `Title: message`. */
@@ -182,6 +185,20 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
   const rows = () => p().tableRows();
   const idGroups = (): Map<string, IdGroup> => p().idGroups();
   const idGroup = (id: string) => idGroups().get(id) ?? null;
+  const hasRuns = createMemo(() =>
+    rows().some((r) => r.status.run || r.status.current || r.status.results.length),
+  );
+  const dated = createMemo(() => rows().some((r) => r.session.start));
+  const stepsBySession = createMemo(() => {
+    const steps = new Map<string, number[]>();
+    p()
+      .plan()
+      .forEach((group, i) => {
+        for (const id of group.streams) steps.set(id, [...(steps.get(id) ?? []), i + 1]);
+      });
+    return steps;
+  });
+  const completed = () => rows().filter((r) => r.status.current).length;
   const selectable = () => rows().filter((r) => r.row !== null);
   const allSelected = () =>
     selectable().length > 0 && selectable().every((r) => p().selected().has(r.session.id));
@@ -228,29 +245,47 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
         onInvalid={onInvalid}
       />
 
-      <section class="cala-sessions__card cala-project__card" aria-labelledby="project-sessions">
-        <h2 id="project-sessions" class="cala-sessions__title">
-          Sessions <span class="cala-muted">({rows().length})</span>
-        </h2>
-        <p class="cala-sessions__row cala-project__where" data-testid="project-results">
-          Results: <code>{p().location().label}/</code>
-          {p().location().kind === 'default' ? ' (next to the data)' : ' (chosen folder)'}{' '}
-          <Show when={supportsDirectoryPicker() && p().canWrite()}>
-            <button type="button" class="btn-secondary btn-small" onClick={chooseResults}>
-              Choose another folder...
-            </button>
-          </Show>
-          <Show when={!p().canWrite()}>
-            <span class="cala-muted">
-              {' '}
-              {p().declined()
-                ? 'Writing to the folder was declined'
-                : 'This browser cannot write to the folder'}
-              : each run downloads a zip of its run folder. Until then the project file and the run
-              file are saved in browser storage.
+      <section
+        class="cala-sessions__card cala-project__card"
+        classList={{
+          'cala-results': true,
+          'cala-results--single': single(),
+          'cala-results--new': !hasRuns(),
+          'cala-results--undated': !dated(),
+        }}
+        aria-labelledby="project-sessions"
+      >
+        <header class="cala-results__head">
+          <h2 id="project-sessions" class="cala-sessions__title">
+            Results
+          </h2>
+          <Show when={!single()}>
+            <span class="cala-results__count">
+              {rows().length} sessions · {completed()} with results
             </span>
           </Show>
-        </p>
+          <p class="cala-sessions__row cala-project__where" data-testid="project-results">
+            <Show
+              when={p().canWrite()}
+              fallback={
+                <span class="cala-muted">
+                  {p().declined() ? 'Folder access declined. ' : ''}
+                  {live()
+                    ? 'ZIP download at stream end'
+                    : 'Save as ZIP · Project stored in this browser'}
+                </span>
+              }
+            >
+              <code>{p().location().label}/</code>
+              {p().location().kind === 'default' ? ' (next to the data)' : ' (chosen folder)'}{' '}
+              <Show when={supportsDirectoryPicker()}>
+                <button type="button" class="btn-secondary btn-small" onClick={chooseResults}>
+                  Choose another folder…
+                </button>
+              </Show>
+            </Show>
+          </p>
+        </header>
         <SavedRuns project={p()} />
         <Show when={p().loading()}>
           <p class="cala-muted" role="status">
@@ -306,221 +341,266 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
           )}
         </Show>
 
-        <p class="cala-project__scrollhint cala-muted" data-testid="project-scroll-hint">
-          Swipe the table sideways for more columns →
-        </p>
-        <div class="cala-project__scroll" data-testid="project-scroll">
-          <table class="cala-project__table" data-testid="project-table">
-            <thead>
-              <tr>
-                <th>
-                  <input
-                    type="checkbox"
-                    aria-label="Select all sessions"
-                    data-testid="select-all"
-                    checked={allSelected()}
-                    onChange={(e) => p().selectAll(e.currentTarget.checked)}
-                  />
-                </th>
-                <th>Session</th>
-                <th>Date</th>
-                <th>Length</th>
-                <th>Discover</th>
-                <th>Extract</th>
-                <th title="Sessions with the same letter share cell ids (one Joint run): cell 7 is the same neuron in each">
-                  Cell IDs
-                </th>
-                <th>Library</th>
-                <th>Current result</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              <For each={rows()}>
-                {(r) => (
-                  <>
-                    <tr
-                      data-testid="project-row"
-                      data-session={r.session.id}
-                      classList={{
-                        'cala-project__row--missing': r.session.missing,
-                        'cala-project__row--selected': p().selected().has(r.session.id),
-                        [`cala-project__row--ids${(idGroup(r.session.id)?.colour ?? -1) % 6}`]:
-                          (idGroup(r.session.id)?.colour ?? -1) >= 0,
-                      }}
-                    >
-                      <td>
-                        <input
-                          type="checkbox"
-                          data-testid="row-select"
-                          aria-label={`Select ${sessionName(r.session.id, p().opened()?.rootName ?? '')}`}
-                          disabled={r.row === null}
-                          checked={p().selected().has(r.session.id)}
-                          onChange={(e) => p().toggle(r.session.id, e.currentTarget.checked)}
-                        />
-                      </td>
-                      <td class="cala-project__session">
-                        {sessionName(r.session.id, p().opened()?.rootName ?? '')}
-                        <Show when={p().hasOwnParams(r.session.id)}>
-                          <span
-                            class="cala-muted"
-                            data-testid="row-own-settings"
-                            title="This session has settings of its own in the project file: its runs use them over the project's defaults (values set on this page still win)."
-                          >
-                            {' '}
-                            (own settings)
-                          </span>
-                        </Show>
-                        <Show when={r.session.missing}>
-                          <span class="cala-muted"> (folder missing)</span>
-                        </Show>
-                        <Show when={r.row?.planned.error}>
-                          {(e) => <span class="cala-sessions__warning"> {e()}</span>}
-                        </Show>
-                        <Show when={r.status.boundary}>
-                          {(f) => (
-                            <>
-                              {' '}
-                              <BoundaryBadge
-                                flag={f()}
-                                {...(r.status.runMode === 'joint'
-                                  ? { onSeparate: () => p().replanSeparate(r.status.runSessions) }
-                                  : {})}
-                              />
-                            </>
-                          )}
-                        </Show>
-                      </td>
-                      <td>{fmtDate(r.session.start, true)}</td>
-                      <td>{fmtLength(r.session.frames, r.session.fps)}</td>
-                      <td data-testid="cell-discover">{stageText(r.status, 'discover')}</td>
-                      <td data-testid="cell-extract">{stageText(r.status, 'extract')}</td>
-                      <td data-testid="cell-ids">
-                        <Show when={idGroup(r.session.id)} fallback={'\u2014'}>
-                          {(g) => (
-                            <Show
-                              when={g().label}
-                              fallback={
-                                <span
-                                  class="cala-muted"
-                                  title="A Separate run: this session's own cell ids (matching across sessions comes later)"
-                                >
-                                  own
-                                </span>
-                              }
-                            >
-                              <span
-                                class={`cala-project__ids cala-project__ids--${g().colour % 6}`}
-                                title={`Shares cell ids with: ${g()
-                                  .sessions.filter((x) => x !== r.session.id)
-                                  .join(', ')}`}
-                              >
-                                {g().label}
-                              </span>{' '}
-                              <span class="cala-muted">shared by {g().sessions.length}</span>
+        <div class="cala-session-table">
+          <p class="cala-project__scrollhint cala-muted" data-testid="project-scroll-hint">
+            Swipe the table sideways for more columns →
+          </p>
+          <div class="cala-project__scroll" data-testid="project-scroll">
+            <table class="cala-project__table" data-testid="project-table">
+              <thead>
+                <tr>
+                  <th>
+                    <input
+                      type="checkbox"
+                      aria-label="Select all sessions"
+                      data-testid="select-all"
+                      checked={allSelected()}
+                      onChange={(e) => p().selectAll(e.currentTarget.checked)}
+                    />
+                  </th>
+                  <th>Dataset</th>
+                  <th class="cala-started">Recorded</th>
+                  <th>Length</th>
+                  <th class="cala-stage-col">Discover</th>
+                  <th class="cala-stage-col">Extract</th>
+                  <th
+                    class="cala-stage-col"
+                    title="Sessions with the same letter share cell ids (one Joint run): cell 7 is the same neuron in each"
+                  >
+                    Cell IDs
+                  </th>
+
+                  <th>Current result</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                <For each={rows()}>
+                  {(r) => (
+                    <>
+                      <tr
+                        data-testid="project-row"
+                        data-session={r.session.id}
+                        classList={{
+                          'cala-project__row--missing': r.session.missing,
+                          'cala-project__row--selected': p().selected().has(r.session.id),
+                          [`cala-project__row--ids${(idGroup(r.session.id)?.colour ?? -1) % 6}`]:
+                            (idGroup(r.session.id)?.colour ?? -1) >= 0,
+                        }}
+                      >
+                        <td>
+                          <input
+                            type="checkbox"
+                            data-testid="row-select"
+                            aria-label={`Select ${sessionName(r.session.id, p().opened()?.rootName ?? '')}`}
+                            disabled={r.row === null}
+                            checked={p().selected().has(r.session.id)}
+                            onChange={(e) => p().toggle(r.session.id, e.currentTarget.checked)}
+                          />
+                        </td>
+                        <td class="cala-project__session">
+                          <div class="cala-dataset">
+                            <Show when={!single() && r.row?.planned.thumb}>
+                              {(thumb) => (
+                                <canvas aria-hidden="true" ref={(el) => paintThumb(el, thumb())} />
+                              )}
                             </Show>
-                          )}
-                        </Show>
-                      </td>
-                      <td class="cala-muted" title="Saved libraries come in a later version">
-                        {'—'}
-                      </td>
-                      <td class="cala-project__wrap" data-testid="cell-current">
-                        <Show
-                          when={r.status.current}
-                          fallback={<span class="cala-muted">{r.status.note ?? '—'}</span>}
-                        >
-                          {(c) => (
-                            <>
-                              <span title={`run ${c().run}`}>run {fmtRun(c().run)}</span>
-                              <span class="cala-muted">
-                                {c().cells !== null ? `, ${c().cells} cells` : ''}
-                              </span>{' '}
-                              <Show when={props.onView}>
-                                <button
-                                  type="button"
-                                  class="btn-secondary btn-small"
-                                  data-testid="view-current"
-                                  title="Open this result in the viewer (read-only)"
-                                  onClick={() => props.onView?.(c())}
+                            <strong>
+                              {sessionName(r.session.id, p().opened()?.rootName ?? '')}
+                            </strong>
+                            <Show when={stepsBySession().get(r.session.id)}>
+                              {(steps) => (
+                                <span class="cala-queued" data-testid="queued-steps">
+                                  {steps().length === 1 ? 'Step' : 'Steps'} {steps().join(', ')}
+                                </span>
+                              )}
+                            </Show>
+                          </div>
+                          <Show when={p().hasOwnParams(r.session.id)}>
+                            <span
+                              class="cala-muted"
+                              data-testid="row-own-settings"
+                              title="This session has settings of its own in the project file: its runs use them over the project's defaults (values set on this page still win)."
+                            >
+                              {' '}
+                              (own settings)
+                            </span>
+                          </Show>
+                          <Show when={r.session.missing}>
+                            <span class="cala-muted"> (folder missing)</span>
+                          </Show>
+                          <Show when={r.row?.planned.error}>
+                            {(e) => <span class="cala-sessions__warning"> {e()}</span>}
+                          </Show>
+                          <Show when={r.status.boundary}>
+                            {(f) => (
+                              <>
+                                {' '}
+                                <BoundaryBadge
+                                  flag={f()}
+                                  {...(r.status.runMode === 'joint'
+                                    ? { onSeparate: () => p().replanSeparate(r.status.runSessions) }
+                                    : {})}
+                                />
+                              </>
+                            )}
+                          </Show>
+                        </td>
+                        <td class="cala-started">{fmtDate(r.session.start, true) || '—'}</td>
+                        <td>
+                          {live() ? 'Live stream' : fmtLength(r.session.frames, r.session.fps)}
+                        </td>
+                        <td class="cala-stage-col" data-testid="cell-discover">
+                          <span
+                            class="cala-outcome cala-outcome--discover"
+                            data-state={r.status.discover}
+                          >
+                            {stageText(r.status, 'discover')}
+                          </span>
+                        </td>
+                        <td class="cala-stage-col" data-testid="cell-extract">
+                          <span
+                            class="cala-outcome cala-outcome--extract"
+                            data-state={r.status.extract}
+                          >
+                            {stageText(r.status, 'extract')}
+                          </span>
+                        </td>
+                        <td class="cala-stage-col" data-testid="cell-ids">
+                          <Show when={idGroup(r.session.id)} fallback={'\u2014'}>
+                            {(g) => (
+                              <Show
+                                when={g().label}
+                                fallback={
+                                  <span
+                                    class="cala-muted"
+                                    title="A Separate run: this session's own cell ids (matching across sessions comes later)"
+                                  >
+                                    own
+                                  </span>
+                                }
+                              >
+                                <span
+                                  class={`cala-project__ids cala-project__ids--${g().colour % 6}`}
+                                  title={`Shares cell ids with: ${g()
+                                    .sessions.filter((x) => x !== r.session.id)
+                                    .join(', ')}`}
                                 >
-                                  View results
-                                </button>
+                                  {g().label}
+                                </span>{' '}
+                                <span class="cala-muted">shared by {g().sessions.length}</span>
                               </Show>
-                            </>
-                          )}
-                        </Show>
-                      </td>
-                      <td>
-                        <Show when={r.status.results.length > 0 || r.status.run}>
-                          <button
-                            type="button"
-                            class="btn-secondary btn-small"
-                            data-testid="row-details"
-                            aria-expanded={details() === r.session.id}
-                            onClick={() =>
-                              setDetails(details() === r.session.id ? null : r.session.id)
+                            )}
+                          </Show>
+                        </td>
+
+                        <td class="cala-project__wrap" data-testid="cell-current">
+                          <Show
+                            when={r.status.current}
+                            fallback={
+                              <span class="cala-result-empty">
+                                {r.status.note ?? (r.status.run ? 'No result' : 'Not run')}
+                              </span>
                             }
                           >
-                            Results
-                          </button>
-                        </Show>
-                      </td>
-                    </tr>
-                    <Show when={details() === r.session.id}>
-                      <tr class="cala-project__details" data-testid="row-details-panel">
-                        <td colSpan={11}>
-                          <Show
-                            when={r.status.results.length > 0}
-                            fallback={<span class="cala-muted">No results yet.</span>}
-                          >
-                            <ul class="cala-project__results">
-                              <For each={r.status.results}>
-                                {(res) => (
-                                  <li data-testid="result-item">
-                                    <strong title={res.run}>run {fmtRun(res.run)}</strong>
-                                    {res.current ? ' (current)' : ''}{' '}
-                                    <span class="cala-muted">
-                                      {fmtDate(res.created)}
-                                      {res.cells !== null ? `, ${res.cells} cells` : ''}
-                                    </span>{' '}
-                                    <code class="cala-sessions__path">
-                                      {p().location().label}/{res.export_path}
-                                    </code>{' '}
-                                    <Show when={props.onView}>
-                                      <button
-                                        type="button"
-                                        class="btn-secondary btn-small"
-                                        data-testid="view-result"
-                                        title="Open this result in the viewer (read-only)"
-                                        onClick={() => props.onView?.(res)}
-                                      >
-                                        View results
-                                      </button>{' '}
-                                    </Show>
-                                    <Show when={!res.current}>
-                                      <button
-                                        type="button"
-                                        class="btn-secondary btn-small"
-                                        data-testid="set-current"
-                                        onClick={() => void p().setCurrent(r.session.id, res.run)}
-                                      >
-                                        Set current
-                                      </button>
-                                    </Show>
-                                  </li>
-                                )}
-                              </For>
-                            </ul>
+                            {(c) => (
+                              <>
+                                <span class="cala-result-label">
+                                  <Show when={c().cells !== null}>
+                                    <strong>{c().cells} cells</strong>
+                                  </Show>
+                                  <span class="cala-muted" title={`run ${c().run}`}>
+                                    run {fmtRun(c().run)}
+                                  </span>
+                                </span>{' '}
+                                <Show when={props.onView}>
+                                  <button
+                                    type="button"
+                                    class="btn-secondary btn-small"
+                                    data-testid="view-current"
+                                    title="Open this result in the viewer (read-only)"
+                                    onClick={() => props.onView?.(c())}
+                                  >
+                                    View results
+                                  </button>
+                                </Show>
+                              </>
+                            )}
+                          </Show>
+                        </td>
+                        <td>
+                          <Show when={r.status.results.length > 0 || r.status.run}>
+                            <button
+                              type="button"
+                              class="btn-secondary btn-small"
+                              data-testid="row-details"
+                              aria-expanded={details() === r.session.id}
+                              onClick={() =>
+                                setDetails(details() === r.session.id ? null : r.session.id)
+                              }
+                            >
+                              {details() === r.session.id
+                                ? 'Hide history'
+                                : `History (${r.status.results.length})`}
+                            </button>
                           </Show>
                         </td>
                       </tr>
-                    </Show>
-                  </>
-                )}
-              </For>
-            </tbody>
-          </table>
+                      <Show when={details() === r.session.id}>
+                        <tr class="cala-project__details" data-testid="row-details-panel">
+                          <td colSpan={9}>
+                            <Show
+                              when={r.status.results.length > 0}
+                              fallback={<span class="cala-muted">No results yet.</span>}
+                            >
+                              <ul class="cala-project__results">
+                                <For each={r.status.results}>
+                                  {(res) => (
+                                    <li data-testid="result-item">
+                                      <strong title={res.run}>run {fmtRun(res.run)}</strong>
+                                      {res.current ? ' (current)' : ''}{' '}
+                                      <span class="cala-muted">
+                                        {fmtDate(res.created)}
+                                        {res.cells !== null ? `, ${res.cells} cells` : ''}
+                                      </span>{' '}
+                                      <code class="cala-sessions__path">
+                                        {p().location().label}/{res.export_path}
+                                      </code>{' '}
+                                      <Show when={props.onView}>
+                                        <button
+                                          type="button"
+                                          class="btn-secondary btn-small"
+                                          data-testid="view-result"
+                                          title="Open this result in the viewer (read-only)"
+                                          onClick={() => props.onView?.(res)}
+                                        >
+                                          View results
+                                        </button>{' '}
+                                      </Show>
+                                      <Show when={!res.current}>
+                                        <button
+                                          type="button"
+                                          class="btn-secondary btn-small"
+                                          data-testid="set-current"
+                                          onClick={() => void p().setCurrent(r.session.id, res.run)}
+                                        >
+                                          Set current
+                                        </button>
+                                      </Show>
+                                    </li>
+                                  )}
+                                </For>
+                              </ul>
+                            </Show>
+                          </td>
+                        </tr>
+                      </Show>
+                    </>
+                  )}
+                </For>
+              </tbody>
+            </table>
+          </div>
         </div>
         <Show when={!single()}>
           <p class="cala-sessions__row">
@@ -532,7 +612,7 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
               title="One Joint run through the selected sessions in order: one set of cells, so cell ids match across them"
               onClick={() => p().addToPlan('joint')}
             >
-              Run selected jointly
+              Add joint run
             </button>{' '}
             <button
               type="button"
@@ -542,25 +622,12 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
               title="Each selected session gets its own Discover and Extract"
               onClick={() => p().addToPlan('separate')}
             >
-              Run selected separately
+              Add separate runs
             </button>{' '}
             <span class="cala-muted">{p().selected().size} selected</span>
           </p>
         </Show>
       </section>
-
-      <SetupSettings
-        pipeline={props.pipeline}
-        cells={props.cells}
-        projectParams={props.projectParams}
-        frameWidth={format().width}
-        fps={format().fps}
-        live={live()}
-        sessions={p().rows().length}
-        stages={stages()}
-        onInvalid={onInvalid}
-        seeds={props.seeds}
-      />
 
       <Show when={!single()}>
         <section class="cala-sessions__card cala-project__card" aria-labelledby="project-plan">
@@ -574,9 +641,9 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
             when={p().plan().length > 0}
             fallback={
               <p class="cala-muted">
-                Select sessions above, then <strong>Run selected jointly</strong> (one Joint run,
-                one library across them) or <strong>Run selected separately</strong> (one run each).
-                Steps run one after another.
+                Select sessions above, then <strong>Add joint run</strong> (one Joint run, one
+                library across them) or <strong>Add separate runs</strong> (one run each). Steps run
+                one after another.
               </p>
             }
           >
@@ -638,6 +705,18 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
           </p>
         </section>
       </Show>
+
+      <SetupSettings
+        pipeline={props.pipeline}
+        cells={props.cells}
+        projectParams={props.projectParams}
+        frameWidth={format().width}
+        fps={format().fps}
+        live={live()}
+        stages={stages()}
+        onInvalid={onInvalid}
+        seeds={props.seeds}
+      />
 
       <SetupRunBar
         pipeline={props.pipeline}
