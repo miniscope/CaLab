@@ -130,7 +130,6 @@ import { FactorSource } from './lib/factor-source.ts';
 import { factorFiles } from './lib/window-store.ts';
 import { FactorWindow, initCalaWasm } from './lib/cala-wasm.ts';
 import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
-import { BrowseDonationsEntry } from './components/BrowseDonations.tsx';
 import { createDonationStore } from './lib/donation-store.ts';
 import type { DonationSource } from './workers/donation-types.ts';
 import { errMsg } from './lib/errors.ts';
@@ -1997,10 +1996,7 @@ const App: Component = () => {
                   liveUrl={liveParam ?? undefined}
                 />
                 <Show when={donation && screen() === 'open'}>
-                  <>
-                    <MyDonationsEntry donation={donation!} />
-                    <BrowseDonationsEntry />
-                  </>
+                  <MyDonationsEntry donation={donation!} />
                 </Show>
               </>
             }
