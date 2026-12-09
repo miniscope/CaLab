@@ -378,8 +378,9 @@ grouped:
   description; the line under it describes the one picked. A level you pick, or one a config
   file, the project or the session sets (`lookback.rate`), wins over the default; Save config
   writes the level only when one is set this way. A config file that sets another
-  `lookback.rate` runs at that rate (shown as Custom). `?lookback=0` turns look-back off altogether, the Final settle too (plain Discover,
-  for measurements), and locks the setting.
+  `lookback.rate` runs at that rate (shown as Custom); one with `lookback.enabled` off runs as
+  **Off**, a live stream too. `?lookback=0` holds the level at **Off** for every start (for
+  measurements) and locks the setting; the Final settle still runs.
 - **Final settle** (Thorough, Standard, Quick), and under **Stages**,
   **Find new cells** (on by default; off, Discover keeps tracking the cells it has but finds
   no new ones, so a run started with it off and without a seed ends with no cells; this one applies at once, also during a run) and **Extract after Discover**
@@ -722,7 +723,7 @@ A run has two named stages: **Discover** and **Extract** (see
    so frames are never held for it. If those factors are given up, look-back stops for the
    rest of the stream and the Run tab says why; with `?factors=0` a stream has no
    look-back. **Off** under **Look-back**, a recording's default, stops Discover's look-back
-   reads (the Final settle still runs); open the page with `?lookback=0` to turn off both. There is no separate Refine stage any more: look-back and the Final
+   reads (the Final settle still runs; `?lookback=0` holds Off). There is no separate Refine stage any more: look-back and the Final
    settle replaced it.
 4. **Extract extracts traces.** It replays the recording with the final library, using
    the motion and flicker recorded during Discover, so a cell found late has a trace from

@@ -707,7 +707,7 @@ export interface Churn {
  */
 export interface Lookback {
   /**
-   * Re-read earlier frames for each new cell (a live stream reads them from its factors).
+   * Re-read earlier frames for each new cell (a live stream reads them from its factors). Off reads none, as `rate` 0; the Final settle runs either way.
    */
   enabled: boolean;
   /**

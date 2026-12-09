@@ -53,8 +53,10 @@ pub struct Engine {
     pub flat_field: OnlineFlatFieldConfig,
     pub slow_loop: SlowLoopConfig,
     pub visit: VisitSchedule,
-    /// `None`: look-back off.
-    pub lookback: Option<LookbackConfig>,
+    /// Look-back, always present so the slow loop keeps the record its
+    /// settle needs: `lookback.enabled` off is rate 0 (Discover's
+    /// look-back hands out no frame).
+    pub lookback: LookbackConfig,
     pub solver: SolverConfig,
     /// The QC at the recording's frame rate.
     pub qc: QcConfig,
@@ -96,11 +98,15 @@ impl Engine {
             flat_field: flat_field(&view, fps),
             slow_loop: slow_loop(&view, &fingerprint),
             visit: visit(&view),
-            lookback: view.lookback.enabled.then(|| LookbackConfig {
-                rate: view.lookback.rate,
+            lookback: LookbackConfig {
+                rate: if view.lookback.enabled {
+                    view.lookback.rate
+                } else {
+                    0.0
+                },
                 max_frames: view.lookback.max_frames as usize,
                 ..LookbackConfig::default()
-            }),
+            },
             solver: SolverConfig {
                 tol: view.trace.tol as f32,
                 max_sweeps: view.trace.max_sweeps,

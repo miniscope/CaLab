@@ -343,7 +343,7 @@ describe('gatherRunRecord', () => {
   });
 
   it("records the Look-back level and rate the run resolved, the source kind's default included", () => {
-    // A recording with no level set ran at Off: rate 0, not null (null is `lookback` off).
+    // A recording with no level set ran at Off: rate 0.
     const off = gatherRunRecord({
       ...gatherSources(),
       pipeline: { ...gatherSources().pipeline, lookbackLevel: () => 'off', lookbackRate: () => 0 },
@@ -354,11 +354,16 @@ describe('gatherRunRecord', () => {
       pipeline: {
         ...gatherSources().pipeline,
         lookback: () => false,
-        lookbackLevel: () => 'custom',
+        lookbackLevel: () => 'off',
         lookbackRate: () => 0,
       },
     } as never) as Rec;
-    expect(disabled.settings).toMatchObject({ lookback_level: 'custom', lookback_rate: null });
+    // `lookback` off reads as the level Off, at the rate 0 it ran at.
+    expect(disabled.settings).toMatchObject({
+      lookback: false,
+      lookback_level: 'off',
+      lookback_rate: 0,
+    });
   });
 
   it('a repeatable run records whether it stayed repeatable, and why not', () => {

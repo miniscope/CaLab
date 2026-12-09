@@ -148,7 +148,8 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
   const planSteps = () => (single() ? null : p().plan());
   const scope = createMemo(() => runScope(setupRows(), planSteps()));
   const stages = (): StagePlan => ({
-    finalSettle: props.pipeline.lookback(),
+    // Every Look-back level keeps the Final settle; a run that finds no new cells has none.
+    finalSettle: props.pipeline.discover(),
     extract: props.pipeline.params.value('/stages/extract') === true,
     live: live(),
   });

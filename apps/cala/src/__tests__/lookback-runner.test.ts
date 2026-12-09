@@ -185,14 +185,14 @@ describe('SlowRunner look-back in a Joint run (fake loop)', () => {
 });
 
 describe('SlowRunner look-back (fake loop)', () => {
-  it('toggle off: no look-back calls or messages, and observe gets no stream index (as before)', () => {
+  it('without look-back: no look-back calls or messages; observe still gets the stream index', () => {
     const t = setup(5);
     t.r.handle(INIT);
     expect(t.created[0]).not.toHaveProperty('lookback');
     t.r.handle(frames(0));
     t.r.handle(frames(2));
     t.r.handle({ type: 'end', session: 1 });
-    expect(t.streams).toEqual([undefined, undefined, undefined, undefined]);
+    expect(t.streams).toEqual([0, 1, 2, 3]);
     expect(t.loop.lookbackNote).not.toHaveBeenCalled();
     expect(t.loop.lookbackTake).not.toHaveBeenCalled();
     expect(t.loop.setEditScope).not.toHaveBeenCalled();
@@ -660,9 +660,9 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
     t.r.handle(frames(0, 20));
     t.r.handle(frames(20, 20));
     const observes = t.streams.length;
-    // Discover asks look-back nothing and observes without a stream index (as a stream today).
+    // Discover asks look-back nothing; every frame is observed with its stream index.
     expect(requests(t)).toHaveLength(0);
-    expect(t.streams.every((s) => s === undefined)).toBe(true);
+    expect(t.streams).toEqual([...Array(40).keys()]);
     t.r.handle({ type: 'end', session: 1 });
     expect(finals(t)).toHaveLength(0);
     expect(statuses(t).at(-1)!.lookback).toMatchObject({
