@@ -91,7 +91,7 @@ Use these terms in code, UI text and docs.
 - **Occupancy**: seconds spent in a bin (speed-filtered frames).
 - **Rate map**: activity per second in each valid bin; **valid** = occupancy at least `min_occupancy_s`.
 - **Spatial information**: Skaggs information, bits per unit of activity ("bits per event").
-- **Stability**: the correlation of the rate maps of two halves of the session (interleaved blocks or first vs second half).
+- **Stability**: the correlation of the rate maps of two halves of the counted frames: first vs second half (default) or interleaved blocks.
 - **Place field**: a connected set of bins at or above a fraction of the map's peak.
 - **State**: a labelled behaviour (a zone, grooming, social contact) that holds or not at each frame;
   a frame is **scored** when its states are known.

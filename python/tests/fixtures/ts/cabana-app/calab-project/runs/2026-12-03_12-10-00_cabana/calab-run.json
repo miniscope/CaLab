@@ -90,9 +90,9 @@
         "event_merge_s": 0.5
       },
       "place": {
-        "min_occupancy_s": 0.2,
+        "min_occupancy_s": 0.05,
         "smooth_sigma_cm": 3,
-        "stability_split": "interleaved",
+        "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
         "field_threshold": 0.5,
@@ -112,18 +112,18 @@
         "label_max_gap_s": 0.5
       },
       "peth": {
-        "pre_s": 5,
-        "post_s": 5,
-        "baseline_start_s": -2,
-        "baseline_end_s": 0,
+        "pre_s": 4,
+        "post_s": 4,
+        "baseline_start_s": -4,
+        "baseline_end_s": -1,
         "response_start_s": 0,
-        "response_end_s": 2,
+        "response_end_s": 1.5,
         "bin_s": 0.1,
         "direction": "two",
-        "min_events": 5,
+        "min_events": 3,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 0
+        "min_epoch_s": 1.5
       }
     },
     "sources": {},
@@ -178,9 +178,9 @@
         "event_merge_s": 0.5
       },
       "place": {
-        "min_occupancy_s": 0.2,
+        "min_occupancy_s": 0.05,
         "smooth_sigma_cm": 3,
-        "stability_split": "interleaved",
+        "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
         "field_threshold": 0.5,
@@ -200,18 +200,18 @@
         "label_max_gap_s": 0.5
       },
       "peth": {
-        "pre_s": 5,
-        "post_s": 5,
-        "baseline_start_s": -2,
-        "baseline_end_s": 0,
+        "pre_s": 4,
+        "post_s": 4,
+        "baseline_start_s": -4,
+        "baseline_end_s": -1,
         "response_start_s": 0,
-        "response_end_s": 2,
+        "response_end_s": 1.5,
         "bin_s": 0.1,
         "direction": "two",
-        "min_events": 5,
+        "min_events": 3,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 0
+        "min_epoch_s": 1.5
       }
     },
     "fingerprint": null

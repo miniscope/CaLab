@@ -184,6 +184,10 @@ impl PlaceStatistic {
         let nb = grid.n_bins();
         let labels = labels_of(input, &grid);
         let block = (place.stability_block_s * input.fs_hz).round().max(1.0) as usize;
+        // The halves split the frames that count (moving, in a bin), as the
+        // framework does, so each half holds the same amount of data.
+        let n_counted = labels.iter().filter(|&&l| l != NO_BIN).count();
+        let mut rank = 0;
         let half_labels: Vec<i32> = labels
             .iter()
             .enumerate()
@@ -193,8 +197,9 @@ impl PlaceStatistic {
                 }
                 let h = match place.stability_split {
                     StabilitySplit::Interleaved => interleaved_half(t, block),
-                    StabilitySplit::FirstSecondHalf => first_second_half(t, n),
+                    StabilitySplit::FirstSecondHalf => first_second_half(rank, n_counted),
                 };
+                rank += 1;
                 l + (h * nb) as i32
             })
             .collect();

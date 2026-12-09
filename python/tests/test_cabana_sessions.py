@@ -20,8 +20,10 @@ PARAMS = {
         "pre_s": 2.0,
         "post_s": 2.0,
         "baseline_start_s": -1.0,
+        "baseline_end_s": 0.0,
         "response_end_s": 1.0,
         "min_events": 2,
+        "min_epoch_s": 0.0,
     },
 }
 RECORD_KEYS = {

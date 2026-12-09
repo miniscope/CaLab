@@ -52,7 +52,7 @@ async function runs() {
         ...prepared,
       },
     ),
-    params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3 } }),
+    params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3, baseline_start_s: -2, baseline_end_s: 0, response_end_s: 2, min_events: 5, min_epoch_s: 0 } }),
   });
   return { i, prepared, auroc, peth };
 }
@@ -157,7 +157,7 @@ describe('PETH results', () => {
       id: 3,
       neuralT: i.activity.frameTimes.slice(),
       events: [eventsInput(spec, prepared)],
-      params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3 } }),
+      params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3, baseline_start_s: -2, baseline_end_s: 0, response_end_s: 2, min_events: 5, min_epoch_s: 0 } }),
     });
     expect(Array.from(plan.kept)).toEqual(Array.from(peth.eventFrames));
     expect([plan.given, plan.short, plan.outside, plan.edge, plan.overlap]).toEqual([
