@@ -123,3 +123,64 @@ export {
   loadDandiCollection,
 } from './dandi.ts';
 export type { DandiAsset, DandiCollection, DandiConfig } from './dandi.ts';
+
+// Data sharing (docs/superpowers/specs/2026-12-08-calab-data-storage-design.md)
+export {
+  SHARE_APPS,
+  SHARE_FILE_NAME_MAX,
+  SHARE_KINDS,
+  SHARE_KIND_EXTENSIONS,
+  SHARE_KIND_NAMES,
+  SHARE_MAX_FILES,
+  SHARE_MAX_FILE_BYTES,
+  SHARE_MAX_PARTS_PER_CALL,
+  SHARE_META_MAX_BYTES,
+  SHARE_MULTIPART_THRESHOLD,
+  SHARE_NOTES_MAX,
+  SHARE_PART_SIZE,
+  SHARE_STATUSES,
+  SHARE_TITLE_MAX,
+  ShareApiError,
+  addLabMember,
+  createLab,
+  createShare,
+  deleteShare,
+  finishShare,
+  getShareLimits,
+  guessKind,
+  kindAccepts,
+  kindsFor,
+  listLabMembers,
+  listLabs,
+  listShares,
+  removeLabMember,
+  reviewShare,
+  setLabLimit,
+  shareDownloadUrl,
+  shareFileNameError,
+  shareFilesError,
+  shareUploadComplete,
+  shareUploadParts,
+  shareUploadStart,
+} from './share-service.ts';
+export type {
+  Lab,
+  LabMember,
+  LabRole,
+  NewShare,
+  PartRequest,
+  Share,
+  ShareApp,
+  ShareFile,
+  ShareKind,
+  ShareLimits,
+  SharePresignedRequest,
+  ShareStatus,
+  UploadStart,
+  UploadedPart,
+  UsageLimit,
+} from './share-service.ts';
+export { uploadShareFile } from './share-upload.ts';
+export type { FetchFn, UploadShareFileOptions } from './share-upload.ts';
+export { SHA256_SLICE_BYTES, sha256File } from './share-hash.ts';
+export type { Sha256FileOptions } from './share-hash.ts';
