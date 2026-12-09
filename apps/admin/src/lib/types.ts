@@ -60,7 +60,16 @@ export interface CadeconSubmissionRow {
 }
 
 export type AdminView =
-  'overview' | 'cala' | 'users' | 'geography' | 'usage' | 'submissions' | 'donations' | 'export';
+  | 'overview'
+  | 'cala'
+  | 'users'
+  | 'geography'
+  | 'usage'
+  | 'submissions'
+  | 'shares'
+  | 'labs'
+  | 'donations'
+  | 'export';
 
 export const ADMIN_VIEWS: readonly AdminView[] = [
   'overview',
@@ -69,6 +78,14 @@ export const ADMIN_VIEWS: readonly AdminView[] = [
   'geography',
   'usage',
   'submissions',
+  'shares',
+  'labs',
   'donations',
   'export',
 ];
+
+/**
+ * Views that load their own data from the donation project (shares, labs and
+ * legacy donations) and ignore the analytics filters.
+ */
+export const OWN_DATA_VIEWS: readonly AdminView[] = ['shares', 'labs', 'donations'];

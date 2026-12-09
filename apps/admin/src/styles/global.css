@@ -1184,3 +1184,56 @@ main {
 .schema-status__bad {
   color: var(--error);
 }
+
+/* Shares and labs */
+.share-files {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: 0.78rem;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.share-files__btns {
+  display: inline-flex;
+  gap: 6px;
+  margin-left: 8px;
+}
+
+.share-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.share-preview__text {
+  margin: 0;
+  max-height: 24em;
+  overflow: auto;
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  white-space: pre;
+  background: var(--bg-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.labs-totals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.labs-totals meter {
+  width: 160px;
+}
+
+.share-files__btns a {
+  text-decoration: none;
+}
