@@ -1802,6 +1802,19 @@ impl Library {
         &self.core.fov
     }
 
+    /// Whether every pixel of the field of view is kept (`keep[q] != 0`):
+    /// no functional of the library reads a pixel outside `keep`. `false`
+    /// for a mask of another size.
+    pub fn fov_within(&self, keep: &[u8]) -> bool {
+        keep.len() == self.core.fov.len()
+            && self
+                .core
+                .fov
+                .iter()
+                .zip(keep)
+                .all(|(&f, &k)| f == 0 || k != 0)
+    }
+
     /// The noise map (σ per pixel) the library was built with.
     pub fn noise_map(&self) -> &[f32] {
         &self.core.noise

@@ -1017,6 +1017,13 @@ impl VisitRunner {
         self.inner.set_noise(noise)
     }
 
+    /// The keep region as the FOV mask of the visits run here
+    /// ([`SlowLoop::set_keep`]; the cells come with each job, cropped by the
+    /// loop that sent it).
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), TraceError> {
+        self.inner.set_fov(keep)
+    }
+
     /// The stage timers of the visits run here (feature `timing`).
     pub fn stage_timing(&self) -> &super::timing::StageTiming {
         &self.inner.stage
