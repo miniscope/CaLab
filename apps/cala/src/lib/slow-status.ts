@@ -4,14 +4,13 @@
  * clock or posts anything; the runner gathers their inputs.
  */
 import type {
-  BgSettleStatus,
   LookbackStatus,
   SettleStatus,
   SettleVisits,
   SettleWindows,
+  LookbackSourceCounts,
 } from '../workers/lookback-types.ts';
 import type { CellStatusView, SlowCounters } from '../workers/slow-types.ts';
-import type { SettleGovernor } from './settle-governor.ts';
 import type { SlowLoopLike } from './slow-runner.ts';
 import type {
   DetailTimer,
@@ -118,8 +117,8 @@ export function lookbackStatus(
   parts: {
     settling: boolean;
     settle: SettleStatus | undefined;
-    csettle: BgSettleStatus | undefined;
     error: string | undefined;
+    source?: LookbackSourceCounts;
   },
 ): LookbackStatus {
   return {
@@ -134,49 +133,8 @@ export function lookbackStatus(
     drainSteps: 0,
     capped: false,
     ...(parts.settle ? { settle: parts.settle } : {}),
-    ...(parts.csettle ? { csettle: parts.csettle } : {}),
     ...(parts.error !== undefined ? { error: parts.error } : {}),
-  };
-}
-
-/** What `bgSettleStatus` reads of a Background settle that is armed. */
-export interface BgSettleProgress {
-  readonly gov: Pick<SettleGovernor, 'cap' | 'status'>;
-  readonly requested: number;
-  readonly dropped: number;
-  readonly live: number;
-  readonly answers: number;
-  readonly answerMs: number;
-  readonly maxBlockMs: number;
-  readonly yieldFrames: number;
-  readonly error: string | null;
-  readonly workersLost: number;
-}
-
-/**
- * The Background settle's status from `SlowLoop.settleStats()` (`s`), the
- * runner's counts and the settle pool's size (`settleWorkers`).
- */
-export function bgSettleStatus(
-  s: ArrayLike<number>,
-  bgs: BgSettleProgress,
-  settleWorkers: number,
-): BgSettleStatus {
-  return {
-    rate: bgs.gov.cap,
-    requested: bgs.requested,
-    fit: s[1] ?? 0,
-    heldOut: s[2] ?? 0,
-    dropped: (s[3] ?? 0) + bgs.dropped,
-    live: bgs.live,
-    answers: bgs.answers,
-    answerMs: bgs.answerMs,
-    maxBlockMs: bgs.maxBlockMs,
-    yieldFrames: bgs.yieldFrames,
-    settleWorkers,
-    ...(bgs.error !== null ? { error: bgs.error } : {}),
-    ...(bgs.workersLost > 0 ? { workersLost: bgs.workersLost } : {}),
-    governor: bgs.gov.status(),
+    ...(parts.source ? { source: { ...parts.source } } : {}),
   };
 }
 

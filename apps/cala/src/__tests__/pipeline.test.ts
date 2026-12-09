@@ -16,6 +16,7 @@ import { FINAL_SETTLE_LEVEL_DEFAULT } from '../lib/settle.ts';
 import { VISIT_RATE } from '../lib/visit-rate.ts';
 import type { FrameRequest, FrameResponse } from '../workers/frame-types.ts';
 import { testPlan } from './params-fixtures.ts';
+import { readConfig, type LoadedConfig } from '../lib/config-file.ts';
 
 function walk(cursor: PipelineCursor): PipelineStep[] {
   const steps: PipelineStep[] = [];
@@ -234,58 +235,7 @@ describe('pipeline store backpressure', () => {
     });
   });
 
-  it('logs a settle cap change mid-run (Fixed 30, cap 2, then Off) and tells the listeners', async () => {
-    const { client, steps } = manualClient();
-    await createRoot(async (dispose) => {
-      const history = createRunHistory();
-      const store = createPipelineStore(
-        { ...client, setPace: vi.fn(async () => {}) },
-        {},
-        undefined,
-        undefined,
-        true,
-        undefined,
-        {},
-        history,
-      );
-      const seen: [number, string][] = [];
-      store.onCapChange((cap, _frame, source) => seen.push([cap, source]));
-      store.setPaceFps(30);
-      await store.start();
-      steps[0].resolve(batch(0, 8));
-      await flush();
-      // Before any change: the cap in force is 2, no cap event yet.
-      expect(store.capNow()).toBe(2);
-      expect(
-        history
-          .events()
-          .ofKind('setting')
-          .filter((e) => e.key === 'settle_cap'),
-      ).toHaveLength(0);
-      store.setBgSettleOn(false);
-      expect(store.capNow()).toBe(0);
-      const ev = history
-        .events()
-        .ofKind('setting')
-        .filter((e) => e.key === 'settle_cap');
-      expect(ev).toHaveLength(1);
-      expect(ev[0]).toMatchObject({ from: 2, to: 0, frame: 8 });
-      expect(ev[0].detail).toBe('Settle cap 2 per live frame → Off');
-      // Off to a lower cap in two calls is one change (the ceiling alone changes nothing while Off).
-      store.setBgSettleCeiling(1);
-      store.setBgSettleOn(true);
-      expect(seen).toEqual([
-        [0, 'setting'],
-        [1, 'setting'],
-      ]);
-      // A repeat of the same value logs nothing.
-      store.setBgSettleOn(true);
-      expect(seen).toHaveLength(2);
-      dispose();
-    });
-  });
-
-  it('keeps URL-set targets apart, and a live run has no applied target or cap', () => {
+  it('keeps URL-set targets apart, and a live run has no applied target', () => {
     const { client } = manualClient();
     createRoot((dispose) => {
       const store = createPipelineStore({ ...client, setPace: vi.fn(async () => {}) });
@@ -308,7 +258,6 @@ describe('pipeline store backpressure', () => {
       );
       store.setPaceFps(30);
       expect(store.targetNow()).toBe(0);
-      expect(store.capNow()).toBe(0);
       dispose();
     });
   });
@@ -374,7 +323,7 @@ describe('pipeline store backpressure', () => {
       });
     });
 
-    it('merges a step too short for the governor ramp when it normalises, and records both versions', async () => {
+    it('merges a paced step shorter than the minimum when it normalises, and records both versions', async () => {
       await createRoot(async (dispose) => {
         const { store, steps, seen, dispose: d } = curveStore(dispose);
         store.setSpeedCurve(
@@ -387,7 +336,7 @@ describe('pipeline store backpressure', () => {
           { preset: 'custom' },
         );
         await store.start();
-        // 92 frames at 30 fps is 3 s, far under 20 s plus the climb: the 30 fps step is merged away.
+        // 92 frames at 30 fps is 3 s, under the 20 s minimum: the 30 fps step is merged away.
         const rec = store.curveNow()!;
         expect(rec.points).toHaveLength(2);
         expect(rec.effective_points).toEqual([{ at: 0, fps: 'max' }]);
@@ -744,10 +693,9 @@ function fakeWorker(reply: (req: FrameRequest) => FrameResponse) {
   return { worker, sent };
 }
 
-describe('pipeline store: Background settle and the settle pool', () => {
+describe('pipeline store: the settle pool', () => {
   function feedSpy(order: string[]) {
-    const calls: { cap: number[]; pace: [number, boolean][]; pool: number[] } = {
-      cap: [],
+    const calls: { pace: [number, boolean][]; pool: number[] } = {
       pace: [],
       pool: [],
     };
@@ -762,10 +710,6 @@ describe('pipeline store: Background settle and the settle pool', () => {
       pace: (fps, paused) => {
         order.push('pace');
         calls.pace.push([fps, paused]);
-      },
-      cap: (c) => {
-        order.push('cap');
-        calls.cap.push(c);
       },
       startPool: (session) => {
         calls.pool.push(session);
@@ -788,7 +732,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       feed,
     );
 
-  it('a run at Max sends the cap and target before its start and never starts the pool', async () => {
+  it('a run at Max sends the target before its start and never starts the pool', async () => {
     const order: string[] = [];
     const { feed, calls } = feedSpy(order);
     const { client } = manualClient();
@@ -800,48 +744,35 @@ describe('pipeline store: Background settle and the settle pool', () => {
       const store = make(feed, client);
       store.setLookback(true);
       await store.start();
-      expect(order.slice(0, 3)).toEqual(['cap', 'pace', 'start']);
-      expect(calls.cap).toEqual([2]);
+      expect(order.slice(0, 2)).toEqual(['pace', 'start']);
       expect(calls.pace.at(-1)).toEqual([0, false]);
-      const cells = (
-        client.startPipeline.mock.calls[0] as unknown as [unknown, { csettle?: boolean }]
-      )[1];
-      expect(cells.csettle).toBe(true);
-      store.setBgSettleCeiling(1);
-      store.setBgSettleOn(false);
-      expect(calls.cap.slice(-2)).toEqual([1, 0]);
       expect(calls.pool).toEqual([]);
       dispose();
     });
   });
 
-  it('going below Max mid-run starts the pool for that run (with the settle on), never after the run', async () => {
+  it('going below Max does not start the pool; with lbpoolmax it starts with the look-back Discover', async () => {
     const order: string[] = [];
     const { feed, calls } = feedSpy(order);
     const { client } = manualClient();
     await createRoot(async (dispose) => {
       const store = make(feed, client);
-      const started: [number, number][] = [];
-      store.onPoolStart((workers, frame) => started.push([workers, frame]));
+      const started: [number, number, boolean][] = [];
+      store.onPoolStart((workers, frame, forFinal) => started.push([workers, frame, forFinal]));
       store.setLookback(true);
-      store.setBgSettleOn(false);
       await store.start();
       const session = (
         client.startPipeline.mock.calls[0] as unknown as [unknown, { session: number }]
       )[1].session;
+      expect(session).toBeGreaterThan(0);
       store.setPaceFps(60);
-      // Cap Off: no pool yet.
+      store.setPaceFps(45);
       expect(calls.pool).toEqual([]);
       expect(started).toEqual([]);
-      store.setBgSettleOn(true);
-      expect(calls.pool).toEqual([session]);
-      // The run record hears of the first start only.
-      store.setPaceFps(45);
-      expect(started).toEqual([[1, 0]]);
-      store.stop();
+      store.setPoolAtMax(true);
       store.setPaceFps(30);
-      expect(calls.pool).toEqual([session, session]);
-      expect(started).toHaveLength(1);
+      expect(calls.pool).toEqual([session]);
+      expect(started).toEqual([[1, 0, false]]);
       dispose();
     });
   });
@@ -906,7 +837,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
     });
   });
 
-  it('a run started below Max starts the pool before its start', async () => {
+  it('a run started below Max never starts the pool', async () => {
     const order: string[] = [];
     const { feed, calls } = feedSpy(order);
     const { client } = manualClient();
@@ -919,7 +850,7 @@ describe('pipeline store: Background settle and the settle pool', () => {
       store.setLookback(true);
       store.setPaceFps(60);
       await store.start();
-      expect(calls.pool).toHaveLength(1);
+      expect(calls.pool).toEqual([]);
       expect(order.indexOf('start')).toBeGreaterThan(order.indexOf('pace'));
       dispose();
     });
@@ -936,26 +867,82 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     params: () => {},
     reset: () => {},
   });
-  const make = (f: LookbackFeed, client: ReturnType<typeof manualClient>['client']) =>
-    createPipelineStore(
+  const make = (
+    f: LookbackFeed,
+    client: ReturnType<typeof manualClient>['client'],
+    /** A live stream (on the factor route, so it has look-back); default: a recording. */
+    live = false,
+  ) => {
+    const store = createPipelineStore(
       client,
       {},
       undefined,
       undefined,
       true,
       undefined,
-      {},
+      live ? { identity: () => ({ live: true }) as never } : {},
       undefined,
-      undefined,
+      live ? { reset: () => {}, skip: () => {}, heldBytes: () => 0 } : undefined,
       f,
     );
+    if (live) store.setFactorsDefault(true);
+    return store;
+  };
   const cellsOf = (client: ReturnType<typeof manualClient>['client']) =>
-    (
-      client.startPipeline.mock.calls[0] as unknown as [
-        unknown,
-        { lookback?: boolean; csettle?: boolean },
-      ]
-    )[1];
+    (client.startPipeline.mock.calls[0] as unknown as [unknown, { lookback?: boolean }])[1];
+
+  it('a live stream gets look-back on its factors only: none with `?factors=0`', async () => {
+    for (const factorsOn of [true, false]) {
+      const { client } = manualClient();
+      const begun: number[] = [];
+      const told: number[] = [];
+      const f: LookbackFeed = {
+        ...feed(),
+        begin: (session) => {
+          begun.push(session);
+          return true;
+        },
+        discoverFactors: (session) => told.push(session),
+      };
+      await createRoot(async (dispose) => {
+        const store = createPipelineStore(
+          client,
+          {},
+          undefined,
+          undefined,
+          true,
+          undefined,
+          { identity: () => ({ live: true }) as never },
+          undefined,
+          { reset: () => {}, skip: () => {}, heldBytes: () => 0 },
+          f,
+        );
+        store.setFactorsDefault(factorsOn);
+        await store.start();
+        const cells = (
+          client.startPipeline.mock.calls[0] as unknown as [
+            unknown,
+            { lookback?: boolean; lookbackFactors?: boolean; factorSettle?: boolean },
+          ]
+        )[1];
+        if (factorsOn) {
+          expect(cells).toMatchObject({
+            lookback: true,
+            lookbackFactors: true,
+            factorSettle: true,
+          });
+          expect(begun).toHaveLength(1);
+          expect(told).toEqual(begun);
+          expect(store.lookbackRun()).toBe(true);
+        } else {
+          expect(cells.lookback).toBeUndefined();
+          expect(begun).toEqual([]);
+          expect(store.lookbackRun()).toBe(false);
+        }
+        dispose();
+      });
+    }
+  });
 
   it('a fresh store has look-back and the Thorough Final settle on', () => {
     const { client } = manualClient();
@@ -968,14 +955,13 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     });
   });
 
-  it('a recording Discover starts with look-back, Background settle and Thorough without any setting', async () => {
+  it('a recording Discover starts with look-back and Thorough', async () => {
     const { client } = manualClient();
     await createRoot(async (dispose) => {
       const store = make(feed(), client);
       await store.start();
       const cells = cellsOf(client);
       expect(cells.lookback).toBe(true);
-      expect(cells.csettle).toBe(true);
       expect(store.lookbackRun()).toBe(true);
       expect(store.runFinalSettleLevel()).toBe('thorough');
       dispose();
@@ -1014,6 +1000,251 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       store.setLookback(false);
       await store.start();
       expect(cellsOf(off.client).lookback).toBeUndefined();
+      dispose();
+    });
+  });
+
+  /** The params layer the start sent with the frames. */
+  const layerOf = (client: ReturnType<typeof manualClient>['client'], i = 0) =>
+    (
+      client.startPipeline.mock.calls[i] as unknown as [
+        { paramsLayer: { lookback?: { enabled?: boolean; rate?: number } } },
+      ]
+    )[0].paramsLayer;
+
+  it("the Look-back level sets the run's look-back params, from the next start", async () => {
+    const { client } = manualClient();
+    await createRoot(async (dispose) => {
+      const store = make(feed(), client);
+      expect(store.lookbackLevel()).toBe('off');
+      store.setLookbackLevel('thorough');
+      await store.start();
+      expect(layerOf(client, 0).lookback).toEqual({ enabled: true, rate: 2 });
+      expect(store.runLookbackLevel()).toBe('thorough');
+      expect(store.runLookbackRate()).toBe(2);
+      // A change during the run applies from the next start.
+      store.setLookbackLevel('light');
+      expect(store.runLookbackLevel()).toBe('thorough');
+      await store.start();
+      expect(layerOf(client, 1).lookback).toEqual({ enabled: true, rate: 0.5 });
+      expect(store.runLookbackLevel()).toBe('light');
+      dispose();
+    });
+  });
+
+  it('with no level set, a recording runs Off (its Final settle kept) and a live stream Standard', async () => {
+    for (const live of [false, true]) {
+      const { client } = manualClient();
+      let begun = 0;
+      await createRoot(async (dispose) => {
+        const store = make({ ...feed(), begin: () => (begun++, true) }, client, live);
+        expect(store.lookbackLevel()).toBe(live ? 'standard' : 'off');
+        expect(store.params.source('/lookback/rate')).toBe('default');
+        await store.start();
+        // The level resolved at the start reaches the params and the run record's getters.
+        expect(layerOf(client).lookback).toEqual({ enabled: true, rate: live ? 1 : 0 });
+        expect(store.runLookbackLevel()).toBe(live ? 'standard' : 'off');
+        expect(store.runLookbackRate()).toBe(live ? 1 : 0);
+        // The look-back worker begins either way: a recording's for its Final settle only.
+        expect(cellsOf(client).lookback).toBe(true);
+        expect(begun).toBe(1);
+        expect(store.lookbackRun()).toBe(true);
+        // The Final settle and the slow loop's options as at every level.
+        expect(layerOf(client)).toMatchObject({ settle: { final: { level: 'thorough' } } });
+        expect((layerOf(client) as { discover?: object }).discover).not.toHaveProperty('cluster');
+        // The default is not asked for: no save writes it and the run's request has no rate.
+        expect(store.params.source('/lookback/rate')).toBe('default');
+        expect(store.params.requested()).not.toHaveProperty('lookback');
+        expect(JSON.parse(store.params.saveText()).params).not.toHaveProperty('lookback');
+        expect(store.runRequest()!.sources).not.toHaveProperty('/lookback/rate');
+        dispose();
+      });
+    }
+  });
+
+  it('a level set by the picker, a config file or a project layer wins over the default, in both modes', async () => {
+    const ways: [string, (store: ReturnType<typeof make>, level: 'off' | 'standard') => void][] = [
+      ['picker', (store, level) => store.params.set('/lookback/rate', level === 'off' ? 0 : 1)],
+      [
+        'config file',
+        (store, level) =>
+          store.params.load(
+            readConfig(
+              JSON.stringify({ params: { lookback: { rate: level === 'off' ? 0 : 1 } } }),
+              'a.json',
+            ) as LoadedConfig,
+          ),
+      ],
+      [
+        'project layer',
+        (store, level) =>
+          store.params.setBase([
+            { tag: 'project', layer: { lookback: { rate: level === 'off' ? 0 : 1 } } },
+          ]),
+      ],
+      [
+        'session layer',
+        (store, level) =>
+          store.params.setBase([
+            { tag: 'stream', layer: { lookback: { rate: level === 'off' ? 0 : 1 } } },
+          ]),
+      ],
+      ['run record', (store, level) => store.setLookbackLevel(level)],
+    ];
+    for (const live of [false, true]) {
+      // The level that is not the mode's default: Standard on a recording, Off on a live stream.
+      const level = live ? 'off' : 'standard';
+      for (const [way, setLevel] of ways) {
+        const { client } = manualClient();
+        await createRoot(async (dispose) => {
+          const store = make(feed(), client, live);
+          setLevel(store, level);
+          expect(store.lookbackLevel(), way).toBe(level);
+          await store.start();
+          expect(layerOf(client).lookback, way).toEqual({
+            enabled: true,
+            rate: level === 'off' ? 0 : 1,
+          });
+          expect(store.runLookbackLevel(), way).toBe(level);
+          // A set rate is asked for (Save config writes it), even the engine's default 1.
+          expect(store.params.source('/lookback/rate'), way).not.toBe('default');
+          expect(JSON.parse(store.params.saveText()).params.lookback, way).toEqual({
+            rate: level === 'off' ? 0 : 1,
+          });
+          dispose();
+        });
+      }
+    }
+  });
+
+  it("a live stream's project defaults to Standard before its source connects", () => {
+    const { client } = manualClient();
+    createRoot((dispose) => {
+      // No identity yet (the stream has not connected): the open project's kind decides.
+      const store = make(feed(), client);
+      expect(store.lookbackLevel()).toBe('off');
+      store.setStreamOpened(true);
+      expect(store.lookbackLevel()).toBe('standard');
+      expect(store.params.source('/lookback/rate')).toBe('default');
+      store.setStreamOpened(false);
+      expect(store.lookbackLevel()).toBe('off');
+      dispose();
+    });
+  });
+
+  it('a level set and then taken away (reset, clear, a layer removed) goes back to the default', () => {
+    const { client } = manualClient();
+    createRoot((dispose) => {
+      const store = make(feed(), client);
+      store.params.set('/lookback/rate', 1);
+      expect(store.lookbackLevel()).toBe('standard');
+      store.params.reset('/lookback/rate');
+      expect(store.lookbackLevel()).toBe('off');
+      expect(store.params.source('/lookback/rate')).toBe('default');
+      store.params.load(
+        readConfig(JSON.stringify({ params: { lookback: { rate: 1 } } }), 'a.json') as LoadedConfig,
+      );
+      expect(store.lookbackLevel()).toBe('standard');
+      store.params.clear();
+      expect(store.lookbackLevel()).toBe('off');
+      store.params.setBase([{ tag: 'project', layer: { lookback: { rate: 1 } } }]);
+      expect(store.lookbackLevel()).toBe('standard');
+      expect(store.params.source('/lookback/rate')).toBe('project');
+      store.params.setBase([]);
+      expect(store.lookbackLevel()).toBe('off');
+      expect(store.params.source('/lookback/rate')).toBe('default');
+      // Reset over a project layer pins the source kind's default (Off), not the engine's rate.
+      store.params.setBase([{ tag: 'project', layer: { lookback: { rate: 2 } } }]);
+      expect(store.lookbackLevel()).toBe('thorough');
+      store.params.reset('/lookback/rate');
+      expect(store.lookbackLevel()).toBe('off');
+      // An unknown level sets none.
+      store.params.clear();
+      store.params.setBase([]);
+      store.setLookbackLevel('light');
+      expect(store.params.source('/lookback/rate')).toBe('ui');
+      store.setLookbackLevel('turbo');
+      expect(store.params.source('/lookback/rate')).toBe('default');
+      dispose();
+    });
+  });
+
+  it('a recording at Off keeps the look-back worker for its Final settle, at rate 0', async () => {
+    const { client } = manualClient();
+    let begun = 0;
+    await createRoot(async (dispose) => {
+      const store = make({ ...feed(), begin: () => (begun++, true) }, client);
+      store.setLookbackLevel('off');
+      expect(store.lookback()).toBe(true);
+      expect(store.finalSettleLevel()).toBe('thorough');
+      await store.start();
+      // Look-back on in the params (the slow loop's options and the Final settle as at every
+      // level), with no Discover look-back reads: rate 0 (the engine hands out no frame then).
+      expect(layerOf(client).lookback).toEqual({ enabled: true, rate: 0 });
+      expect(layerOf(client)).toMatchObject({ settle: { final: { level: 'thorough' } } });
+      expect((layerOf(client) as { discover?: object }).discover).not.toHaveProperty('cluster');
+      expect(cellsOf(client).lookback).toBe(true);
+      expect(begun).toBe(1);
+      expect(store.lookbackRun()).toBe(true);
+      expect(store.runLookbackLevel()).toBe('off');
+      expect(store.runFinalSettleLevel()).toBe('thorough');
+      dispose();
+    });
+  });
+
+  it('a project or session layer sets the level; a run that cannot re-read keeps it as set', async () => {
+    const { client } = manualClient();
+    await createRoot(async (dispose) => {
+      const store = make(feed('Look-back needs a recording on disk.'), client);
+      store.params.setBase([{ tag: 'project', layer: { lookback: { rate: 2 } } }]);
+      expect(store.lookbackLevel()).toBe('thorough');
+      await store.start();
+      expect(layerOf(client).lookback).toEqual({ enabled: false, rate: 2 });
+      // Recorded as set (with `lookbackRun` false), so a replay keeps the level.
+      expect(store.runLookbackLevel()).toBe('thorough');
+      expect(store.lookbackRun()).toBe(false);
+      dispose();
+    });
+  });
+
+  it('a loaded file sets the level through enabled and rate; a rate no level has runs as custom', async () => {
+    const { client } = manualClient();
+    await createRoot(async (dispose) => {
+      const store = make(feed(), client);
+      store.params.load(
+        readConfig(JSON.stringify({ params: { lookback: { rate: 2 } } }), 'a.json') as LoadedConfig,
+      );
+      expect(store.lookbackLevel()).toBe('thorough');
+      store.params.load(
+        readConfig(JSON.stringify({ params: { lookback: { rate: 3 } } }), 'b.json') as LoadedConfig,
+      );
+      expect(store.lookbackLevel()).toBe('custom');
+      await store.start();
+      expect(layerOf(client).lookback).toEqual({ enabled: true, rate: 3 });
+      expect(store.runLookbackLevel()).toBe('custom');
+      // The picker writes a level as the two fields, so Save config carries it.
+      store.params.set('/lookback/enabled', true);
+      store.params.set('/lookback/rate', 0.5);
+      expect(store.lookbackLevel()).toBe('light');
+      expect(JSON.parse(store.params.saveText()).params.lookback).toMatchObject({ rate: 0.5 });
+      dispose();
+    });
+  });
+
+  it('`?lookback=0` holds look-back disabled: a setting or a file cannot turn it on', async () => {
+    const { client } = manualClient();
+    await createRoot(async (dispose) => {
+      const store = make(feed(), client);
+      store.forceLookbackOff('Set by the page address.');
+      store.setLookbackLevel('thorough');
+      store.params.set('/lookback/enabled', true);
+      expect(store.lookback()).toBe(false);
+      expect(store.lookbackLevel()).toBe('custom');
+      expect(store.lookbackForcedOff()).toBe('Set by the page address.');
+      await store.start();
+      expect(layerOf(client).lookback?.enabled).toBe(false);
+      expect(cellsOf(client).lookback).toBeUndefined();
+      expect(store.runLookbackLevel()).toBe('custom');
       dispose();
     });
   });

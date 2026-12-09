@@ -1,13 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { GOVERNOR } from '../lib/settle-governor.ts';
 import {
-  climbSeconds,
   CURVE_PRESETS,
   curveWords,
   limitPoints,
   MAX_CURVE_POINTS,
-  MIN_STEP,
-  minStepSeconds,
+  MIN_STEP_S,
   normalizeCurve,
   planLine,
   presetCurve,
@@ -25,7 +22,6 @@ import { CURVE_PRESET_IDS } from '../lib/speed-track.ts';
 const live = { floorFps: 60, seeAllFps: 135 };
 const plan = (o: Partial<Parameters<typeof normalizeCurve>[1]> = {}) => ({
   totalFrames: 12000,
-  cap: 2,
   floorFps: 60,
   seeAllFps: 135,
   maxFps: 220,
@@ -88,14 +84,17 @@ describe('sanitizing a curve', () => {
 });
 
 describe('the minimum step', () => {
-  it('is 20 s plus twice the settle climb, from the governor ramp', () => {
-    expect(MIN_STEP.baseS).toBe(20);
-    // Cap 2 is reached after 2 x 450 live frames: 15 s at 60 fps, 6.67 s at 135 fps.
-    expect(climbSeconds(60, 2)).toBeCloseTo((2 * GOVERNOR.rampFrames) / 60);
-    expect(minStepSeconds(60, 2)).toBeCloseTo(20 + 2 * 15);
-    expect(minStepSeconds(135, 2)).toBeCloseTo(20 + (2 * 900) / 135);
-    // The cap Off means nothing to climb to.
-    expect(minStepSeconds(60, 0)).toBe(20);
+  it('is 20 s: a paced step of 19 s merges and one of 21 s stays', () => {
+    expect(MIN_STEP_S).toBe(20);
+    const c: SpeedCurve = {
+      points: [
+        { at: 0, fps: 'max' },
+        { at: 0.5, fps: 60 },
+      ],
+    };
+    // The paced half is totalFrames / 2 frames at 60 fps.
+    expect(normalizeCurve(c, plan({ totalFrames: 2280 })).merged).toBe(1);
+    expect(normalizeCurve(c, plan({ totalFrames: 2520 })).merged).toBe(0);
   });
 });
 
@@ -111,8 +110,8 @@ describe('merging short steps', () => {
   });
 
   it('drops a paced step shorter than its minimum and lets the one before it run on', () => {
-    // 60 fps from 90 %: 1200 frames = 20 s, under its 50 s.
-    const r = normalizeCurve(c([0, 'max'], [0.5, 50], [0.9, 60]), plan());
+    // 60 fps from 95 %: 600 frames = 10 s, under the 20 s minimum.
+    const r = normalizeCurve(c([0, 'max'], [0.5, 50], [0.95, 60]), plan());
     expect(r.merged).toBe(1);
     expect(r.curve.points).toEqual([
       { at: 0, fps: 'max' },
@@ -121,13 +120,13 @@ describe('merging short steps', () => {
   });
 
   it('drops a short first step and starts the next at 0', () => {
-    const r = normalizeCurve(c([0, 60], [0.1, 'max']), plan());
+    const r = normalizeCurve(c([0, 60], [0.05, 'max']), plan());
     expect(r.curve.points).toEqual([{ at: 0, fps: 'max' }]);
   });
 
-  it('never merges a Max step: there is no pacer to re-anchor and no governor to climb', () => {
+  it('never merges a Max step: there is no pacer to re-anchor', () => {
     const r = normalizeCurve(c([0, 'max'], [0.02, 100]), plan({ totalFrames: 2000 }));
-    // The 100 fps step is 1960 frames = 19.6 s, under its 20 + 2 x 25 s, so it goes; the Max step stays.
+    // The 100 fps step is 1960 frames = 19.6 s, under the 20 s minimum, so it goes; the Max step stays.
     expect(r.curve.points).toEqual([{ at: 0, fps: 'max' }]);
     expect(normalizeCurve(c([0, 'max'], [0.9, 'floor']), plan()).curve.points[0]).toEqual({
       at: 0,
@@ -145,21 +144,21 @@ describe('merging short steps', () => {
   });
 
   it('counts a step paced above Max at Max speed (when Max is known)', () => {
-    const slow = plan({ totalFrames: 7000, maxFps: 50 });
-    // 120 fps asked, 50 reached: 3500 / 50 = 70 s, over its 56 s (20 + 2 x 900 / 50); at 120 fps
-    // it would be 29 s, under its 35 s.
+    const slow = plan({ totalFrames: 2400, maxFps: 50 });
+    // 120 fps asked, 50 reached: 1200 / 50 = 24 s, over the 20 s minimum; at 120 fps it would be
+    // 10 s, under it.
     expect(normalizeCurve(c([0, 60], [0.5, 120]), slow).merged).toBe(0);
     expect(
-      normalizeCurve(c([0, 60], [0.5, 120]), plan({ totalFrames: 7000, maxFps: null })).merged,
+      normalizeCurve(c([0, 60], [0.5, 120]), plan({ totalFrames: 2400, maxFps: null })).merged,
     ).toBe(1);
   });
 
-  it('judges a symbol by what it resolves to now', () => {
+  it('judges a symbol by what it resolves to at that moment', () => {
     const r = normalizeCurve(
       c([0, 'max'], [0.5, 'floor']),
       plan({ floorFps: 30, totalFrames: 4800 }),
     );
-    // 2400 frames at 30 fps = 80 s: exactly its minimum (20 + 2 x 900 / 30 = 80 s) is met.
+    // 2400 frames at 30 fps = 80 s, over the 20 s minimum.
     expect(r.merged).toBe(0);
     expect(
       normalizeCurve(c([0, 'max'], [0.5, 'floor']), plan({ floorFps: 30, totalFrames: 600 }))

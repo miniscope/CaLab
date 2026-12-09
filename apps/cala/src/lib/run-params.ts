@@ -23,14 +23,6 @@ export type DeepPartial<T> = {
   [K in keyof T]?: T[K] extends object | null ? DeepPartial<T[K]> | null : T[K];
 };
 
-/** `settle.background.cap`'s choices. */
-export type BackgroundCap = CalaParams['settle']['background']['cap'];
-
-/** True for a value `settle.background.cap` takes. */
-export function isBackgroundCap(v: number): v is BackgroundCap {
-  return v === 0 || v === 0.5 || v === 1 || v === 2;
-}
-
 /** A partial params object: the keys it leaves out keep their default. */
 export type ParamsLayer = DeepPartial<CalaParams>;
 
@@ -55,8 +47,14 @@ export interface RunParamsSettings {
    */
   lookback: boolean;
   /**
-   * A live stream's Final settle on factors (never with look-back): the slow loop runs the
-   * cluster replay and merge guard of `settle.on_factors`, which act in refine-scope visits only.
+   * Look-back frames per Discover frame (`lookback.rate`, the Look-back level's; absent: the
+   * base layer's, else the default).
+   */
+  lookbackRate?: number;
+  /**
+   * A live stream's Final settle on factors. Without look-back the slow loop runs the cluster
+   * replay and merge guard of `settle.on_factors`, which act in refine-scope visits only; with
+   * look-back, the options look-back is validated with, as on a recording.
    */
   factorSettle: boolean;
   /** The Discover visit rate's schedule (`discover.visit.mode`). */
@@ -76,8 +74,6 @@ export interface RunParamsSettings {
   qc?: boolean;
   /** A repeatable run (`compute.repeatable`; absent: the default). */
   repeatable?: boolean;
-  /** Background settle's cap (`settle.background.cap`; absent: the default). */
-  settleCap?: BackgroundCap;
   /** Global flicker correction (`preprocess.flicker`; absent: the default). */
   flicker?: Flicker;
   /** The Speed block as the start paces it (`compute.speed`; absent: the default). */
@@ -110,7 +106,10 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
       ? { update: onFactors.cluster_update, guard: onFactors.guard_min_sep_d ?? null }
       : { update: 'off', guard: null };
   const settings: ParamsLayer = {
-    lookback: { enabled: s.lookback },
+    lookback: {
+      enabled: s.lookback,
+      ...(s.lookbackRate !== undefined ? { rate: s.lookbackRate } : {}),
+    },
     discover: {
       visit: { mode: s.visitMode },
       ...(replay
@@ -118,14 +117,7 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
         : {}),
     },
     flat_field: { enabled: s.flatField },
-    ...(s.finalSettleLevel || s.settleCap !== undefined
-      ? {
-          settle: {
-            ...(s.finalSettleLevel ? { final: { level: s.finalSettleLevel } } : {}),
-            ...(s.settleCap !== undefined ? { background: { cap: s.settleCap } } : {}),
-          },
-        }
-      : {}),
+    ...(s.finalSettleLevel ? { settle: { final: { level: s.finalSettleLevel } } } : {}),
     ...(s.findNewCells !== undefined || s.extract !== undefined
       ? {
           stages: {

@@ -232,7 +232,6 @@ fn slow_loop(v: &EngineView, fp: &[u8; 32]) -> SlowLoopConfig {
         ledger_base_rate: s.ledger_base_rate as f32,
         ledger_scale_rate: s.ledger_scale_rate as f32,
         ledger_max_freeze_frames: s.ledger_max_freeze_frames as u32,
-        probation_frames: s.probation_frames,
         probe_gap_frames: s.probe_gap_frames,
         stats_half_life_frames: s.stats_half_life_frames as f32,
         support_alpha: s.support_alpha as f32,
@@ -304,10 +303,9 @@ fn qc(v: &EngineView, fps: f32) -> QcConfig {
 /// The params' fingerprint: SHA-256 of their canonical JSON (keys sorted,
 /// no whitespace), over the fields that may change results. Of `compute`
 /// it keeps `repeatable` and the target speed (`speed.mode` and the one field
-/// that mode reads: below Max, Background settle runs and the visit rate
-/// holds the speed). The visit worker count is left out (results never
-/// depend on it). Two runs with the same fingerprint were asked for the same
-/// results.
+/// that mode reads: below Max the visit rate holds the speed). The visit
+/// worker count is left out (results never depend on it). Two runs with the
+/// same fingerprint were asked for the same results.
 pub fn fingerprint(p: &CalaParams) -> [u8; 32] {
     let mut v = serde_json::to_value(p).expect("params serialise");
     if let Value::Object(m) = &mut v {

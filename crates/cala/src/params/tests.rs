@@ -637,7 +637,6 @@ fn durations_and_rates_follow_the_frame_rate() {
         let s = &v.slow_loop;
         assert_eq!(s.event_half_life_frames, at(2000.0), "{fps}");
         assert_eq!(s.reject_cooldown_frames, at(400.0), "{fps}");
-        assert_eq!(s.probation_frames, at(4800.0), "{fps}");
         assert_eq!(s.probe_gap_frames, at(100.0), "{fps}");
         assert_eq!(s.stats_half_life_frames, at(6000.0), "{fps}");
         assert_eq!(s.reservoir_refine_frames, at(2400.0), "{fps}");
@@ -837,7 +836,6 @@ fn defaults_resolve_to_the_engines_values() {
         );
         assert_eq!(sv.reject_cooldown_frames, s.reject_cooldown_frames);
         assert_eq!(sv.event_frames, u64::from(s.event_frames));
-        assert_eq!(sv.probation_frames, s.probation_frames);
         assert_eq!(sv.probe_gap_frames, s.probe_gap_frames);
         assert_eq!(sv.stats_half_life_frames as f32, s.stats_half_life_frames);
         assert_eq!(sv.support_alpha as f32, s.support_alpha);
@@ -995,7 +993,7 @@ fn default_params_are_the_engine_params_plus_the_apps_look_back() {
         }
     );
     let lb = e.lookback.unwrap();
-    assert_eq!((lb.rate, lb.max_frames), (2.0, 3000));
+    assert_eq!((lb.rate, lb.max_frames), (1.0, 3000));
 }
 
 /// The loose-argument entry points keep the ring and the margin at their
@@ -1098,7 +1096,7 @@ fn the_fingerprint_follows_the_results_fields_only() {
     let mut c = a.clone();
     c.compute.repeatable = !c.compute.repeatable;
     assert_ne!(fingerprint(&a), fingerprint(&c));
-    // The target speed decides whether Background settle runs.
+    // The target speed decides whether the visit rate holds the speed.
     let mut fixed = a.clone();
     fixed.compute.speed.mode = SpeedMode::Fixed;
     assert_ne!(fingerprint(&a), fingerprint(&fixed));
@@ -1168,7 +1166,7 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
                 }
             );
             let lb = e.lookback.map(|l| (l.rate, l.max_frames));
-            assert_eq!(lb, lookback.then_some((2.0, 3000)), "{layer}");
+            assert_eq!(lb, lookback.then_some((1.0, 3000)), "{layer}");
         }
     }
 }
@@ -1259,13 +1257,6 @@ fn resolve_refuses_values_outside_the_schema_ranges() {
     assert_eq!(
         refused(json!({"compute": {"visit_workers": 65}})).0,
         "/compute/visit_workers"
-    );
-    assert_eq!(
-        refused(json!({"settle": {"background": {"cap": 0.667}}})),
-        (
-            "/settle/background/cap".into(),
-            "must be one of 0, 0.5, 1, 2".into()
-        )
     );
     assert!(
         params_from_layer(&json!({"compute": {"visit_workers": null}}))

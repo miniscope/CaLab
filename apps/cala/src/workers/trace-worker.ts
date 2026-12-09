@@ -78,7 +78,7 @@ async function handle(msg: StageMsg): Promise<void> {
       if (msg.setup.replay && cells?.library && solvePort) {
         solveEpoch = msg.epoch;
         solvePort.postMessage({ type: 'start', epoch: msg.epoch, options } satisfies TraceToSolve);
-        stage = new BackStage(msg.setup, null, projector);
+        stage = new BackStage(msg.setup, null, projector, 0, cells.keep ?? null);
         break;
       }
       const fast = new FastLoop(
@@ -97,6 +97,7 @@ async function handle(msg: StageMsg): Promise<void> {
         fast,
         projector,
         options.lookback ? LOOKBACK_SNAPSHOT_EVERY : 0,
+        cells?.library ? (cells.keep ?? null) : null,
       );
       break;
     }

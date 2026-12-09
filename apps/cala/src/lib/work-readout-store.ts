@@ -9,7 +9,7 @@ import type { PaceStats } from './frame-pacer.ts';
 import type { StageTimings } from './pipeline-types.ts';
 import type { RunHistory } from './run-history.ts';
 import type { WorkSample } from './run-provenance.ts';
-import { FloorMeter, NEED_RATE, floorText, type FloorDisplay } from './speed-floor.ts';
+import { FloorMeter, floorText, type FloorDisplay } from './speed-floor.ts';
 import { heldMaxFps } from './visit-rate.ts';
 import { SideBusyMeter, type BusySnapshot, type SideSource } from './side-busy.ts';
 import {
@@ -37,6 +37,8 @@ export interface WorkReadoutDeps {
   paceStats: Accessor<PaceStats | null>;
   /** The top speed the visits allow while the visit rate holds the run (null: not held). */
   visitMaxFps: () => number | null;
+  /** Need-driven look-back frames asked per Discover frame in the current run (`lookback.rate`). */
+  needRate: () => number;
 }
 
 /** Work shares, the top-speed estimate and the smart floor of the current run. */
@@ -88,17 +90,14 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
     // Throttled to about 1 Hz inside the meter: no per-batch work for the floor estimate.
     if (floorMeter.due(st.accounting.wallMs)) {
       const lb = st.lookback;
-      const gov = lb?.csettle?.governor;
       const floorChanged = floorMeter.push({
         work: st.accounting,
         inNeed: lb?.inNeed ?? 0,
-        cap: gov?.cap ?? lb?.csettle?.rate ?? 0,
-        needRate: NEED_RATE,
+        needRate: deps.needRate(),
         // What the frame gate is held to (a visit hold paces a Max run too).
         target: gatePace(),
         maxFps: runMaxFps() || null,
         paused: untrack(status) === 'paused',
-        governorLimit: gov?.limit,
         haveLibrary: st.version > 0,
         run: st.run,
       });
@@ -115,7 +114,6 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
         const ps = untrack(paceStats);
         const sample: WorkSample = {
           frame: untrack(processed),
-          limit: gov?.limit ?? null,
           maxFps: runMaxFps() || null,
           fastMaxFps: maxFpsEstimator.estimate() || null,
           floor: {
@@ -132,12 +130,10 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
           counters: {
             processed: untrack(processed),
             observed: st.accounting.observedFrames ?? null,
-            settledFrames: st.accounting.lookback.csettle.frames,
             forwardDrops,
             paceLateMs: ps?.lateMs ?? null,
             paceReanchors: ps?.reanchors ?? null,
-            halvings: gov?.halvings ?? null,
-            slowHalvings: gov?.slowHalvings ?? null,
+            lookbackSource: st.lookback?.source ?? null,
           },
         };
         for (const cb of workSampleListeners) {

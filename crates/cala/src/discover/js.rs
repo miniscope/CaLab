@@ -24,8 +24,8 @@ use wasm_bindgen::prelude::*;
 
 use super::seed::{align, place, AlignMethod, ExportFootprints, Placement};
 use super::{
-    EditScope, HeldOutRecord, LookBack, LookbackNext, LookbackOutcome, SettleSched, SlowLoop,
-    VisitJob, VisitResult, VisitRunner, VisitSchedule, VISIT_HOLD_FLOOR_RATIO,
+    EditScope, HeldOutRecord, LookBack, LookbackNext, LookbackOutcome, SlowLoop, VisitJob,
+    VisitResult, VisitRunner, VisitSchedule, VISIT_HOLD_FLOOR_RATIO,
 };
 use crate::js_util::{init_panic_hook, js_err};
 use crate::motion::SessionAlignConfig;
@@ -39,9 +39,6 @@ use crate::trace::{FrameTraces, Library, LibraryBuilder};
 /// Published versions kept for `observe` (frames in flight from the fast
 /// worker may still carry traces of a recent older version).
 const KEEP_VERSIONS: usize = 6;
-/// Block numbers of the concurrent settle's chunks start below minus this
-/// (`SlowLoop.settleTake`).
-const SETTLE_BLOCK_BASE: f64 = 1_000_000.0;
 
 /// Streaming cell discovery (see the `discover` module docs).
 #[wasm_bindgen(js_name = SlowLoop)]
@@ -59,10 +56,6 @@ pub struct JsSlowLoop {
     /// The params' Discover visit schedule (`setVisitSchedule` installs it).
     visit: VisitSchedule,
     lb: LbCounts,
-    /// The concurrent settle, frames only (off unless `enableSettle`): its
-    /// frame picker, the chunks started, and its counters.
-    settle: Option<SettleSched>,
-    cs: CsCounts,
     /// Feature `timing`: ms inside the Rust side of `observe` (all of it,
     /// lookup and trace copy included), summed. Measurement only.
     observe_rust_ms: f64,
@@ -71,24 +64,12 @@ pub struct JsSlowLoop {
     session_align: SessionAlignConfig,
 }
 
-/// Counters of the concurrent settle's JS surface (`settleStats`).
-#[derive(Clone, Copy, Debug, Default)]
-struct CsCounts {
-    chunks: u64,
-    taken: u64,
-    fit: u64,
-    held_out: u64,
-    dropped: u64,
-}
-
 /// Look-back counters of the JS surface (`lookbackStats`).
 #[derive(Clone, Copy, Debug, Default)]
 struct LbCounts {
     pushed: u64,
     held_out: u64,
     dropped: u64,
-    /// The look-back floor (`setLookbackFloor`), for a settle enabled later.
-    floor: usize,
 }
 
 /// The footprints of a past run's export, for `SlowLoop.seedFrom` (see the
@@ -338,6 +319,44 @@ impl JsSlowLoop {
             .map_err(|e| js_err("setNoise", e))
     }
 
+    /// Replace the FOV mask with keep region `keep` (`width * height`, 1 =
+    /// kept) of version `version` (`KeepRegion.version`), between visits
+    /// (`SlowLoop::set_keep`): footprints are cropped to it, and a cell whose
+    /// centre left it is removed and counted (`cellsDroppedByCrop`). Every
+    /// published library this loop holds for `observe` is replaced by its
+    /// copy cropped to `keep` (`TraceLibrary.cropped`; the empty version 0
+    /// stays), so frames the fast loop and look-back solve with their cropped
+    /// copy find it by version.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8], version: u32) -> Result<(), JsError> {
+        self.inner
+            .set_keep(keep)
+            .map_err(|e| js_err("setKeep", e))?;
+        let held = self.held_version;
+        // Version 0 (the empty start library) stays: the fast loop sends
+        // frames under it before it holds a library to crop.
+        for lib in self.libs.iter_mut() {
+            if lib.version() == 0 || lib.fov_within(keep) {
+                continue;
+            }
+            let was = lib.version();
+            let c = lib
+                .cropped_for_keep(keep, version)
+                .map_err(|e| js_err("setKeep", e))?;
+            *lib = Arc::new(c);
+            if held == Some(was) {
+                self.held_version = Some(lib.version());
+            }
+        }
+        Ok(())
+    }
+
+    /// Cells removed because their centre left the keep region (`setKeep`).
+    #[wasm_bindgen(getter, js_name = cellsDroppedByCrop)]
+    pub fn cells_dropped_by_crop(&self) -> f64 {
+        self.inner.cells_dropped_by_crop() as f64
+    }
+
     /// Restrict the structural edits from now on: `all` (Discover, the
     /// default), `refine` (the Final settle, and runs that keep their cell
     /// set: footprints keep converging, the cell set is frozen), `refine-prune` or
@@ -425,17 +444,12 @@ impl JsSlowLoop {
 
     /// Look back from stream frame `frame` on only (it only rises): the
     /// first frame of the current session of a multi-session recording
-    /// (the app's Joint run), for need-driven look-back and the concurrent
-    /// settle alike. Frames before it are never handed out again.
+    /// (the app's Joint run). Frames before it are never handed out again.
     #[wasm_bindgen(js_name = setLookbackFloor)]
     pub fn set_lookback_floor(&mut self, frame: f64) {
         let f = frame.max(0.0) as usize;
         if let Some(lb) = self.lookback.as_mut() {
             lb.set_floor(f);
-        }
-        self.lb.floor = self.lb.floor.max(f);
-        if let Some(s) = self.settle.as_mut() {
-            s.set_floor(f);
         }
     }
 
@@ -566,124 +580,6 @@ impl JsSlowLoop {
         self.lb.pushed += step.fitting;
         self.lb.held_out += step.held_out;
         Ok(step.fitting as u32)
-    }
-
-    // ---- concurrent settle (settling while Discover runs) ---------------
-    //
-    // qc_eval's `--csettle S` with visit workers: while Discover runs, a
-    // driver re-reads saved frames spread over everything seen so far
-    // (`settleTake`), solves the ones on the fitting side with a published
-    // library and hands them back (`observeSettle`); they update the
-    // footprint statistics and cluster stores of every cell, and the
-    // ordinary visits do all the refining. How many frames are due is the
-    // driver's business.
-
-    /// Turn the concurrent settle on: saved frames are
-    /// re-read `chunk` in a row, the chunks spread evenly over the history
-    /// (`SettleSched`). Needs look-back (on in the params), whose record
-    /// holds every stream frame's held-out decision.
-    #[wasm_bindgen(js_name = enableSettle)]
-    pub fn enable_settle(&mut self, chunk: u32) -> Result<(), JsError> {
-        if self.lookback.is_none() {
-            return Err(js_err("enableSettle", "look-back is off in the params"));
-        }
-        if chunk == 0 {
-            return Err(js_err("enableSettle", "chunk must be > 0"));
-        }
-        self.inner.enable_settle();
-        // The share is unused here: the driver keeps the dose.
-        let mut sched = SettleSched::new(0.0, chunk as usize);
-        sched.set_floor(self.lb.floor);
-        self.settle = Some(sched);
-        Ok(())
-    }
-
-    /// Take up to `max` saved frames to re-read among stream frames
-    /// `0..seen`, flattened as `[frame, block, held, frame, block, held,
-    /// ...]`: the stream frame index; the chunk it belongs to (start a
-    /// fresh copy of the live preprocessor state when it changes; values
-    /// below -1,000,000, so never a look-back block's or the end settle's);
-    /// and 1 when the frame is held out (preprocess it, so the chunk's
-    /// preprocessor runs on, but do not solve it or hand it back). Empty
-    /// while less than one chunk is saved, or with the settle off.
-    #[wasm_bindgen(js_name = settleTake)]
-    pub fn settle_take(&mut self, seen: f64, max: u32) -> Vec<f64> {
-        let mut out = Vec::new();
-        let Some(sched) = self.settle.as_mut() else {
-            return out;
-        };
-        let seen = seen.max(0.0) as usize;
-        for _ in 0..max {
-            let Some((f, new)) = sched.next_frame(seen) else {
-                break;
-            };
-            self.cs.chunks += u64::from(new);
-            self.cs.taken += 1;
-            out.push(f as f64);
-            out.push(-(SETTLE_BLOCK_BASE + self.cs.chunks as f64));
-            out.push(f64::from(u8::from(
-                self.held.held_out(f as u64, &self.inner),
-            )));
-        }
-        out
-    }
-
-    /// Feed a re-read frame of the concurrent settle (`settleTake`): the
-    /// preprocessed stream frame `stream`, its traces from library
-    /// `version` (and background, as `observe`). A fitting frame updates
-    /// the footprint statistics and cluster stores of every cell; nothing
-    /// else moves (no frame counter, reservoir, ledger or probes). A
-    /// held-out frame is refused here whatever the driver did: it never
-    /// reaches fitting. `false` when the frame is held out or the version
-    /// is no longer held (dropped).
-    #[wasm_bindgen(js_name = observeSettle)]
-    pub fn observe_settle(
-        &mut self,
-        frame: &[f32],
-        version: f64,
-        traces: &[f32],
-        background: Option<Vec<f32>>,
-        stream: f64,
-    ) -> Result<bool, JsError> {
-        if self.settle.is_none() {
-            return Err(js_err("observeSettle", "the concurrent settle is off"));
-        }
-        if self.held.held_out(stream.max(0.0) as u64, &self.inner) {
-            self.cs.held_out += 1;
-            return Ok(false);
-        }
-        let Some(lib) = self.lib(version) else {
-            self.cs.dropped += 1;
-            return Ok(false);
-        };
-        self.fill_traces(&lib, traces, background, "observeSettle")?;
-        self.inner
-            .observe_settle(frame, &lib, &self.traces, false)
-            .map_err(|e| js_err("observeSettle", e))?;
-        self.cs.fit += 1;
-        Ok(true)
-    }
-
-    /// A held-out frame of `settleTake` was passed over by the driver
-    /// (not solved, not handed back): count it.
-    #[wasm_bindgen(js_name = settleSkipped)]
-    pub fn settle_skipped(&mut self, frames: f64) {
-        self.cs.held_out += frames.max(0.0) as u64;
-    }
-
-    /// `[taken, fit, heldOut, dropped]`: frames of the concurrent settle
-    /// handed out, taken into the footprint statistics, held out (never
-    /// fitted) and dropped (library version gone).
-    #[wasm_bindgen(js_name = settleStats)]
-    pub fn settle_stats(&self) -> Vec<f64> {
-        [
-            self.cs.taken,
-            self.cs.fit,
-            self.cs.held_out,
-            self.cs.dropped,
-        ]
-        .map(|v| v as f64)
-        .to_vec()
     }
 
     /// Split-half noise of every cell's footprint in the newest published
@@ -1082,6 +978,13 @@ impl JsVisitWorker {
             .map_err(|e| js_err("setNoise", e))
     }
 
+    /// The keep region the slow loop it serves took (`SlowLoop.setKeep`),
+    /// before the next visit.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), JsError> {
+        self.inner.set_keep(keep).map_err(|e| js_err("setKeep", e))
+    }
+
     /// Run one visit (`SlowLoop.takeJob` bytes); returns the result bytes
     /// for `SlowLoop.applyJob`.
     pub fn run(&mut self, job: &[u8]) -> Result<Vec<u8>, JsError> {
@@ -1117,8 +1020,6 @@ impl JsSlowLoop {
             lookback: None,
             visit,
             lb: LbCounts::default(),
-            settle: None,
-            cs: CsCounts::default(),
             observe_rust_ms: 0.0,
             session_align,
         }

@@ -7,19 +7,17 @@
  * drops frames instead of queueing them). Pausing simply stops requesting.
  *
  * Its parts: playback (`playback-controller.ts`), the flat field (`flat-field-store.ts`), the
- * Speed control (`speed-control-store.ts`), Background settle (`bg-settle-store.ts`) and the work
+ * Speed control (`speed-control-store.ts`), the settle pool (`settle-pool-store.ts`) and the work
  * readout (`work-readout-store.ts`). This store owns the run's lifecycle and wires them.
  */
 import type { FovProjections } from './fov-projection.ts';
 import {
-  isBackgroundCap,
   runParams as parseRunParams,
   mergeLayers,
   repeatableAsked,
   runParamsLayer,
   spatialBinningOf,
   binnedSize,
-  type BackgroundCap,
   type ParamsLayer,
 } from './run-params.ts';
 import { createMemo, createSignal, untrack } from 'solid-js';
@@ -62,7 +60,15 @@ import {
   finalSettleLevel,
   SETTLE,
 } from './settle.ts';
-import { createBgSettleControl } from './bg-settle-store.ts';
+import {
+  LOOKBACK_LEVELS,
+  lookbackLevel,
+  lookbackLevelDefault,
+  lookbackLevelOf,
+  lookbackLevelParams,
+  type LookbackLevelOrCustom,
+} from './lookback-level.ts';
+import { createSettlePoolControl } from './settle-pool-store.ts';
 import { createSpeedControl, SPEED_PARAM_KEYS, type SpeedParams } from './speed-control-store.ts';
 import { createWorkReadout } from './work-readout-store.ts';
 import { visitRateCap, visitRateMode } from './visit-rate.ts';
@@ -182,6 +188,8 @@ export function createPipelineStore(
   /** The run's "Max so far" image (`max-so-far.ts`), published at most every `MAX_SHOW_MS`. */
   const maxAcc = new MaxSoFar();
   const [maxSoFar, setMaxSoFar] = createSignal<PreviewImage | null>(null);
+  /** Discover's keep region so far (stage C's last `KeepChange` mask; null: none reported). */
+  const [keepMask, setKeepMask] = createSignal<Uint8Array | null>(null);
   let maxShownAt = -Infinity;
   const showMax = (): void => {
     maxShownAt = clock();
@@ -203,11 +211,44 @@ export function createPipelineStore(
   const [residual, setResidualSignal] = createSignal(false);
   /**
    * Look-back (and its Final settle) on for the next Discover start (the setting), and on in the
-   * current run. On by default for recordings: it is how footprints converge (there is no Refine
-   * stage). A live stream or a source that cannot be re-read has none (`lookbackBlocked`).
+   * current run. On by default: it is how footprints converge (there is no Refine stage). A live
+   * stream has it on the factor route only; a source that cannot be re-read has none
+   * (`lookbackBlocked`). With `lookbackRate` it makes the Look-back level (`lookbackLevelOf`).
    */
-  const [lookback, setLookback] = createSignal(true);
+  const [lookback, setLookbackSig] = createSignal(true);
   const [lookbackRun, setLookbackRun] = createSignal(false);
+  /**
+   * Look-back frames per Discover frame set for the next Discover start (`lookback.rate`; null:
+   * none set, the source kind's default level applies).
+   */
+  const [lookbackRateSet, setLookbackRateSig] = createSignal<number | null>(null);
+  /**
+   * The open project is a live stream (`setStreamOpened`), for the source kind before its source
+   * has connected (a live stream's setup page).
+   */
+  const [streamOpened, setStreamOpened] = createSignal(false);
+  /**
+   * The open source's default rate: its kind's default level (`lookbackLevelDefault`). The kind is
+   * the source's identity once there is one, else the open project's.
+   */
+  const lookbackRateDefault = (): number => {
+    const id = flat.identity?.();
+    return LOOKBACK_LEVELS[lookbackLevelDefault(id ? id.live === true : streamOpened())].rate;
+  };
+  /** The rate of the next Discover start: the one set, else the source kind's default. */
+  const lookbackRate = (): number => lookbackRateSet() ?? lookbackRateDefault();
+  /**
+   * Why look-back is off whatever the setting says (`?lookback=0`; null: nothing forces it). While
+   * set, the setting stays Off.
+   */
+  const [lookbackForcedOff, setLookbackForcedOff] = createSignal<string | null>(null);
+  const setLookback = (on: boolean): void => {
+    setLookbackSig(on && lookbackForcedOff() === null);
+  };
+  /** Set a rate the schema allows (`lookback.rate`, in [0, 64]); anything else unsets it. */
+  const setLookbackRate = (v: unknown): void => {
+    setLookbackRateSig(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 64 ? v : null);
+  };
   /**
    * Repeatable runs come from the run's params (`compute.repeatable`, off by default; the setup
    * page's Repeatable field, a config file or a project layer): at a target speed, the slow worker
@@ -257,6 +298,15 @@ export function createPipelineStore(
   const params = createParamLayers(
     {
       '/lookback/enabled': { get: () => lookback(), set: (v) => setLookback(v === true) },
+      '/lookback/rate': {
+        get: () => lookbackRate(),
+        set: setLookbackRate,
+        own: {
+          default: lookbackRateDefault,
+          isSet: () => lookbackRateSet() !== null,
+          unset: () => setLookbackRateSig(null),
+        },
+      },
       '/settle/final/level': {
         get: () => finalSettleLevelSig(),
         set: (v) => setFinalSettleLevelSig(finalSettleLevel(v)),
@@ -292,6 +342,11 @@ export function createPipelineStore(
   let beforeFrames: (() => Promise<void>) | null = null;
   /** The Final settle level the current run started with (null: no run yet), so the run record names what ran. */
   let runLevel: ReturnType<typeof finalSettleLevel> | null = null;
+  /**
+   * The Look-back level and rate the current run started with, as set (null: no run yet). Like
+   * `lookback`, a level that is not Off may still not run (`lookbackRun`).
+   */
+  let runLookback: { level: LookbackLevelOrCustom; rate: number; enabled: boolean } | null = null;
   /** Session of the current run with look-back (0: none). */
   let lookbackSession = 0;
   /**
@@ -326,6 +381,8 @@ export function createPipelineStore(
 
   /** Frames processed this run (the denominator of the per-frame timing means). */
   let framesDone = 0;
+  /** Frames Discover's trace solve met with a non-finite pixel (null: none counted yet). */
+  let framesWithMissing: number | null = null;
   /** Discover's per-frame motion and flicker, kept in full for Extract and the export. */
   let record = new RunRecord();
   /**
@@ -463,6 +520,12 @@ export function createPipelineStore(
           if (step.cells) m.onTraces(step.start, step.count, step.cells.ids, step.cells.traces);
           refreshBoundaryFlags();
         }
+        if (step.keep) {
+          record.noteKeep(step.keep);
+          setKeepMask(step.keep.mask);
+        }
+        if (step.cells?.framesWithMissing !== undefined)
+          framesWithMissing = step.cells.framesWithMissing;
         const wasComplete = record.complete;
         record.push(step.start, step.dy, step.dx, step.flags, step.flickerOffset, step.flickerGain);
         if (lookbackSession) {
@@ -570,17 +633,15 @@ export function createPipelineStore(
    * whenever a visit worker is free): `?debug&settlevisits=` sets it (measurement).
    */
   let settleVisits: number = SETTLE.visitRate;
-  const bgSettle = createBgSettleControl({
+  const settlePool = createSettlePoolControl({
     lookbackFeed,
     lookbackSession: () => lookbackSession,
     status,
     processed,
-    runHistory,
     paceRun: () => speed.paceRun(),
     paceFps: () => speed.paceFps(),
-    live: () => flat.identity?.()?.live === true,
   });
-  const { settleCap, tellSettlePace } = bgSettle;
+  const { tellSettlePace } = settlePool;
   const speed = createSpeedControl({
     client,
     clock,
@@ -589,7 +650,6 @@ export function createPipelineStore(
     runHistory,
     identity: () => flat.identity?.(),
     lookbackFeed,
-    settleCap,
     tellSettlePace,
     floor: () => workReadout.floor(),
     runMaxFps: () => workReadout.runMaxFps(),
@@ -610,6 +670,7 @@ export function createPipelineStore(
     gatePace: speed.gatePace,
     paceStats: speed.paceStats,
     visitMaxFps: speed.visitMaxFps,
+    needRate: () => runLookback?.rate ?? lookbackRate(),
   });
   // Registration order is evaluation order within one status: the floor and the work readout
   // read the visit hold before the visit governor updates it.
@@ -663,6 +724,7 @@ export function createPipelineStore(
     setFactorFileRun(false);
     setGpuFactorRun(false);
     record = new RunRecord();
+    framesWithMissing = null;
     backStates = new Map();
     batchSession = 0;
     meter = new ThroughputMeter();
@@ -675,6 +737,7 @@ export function createPipelineStore(
     maxAcc.reset();
     maxShownAt = -Infinity;
     setMaxSoFar(null);
+    setKeepMask(null);
     setFps(0);
     setStageMs(ZERO_TIMINGS);
     busyTotals = [];
@@ -760,10 +823,6 @@ export function createPipelineStore(
       }
       setSeedRun(seedPlan);
       const applyRun = seedPlan?.request.apply === true;
-      // Look-back (on by default for recordings): from this start on, if the recording allows it.
-      // An Apply run changes no cell, so it has none.
-      const lb =
-        lookback() && discover() && !applyRun && lookbackFeed?.begin(session, spatial) === true;
       const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
       setRepeatableRun(rep);
       const joint = jointOf();
@@ -803,11 +862,24 @@ export function createPipelineStore(
         ? poolForRun(flat.identity?.()?.live === true, compressPool())
         : null;
       setRunPool(pool);
+      // Look-back (on by default): from this start on, if the source allows it. An Apply run
+      // changes no cell, so it has none. A live stream re-reads only the factors it compresses,
+      // so it has look-back on the factor route only (`?factors=0`: none).
+      const streamFactors = runPlan.factorSettle && runPlan.compress !== null;
+      const lb =
+        lookback() &&
+        discover() &&
+        !applyRun &&
+        (!live || streamFactors) &&
+        lookbackFeed?.begin(session, spatial) === true;
       runLevel = lb || runPlan.factorSettle ? finalSettleLevelSig() : FINAL_SETTLE_LEVEL_DEFAULT;
+      const rate = lookbackRate();
+      runLookback = { level: lookbackLevelOf(lookback(), rate), rate, enabled: lookback() };
       // The run's params: the settings of this start over the caller's layer. The frame worker
       // resolves them against the recording; every worker is built from the result.
       const paramsLayer = runParamsLayer({
         lookback: lb,
+        lookbackRate: rate,
         factorSettle: runPlan.factorSettle,
         visitMode: untrack(speed.visitRateSetting) === 'auto' ? 'auto' : 'fixed',
         flatField: useFlat,
@@ -817,7 +889,6 @@ export function createPipelineStore(
         extract: live ? true : untrack(extractAfterDiscover),
         qc,
         repeatable: rep,
-        ...(isBackgroundCap(settleCap()) ? { settleCap: settleCap() as BackgroundCap } : {}),
         speed: ranSpeed(live),
         base: baseLayer,
       });
@@ -856,10 +927,14 @@ export function createPipelineStore(
         const flatLatest = flatStore.flatFieldMap();
         // The map in force from the run's first frame (a stored one), as map 0.
         if (flatLatest) lookbackFeed!.flatField(session, flatLatest, 0);
-        // The cap and the target before the run's init (the slow worker keeps them across runs).
-        lookbackFeed!.cap?.(settleCap());
+        // The target before the run's init (the slow worker keeps it across runs).
         tellSettlePace();
       }
+      // Discover's look-back reads the factors this run compresses (a recording on the factor
+      // route, or a live stream); without them it reads the file.
+      const lbFactors =
+        lb && (runPlan.factorFile || runPlan.factorSettle) && runPlan.compress !== null;
+      if (lbFactors) lookbackFeed!.discoverFactors?.(session);
       // The slow worker places the seed with the run's first batch (it reads the frames then).
       // Without Find new cells the seed's cell set is frozen (only refined), as for Apply.
       if (seedPlan) seeds!.send(session, { ...seedPlan.wire, frozenSet: !discover() });
@@ -871,10 +946,7 @@ export function createPipelineStore(
           ...(seedPlan ? { seeded: true } : {}),
           ...normalizeRunCells({
             lookback: lb,
-            // Background settle may run whenever look-back does (below Max, `SlowRunner`).
-            csettle: lb,
-            csettleYield: bgSettle.bgSettleYield(),
-            csettleNeedFirst: bgSettle.bgSettleNeedFirst(),
+            lookbackFactors: lbFactors,
             factorSettle: runPlan.factorSettle,
             factorFile: runPlan.factorFile,
             settleFraction: FINAL_SETTLE_LEVELS[finalSettleLevelSig()].fraction,
@@ -1049,6 +1121,42 @@ export function createPipelineStore(
      */
     lookback,
     setLookback,
+    /** Look-back frames per Discover frame for the next Discover start (`lookback.rate`). */
+    lookbackRate,
+    /** Set the look-back rate for the next Discover start (out of range: none set). */
+    setLookbackRate,
+    /**
+     * Say whether the open project is a live stream: the source kind of the Look-back level's
+     * default until the source has an identity.
+     */
+    setStreamOpened: (stream: boolean): void => {
+      setStreamOpened(stream);
+    },
+    /** The Look-back level of the setting (`custom`: on at a rate no level has). */
+    lookbackLevel: (): LookbackLevelOrCustom => lookbackLevelOf(lookback(), lookbackRate()),
+    /**
+     * Set the Look-back level for the next Discover start (look-back on at its rate); an unknown
+     * value sets none, so the source kind's default applies.
+     */
+    setLookbackLevel(level: unknown): void {
+      const l = lookbackLevel(level);
+      setLookback(true);
+      setLookbackRateSig(l === null ? null : lookbackLevelParams(l).rate);
+    },
+    /** The level the current run started with (the setting before any run); what the run record names. */
+    runLookbackLevel: (): LookbackLevelOrCustom =>
+      runLookback?.level ?? lookbackLevelOf(lookback(), lookbackRate()),
+    /** The rate the current run started with (the setting before any run). */
+    runLookbackRate: (): number => runLookback?.rate ?? lookbackRate(),
+    /** `lookback.enabled` as the current run started with it (the setting before any run). */
+    runLookbackEnabled: (): boolean => runLookback?.enabled ?? lookback(),
+    /** Why look-back is off whatever the setting says (null: nothing forces it). */
+    lookbackForcedOff,
+    /** Force look-back off for every start (`?lookback=0`), `why` shown beside the setting. */
+    forceLookbackOff(why: string): void {
+      setLookbackForcedOff(why);
+      setLookbackSig(false);
+    },
     setFactors,
     /**
      * A recording may be a factor file run (`factorsFromPage`); `joint`: the open source's
@@ -1083,8 +1191,8 @@ export function createPipelineStore(
     setFrameExtract(on: boolean): void {
       frameExtract = on;
     },
-    /** `?debug&lbpoolmax`: the settle pool starts at Max too (measurement). */
-    setPoolAtMax: bgSettle.setPoolAtMax,
+    /** `?debug&lbpoolmax`: the settle pool starts with Discover (measurement). */
+    setPoolAtMax: settlePool.setPoolAtMax,
     /** `?debug&gpucheck=N`: windows of a GPU run the CPU compresses too (0: none). */
     setGpuCheck(windows: number): void {
       gpuCheck = windows;
@@ -1105,13 +1213,6 @@ export function createPipelineStore(
     /** The level the current run started with (the selection before any run); what the run record names. */
     runFinalSettleLevel: () => runLevel ?? finalSettleLevelSig(),
     setFinalSettleLevel: (level: unknown) => setFinalSettleLevelSig(finalSettleLevel(level)),
-    /** Settle during Discover (only with look-back): the settings for the next Discover start. */
-    bgSettleOn: bgSettle.bgSettleOn,
-    /** Background settle on or off (off = cap 0); during a run too. */
-    setBgSettleOn: bgSettle.setBgSettleOn,
-    bgSettleCeiling: bgSettle.bgSettleCeiling,
-    /** The cap, re-read frames per live frame (`BG_SETTLE.rates`); during a run too. */
-    setBgSettleCeiling: bgSettle.setBgSettleCeiling,
     /**
      * The frame worker's pacing readouts (gate wait, lateness dropped, re-anchors) of the newest
      * gate run; null before the first readout of a run (a run that never had a target has none).
@@ -1221,25 +1322,17 @@ export function createPipelineStore(
     paceFromUrl: speed.paceFromUrl,
     /** The target speed this run is paced at (0: Max, and always 0 for a live stream, which a target does not pace). */
     targetNow: speed.targetNow,
-    /** The settle cap in force for this run (0: Off, and 0 for a live stream, where look-back cannot run). */
-    capNow: bgSettle.capNow,
-    /** Called with the new settle cap, the frame reached and what set it, whenever it changes (the run record's log). */
-    onCapChange: bgSettle.onCapChange,
     /** Called with the new target speed, the frame reached and what set it, whenever `setPaceFps` runs (the run record's log). */
     onPaceChange: speed.onPaceChange,
     /** Called about once a second while the slow loop reports: the governor's limit, the Max estimate and the floor (the run record's log). */
     onWorkSample: workReadout.onWorkSample,
-    /** Called once per run when its settle pool starts: the pool workers and the frame reached. */
     /** The Final settle on the recording's factors begins: start the settle pool for it (`startFactorPool`). */
-    startFactorPool: bgSettle.startFactorPool,
+    startFactorPool: settlePool.startFactorPool,
     /** The final library is out: end a pool started for the Final settle (`endFactorPool`). */
-    endFactorPool: bgSettle.endFactorPool,
-    onPoolStart: bgSettle.onPoolStart,
+    endFactorPool: settlePool.endFactorPool,
+    /** Called once per run when its settle pool starts: the pool workers and the frame reached. */
+    onPoolStart: settlePool.onPoolStart,
     smoothPlayback: playbackCtl.smoothPlayback,
-    bgSettleYield: bgSettle.bgSettleYield,
-    bgSettleNeedFirst: bgSettle.bgSettleNeedFirst,
-    setBgSettleNeedFirst: bgSettle.setBgSettleNeedFirst,
-    setBgSettleYield: bgSettle.setBgSettleYield,
     setResidual,
     /**
      * The view the FOV shows (null: none, or one that is not a frame of the batch, like the residual):
@@ -1271,6 +1364,8 @@ export function createPipelineStore(
     previews,
     /** The brightest each pixel has been in the run's Bg-removed previews (null: none yet). */
     maxSoFar,
+    /** Discover's keep region so far, 1 = kept, `width * height` of the processed frame (null: none yet). */
+    keepMask,
     fps,
     stageMs,
     stageBusy,
@@ -1290,6 +1385,8 @@ export function createPipelineStore(
     flushFlatField,
     /** What Discover recorded per frame (motion shifts and flicker) so far. */
     record: () => record,
+    /** Frames Discover's trace solve met with a non-finite pixel (null: not counted). */
+    framesWithMissing: () => framesWithMissing,
     /**
      * What the newest run leaves for replaying its frames (the factors inspector's Raw view): the
      * current run's, or after `stop` the stopped run's until the next start (null: none).

@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 8;
+export type CalaParamsVersion = 10;
 
 /**
  * All run parameters of cala.
@@ -53,7 +53,7 @@ export interface CalaParams {
    */
   lookback: Lookback;
   /**
-   * Background settle and Final settle.
+   * The Final settle.
    */
   settle: Settle;
   /**
@@ -445,11 +445,6 @@ export interface Discover {
    */
   event_s: number;
   /**
-   * A cell with no event in this time after its birth is deleted.
-   * Unit: s.
-   */
-  probation_s: number;
-  /**
    * Half-life of the running footprint statistics.
    * Unit: s.
    */
@@ -712,7 +707,7 @@ export interface Churn {
  */
 export interface Lookback {
   /**
-   * Re-read earlier frames of the recording for each new cell.
+   * Re-read earlier frames for each new cell (a live stream reads them from its factors).
    */
   enabled: boolean;
   /**
@@ -728,13 +723,9 @@ export interface Lookback {
 }
 
 /**
- * Background settle and Final settle.
+ * The Final settle.
  */
 export interface Settle {
-  /**
-   * Background settle during Discover.
-   */
-  background: BackgroundSettle;
   /**
    * The Final settle at the end of Discover.
    */
@@ -743,17 +734,6 @@ export interface Settle {
    * The slow-loop options of a Final settle on factors.
    */
   on_factors: OnFactors;
-}
-
-/**
- * Background settle during Discover.
- */
-export interface BackgroundSettle {
-  /**
-   * Most frames re-read per live frame to settle footprints. 0: off.
-   * Unit: ratio.
-   */
-  cap: 0 | 0.5 | 1 | 2;
 }
 
 /**

@@ -126,19 +126,19 @@
 //! * **Decisions** (`SlowLoop::prune`, every step). Established: at least
 //!   `establish_events` transients and no more failed than passed probes.
 //!   Deleted as unsupported: `delete_fails` failed probes, outnumbering the
-//!   passed ones `fail_ratio` to one. Deleted as silent: not a single
-//!   transient within `probation_frames` of birth. A cell that is mostly
-//!   redundant with one neighbour gets a merge test with it.
+//!   passed ones `fail_ratio` to one. Silence is not evidence against a
+//!   cell: one without transients stays (cells can be quiet for hours, and
+//!   across the sessions of a Joint run). A cell that is mostly redundant
+//!   with one neighbour gets a merge test with it.
 //! * **Merging established cells.** A pair whose merge test was rejected no
 //!   longer blocks the tile's other pairs. Pairs whose filtered footprints
 //!   largely coincide (cosine ≥ 0.5) are tested even when their traces do
 //!   not correlate (an exact fit gives a duplicate no signal). Such a pair
 //!   is merged when its held-out traces move together (`merge_corr`) or
 //!   when the merge test above accepts it.
-//! * **No oscillation.** A deleted spot keeps a tombstone. Nothing is added
-//!   there for 4^k cooldowns after the k-th deletion, and a new cell there
-//!   needs held-out events from after the deletion. A re-added cell gets a
-//!   probation window that is longer by the number of earlier deletions.
+//! * **No oscillation.** The spot of a deleted or merged-away cell keeps a
+//!   tombstone. Nothing is added there for 4^k cooldowns after the k-th
+//!   removal, and a new cell there needs held-out events from after it.
 //!
 //! [`SlowLoop::cell_infos`] reports each cell's status and evidence,
 //! [`SlowLoop::take_edit_counts`] gives per-interval counts of adds, merges,
@@ -244,6 +244,7 @@ mod estimate;
 mod evidence;
 mod fpstats;
 mod handout;
+mod keep;
 mod ledger;
 mod local;
 mod lookback;
@@ -389,8 +390,6 @@ pub struct SlowLoop {
     edits: EditCounts,
     /// Evidence per published cell, by id.
     ledger: HashMap<u64, Evidence>,
-    /// Earlier deletions at the spot a cell was added on, by id.
-    lives: HashMap<u64, u32>,
     /// Projection of the residual onto each slot of the library the ledger
     /// last read (rebuilt when the version changes).
     lproj: LedgerProj,
@@ -490,6 +489,11 @@ pub struct SlowLoop {
     sweep_from: Option<Vec<u32>>,
     /// Bumped by every `set_noise` (a visit must run on the same map).
     noise_gen: u64,
+    /// A keep region was set ([`SlowLoop::set_keep`]): publishes crop late
+    /// cells to the FOV mask first.
+    keep_set: bool,
+    /// Cells removed because their centre left the keep region.
+    cells_dropped_by_crop: u64,
     /// Within a visit: the last problem's Gram terms
     /// ([`Problem::new_reusing`]) and the tile's moat grid (both are
     /// cleared when the visit ends).
@@ -609,13 +613,7 @@ impl SlowLoop {
             width: dims.width.div_ceil(2),
             height: dims.height.div_ceil(2),
         };
-        let mut coarse_fov = vec![false; coarse_dims.pixels()];
-        for (i, &m) in fov.iter().enumerate() {
-            if m != 0 {
-                let (y, x) = (i / dims.width, i % dims.width);
-                coarse_fov[(y / 2) * coarse_dims.width + x / 2] = true;
-            }
-        }
+        let coarse_fov = keep::coarse_fov(&fov, dims);
         let coarse_sigma = scales::coarse_sigma_px(cfg.cell_diameter_px);
         let coarse_gauss = RecursiveGaussian::new(coarse_dims, coarse_sigma)
             .map_err(|e| TraceError::InvalidConfig(e.to_string()))?;
@@ -653,7 +651,6 @@ impl SlowLoop {
             stats: SlowStats::default(),
             edits: EditCounts::default(),
             ledger: HashMap::new(),
-            lives: HashMap::new(),
             lproj: LedgerProj {
                 version: u64::MAX,
                 ..LedgerProj::default()
@@ -710,6 +707,8 @@ impl SlowLoop {
             job_seq: 0,
             sweep_from: None,
             noise_gen: 0,
+            keep_set: false,
+            cells_dropped_by_crop: 0,
             gram_memo: None,
             grid_memo: std::cell::RefCell::new(None),
             col_memo: std::cell::RefCell::default(),

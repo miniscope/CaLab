@@ -392,8 +392,6 @@ jobs:
           # in the site's JavaScript); repo secrets of the same name override them.
           VITE_DONATION_SUPABASE_URL: ${{ secrets.DONATION_SUPABASE_URL || 'https://wdvqmppmevzqphcwobix.supabase.co' }}
           VITE_DONATION_SUPABASE_ANON_KEY: ${{ secrets.DONATION_SUPABASE_ANON_KEY || 'sb_publishable_Szs0UPItDRWn1XD_g1HSpA_17rCZUx-' }}
-          VITE_DONATION_DANDISET: ${{ vars.DONATION_DANDISET || '' }}
-          VITE_DONATION_DANDI_INSTANCE: ${{ vars.DONATION_DANDI_INSTANCE || 'dandi' }}
           VITE_CALA_EXAMPLE_URL: ${{ vars.CALA_EXAMPLE_URL || 'https://pub-aa4fdf1d296542d09b15cebb96a04da3.r2.dev/ucla-v4-ca1/' }}
           VITE_APP_VERSION: ${{ github.ref_name }}
 
@@ -492,8 +490,6 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           VITE_DONATION_SUPABASE_URL: ${{ secrets.DONATION_SUPABASE_URL || 'https://wdvqmppmevzqphcwobix.supabase.co' }}
           VITE_DONATION_SUPABASE_ANON_KEY: ${{ secrets.DONATION_SUPABASE_ANON_KEY || 'sb_publishable_Szs0UPItDRWn1XD_g1HSpA_17rCZUx-' }}
-          VITE_DONATION_DANDISET: ${{ vars.DONATION_DANDISET || '' }}
-          VITE_DONATION_DANDI_INSTANCE: ${{ vars.DONATION_DANDI_INSTANCE || 'dandi' }}
           VITE_CALA_EXAMPLE_URL: ${{ vars.CALA_EXAMPLE_URL || 'https://pub-aa4fdf1d296542d09b15cebb96a04da3.r2.dev/ucla-v4-ca1/' }}
           VITE_APP_VERSION: ${{ github.ref_name }}
 

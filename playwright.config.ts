@@ -25,6 +25,10 @@ export default defineConfig({
   timeout: 60_000,
   expect: { timeout: 15_000 },
   use: {
+    // An action or navigation that cannot complete fails after these (ms), naming its locator,
+    // instead of waiting out the test's own budget.
+    actionTimeout: 30_000,
+    navigationTimeout: 60_000,
     baseURL: `http://127.0.0.1:${PORT}/CaLab/`,
     trace: 'on-first-retry',
   },

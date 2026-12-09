@@ -95,12 +95,10 @@ vi.mock('../lib/lookback-client.ts', async (importOriginal) => ({
 }));
 
 import App from '../App.tsx';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { resolveRunParams } from '../lib/params-handle.ts';
 import { runParams, type ParamsLayer } from '../lib/run-params.ts';
 import { initTestWasm } from './wasm-test.ts';
-import { DEFAULT_PARAMS } from './params-fixtures.ts';
+import { DEFAULT_PARAMS, recordingGolden } from './params-fixtures.ts';
 import { ProjectWriter } from '../lib/project-store.ts';
 
 HTMLCanvasElement.prototype.getContext = (() =>
@@ -297,7 +295,20 @@ describe('App', () => {
       'Microscope not identified — assuming Miniscope V4. Change it if this is wrong.',
     );
     expect(root.querySelector('[data-testid="scope-preset"]')).not.toBeNull();
-    expect(main?.querySelector('[data-testid="lookback-toggle"]')).not.toBeNull();
+    // Look-back is a level picker: Off (a recording's default), Light, Standard and Thorough.
+    const lookback = main?.querySelector('[data-testid="lookback-level"]');
+    expect(
+      Array.from(lookback?.querySelectorAll('[role="radio"]') ?? []).map((b) => b.textContent),
+    ).toEqual(['Off', 'Light', 'Standard', 'Thorough']);
+    expect(lookback?.querySelector('[aria-checked="true"]')?.textContent).toBe('Off');
+    expect(main?.querySelector('[data-testid="lookback-level-help"]')?.textContent).toMatch(
+      /Default for recordings/,
+    );
+    (main?.querySelector('[data-testid="lookback-level-thorough"]') as HTMLElement).click();
+    expect(lookback?.querySelector('[aria-checked="true"]')?.textContent).toBe('Thorough');
+    expect(main?.querySelector('[data-testid="lookback-level-help"]')?.textContent).toMatch(
+      /^Twice Standard's re-reading/,
+    );
     expect(main?.querySelector('[data-testid="extract-after-discover"]')).not.toBeNull();
     expect(main?.querySelector('[data-testid="cell-diameter-px"]')).toBeNull();
     expect(
@@ -748,21 +759,11 @@ describe('App: one open path', () => {
     expect(root.querySelector('[data-testid="back-to-project"]')!.textContent).toBe(
       'Back to setup',
     );
-    // The project's run builds the engine the default settings always built.
+    // The project's run builds the engine of the default settings (on a recording, Look-back Off).
     await initTestWasm();
     const { paramsLayer } = fake.startPipeline.mock.calls[0][0] as { paramsLayer: ParamsLayer };
     const json = resolveRunParams(paramsLayer, { fps: 20, width: 600, height: 600 });
-    expect(runParams(json).engine).toEqual(
-      JSON.parse(
-        readFileSync(
-          resolve(
-            import.meta.dirname,
-            '../../../../crates/cala/tests/golden/engine-view-fps20.json',
-          ),
-          'utf8',
-        ),
-      ),
-    );
+    expect(runParams(json).engine).toEqual(recordingGolden(20));
     await vi.waitFor(() =>
       expect(root.querySelector('[data-testid="session-run-root"]')?.textContent).toContain(
         'calab-project/runs/',

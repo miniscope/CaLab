@@ -21,9 +21,6 @@ import {
   stackBands,
   stepPoints,
   stoppedLookbackRows,
-  BG_SETTLE_GROUND,
-  BG_SETTLE_HATCH,
-  KIND_COLOR,
   stripLayout,
   thinIndices,
   FINAL_SEGMENT_SHARE,
@@ -43,7 +40,6 @@ const vals = (o: Partial<Record<WorkKind, number>>): Record<WorkKind, number> =>
   live: 0,
   discovery: 0,
   lookback: 0,
-  bgSettle: 0,
   finalSettle: 0,
   ...o,
 });
@@ -75,15 +71,14 @@ describe('rows', () => {
       visit: 0.1,
       housekeep: 0,
       need: 0.1,
-      csettle: 0.2,
       end: 0,
       publish: 0,
       setup: 0,
-      idle: 0.4,
+      idle: 0.6,
     },
     visit: [0.5, 0.6],
     settle: {
-      slow: { live: 0, visit: 0, housekeep: 0, need: 0, csettle: 0, end: 0, publish: 0, setup: 0 },
+      slow: { live: 0, visit: 0, housekeep: 0, need: 0, end: 0, publish: 0, setup: 0 },
       visit: [0, 0],
     },
     lookback: {
@@ -94,12 +89,6 @@ describe('rows', () => {
       kinds: {
         need: {
           busy: 0.7,
-          framesPerS: 0,
-          answers: 0,
-          msPerAnswer: { read: 0, preprocess: 0, solve: 0 },
-        },
-        csettle: {
-          busy: 0.8,
           framesPerS: 0,
           answers: 0,
           msPerAnswer: { read: 0, preprocess: 0, solve: 0 },
@@ -157,11 +146,11 @@ describe('rows', () => {
       group: 'slow' as const,
       shares: vals(shares),
     });
-    const st = squareStack(w({ discovery: 0.3, bgSettle: 0.36 }));
+    const st = squareStack(w({ discovery: 0.3, lookback: 0.36 }));
     // Every kind, in the fixed order (stable segments), zero where the worker did not do it.
     expect(st.map((x) => x.kind)).toEqual([...SQUARE_KINDS]);
     expect(st.find((x) => x.kind === 'discovery')!.pct).toBeCloseTo(30, 10);
-    expect(st.find((x) => x.kind === 'bgSettle')!.pct).toBeCloseTo(36, 10);
+    expect(st.find((x) => x.kind === 'lookback')!.pct).toBeCloseTo(36, 10);
     expect(st.find((x) => x.kind === 'live')!.pct).toBe(0);
     const over = squareStack(w({ discovery: 0.7, lookback: 0.6 }));
     expect(over.reduce((a, x) => a + x.pct, 0)).toBeCloseTo(100, 10);
@@ -262,7 +251,7 @@ describe('stack bands', () => {
   });
   it('a band with no thickness draws nothing', () => {
     const b = stackBands(pts, 10, 0, 100);
-    expect(bandPath(b[4])).toBe('');
+    expect(bandPath(b[3])).toBe('');
     expect(bandPath(b[0])).toMatch(/^M0\.0,90\.0 L10\.0,90\.0 L10\.0,100\.0 L0\.0,100\.0 Z$/);
   });
 });
@@ -310,8 +299,8 @@ describe('accessible names and stopped rows', () => {
     shares: Partial<Record<WorkKind, number>> = {},
   ) => ({ name, group, shares: vals(shares) });
   it('a row names its split as values', () => {
-    expect(rowAriaLabel('slow', w('Slow worker', 'slow', { discovery: 0.3, bgSettle: 0.36 }))).toBe(
-      'slow: 66% busy, Find cells 30%, Background settle 36%',
+    expect(rowAriaLabel('slow', w('Slow worker', 'slow', { discovery: 0.3, lookback: 0.36 }))).toBe(
+      'slow: 66% busy, Find cells 30%, Look-back 36%',
     );
     expect(rowAriaLabel('traces', w('t', 'fast'))).toBe('traces: 0% busy');
   });
@@ -331,12 +320,6 @@ describe('accessible names and stopped rows', () => {
     expect(stoppedLookbackRows(rows, undefined, false)).toEqual([false, false, false, false]);
     // The need-driven worker is never marked by the count.
     expect(stoppedLookbackRows(rows, 0, false)).toEqual([false, false, true, true]);
-  });
-  it('Background settle differs from Final settle by more than lightness', () => {
-    expect(BG_SETTLE_HATCH).toContain('repeating-linear-gradient');
-    expect(BG_SETTLE_HATCH).toContain(KIND_COLOR.finalSettle);
-    expect(BG_SETTLE_HATCH).toContain(BG_SETTLE_GROUND);
-    expect(BG_SETTLE_GROUND).not.toBe(KIND_COLOR.finalSettle);
   });
 });
 

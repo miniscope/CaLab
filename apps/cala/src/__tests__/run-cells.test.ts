@@ -12,9 +12,6 @@ describe('normalizeRunCells', () => {
   it('keeps look-back options only with look-back', () => {
     const asked = {
       factorFile: true,
-      csettle: true,
-      csettleYield: 4,
-      csettleNeedFirst: true,
       settleFraction: 0.5,
       sessionStarts: [100],
     };
@@ -22,25 +19,29 @@ describe('normalizeRunCells', () => {
     expect(normalizeRunCells({ ...asked, lookback: true })).toEqual({ lookback: true, ...asked });
   });
 
-  it('settles on factors only without look-back', () => {
+  it("settles on a stream's factors with or without look-back, never on a recording's", () => {
     expect(normalizeRunCells({ factorSettle: true, settleFraction: 0.5 })).toEqual({
       factorSettle: true,
       settleFraction: 0.5,
     });
-    expect(normalizeRunCells({ factorSettle: true, lookback: true })).toEqual({ lookback: true });
+    expect(
+      normalizeRunCells({ factorSettle: true, lookback: true, lookbackFactors: true }),
+    ).toEqual({ lookback: true, factorSettle: true, lookbackFactors: true });
+    expect(normalizeRunCells({ factorSettle: true, lookback: true, factorFile: true })).toEqual({
+      lookback: true,
+      factorFile: true,
+    });
   });
 
   it('drops values at their default or out of range', () => {
     expect(
       normalizeRunCells({
         lookback: true,
-        csettle: true,
-        csettleYield: 0,
         settleFraction: 1,
         sessionStarts: [],
         settleVisitRate: 0,
       }),
-    ).toEqual({ lookback: true, csettle: true });
+    ).toEqual({ lookback: true });
     expect(normalizeRunCells({ settleVisitRate: Infinity })).toEqual({});
     expect(normalizeRunCells({ visitSchedule: 'auto', settleVisitRate: 0.4 })).toEqual({
       visitSchedule: 'auto',
@@ -60,7 +61,7 @@ describe('fastLoopOptions', () => {
   it('passes a Discover run its normalized options and the plan boundaries', () => {
     const o = fastLoopOptions(
       SETUP,
-      { session: 2, discover: true, lookback: true, factorSettle: true, forwardBuffers: 3 },
+      { session: 2, discover: true, lookback: true, forwardBuffers: 3 },
       [50],
       true,
     );

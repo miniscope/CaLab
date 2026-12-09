@@ -10,7 +10,7 @@ import { createEffect, createSignal, For, on, Show, type JSX } from 'solid-js';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { Pass2Store } from '../lib/pass2-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { BG_SETTLE, SETTLE } from '../lib/settle.ts';
+import { SETTLE } from '../lib/settle.ts';
 import {
   lookbackFacts,
   movingMeasured,
@@ -40,9 +40,6 @@ const SAMPLE_MS = 500;
 
 /** The Final settle's visits-per-frame row (the frame engine): declared range. */
 const SETTLE_VISIT_RANGE = { min: 0, max: 1 } as const;
-
-/** The Background settle row: re-read frames per live frame, up to the highest ceiling a user can pick. */
-const CSETTLE_RANGE = { min: 0, max: Math.max(...BG_SETTLE.rates) } as const;
 
 const n0 = (v: number): string => Math.round(v).toLocaleString('en-US');
 
@@ -305,7 +302,7 @@ export const LAG_RANGE_S = 60;
 
 /**
  * Discover's rows: the visit rate (with the visit rate on), then on a look-back run the cells
- * waiting for data, the frames re-read and Background settle, then the lag behind reading.
+ * waiting for data and the frames re-read, then the lag behind reading.
  */
 export function DiscoverBody(props: {
   pipeline: PipelineStore;
@@ -399,24 +396,6 @@ export function DiscoverBody(props: {
               unit="frames"
               title={`${n0(f().reread)} past frames re-read for ${n0(f().births)} new cells`}
             />
-            <Show when={f().csettle}>
-              {(cs) => (
-                <MeterRow
-                  label="Background settle"
-                  value={cs().perLive}
-                  min={CSETTLE_RANGE.min}
-                  max={CSETTLE_RANGE.max}
-                  target={cs().ceiling}
-                  tone="settle"
-                  size="sm"
-                  display={cs().perLive !== null ? cs().perLive!.toFixed(2) : undefined}
-                  unit="/ live frame"
-                  format={(v) =>
-                    `${v.toFixed(2)} saved frames re-read per live frame, ceiling ${cs().ceiling}`
-                  }
-                />
-              )}
-            </Show>
             <Show when={settleNote(f())}>{(note) => <p class="cala-step__note">{note()}</p>}</Show>
           </>
         )}

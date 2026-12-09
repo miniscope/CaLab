@@ -4,9 +4,9 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { schemaDefaults, CALA_PARAMS_VERSION } from '../schema.ts';
-import { BG_SETTLE, FINAL_SETTLE_LEVEL_DEFAULT } from '../../lib/settle.ts';
+import { FINAL_SETTLE_LEVEL_DEFAULT } from '../../lib/settle.ts';
 import { VISIT_RATE } from '../../lib/visit-rate.ts';
-import { SPEED_DEFAULTS, CAP_CHOICES, CURVE_PRESET_IDS } from '../../lib/speed-track.ts';
+import { SPEED_DEFAULTS, CURVE_PRESET_IDS } from '../../lib/speed-track.ts';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../../../..');
 
@@ -20,16 +20,13 @@ describe('cala params drift', () => {
     expect(checkedIn, 'stale: run `npm run gen:params`').toBe(fresh);
   });
 
-  it('the schema is params version 8', () => {
-    expect(CALA_PARAMS_VERSION).toBe(8);
+  it('the schema is params version 10', () => {
+    expect(CALA_PARAMS_VERSION).toBe(10);
   });
 
   it('the schema defaults are the values the app ships', () => {
     const p = schemaDefaults();
     // Settle.
-    expect(p.settle.background.cap).toBe(BG_SETTLE.rate);
-    expect(p.settle.background.cap).toBe(SPEED_DEFAULTS.cap);
-    expect([...CAP_CHOICES].sort()).toEqual([0, 0.5, 1, 2]);
     expect(p.settle.final.level).toBe(FINAL_SETTLE_LEVEL_DEFAULT);
     // Discover: the fixed schedule's floor and cap are 2/3 and 4/3 of its target.
     expect(p.discover.visit.mode).toBe('fixed');

@@ -360,7 +360,7 @@ jobs:
       - name: Create venv and install deps
         run: |
           python -m venv .venv
-          .venv/bin/pip install maturin[patchelf] numpy pydantic pytest h5py zarr ruff mypy pynwb nwbinspector
+          .venv/bin/pip install maturin[patchelf] numpy pydantic pytest h5py zarr ruff mypy
         working-directory: python
 
       - name: Build and install (dev)
@@ -428,4 +428,8 @@ jobs:
 
       - name: Deno tests (donation edge function)
         working-directory: supabase/functions/donation
+        run: deno test --no-check --allow-env --allow-net --lock=deno.lock index.test.ts
+
+      - name: Deno tests (share edge function)
+        working-directory: supabase/functions/share
         run: deno test --no-check --allow-env --allow-net --lock=deno.lock index.test.ts

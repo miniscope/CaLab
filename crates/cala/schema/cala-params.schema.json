@@ -123,7 +123,6 @@
         "event_z": 4.0,
         "min_events": 2,
         "event_s": 0.15,
-        "probation_s": 240.0,
         "stats_half_life_s": 300.0,
         "reject_cooldown_s": 20.0,
         "event_half_life_s": 100.0,
@@ -180,17 +179,14 @@
       "default": {
         "enabled": true,
         "horizon_s": 150.0,
-        "rate": 2.0
+        "rate": 1.0
       }
     },
     "settle": {
       "$ref": "#/$defs/Settle",
       "title": "Settle",
-      "description": "Background settle and Final settle.",
+      "description": "The Final settle.",
       "default": {
-        "background": {
-          "cap": 2.0
-        },
         "final": {
           "level": "thorough",
           "max_s": null
@@ -1106,19 +1102,6 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "probation_s": {
-          "type": "number",
-          "format": "double",
-          "title": "Probation",
-          "description": "A cell with no event in this time after its birth is deleted.",
-          "minimum": 1.0,
-          "maximum": 36000.0,
-          "default": 240.0,
-          "x-unit": "s",
-          "x-level": "advanced",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
         "stats_half_life_s": {
           "type": "number",
           "format": "double",
@@ -1766,11 +1749,10 @@
         "enabled": {
           "type": "boolean",
           "title": "Look-back",
-          "description": "Re-read earlier frames of the recording for each new cell.",
+          "description": "Re-read earlier frames for each new cell (a live stream reads them from its factors).",
           "default": true,
           "x-unit": "none",
           "x-level": "main",
-          "x-when": "recording",
           "x-scope": "run",
           "x-affects": "results"
         },
@@ -1795,7 +1777,7 @@
           "description": "Look-back frames read per Discover frame.",
           "minimum": 0.0,
           "maximum": 64.0,
-          "default": 2.0,
+          "default": 1.0,
           "x-unit": "ratio",
           "x-level": "internal",
           "x-when": "lookback",
@@ -1808,14 +1790,6 @@
     "Settle": {
       "type": "object",
       "properties": {
-        "background": {
-          "$ref": "#/$defs/BackgroundSettle",
-          "title": "Background settle",
-          "description": "Background settle during Discover.",
-          "default": {
-            "cap": 2.0
-          }
-        },
         "final": {
           "$ref": "#/$defs/FinalSettle",
           "title": "Final settle",
@@ -1837,26 +1811,7 @@
           }
         }
       },
-      "description": "Background settle and Final settle."
-    },
-    "BackgroundSettle": {
-      "type": "object",
-      "properties": {
-        "cap": {
-          "type": "number",
-          "format": "double",
-          "title": "Background settle cap",
-          "description": "Most frames re-read per live frame to settle footprints. 0: off.",
-          "default": 2.0,
-          "x-unit": "ratio",
-          "x-level": "main",
-          "enum": [0.0, 0.5, 1.0, 2.0],
-          "x-enum-labels": ["Off", "0.5×", "1×", "2×"],
-          "x-scope": "run",
-          "x-affects": "results"
-        }
-      },
-      "description": "Background settle during Discover."
+      "description": "The Final settle."
     },
     "FinalSettle": {
       "type": "object",
@@ -2247,5 +2202,5 @@
       "description": "The preset curves of Curve mode."
     }
   },
-  "x-params-version": 8
+  "x-params-version": 10
 }

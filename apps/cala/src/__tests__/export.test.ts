@@ -200,6 +200,50 @@ describe('export', () => {
     expect([...px.slice(st[1], st[2])]).toEqual([2 * W + 3, 2 * W + 4, 3 * W + 3, 3 * W + 4]);
   });
 
+  it("writes the run's final keep as keep_mask and meta_json.keep, in every session of a Joint run", async () => {
+    const inp = await input();
+    const rec = new RunRecord(2);
+    for (let t = 0; t < T; t++) rec.push(t, [0], [0], [0], [0], [0]);
+    const mask = (top: number) => {
+      const m = new Uint8Array(W * H);
+      for (let y = top; y < H; y++) for (let x = 1; x < W; x++) m[y * W + x] = 1;
+      return m;
+    };
+    rec.noteKeep({
+      version: 1,
+      frame: 0,
+      areaPx: 63,
+      fovPx: 80,
+      bounds: [1, 0, 1, 0],
+      mask: mask(1),
+    });
+    rec.noteKeep({
+      version: 2,
+      frame: 4,
+      areaPx: 54,
+      fovPx: 80,
+      bounds: [2, 0, 1, 0],
+      mask: mask(2),
+    });
+    for (const frameRange of [undefined, { start: 3, end: 6 }]) {
+      const z = parseNpz(
+        await buildCalaExport({ ...inp, run: rec.snapshot(), keepCellsDropped: 3, frameRange }),
+      );
+      expect(z.arrays.keep_mask.shape).toEqual([H, W]);
+      expect(Array.from(z.arrays.keep_mask.data as Uint8Array)).toEqual(Array.from(mask(2)));
+      const meta = JSON.parse(new TextDecoder().decode(z.arrays.meta_json.data as Uint8Array));
+      expect(meta.keep).toEqual({
+        mask: 'keep_mask',
+        area_px: 54,
+        fov_px: 80,
+        bounds_px: { top: 2, bottom: 0, left: 1, right: 0 },
+        cells_dropped: 3,
+      });
+    }
+    const none = parseNpz(await buildCalaExport(inp));
+    expect('keep_mask' in none.arrays).toBe(false);
+  });
+
   it('writes one session of a Joint run: frames sliced, session block in meta', async () => {
     const z = parseNpz(
       await buildCalaExport({

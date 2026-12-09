@@ -212,7 +212,6 @@ pub struct SlowLoopView {
     /// Evidence ledger: relative noise-scale step per frame.
     pub ledger_scale_rate: f64,
     pub ledger_max_freeze_frames: u64,
-    pub probation_frames: u64,
     pub probe_gap_frames: u64,
     pub stats_half_life_frames: u64,
     pub support_alpha: f64,
@@ -260,7 +259,6 @@ pub struct LookbackView {
 /// The settle settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SettleView {
-    pub background_cap: f64,
     pub final_level: FinalSettleLevel,
     pub final_max_frames: u64,
     pub on_factors_joint_update: ClusterUpdate,
@@ -724,7 +722,6 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
             ledger_base_rate: rate(crate::discover::LEDGER_BASE_STEP_S),
             ledger_scale_rate: rate(crate::discover::LEDGER_SCALE_STEP_S),
             ledger_max_freeze_frames: lf(crate::discover::LEDGER_MAX_FREEZE_S),
-            probation_frames: lf(dis.probation_s),
             probe_gap_frames: lf(dis.probe_gap_s),
             stats_half_life_frames: lf(dis.stats_half_life_s),
             support_alpha: dis.support_alpha,
@@ -760,7 +757,6 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
             max_frames: lf(p.lookback.horizon_s),
         },
         settle: SettleView {
-            background_cap: p.settle.background.cap,
             final_level: p.settle.final_.level,
             final_max_frames: lf(p.settle.final_.max_s.unwrap_or(3.0 * dis.stats_half_life_s)),
             on_factors_joint_update: p.settle.on_factors.cluster_update,

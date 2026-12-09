@@ -157,6 +157,7 @@ export function ExportMenu(props: ExportMenuProps): JSX.Element {
       fps: props.fps,
       result: r,
       run: s().record().snapshot(),
+      keepCellsDropped: props.cells.status()?.keep?.cellsDropped ?? null,
       flatField: s().record().flatFieldApplied,
       flatFieldMap: s().flatFieldMap(),
       ...(props.bitDepth ? { bitDepth: props.bitDepth } : {}),

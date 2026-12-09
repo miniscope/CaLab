@@ -24,31 +24,20 @@ export interface RunCells {
    */
   lookback?: boolean;
   /**
-   * A live stream with `?factors` (never with `lookback`; absent = off): the slow loop is built
-   * with the cluster replay of `settle.on_factors` (`run-params.ts`; visit workers alike) and,
-   * after the last frame, waits for the stream's
-   * factors and settles on them (see `SlowRunner`).
+   * A live stream with `?factors` (absent = off): after the last frame the slow loop waits for the
+   * stream's factors and settles on them (see `SlowRunner`). Without `lookback` the slow loop is
+   * built with the cluster replay of `settle.on_factors` (`run-params.ts`; visit workers alike);
+   * with it, Discover's look-back reads the factors as they are compressed (`lookbackFactors`).
    */
   factorSettle?: boolean;
   /** A recording with `?factors=file` (needs `lookback`): at Discover's end the settle may read the factors (`SlowRunner`). */
   factorFile?: boolean;
   /**
-   * Background settle (frames only; needs `lookback`; absent = off for the run): the run may
-   * settle while Discover runs. It starts the first time the target is below Max with a cap
-   * above 0; the settle governor (`SettleGovernor` in `lib/settle.ts`) sets its rate. The cap
-   * comes from `SlowSettleCap`, the target from `SlowSettlePace` (see `SlowRunner`).
+   * Discover's look-back reads the factors the run compresses (needs `lookback` and `compress`):
+   * the compress worker taps its frames and windows to look-back worker 0 (`CompressInit.tap`,
+   * `FactorTap`), and look-back requests carry the frames seen (`at`).
    */
-  csettle?: boolean;
-  /**
-   * With `csettle`: the slow worker handles an answer of re-read frames this many frames at a
-   * time and gives way in between (absent or 0: the whole answer in one go).
-   */
-  csettleYield?: number;
-  /**
-   * With `csettle`, one look-back worker (no settle pool): need-driven look-back first, the
-   * settle only when it asks for nothing (`?debug&needfirst`; absent: the two take turns).
-   */
-  csettleNeedFirst?: boolean;
+  lookbackFactors?: boolean;
   /**
    * With `lookback` or `factorSettle`: the share of the final settle pass to read, in plan order
    * (a Final-settle level, `FINAL_SETTLE_LEVELS`), in (0, 1); absent = the whole pass.
@@ -56,7 +45,7 @@ export interface RunCells {
   settleFraction?: number;
   /**
    * With `lookback`, a Joint run: the first stream frame of sessions 1.. (the plan's boundaries).
-   * While Discover runs, look-back and Background settle re-read frames of the current session
+   * While Discover runs, look-back re-reads frames of the current session
    * only (`SlowLoop.setLookbackFloor`); the Final settle covers every session.
    */
   sessionStarts?: readonly number[];
@@ -88,24 +77,20 @@ export interface RunCells {
 }
 
 /**
- * The run options with their rules applied: `factorSettle` only without `lookback`;
- * `factorFile`, `csettle*` and `sessionStarts` only with `lookback`; `settleFraction` only with
- * `lookback` or `factorSettle` and below 1; `csettleYield` and `settleVisitRate` only above 0.
+ * The run options with their rules applied: `factorSettle` only without `factorFile`;
+ * `factorFile`, `lookbackFactors` and `sessionStarts` only with `lookback`; `settleFraction` only with
+ * `lookback` or `factorSettle` and below 1; `settleVisitRate` only above 0.
  * Fields that are off or at their default are absent. Idempotent; other keys of `c` are dropped.
  */
 export function normalizeRunCells(c: RunCells): RunCells {
   const lookback = c.lookback === true;
-  const factorSettle = c.factorSettle === true && !lookback;
-  const csettle = lookback && c.csettle === true;
+  const factorFile = lookback && c.factorFile === true;
+  const factorSettle = c.factorSettle === true && !factorFile;
   return {
     ...(lookback ? { lookback } : {}),
     ...(factorSettle ? { factorSettle } : {}),
-    ...(lookback && c.factorFile === true ? { factorFile: true } : {}),
-    ...(csettle ? { csettle } : {}),
-    ...(csettle && c.csettleYield !== undefined && c.csettleYield > 0
-      ? { csettleYield: c.csettleYield }
-      : {}),
-    ...(csettle && c.csettleNeedFirst === true ? { csettleNeedFirst: true } : {}),
+    ...(factorFile ? { factorFile } : {}),
+    ...(lookback && c.lookbackFactors === true ? { lookbackFactors: true } : {}),
     ...((lookback || factorSettle) && c.settleFraction !== undefined && c.settleFraction < 1
       ? { settleFraction: c.settleFraction }
       : {}),
@@ -141,6 +126,7 @@ export function fastLoopOptions(
     residual: cells?.residual ?? false,
     signed: cells?.signed ?? false,
     ...(cells?.library ? { initialLibrary: cells.library } : {}),
+    ...(cells?.library && cells.keep ? { keep: cells.keep } : {}),
     ...(cells && !replay
       ? normalizeRunCells({ ...cells, ...(boundaries ? { sessionStarts: boundaries } : {}) })
       : {}),
@@ -176,5 +162,6 @@ export function compressFeedOptions(
     ...(cells.compressGpu ? { gpu: true } : {}),
     ...(cells.compressGpuCheck ? { gpuCheck: cells.compressGpuCheck } : {}),
     ...(cells.compressGpuKeepOnWait ? { gpuKeepOnWait: true } : {}),
+    ...(cells.lookback && cells.lookbackFactors ? { tap: true } : {}),
   };
 }

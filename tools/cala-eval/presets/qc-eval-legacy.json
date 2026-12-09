@@ -1,5 +1,5 @@
 {
-  "params_version": 8,
+  "params_version": 10,
   "discover": {
     "cluster": { "update": "off" },
     "merge": { "guard_min_sep_d": null }

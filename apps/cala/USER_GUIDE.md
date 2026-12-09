@@ -15,8 +15,9 @@ bottom. Developer notes are in [README.md](README.md).
   motion and divides it out.
 - Finds cells while the recording streams by, adds and prunes them as evidence
   accumulates, and extracts a trace for each.
-- On a recording, lets the footprints converge with look-back and a Final settle during
-  Discover, then solves every frame with the final cell set (**Extract**).
+- Lets the footprints converge with look-back and a Final settle during Discover (a
+  live stream re-reads its past frames from the factors it compresses), then solves every
+  frame with the final cell set (**Extract**).
 - Shows quality-control indicators while it runs, and exports the result as NumPy
   `.npz` files.
 
@@ -209,8 +210,9 @@ panel and the export say "the GPU compressor made Discover wait N % of its time;
 streamed recording (the example) keeps its factors however long Discover waits, so its settle does not download
 it again (its Extract does). The export's `compress_wait_s` says how long Discover waited. `?factors=0` turns factors off for streams and
 recordings: Discover only for a stream, and a recording's settle reads the file too.
-`?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back and Background settle run
-inside Discover.
+`?factors=file` (experimental) compresses a recording's factors on the CPU instead. Look-back (at a Look-back level
+above Off) runs inside Discover and re-reads frames rebuilt from the factors (the window still open from the compressor's frames), not the file; a live
+stream's look-back does the same while it streams.
 
 **Field of view.**
 
@@ -249,6 +251,12 @@ inside Discover.
   are hidden while Fun touches are off. They change only the overlay colours.
   A cell that left the library (deleted, or merged into another) keeps a dotted orange
   outline for 300 frames, and the legend counts the run's removed and merged cells.
+  Over the motion-corrected views (Motion-corrected, Bg removed, Max so far, and a saved
+  result's Mean and Max) a thin white line bounds the region **always in view**: the pixels
+  that held data in every frame so far after motion correction. cala reads only these;
+  outside the line the frame is 0, so no cell is found there and footprints stop at the line.
+  The region only shrinks, mostly early in a run, and a Joint run's is the part every session
+  shares. The export holds it as `keep_mask`.
   **Residual heat map** lays the per-block residual (noise units, log scale) over the
   image. Click the chip again to fold the card. On a narrow image (a phone-wide
   window) the card starts folded so it does not cover the cells.
@@ -358,9 +366,23 @@ grouped:
   the readout says which it took. These optics are used once the sensor pixel size and the magnification are
   both set (else the assumed Miniscope V4's are, and the readout says so); a footprint out of range (4–64 px) holds the run and the readout
   says why.
-- **Look-back**, **Final settle** (Thorough, Standard, Quick), and under **Stages**,
+- **Look-back**: how much Discover re-reads for each new cell. **Off** (the default for
+  recordings) re-reads nothing during Discover, so a footprint is built only from the frames
+  after its cell's birth until the Final settle, which still runs and gives the same final
+  results as the other levels; nothing else changes. **Standard** (the default for live
+  streams) re-reads one past frame per new frame for the new cell and its neighbours: sharper
+  footprints and cleaner separation of neighbours before the stream ends, for about 10 % more
+  Discover time. **Light** re-reads half as much and **Thorough** twice as much, at about half
+  and twice Standard's extra Discover time; their final results equal Standard's, and the
+  footprints during Discover are slightly less or slightly more sharp. Hover a level for its
+  description; the line under it describes the one picked. A level you pick, or one a config
+  file, the project or the session sets (`lookback.rate`), wins over the default; Save config
+  writes the level only when one is set this way. A config file that sets another
+  `lookback.rate` runs at that rate (shown as Custom). `?lookback=0` turns look-back off altogether, the Final settle too (plain Discover,
+  for measurements), and locks the setting.
+- **Final settle** (Thorough, Standard, Quick), and under **Stages**,
   **Find new cells** (on by default; off, Discover keeps tracking the cells it has but finds
-  no new ones; this one applies at once, also during a run) and **Extract after Discover**
+  no new ones, so a run started with it off and without a seed ends with no cells; this one applies at once, also during a run) and **Extract after Discover**
   (on by default; off, the run is **Discover only**: it writes the footprints with the traces
   Discover solved as it read, and skips Extract, for when you only want the footprints).
 - **Advanced** (folded): **Footprint diameter in pixels** set directly (it then overrides the
@@ -397,8 +419,8 @@ grouped:
 
 A setting that is not its default shows where it came from (**set** here, **file**,
 **preset**, or **project**, **step** or **stream** for a value the project gives: see below) and a ↺ to
-return it to its default. Settings set elsewhere in the app (the Background settle
-cap, the flat field, the QC pass/fail export filter) are not repeated on the setup page.
+return it to its default. Settings set elsewhere in the app (the flat field, the QC
+pass/fail export filter) are not repeated on the setup page.
 
 **Settings on the run page.** The run page has no settings to edit: the **Settings** tab
 lists each value the run asked for and where it came from (set on the setup page, a file,
@@ -457,9 +479,8 @@ card at the top of the tab; the rail's alert line names it too.
   - Discover: **Visit rate** first (visits per frame on a fixed 0 to 0.5 scale, the target
     tick and its allowed band, 2/3 to 4/3 of the target, shaded; amber with ⚠ and a note
     while the run is held slower than your Speed setting to keep it up), then, with
-    look-back, **Cells waiting for data** (of the cells found), **Look-back re-read**
-    (frames) and **Background settle** (saved frames re-read per live frame, 0 to 2, the
-    tick at the ceiling in force), and **Lag behind reading**: how many frames the cell
+    look-back, **Cells waiting for data** (of the cells found) and **Look-back re-read**
+    (frames), and **Lag behind reading**: how many frames the cell
     model is behind the frames read (fixed 0 to 60 s of recording).
   - Final settle: **Cells still moving** (the tick marks where the footprints count as
     settled), **Footprints settled** and **Visits per frame** (0 to 1; on factors, where
@@ -504,7 +525,7 @@ card at the top of the tab; the rail's alert line names it too.
   failed) and, in a Joint run, each boundary's health badge. A session is written only once
   its file is on disk; when the project's files cannot be updated after a run file is
   written, a red card under the status says so (the run goes on).
-- **Share recording** (a recording opened from files, when the app is connected to the
+- **Share data** (a recording opened from files, when the app is connected to the
   CaLab community backend): see [Sharing a recording](#sharing-a-recording).
 
 **Export** is on the rail, in the place of the run's buttons, once there is a result
@@ -564,7 +585,7 @@ a row to select the cell; its sort, filter and columns stay while you look at ot
   olive; grey is **Idle**), each as tall as that job's share of the last
   second; the figure under the square is how busy the worker was, in percent. The **?**
   beside Workers explains the squares; hover a square for the split. Read frames, Find
-  cells, Look-back and Background settle are the jobs of Discover; while the Final settle
+  cells and Look-back are the jobs of Discover; while the Final settle
   runs, all the work of the Discover workers is Final settle. Compress is in
   the squares and the rail's CPU figure only; the History and the time strip plot
   Discover's jobs. Extract runs after it and is not in the grid. A browser cannot read the
@@ -584,8 +605,8 @@ a row to select the cell; its sort, filter and columns stay while you look at ot
 
 **Settings tab.** What the run was asked to do, from top to bottom:
 
-- **Settings used**: the settings the run started with (for example "Look-back on · Final
-  settle Thorough · Extract after Discover"), and each further value the run asked for
+- **Settings used**: the settings the run started with (for example "Look-back Off ·
+  Final settle Thorough · Extract after Discover"), and each further value the run asked for
   ("Cell body diameter 12 µm") with its source. **Find new cells** can change here (it
   applies at once), and **Change settings and run again** goes back to the setup page with
   these settings.
@@ -690,16 +711,18 @@ A run has two named stages: **Discover** and **Extract** (see
    to keep refinement up"; a slow or paced run no
    longer over-visits. The same recording then gives about the same cells at any speed
    and on any machine. A live stream cannot slow down, so it keeps only the upper limit.
-3. **The Final settle ends Discover (recordings).** For a recording, Discover runs with
-   **look-back**: it also re-reads earlier frames for each new cell, so footprints
-   converge as it goes, and after the last frame it runs a **Final settle** (Thorough by
-   default; pick Quick, Standard or Thorough under **Final settle**) before it publishes
-   the final library. The stage track shows **Final settle** while that runs, and **Stop Final
-   settle** on the rail keeps what was refined so far. Look-back needs a recording on disk with
-   one session; on a live stream or a Joint run of several sessions
-   it is off and the Run tab says why (the footprints then get no refinement after
-   Discover). Untick **Look-back refinement** or open the page with `?lookback=0` to
-   turn it off. There is no separate Refine stage any more: look-back and the Final
+3. **The Final settle ends Discover.** At a **Look-back** level above Off (a live
+   stream's default, Standard), Discover also re-reads earlier frames for each new cell,
+   so footprints converge as it goes. After the last frame it runs a **Final settle** (Thorough by default; pick Quick,
+   Standard or Thorough under **Final settle**) before it publishes the final library.
+   The stage track shows **Final settle** while that runs, and **Stop Final settle** on
+   the rail keeps what was refined so far. A live stream has no file to re-read: its
+   look-back reads the factors it compresses while it streams (the window still open from
+   the compressor's frames) and runs behind the stream like the rest of the cell model,
+   so frames are never held for it. If those factors are given up, look-back stops for the
+   rest of the stream and the Run tab says why; with `?factors=0` a stream has no
+   look-back. **Off** under **Look-back**, a recording's default, stops Discover's look-back
+   reads (the Final settle still runs); open the page with `?lookback=0` to turn off both. There is no separate Refine stage any more: look-back and the Final
    settle replaced it.
 4. **Extract extracts traces.** It replays the recording with the final library, using
    the motion and flicker recorded during Discover, so a cell found late has a trace from
@@ -784,7 +807,8 @@ The project's table:
   (the frame read again from the recording and preprocessed as the Final settle reads
   the file, on every frame), **Rebuilt** (the frame rebuilt from
   the factors), **Difference** ((raw − rebuilt) / σ with Discover's noise map, fixed
-  ±3σ) and **Leftover** (where the rank cut dropped signal rather than noise, per window
+  ±3σ; the white line over Raw, Rebuilt and Difference is the run's region always in view:
+  Raw shows the whole frame, the run read only the pixels inside) and **Leftover** (where the rank cut dropped signal rather than noise, per window
   or, after **Scan**, over the session: 0 is noise only, orange is structure the cut
   dropped, on ±0.5 to start with; the legend gives the window's minimum, median and 99th
   percentile, and dark grey is no data: a pixel missing in some frame of the window, as at
@@ -976,19 +1000,21 @@ never changed. See the README for the protocol and the full option list.
 
 ## Sharing a recording
 
-The **Run** tab of an opened recording (not a live source) has a **Share recording**
-button, shown when the app is connected to the CaLab community backend. You choose how it is
-shared: **public on DANDI** (CC BY 4.0, citable; after review it appears in the CaLab shared
-recordings collection and under **Browse shared recordings** on the start page, where anyone can
-download it) or **CaLab only** (only the team uses it to develop and benchmark cala). Nothing is
-uploaded until you sign in with your email, fill in the form (indicator, species, brain region,
-scope, and for public recordings subject details) and tick both consent boxes. The raw frames are
-then compressed without loss in the browser (about 1.65x smaller, up to 10 GB per shared recording) and
-uploaded with `timeStamps.csv` (if the recording has one) and the file names, never folder paths.
-**My shared recordings** lists what you sent, whether it is in the benchmark, and lets you withdraw
-it until the lab has taken it in. After that, contact the CaLab team to have it removed. A
-public recording can be removed until the next version of the DANDI collection is published;
-published versions are permanent.
+The **Run** tab of an opened recording (not a live source) has a **Share data**
+button, shown when the app is connected to the CaLab community backend. It shares the
+recording through CaLab storage, into your personal space or one of your labs. Who sees it:
+you, the members of that lab (if you pick one) and the CaLab team; nothing is public. The
+CaLab team reviews each share, then backs it up to the lab server. Tick **The CaLab team may
+use this recording to develop and benchmark CaLab tools** to allow that (off by default).
+
+Nothing is uploaded until you sign in with your email, fill in the form (title, indicator,
+species, brain region, scope) and tick both consent boxes. The raw frames are then compressed
+without loss in the browser (about 1.65x smaller) and uploaded with `timeStamps.csv` (if the
+recording has one) and the file names, never folder paths. A share holds up to 500 GB, and
+you can have 3 shares uploading or awaiting review at a time; the form says when a limit is
+reached. **My shared recordings** lists your cala shares with their status (uploading,
+awaiting review, approved, backed up, rejected, deleted) and lets you delete one at any time;
+the Storage page (linked there) manages all your shares and your labs.
 
 ## Known limitations
 

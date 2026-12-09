@@ -3,6 +3,7 @@
  * Config files (`calab-config`) and the setup page's params: load, validation, unknown keys,
  * save with sources, the bound settings, and the µm cell diameter against the engine's own rule.
  */
+import { LOOKBACK_LEVELS, lookbackLevelParams, type LookbackLevel } from '../lib/lookback-level.ts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -658,7 +659,6 @@ describe('params ranges', () => {
       { discover: { accept_z: -1 } },
       { compute: { visit_workers: 65 } },
       { motion: { max_shift_um: -1 } },
-      { settle: { background: { cap: 0.667 } } },
       { preprocess: { fov: { rel_threshold: 0 } } },
       { preprocess: { fov: { rel_threshold: 1 } } },
       { discover: { support_alpha: 0 } },
@@ -678,23 +678,34 @@ describe('params ranges', () => {
       for (const factorSettle of [false, true])
         for (const visitMode of ['fixed', 'auto'] as const)
           for (const finalSettleLevel of ['thorough', 'standard', 'quick'] as const)
-            for (const settleCap of [0, 0.5, 1, 2] as const)
-              for (const repeatable of [false, true]) {
-                const layer = runParamsLayer({
-                  lookback,
-                  factorSettle,
-                  visitMode,
-                  flatField: true,
-                  finalSettleLevel,
-                  settleCap,
-                  repeatable,
-                  findNewCells: true,
-                  extract: !repeatable,
-                  qc: true,
-                });
-                expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
-                expect(wasmRefusal(layer)).toBeNull();
-              }
+            for (const repeatable of [false, true]) {
+              const layer = runParamsLayer({
+                lookback,
+                factorSettle,
+                visitMode,
+                flatField: true,
+                finalSettleLevel,
+                repeatable,
+                findNewCells: true,
+                extract: !repeatable,
+                qc: true,
+              });
+              expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+              expect(wasmRefusal(layer)).toBeNull();
+            }
+    // Every Look-back level's params.
+    for (const level of Object.keys(LOOKBACK_LEVELS) as LookbackLevel[]) {
+      const p = lookbackLevelParams(level);
+      const layer = runParamsLayer({
+        lookback: p.enabled,
+        ...(p.rate !== undefined ? { lookbackRate: p.rate } : {}),
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+      });
+      expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+      expect(wasmRefusal(layer)).toBeNull();
+    }
   });
 
   it('the engine refuses a derived footprint out of range, as the form does', () => {
@@ -741,7 +752,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 2,
         app: 'cala',
-        params_version: 8,
+        params_version: 10,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: {
           '/scales/cell_diameter_px': 'file:v4.json',
@@ -782,6 +793,43 @@ describe('createParamLayers', () => {
       expect(p.source('/lookback/enabled')).toBe('ui');
       p.clear();
       expect(lookback()).toBe(true);
+      dispose();
+    });
+  });
+
+  it('a bound setting with a default of its own is set or unset, whatever its value', () => {
+    createRoot((dispose) => {
+      let rate: number | null = null;
+      let own = 0;
+      const p = createParamLayers({
+        '/lookback/rate': {
+          get: () => rate ?? own,
+          set: (v) => (rate = v as number),
+          own: { default: () => own, isSet: () => rate !== null, unset: () => (rate = null) },
+        },
+      });
+      // Unset: its own default, read as a default and never saved, whatever the schema's is.
+      expect(p.value('/lookback/rate')).toBe(0);
+      expect(p.source('/lookback/rate')).toBe('default');
+      expect(p.requested()).toEqual({});
+      own = 1;
+      expect(p.value('/lookback/rate')).toBe(1);
+      // A project layer at the schema's default value still sets it.
+      p.setBase([{ tag: 'project', layer: { lookback: { rate: 1 } } }]);
+      expect(rate).toBe(1);
+      expect(p.source('/lookback/rate')).toBe('project');
+      p.setBase([]);
+      expect(rate).toBeNull();
+      // Set elsewhere in the app (no layer): asked for, even at its default value.
+      rate = 1;
+      expect(p.source('/lookback/rate')).toBe('ui');
+      expect(p.requested()).toEqual({ lookback: { rate: 1 } });
+      p.reset('/lookback/rate');
+      expect(rate).toBeNull();
+      p.load(loaded('{"params": {"lookback": {"rate": 1}}}', 'f.json'));
+      expect(rate).toBe(1);
+      p.clear();
+      expect(rate).toBeNull();
       dispose();
     });
   });

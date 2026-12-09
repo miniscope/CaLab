@@ -11,7 +11,16 @@ import { RunRecord } from '../lib/run-record.ts';
 import type { SessionTransform } from '../lib/session-boundary.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import { buildAvi, expectedPixels, makeFile } from './synth-avi.ts';
-import { FRAMES, H, liveRun, openAvi, OPTIONS, W } from './lookback-fixtures.ts';
+import {
+  discoverKeeps,
+  FRAMES,
+  H,
+  keepAsDiscoverAt,
+  liveRun,
+  openAvi,
+  OPTIONS,
+  W,
+} from './lookback-fixtures.ts';
 import { initTestWasm } from './wasm-test.ts';
 import { DEFAULT_PARAMS } from './params-fixtures.ts';
 
@@ -42,6 +51,7 @@ describe('LookbackReader', () => {
     reader.setBackState(live.before.get(24)!);
     const px = W * H;
     const y = new Float32Array(3 * px);
+    keepAsDiscoverAt(reader, live.steps, 24);
     const solved = await reader.serve(
       [24, 25, 26].map((frame) => ({ frame, block: 1 })),
       y,
@@ -55,9 +65,11 @@ describe('LookbackReader', () => {
     expect(Array.from(z)).toEqual(Array.from(live.out.subarray(27 * px, 28 * px)));
     // A new block starts from the newest state: frame 48 from C's state before it.
     reader.setBackState(live.before.get(48)!);
+    keepAsDiscoverAt(reader, live.steps, 48);
     await reader.serve([{ frame: 48, block: 2 }], z);
     expect(Array.from(z)).toEqual(Array.from(live.out.subarray(48 * px, 49 * px)));
     // The check has teeth: frame 24 from a later state is not what Discover saw.
+    keepAsDiscoverAt(reader, live.steps, 24);
     await reader.serve([{ frame: 24, block: 3 }], z);
     expect(Array.from(z)).not.toEqual(Array.from(live.out.subarray(24 * px, 25 * px)));
     expect(z.some((v) => v !== 0)).toBe(true);
@@ -88,6 +100,7 @@ describe('LookbackReader', () => {
     reader.setFlatField(map, 1);
     const y = new Float32Array(3 * px);
     const frames = [24, 25, 26].map((frame) => ({ frame, block: 1 }));
+    keepAsDiscoverAt(reader, live.steps, 24);
     reader.solve(await reader.prepare(frames, y, { flat: 0, state: 24 }));
     expect(Array.from(y)).toEqual(Array.from(live.out.subarray(24 * px, 27 * px)));
     // Unpinned, the same frames come from the newest inputs: not what Discover saw.
@@ -213,6 +226,7 @@ describe('LookbackReader', () => {
     };
     // Direct: the final back state in hand, library a for the first request, b for the second.
     const direct = await open();
+    const keepVersion = keepAsDiscoverAt(direct.reader, live.steps, 24);
     direct.reader.setBackState(live.before.get(24)!);
     direct.reader.setLibrary(a.version, a.bytes);
     const d1 = await direct.reader.serve(
@@ -252,8 +266,17 @@ describe('LookbackReader', () => {
     });
     await tick();
     service.handleSlow({ type: 'library', session: 1, version: a.version, bytes: a.bytes });
+    for (const k of discoverKeeps(live.steps))
+      service.handleSlow({ type: 'keep', session: 1, version: k.version, mask: k.mask.slice() });
     const items = (frames: number[]) => Float64Array.from(frames.flatMap((f) => [f, 1, 0]));
-    service.handleSlow({ type: 'request', session: 1, id: 1, items: items([24, 25]), final: true });
+    service.handleSlow({
+      type: 'request',
+      session: 1,
+      id: 1,
+      items: items([24, 25]),
+      final: true,
+      keepVersion,
+    });
     service.handleSlow({
       type: 'request',
       session: 1,
@@ -261,6 +284,7 @@ describe('LookbackReader', () => {
       items: items([26, 27]),
       final: true,
       hold: true,
+      keepVersion,
     });
     await tick();
     expect(answers).toHaveLength(0);
@@ -283,29 +307,6 @@ describe('LookbackReader', () => {
     svc.src.dispose();
   });
 
-  it('a frame marked to skip is still preprocessed, so its block runs on', async () => {
-    const live = await liveRun();
-    const batches = live.steps.filter((s) => s.kind === 'batch');
-    const src = await openAvi();
-    const reader = new LookbackReader(src);
-    reader.setParams(DEFAULT_PARAMS);
-    for (const s of batches)
-      reader.pushRows(s.start, s.dy, s.dx, s.flags, s.flickerOffset, s.flickerGain);
-    reader.setBackState(live.before.get(24)!);
-    const px = W * H;
-    const y = new Float32Array(3 * px);
-    // (The settle during Discover marks held-out frames: not solved, never fitted.)
-    const solved = await reader.serve(
-      [24, 25, 26].map((frame) => ({ frame, block: -1_000_001 })),
-      y,
-      Uint8Array.of(0, 1, 0),
-    );
-    expect(solved.version).toBe(0);
-    expect(Array.from(y)).toEqual(Array.from(live.out.subarray(24 * px, 27 * px)));
-    reader.dispose();
-    src.dispose();
-  });
-
   it('a settle chunk never disturbs the need-driven block: its preprocessor goes on across the chunk', async () => {
     const live = await liveRun();
     const batches = live.steps.filter((s) => s.kind === 'batch');
@@ -318,13 +319,13 @@ describe('LookbackReader', () => {
     const px = W * H;
     const z = new Float32Array(px);
     // Need-driven block 1 in 1-frame requests, with a settle chunk (its own block seq) in between.
+    keepAsDiscoverAt(reader, live.steps, 24);
     await reader.serve([{ frame: 24, block: 1 }], z);
     await reader.serve([{ frame: 25, block: 1 }], z);
     const y = new Float32Array(2 * px);
     await reader.serve(
       [8, 9].map((frame) => ({ frame, block: -1_000_001 })),
       y,
-      Uint8Array.of(0, 1),
     );
     await reader.serve([{ frame: 26, block: 1 }], z);
     // As Discover saw it: block 1 went on from frame 25, not from the live state again.

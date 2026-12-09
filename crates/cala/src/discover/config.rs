@@ -117,7 +117,7 @@ impl EditScope {
     pub fn grows(self) -> bool {
         self == EditScope::All
     }
-    /// Whether cells may be removed by the keep tests and probation.
+    /// Whether cells may be removed by the keep tests.
     pub fn prunes(self) -> bool {
         self != EditScope::Refine
     }
@@ -234,9 +234,6 @@ pub struct SlowLoopConfig {
     /// Transients after birth that move a cell from probation to
     /// established (with no more failed than passed probes).
     pub establish_events: u32,
-    /// A cell without a single transient this many frames after its birth
-    /// is deleted: no evidence since its birth.
-    pub probation_frames: u64,
     /// Keep test on probe frames (held-out frames after a cell's birth on
     /// which its fast-loop trace peaks beyond `event_z` σ): a probe passes
     /// when dropping the cell raises that frame's χ² by more than a noise
@@ -430,7 +427,6 @@ impl Default for SlowLoopConfig {
             ledger_scale_rate: 0.01,
             ledger_max_freeze_frames: 100,
             establish_events: 3,
-            probation_frames: 4800,
             keep_z: 2.0,
             delete_fails: 4,
             fail_ratio: 4.0,

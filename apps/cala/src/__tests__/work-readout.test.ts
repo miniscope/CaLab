@@ -32,6 +32,7 @@ function setup() {
       gatePace: () => 0,
       paceStats: () => null,
       visitMaxFps: () => null,
+      needRate: () => 1,
     });
     return { readout, setSt, calls };
   });

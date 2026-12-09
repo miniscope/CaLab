@@ -12,7 +12,6 @@
  * carries the pipeline `session`; stale ones are dropped.
  */
 import type { FlatFieldMap } from '../lib/flat-field.ts';
-import type { GovernorStatus } from '../lib/settle-governor.ts';
 import type { LookbackTiming } from '../lib/work-meter.ts';
 import type { FolderEntry, SessionInput } from '../lib/frame-source.ts';
 import type { SessionTransform } from '../lib/session-boundary.ts';
@@ -47,12 +46,6 @@ export type SlowToLookback =
       id: number;
       items: Float64Array;
       /**
-       * Per frame, 1: preprocess it (the block's preprocessor runs on) but do
-       * not solve it (a held-out frame of the settle during Discover, which
-       * never reaches fitting). Absent: solve every frame.
-       */
-      skip?: Uint8Array;
-      /**
        * The end settle: read nothing before the main thread's `final` (the
        * last back state and flat-field map are in), so every settle frame is
        * preprocessed from the same inputs whatever the machine's speed.
@@ -75,7 +68,26 @@ export type SlowToLookback =
        * Absent: the newest in hand.
        */
       pins?: LookbackPins;
+      /**
+       * The keep region (`KeepRegion.version`, sent before as `keep`) the slow loop held when it
+       * issued the request: the frames are 0 outside it and solved with the library cropped to it.
+       * Absent: the sensor FOV mask (no keep sent yet).
+       */
+      keepVersion?: number;
+      /**
+       * Discover's look-back on factors (`MainToLookback` `discover-factors`): the stream frames
+       * the slow loop had seen when the request was taken, which decides each frame's source
+       * (`FactorTap`). Absent: the Final settle's requests, and look-back on the file.
+       */
+      at?: number;
     }
+  /** Discover's keep region `version` (1 = kept; a copy, transferred), ahead of the requests issued under it. */
+  | { type: 'keep'; session: number; version: number; mask: Uint8Array }
+  /**
+   * Discover's look-back on factors: the slow loop has seen `at` stream frames, and every later
+   * request is taken at `at` or more (the open window's frames before it can go).
+   */
+  | { type: 'seen'; session: number; at: number }
   /** Solve the `hold` request `id` now, with the newest library that came before this message. */
   | { type: 'solve'; session: number; id: number }
   /** Give up the `hold` request `id` (Stop, cancelled requests): it is not answered. */
@@ -127,10 +139,16 @@ export type LookbackToSlow =
       traces: Float32Array;
       /** The background coefficients of the same solve, frame after frame (absent: no cells). */
       background?: Float32Array;
+      /** Frames this worker's trace solve met with a non-finite pixel so far (absent: not counted). */
+      framesWithMissing?: number;
       /** What the worker spent on this answer (instrumentation only; absent: not reported). */
       timing?: LookbackTiming;
       /** When the worker posted it, epoch ms (instrumentation only: the `?debug` relay timing). */
       postedAt?: number;
+      /** Discover's look-back on factors: frames from written windows and from the open one (absent: from the file). */
+      from?: { written: number; open: number };
+      /** Discover's look-back reads the file from this answer on: why the factors cannot serve it. */
+      fileReason?: string;
     }
   /**
    * The answer to a `window` request: the window's factor file and its traces. No pooled buffer
@@ -179,12 +197,28 @@ export type FactorSource = {
   factors: { folder: string; windows: CompressedWindow[]; width: number; height: number };
 };
 
+/**
+ * A live stream's Discover with look-back: there is no recording to open. Its look-back reads
+ * the factors the stream compresses (`discover-factors`, worker 0 only); a request the factors
+ * cannot serve fails. `width` x `height`: the stream's frames as the compressor gets them (binned).
+ */
+export type StreamSource = { stream: { width: number; height: number } };
+
 /** Main thread -> look-back worker. */
 export type MainToLookback =
   /** The port to the slow worker (transferred). */
   | { type: 'connect'; port: MessagePort }
+  /** The port from the compress worker (`CompressToLookback`, worker 0 only; transferred). */
+  | { type: 'tap'; port: MessagePort }
   /**
-   * A Discover run with look-back starts: open the recording. `prune`: a
+   * Discover's look-back of this run reads the factors (the compress worker taps them): requests
+   * with `at` are served from the run's `FactorTap`, the Final settle's as before. Sent before
+   * the run's first frame.
+   */
+  | { type: 'discover-factors'; session: number }
+  /**
+   * A Discover run with look-back starts: open the recording (a live stream: nothing to open,
+   * `StreamSource`; the Final settle on a stream's factors: `FactorSource`). `prune`: a
    * settle-pool worker, which serves the current session only, keeps the
    * back states of the newest two sessions only (worker 0 keeps every
    * session's, for the Final settle). `params`: the run's resolved params
@@ -194,7 +228,7 @@ export type MainToLookback =
   | {
       type: 'begin';
       session: number;
-      source: LookbackSource | FactorSource;
+      source: LookbackSource | FactorSource | StreamSource;
       prune?: boolean;
       params?: string;
     }
@@ -265,46 +299,22 @@ export interface LookbackStatus {
   capped: boolean;
   /** The settle pass (absent until it starts). */
   settle?: SettleStatus;
-  /** Settle during Discover (absent: off for this run). */
-  csettle?: BgSettleStatus;
   /** Look-back stopped by an error (Discover goes on without it). */
   error?: string;
+  /**
+   * Discover's look-back frames by source: rebuilt from written factor windows, the open
+   * window's quantized live frames, and re-read from the file (absent: no answer yet).
+   */
+  source?: LookbackSourceCounts;
 }
 
-/**
- * Settle during Discover (frames only; `SlowRunner`): saved
- * frames re-read while Discover runs, spread over the history seen so far.
- */
-export interface BgSettleStatus {
-  /** The ceiling: re-read frames per live frame the slow loop observes. */
-  rate: number;
-  /** Frames asked of the look-back worker. */
-  requested: number;
-  /** Frames that came back and went into the footprint statistics. */
-  fit: number;
-  /** Held-out frames (re-read, never solved or fitted). */
-  heldOut: number;
-  /** Frames dropped (their library version was gone, or none was published yet). */
-  dropped: number;
-  /** Live frames the slow loop observed in Discover (what the ceiling is counted against). */
-  live: number;
-  /** Answers handled, and the slow worker's time on them, ms (in all, and the longest stretch without giving way). */
-  answers: number;
-  answerMs: number;
-  maxBlockMs: number;
-  /** Frames per piece when the slow worker gives way inside an answer (0: whole answers). */
-  yieldFrames: number;
-  /** Pool look-back workers serving the settle now (0: it takes turns on worker 0). Absent: not reported. */
-  settleWorkers?: number;
-  /**
-   * Why the settle stopped: on worker 0 it is off for the rest of Discover; for a pool worker
-   * (see `workersLost`) it is the cause of the latest one lost. Absent: nothing stopped.
-   */
-  error?: string;
-  /** Pool workers left out of the settle after a failed request (absent: none). */
-  workersLost?: number;
-  /** The settle governor's state (absent: governor off, the per-live-frame dose). */
-  governor?: GovernorStatus;
+/** Discover's look-back frames by source (`LookbackStatus.source`). */
+export interface LookbackSourceCounts {
+  written: number;
+  open: number;
+  file: number;
+  /** Discover's look-back was to read the factors and reads the file instead: why. */
+  fileReason?: string;
 }
 
 /**
