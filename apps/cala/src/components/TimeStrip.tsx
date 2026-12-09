@@ -31,7 +31,6 @@ import { normalizeCurve, planLine } from '../lib/speed-schedule.ts';
 import { WORK_KINDS, workByKind, type WorkKind } from '../lib/work-meter.ts';
 import {
   bandPath,
-  BG_SETTLE_GROUND,
   KIND_COLOR,
   linePath,
   planPath,
@@ -45,7 +44,6 @@ import {
   type StripLayout,
 } from '../lib/work-display.ts';
 import { RunStrip, type HistoryUi } from './HistoryPanel.tsx';
-import { kindFill } from './WorkDisplay.tsx';
 
 /** Live figures refresh at most this often, ms (2 Hz). */
 const SAMPLE_MS = 500;
@@ -77,7 +75,6 @@ const emptyValues = (): Record<WorkKind, number> => ({
   live: 0,
   discovery: 0,
   lookback: 0,
-  bgSettle: 0,
   finalSettle: 0,
 });
 
@@ -353,7 +350,6 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
     if (!armed && curve.normalize && n > 0 && Number.isFinite(n))
       points = normalizeCurve(curve.curve, {
         totalFrames: n,
-        cap: s().bgSettleOn() ? s().bgSettleCeiling() : 0,
         ...liveNow,
         maxFps: s().workMaxFps() > 0 ? s().workMaxFps() : null,
       }).curve.points;
@@ -513,16 +509,6 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
             data-testid="work-strip"
           >
             <defs>
-              <pattern
-                id="cala-work-hatch"
-                width="5"
-                height="5"
-                patternUnits="userSpaceOnUse"
-                patternTransform="rotate(45)"
-              >
-                <rect width="5" height="5" style={{ fill: BG_SETTLE_GROUND }} />
-                <rect width="2" height="5" style={{ fill: KIND_COLOR.bgSettle }} />
-              </pattern>
               <clipPath id="cala-tstrip-discover">
                 <rect x={disc().x0} y={0} width={disc().x1 - disc().x0} height={GEO.height} />
               </clipPath>
@@ -636,7 +622,7 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
               <path class="cala-tstrip__line cala-tstrip__line--achieved" d={snap().achieved} />
             </g>
             <For each={snap().bands}>
-              {(b) => <path d={b.d} style={{ fill: kindFill(b.kind, 'svg') }} data-kind={b.kind} />}
+              {(b) => <path d={b.d} style={{ fill: KIND_COLOR[b.kind] }} data-kind={b.kind} />}
             </For>
             <For each={snap().marks}>
               {(m) => (

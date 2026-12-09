@@ -7,19 +7,17 @@
  * drops frames instead of queueing them). Pausing simply stops requesting.
  *
  * Its parts: playback (`playback-controller.ts`), the flat field (`flat-field-store.ts`), the
- * Speed control (`speed-control-store.ts`), Background settle (`bg-settle-store.ts`) and the work
+ * Speed control (`speed-control-store.ts`), the settle pool (`settle-pool-store.ts`) and the work
  * readout (`work-readout-store.ts`). This store owns the run's lifecycle and wires them.
  */
 import type { FovProjections } from './fov-projection.ts';
 import {
-  isBackgroundCap,
   runParams as parseRunParams,
   mergeLayers,
   repeatableAsked,
   runParamsLayer,
   spatialBinningOf,
   binnedSize,
-  type BackgroundCap,
   type ParamsLayer,
 } from './run-params.ts';
 import { createMemo, createSignal, untrack } from 'solid-js';
@@ -62,7 +60,7 @@ import {
   finalSettleLevel,
   SETTLE,
 } from './settle.ts';
-import { createBgSettleControl } from './bg-settle-store.ts';
+import { createSettlePoolControl } from './settle-pool-store.ts';
 import { createSpeedControl, SPEED_PARAM_KEYS, type SpeedParams } from './speed-control-store.ts';
 import { createWorkReadout } from './work-readout-store.ts';
 import { visitRateCap, visitRateMode } from './visit-rate.ts';
@@ -581,17 +579,15 @@ export function createPipelineStore(
    * whenever a visit worker is free): `?debug&settlevisits=` sets it (measurement).
    */
   let settleVisits: number = SETTLE.visitRate;
-  const bgSettle = createBgSettleControl({
+  const settlePool = createSettlePoolControl({
     lookbackFeed,
     lookbackSession: () => lookbackSession,
     status,
     processed,
-    runHistory,
     paceRun: () => speed.paceRun(),
     paceFps: () => speed.paceFps(),
-    live: () => flat.identity?.()?.live === true,
   });
-  const { settleCap, tellSettlePace } = bgSettle;
+  const { tellSettlePace } = settlePool;
   const speed = createSpeedControl({
     client,
     clock,
@@ -600,7 +596,6 @@ export function createPipelineStore(
     runHistory,
     identity: () => flat.identity?.(),
     lookbackFeed,
-    settleCap,
     tellSettlePace,
     floor: () => workReadout.floor(),
     runMaxFps: () => workReadout.runMaxFps(),
@@ -836,7 +831,6 @@ export function createPipelineStore(
         extract: live ? true : untrack(extractAfterDiscover),
         qc,
         repeatable: rep,
-        ...(isBackgroundCap(settleCap()) ? { settleCap: settleCap() as BackgroundCap } : {}),
         speed: ranSpeed(live),
         base: baseLayer,
       });
@@ -875,8 +869,7 @@ export function createPipelineStore(
         const flatLatest = flatStore.flatFieldMap();
         // The map in force from the run's first frame (a stored one), as map 0.
         if (flatLatest) lookbackFeed!.flatField(session, flatLatest, 0);
-        // The cap and the target before the run's init (the slow worker keeps them across runs).
-        lookbackFeed!.cap?.(settleCap());
+        // The target before the run's init (the slow worker keeps it across runs).
         tellSettlePace();
       }
       // Discover's look-back reads the factors this run compresses (a recording on the factor
@@ -896,11 +889,6 @@ export function createPipelineStore(
           ...normalizeRunCells({
             lookback: lb,
             lookbackFactors: lbFactors,
-            // Background settle is off: Discover's look-back on the factors refines footprints
-            // instead (tools/cala-eval/results/2026-12-09-lookback-on-factors.md).
-            csettle: false,
-            csettleYield: bgSettle.bgSettleYield(),
-            csettleNeedFirst: bgSettle.bgSettleNeedFirst(),
             factorSettle: runPlan.factorSettle,
             factorFile: runPlan.factorFile,
             settleFraction: FINAL_SETTLE_LEVELS[finalSettleLevelSig()].fraction,
@@ -1109,8 +1097,8 @@ export function createPipelineStore(
     setFrameExtract(on: boolean): void {
       frameExtract = on;
     },
-    /** `?debug&lbpoolmax`: the settle pool starts at Max too (measurement). */
-    setPoolAtMax: bgSettle.setPoolAtMax,
+    /** `?debug&lbpoolmax`: the settle pool starts with Discover (measurement). */
+    setPoolAtMax: settlePool.setPoolAtMax,
     /** `?debug&gpucheck=N`: windows of a GPU run the CPU compresses too (0: none). */
     setGpuCheck(windows: number): void {
       gpuCheck = windows;
@@ -1131,13 +1119,6 @@ export function createPipelineStore(
     /** The level the current run started with (the selection before any run); what the run record names. */
     runFinalSettleLevel: () => runLevel ?? finalSettleLevelSig(),
     setFinalSettleLevel: (level: unknown) => setFinalSettleLevelSig(finalSettleLevel(level)),
-    /** Settle during Discover (only with look-back): the settings for the next Discover start. */
-    bgSettleOn: bgSettle.bgSettleOn,
-    /** Background settle on or off (off = cap 0); during a run too. */
-    setBgSettleOn: bgSettle.setBgSettleOn,
-    bgSettleCeiling: bgSettle.bgSettleCeiling,
-    /** The cap, re-read frames per live frame (`BG_SETTLE.rates`); during a run too. */
-    setBgSettleCeiling: bgSettle.setBgSettleCeiling,
     /**
      * The frame worker's pacing readouts (gate wait, lateness dropped, re-anchors) of the newest
      * gate run; null before the first readout of a run (a run that never had a target has none).
@@ -1247,25 +1228,17 @@ export function createPipelineStore(
     paceFromUrl: speed.paceFromUrl,
     /** The target speed this run is paced at (0: Max, and always 0 for a live stream, which a target does not pace). */
     targetNow: speed.targetNow,
-    /** The settle cap in force for this run (0: Off; always 0 for a live stream). */
-    capNow: bgSettle.capNow,
-    /** Called with the new settle cap, the frame reached and what set it, whenever it changes (the run record's log). */
-    onCapChange: bgSettle.onCapChange,
     /** Called with the new target speed, the frame reached and what set it, whenever `setPaceFps` runs (the run record's log). */
     onPaceChange: speed.onPaceChange,
     /** Called about once a second while the slow loop reports: the governor's limit, the Max estimate and the floor (the run record's log). */
     onWorkSample: workReadout.onWorkSample,
-    /** Called once per run when its settle pool starts: the pool workers and the frame reached. */
     /** The Final settle on the recording's factors begins: start the settle pool for it (`startFactorPool`). */
-    startFactorPool: bgSettle.startFactorPool,
+    startFactorPool: settlePool.startFactorPool,
     /** The final library is out: end a pool started for the Final settle (`endFactorPool`). */
-    endFactorPool: bgSettle.endFactorPool,
-    onPoolStart: bgSettle.onPoolStart,
+    endFactorPool: settlePool.endFactorPool,
+    /** Called once per run when its settle pool starts: the pool workers and the frame reached. */
+    onPoolStart: settlePool.onPoolStart,
     smoothPlayback: playbackCtl.smoothPlayback,
-    bgSettleYield: bgSettle.bgSettleYield,
-    bgSettleNeedFirst: bgSettle.bgSettleNeedFirst,
-    setBgSettleNeedFirst: bgSettle.setBgSettleNeedFirst,
-    setBgSettleYield: bgSettle.setBgSettleYield,
     setResidual,
     /**
      * The view the FOV shows (null: none, or one that is not a frame of the batch, like the residual):

@@ -26,12 +26,7 @@ import type { LookbackTiming } from './work-meter.ts';
 /** What the look-back worker serves requests with (`LookbackReader` or `FactorReader`). */
 export interface FrameServer {
   setLibrary(version: number, bytes: Uint8Array): void;
-  serve(
-    frames: LookbackFrame[],
-    out: Float32Array,
-    skip?: ArrayLike<number>,
-    opts?: ServeOptions,
-  ): Promise<LookbackSolved>;
+  serve(frames: LookbackFrame[], out: Float32Array, opts?: ServeOptions): Promise<LookbackSolved>;
   /** Discover's keep region `version` (1 = kept), ahead of the requests issued under it (absent: not used). */
   setKeep?(version: number, mask: Uint8Array): void;
   /**
@@ -188,7 +183,6 @@ export class FactorReader implements FrameServer {
   async serve(
     frames: LookbackFrame[],
     out: Float32Array,
-    skip?: ArrayLike<number>,
     opts?: ServeOptions,
   ): Promise<LookbackSolved> {
     if (out.length < frames.length * this.px)
@@ -251,7 +245,7 @@ export class FactorReader implements FrameServer {
       }
       // As the live frames under the keep: 0 outside it.
       if (keep) for (let p = 0; p < keep.length; p++) if (!keep[p]) y[p] = 0;
-      if (!solver || cells === 0 || skip?.[i]) continue;
+      if (!solver || cells === 0) continue;
       const s0 = performance.now();
       traces.set(solver.processFrames(y, 1), i * cells);
       const bg = solver.lastBackground();

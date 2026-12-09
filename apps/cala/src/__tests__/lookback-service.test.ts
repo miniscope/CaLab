@@ -67,9 +67,9 @@ function fakeReader() {
         timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
       };
     },
-    async serve(frames, out, skip) {
+    async serve(frames, out) {
       reader.applyLibrary();
-      return reader.solve(await reader.prepare(frames, out), skip);
+      return reader.solve(await reader.prepare(frames, out));
     },
     dispose: () => {},
   };
@@ -696,7 +696,7 @@ describe("LookbackService: Discover's look-back on factors", () => {
         taps++;
         const server: FrameServer = {
           setLibrary: () => {},
-          async serve(frames, out, _skip, opts) {
+          async serve(frames, out, opts) {
             await tap.reach(opts!.at!);
             if (tap.gone !== null) {
               const { FactorsUnavailable } = await import('../lib/factor-tap.ts');

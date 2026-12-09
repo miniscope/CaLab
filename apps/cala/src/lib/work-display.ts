@@ -8,7 +8,6 @@
  */
 import { SPEED_SCALE } from './speed-track.ts';
 import {
-  BG_SETTLE_GROUND,
   FAST_STAGE_NAMES,
   IDLE_COLOR,
   KIND_COLOR,
@@ -24,10 +23,7 @@ import {
 } from './work-meter.ts';
 
 /** Colours of the kinds (defined next to their labels in `work-meter.ts`, shared with the History series). */
-export { BG_SETTLE_GROUND, IDLE_COLOR, KIND_COLOR };
-
-/** Background settle's HTML fill: stripes of the settle hue over its tint, so it differs from Final settle by more than colour. */
-export const BG_SETTLE_HATCH = `repeating-linear-gradient(135deg, ${BG_SETTLE_GROUND} 0 3px, ${KIND_COLOR.bgSettle} 3px 5px)`;
+export { IDLE_COLOR, KIND_COLOR };
 
 /** Where the Final settle segment sits: a fixed quarter of the strip's width (PI decision Q8). */
 export const FINAL_SEGMENT_SHARE = 0.25;
@@ -102,7 +98,7 @@ export function rowTitle(w: WorkerKindShares): string {
   if (w.group === 'compress')
     return 'Compresses the preprocessed frames into factors, which the settle and Extract read back. Its time waiting on the GPU is not counted.';
   if (w.name.startsWith('Settle worker '))
-    return 'A helper that runs the Background settle, and the Final settle at the end.';
+    return 'A helper that runs the Final settle at the end of Discover.';
   return 'Look-back: re-reads earlier frames for each new cell so its footprint and trace are complete.';
 }
 

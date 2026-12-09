@@ -298,43 +298,11 @@ export function settleChange(
   };
 }
 
-// ---- settle during Discover ("Background settle", frames only) ----
-
-/**
- * Settle during Discover ("Background settle"; on whenever a look-back
- * Discover's target is below Max, up to the cap; qc_eval's arm `CS2F`,
- * `--csettle 0.667 --csettle-mode frames`; tools/cala-eval/results/
- * 2026-11-20-concurrent-settle2.md and 2026-11-21-concurrent-settle3.md):
- * while a look-back Discover runs, the look-back worker also re-reads saved
- * frames spread over the history seen so far; each is solved with the
- * current library and updates the footprint statistics, and Discover's
- * ordinary visits do the refining. No settle visits, no quiet rule; held-out
- * frames never reach fitting. The Final settle still runs after the last frame.
- */
-export const BG_SETTLE = {
-  /** The default cap: re-read frames per live frame the slow loop observes (0 = Off). */
-  rate: 2,
-  /** The ceilings a user can pick (lower = less work beside the live frames). */
-  rates: [2, 1, 0.5],
-  /** Frames per request, read in a row (one chunk of the engine's `SettleSched`). */
-  chunk: 16,
-  /** More than this many chunks waiting for a worker: the readout names who falls behind. */
-  bankChunks: 4,
-} as const;
-
-/** A valid ceiling from a setting or URL value: one of `BG_SETTLE.rates`, else the default. */
-export function bgSettleRate(v: unknown): number {
-  const n = typeof v === 'string' && v.trim() !== '' ? Number(v) : v;
-  return (BG_SETTLE.rates as readonly unknown[]).includes(n) ? (n as number) : BG_SETTLE.rate;
-}
-
 /**
  * Settle look-back workers besides worker 0 (the settle pool's S; beta speed
- * control, section 1 "Pool size"): one more worker
- * on machines with at least `minCores` logical cores, else none, and one
- * worker takes turns). Started the first time a run's target goes below Max,
- * or at Discover's end for a Final settle on the recording's factors (at Max
- * too).
+ * control, section 1 "Pool size"): one more worker on machines with at least
+ * `minCores` logical cores, else none. Started at Discover's end for a Final
+ * settle on the recording's factors (or with Discover under `?debug&lbpoolmax`).
  *
  * S depends on the logical core count alone (`navigator.hardwareConcurrency`,
  * which the run record keeps as `machine.hardware_concurrency`, next to

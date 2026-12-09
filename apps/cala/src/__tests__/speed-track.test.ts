@@ -16,24 +16,6 @@ import {
   stepToFps,
   TRACK_STEPS,
 } from '../lib/speed-track.ts';
-import type { GovernorStatus } from '../lib/settle-governor.ts';
-
-const gov = (o: Partial<GovernorStatus> = {}): GovernorStatus => ({
-  rate: 122,
-  limit: 'look-back',
-  target: 80,
-  paused: false,
-  achieved: 80.1,
-  capFps: 160,
-  cap: 2,
-  deliveredFps: 122,
-  busy: 0.9,
-  credit: 0,
-  halvings: 0,
-  slowHalvings: 0,
-  backlog: 0,
-  ...o,
-});
 
 describe('track mapping', () => {
   it('maps the ends and is logarithmic', () => {
@@ -94,13 +76,12 @@ describe('persisted settings', () => {
   });
 
   it('keeps valid fields and replaces invalid ones one by one', () => {
-    expect(parseSpeedSettings(JSON.stringify({ mode: 'fixed', fixedFps: 80, cap: 0.5 }))).toEqual({
+    expect(parseSpeedSettings(JSON.stringify({ mode: 'fixed', fixedFps: 80 }))).toEqual({
       ...SPEED_DEFAULTS,
       mode: 'fixed',
       fixedFps: 80,
-      cap: 0.5,
     });
-    expect(parseSpeedSettings(JSON.stringify({ mode: 'turbo', fixedFps: 9999, cap: 3 }))).toEqual(
+    expect(parseSpeedSettings(JSON.stringify({ mode: 'turbo', fixedFps: 9999 }))).toEqual(
       SPEED_DEFAULTS,
     );
     expect(parseSpeedSettings(JSON.stringify({ mode: 'curve', preset: 'step-down' }))).toEqual({
@@ -112,7 +93,7 @@ describe('persisted settings', () => {
       ...SPEED_DEFAULTS,
       mode: 'curve',
     });
-    expect(parseSpeedSettings(JSON.stringify({ mode: 'fixed', cap: 3 }))).toEqual({
+    expect(parseSpeedSettings(JSON.stringify({ mode: 'fixed', fixedFps: 9999 }))).toEqual({
       ...SPEED_DEFAULTS,
       mode: 'fixed',
     });
@@ -124,38 +105,15 @@ describe('persisted settings', () => {
 });
 
 describe('status text', () => {
-  const base = { running: true, target: 80, floor: 60, governor: gov(), settleOn: true };
+  const base = { running: true, target: 80, floor: 60 };
 
-  it('says on target with the settle rate and limit', () => {
-    const t = speedStatusText(base);
-    expect(t).toContain('On target.');
-    expect(t).toContain('122 re-read frames/s = 1.52 per live frame (cap 2)');
-    expect(t).toContain('limited by: look-back');
-  });
-
-  it('names Discover when the target is missed', () => {
-    const t = speedStatusText({ ...base, governor: gov({ achieved: 51 }) });
-    expect(t).toContain('Achieved 51');
-    expect(t).toContain('Discover is the limit');
-    expect(t).not.toContain('On target');
-  });
-
-  it('says Background settle is off when the cap is off', () => {
-    expect(speedStatusText({ ...base, settleOn: false })).toContain('Background settle is off');
+  it('has no line while running paced', () => {
+    expect(speedStatusText(base)).toBe('');
   });
 
   it('has a line for Max and for a run that has not started', () => {
     expect(speedStatusText({ ...base, target: 0 })).toContain('Max');
     expect(speedStatusText({ ...base, running: false })).toContain('once it starts');
-  });
-
-  it('says the speed is being measured before the governor has a reading (not an empty line)', () => {
-    const t = speedStatusText({ ...base, governor: gov({ achieved: null }) });
-    expect(t).toContain('Measuring the speed.');
-    // Without a governor (look-back off) there is nothing to wait for.
-    expect(speedStatusText({ ...base, governor: null, settleOn: false })).toBe(
-      'Background settle is off.',
-    );
   });
 
   it('does not promise a run that already happened once Discover is done', () => {
@@ -240,24 +198,16 @@ describe('keyboard steps', () => {
 });
 
 describe('achieved speed', () => {
-  it('shows the governor reading while paced and the live top speed at Max', () => {
-    expect(
-      achievedSpeed({ running: true, target: 60, governor: gov({ achieved: 59.6 }), maxFps: 140 }),
-    ).toBe(59.6);
-    expect(
-      achievedSpeed({ running: true, target: 60, governor: gov({ achieved: null }), maxFps: 140 }),
-    ).toBeNull();
-    expect(achievedSpeed({ running: true, target: 0, governor: null, maxFps: 140 })).toBe(140);
+  it('shows the live top speed at Max and nothing while paced', () => {
+    expect(achievedSpeed({ running: true, target: 0, maxFps: 140 })).toBe(140);
+    expect(achievedSpeed({ running: true, target: 60, maxFps: 140 })).toBeNull();
   });
 
-  it('ignores the reading the governor keeps after Auto or a curve goes to Max', () => {
-    // Seen in the browser: "99.3 fps achieved · target Max" for 15 s while Discover ran at ~130.
-    const stale = gov({ achieved: 99.3, limit: 'off' });
-    expect(achievedSpeed({ running: true, target: 0, governor: stale, maxFps: 131 })).toBe(131);
-    expect(achievedSpeed({ running: true, target: 0, governor: stale, maxFps: 0 })).toBeNull();
+  it('is null at Max before the top speed is measured', () => {
+    expect(achievedSpeed({ running: true, target: 0, maxFps: 0 })).toBeNull();
   });
 
   it('is null before Discover starts and after it has read its last frame', () => {
-    expect(achievedSpeed({ running: false, target: 60, governor: gov(), maxFps: 140 })).toBeNull();
+    expect(achievedSpeed({ running: false, target: 0, maxFps: 140 })).toBeNull();
   });
 });
