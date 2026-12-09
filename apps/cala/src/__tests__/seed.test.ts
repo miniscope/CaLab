@@ -28,6 +28,7 @@ import type { QcSnapshot } from '../lib/qc.ts';
 import {
   seedReport,
   type FastToSlow,
+  type OwnerToVisit,
   type SeedWire,
   type SlowToMain,
 } from '../workers/slow-types.ts';
@@ -300,6 +301,7 @@ describe('SlowRunner seeding', () => {
     frozenSet = false,
     seedMoving?: Float32Array,
     keep?: { version: number; mask: Uint8Array },
+    toVisit?: OwnerToVisit[],
   ) {
     const toMain: SlowToMain[] = [];
     const free = vi.fn();
@@ -315,6 +317,7 @@ describe('SlowRunner seeding', () => {
       toMain: { postMessage: (m) => toMain.push(m) },
       now: () => 0,
       timer: () => () => {},
+      ...(toVisit ? { visits: [{ postMessage: (m: OwnerToVisit) => toVisit.push(m) }] } : {}),
     });
     const wire = {
       ...(seedWire(result(), Uint32Array.of(3, 9), apply) as SeedWire),
@@ -358,6 +361,20 @@ describe('SlowRunner seeding', () => {
     ]);
     expect(sets.mock.invocationCallOrder[0]).toBeLessThan(seeded);
     expect(sets.mock.invocationCallOrder[1]).toBeGreaterThan(seeded);
+  });
+
+  it('gives the visit workers keep as often as the loop takes it, the last after the seed', () => {
+    const keep = { version: 3, mask: Uint8Array.of(1, 0) };
+    const toVisit: OwnerToVisit[] = [];
+    const { loop } = run(false, 1, false, undefined, keep, toVisit);
+    // Each setKeep takes the noise map again on both sides: a visit job names the loop's noise
+    // map generation, so the visit workers must see every one.
+    const keeps = toVisit.filter((m) => m.type === 'keep');
+    expect(keeps).toHaveLength((loop.setKeep as ReturnType<typeof vi.fn>).mock.calls.length);
+    expect(keeps.map((m) => (m.type === 'keep' ? Array.from(m.mask) : []))).toEqual([
+      [1, 0],
+      [1, 0],
+    ]);
   });
 
   it('crops the seeded cells to the keep region its init carries', () => {

@@ -1106,9 +1106,17 @@ export class SlowRunner {
         index: msg.sessionStart,
         dropped: loop.cellsDroppedByCrop - before,
       });
-    for (const v of this.visits)
-      v.postMessage({ type: 'keep', session: this.session, mask: msg.mask.slice() });
+    this.keepVisits(msg.mask);
     this.sendKeep();
+  }
+
+  /**
+   * The keep region to every visit worker. Each `SlowLoop.setKeep` must be matched by one here:
+   * both take the noise map again, and a visit job names the loop's noise map generation.
+   */
+  private keepVisits(mask: Uint8Array): void {
+    for (const v of this.visits)
+      v.postMessage({ type: 'keep', session: this.session, mask: mask.slice() });
   }
 
   /**
@@ -1159,7 +1167,10 @@ export class SlowRunner {
     }
     // Seeded cells are cropped to keep like any other: a source cell centred outside this run's
     // keep is removed (an Apply run then lists fewer cells than its source).
-    if (this.keepNow) loop.setKeep(this.keepNow.mask, this.keepNow.version);
+    if (this.keepNow) {
+      loop.setKeep(this.keepNow.mask, this.keepNow.version);
+      this.keepVisits(this.keepNow.mask);
+    }
     // An Apply run keeps its cells as they are, and a seeded run without Find new cells keeps
     // its cell set: nothing may prune, merge or add (the Final settle's scope).
     if (w.apply || w.frozenSet) {
