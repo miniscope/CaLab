@@ -142,6 +142,10 @@ test('Cala: an unreachable live source reports an error', async ({ page, health 
   await page.getByTestId('live-connect').click();
   // Connecting opens the stream's setup page (its settings, then Run); Run tries the source.
   await expect(page.getByTestId('setup-settings')).toBeVisible();
+  // A live stream's Look-back level defaults to Standard before the stream connects.
+  await expect(
+    page.locator('[data-testid=lookback-level-standard][aria-checked=true]'),
+  ).toBeVisible();
   await page.getByTestId('run-start').click();
   await expect(page.getByTestId('run-refused')).toContainText('Could not connect', {
     timeout: 15_000,

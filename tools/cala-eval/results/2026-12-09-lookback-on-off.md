@@ -11,8 +11,8 @@ Look-back level's defaults: Off for a recording, Standard (rate 1) for a live st
 
 ## Setup
 
-- Binary: `qc_eval` from CaLab `aead48db` (Discover's look-back on factors), release, features
-  `jsbindings`; no code change.
+- Binary: `qc_eval` from CaLab `aead48db` (Discover's look-back on factors), release build; no
+  code change.
 - Arms: OFF = `--lookback 0` (Discover asks for no look-back frame; the Final settle keeps its own
   look-back), LB1 = `--lookback 1` (Standard). Both on the factor route with the Final settle on
   factors, lock-step (every frame observed):
@@ -40,8 +40,8 @@ Look-back level's defaults: Off for a recording, Standard (rate 1) for a live st
   and 2: workshop CA1 (first 10 AVIs, `--frames 10000 --fps 20`) and a 17,879-frame hippocampal
   recording (`--fps 30`). Cell sets compared by footprint overlap (whole-frame footprint r ≥ 0.7),
   OFF against LB1 next to seed 1 against seed 2.
-- Rates 0.5, 1 and 2: the earlier sweep with `qc_eval` from CaLab `07a5eaa4` (look-back on the
-  file), the same sims, seeds and common flags, `--lookback 0.5|1|2`, scored at F; and the live
+- Rates 0.5, 1 and 2: the earlier sweep with `qc_eval` from CaLab `07a5eaa4` (Final settle on the
+  raw frames), the same sims, seeds and common flags, `--lookback 0.5|1|2`, scored at F; and the live
   library during Discover at the same checkpoints (5 sims × 2 seeds per kind).
 
 ## Results

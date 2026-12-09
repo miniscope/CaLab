@@ -1039,7 +1039,7 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       await createRoot(async (dispose) => {
         const store = make({ ...feed(), begin: () => (begun++, true) }, client, live);
         expect(store.lookbackLevel()).toBe(live ? 'standard' : 'off');
-        expect(store.lookbackRateIsSet()).toBe(false);
+        expect(store.params.source('/lookback/rate')).toBe('default');
         await store.start();
         // The level resolved at the start reaches the params and the run record's getters.
         expect(layerOf(client).lookback).toEqual({ enabled: true, rate: live ? 1 : 0 });
@@ -1049,6 +1049,9 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
         expect(cellsOf(client).lookback).toBe(true);
         expect(begun).toBe(1);
         expect(store.lookbackRun()).toBe(true);
+        // The Final settle and the slow loop's options as at every level.
+        expect(layerOf(client)).toMatchObject({ settle: { final: { level: 'thorough' } } });
+        expect((layerOf(client) as { discover?: object }).discover).not.toHaveProperty('cluster');
         // The default is not asked for: no save writes it and the run's request has no rate.
         expect(store.params.source('/lookback/rate')).toBe('default');
         expect(store.params.requested()).not.toHaveProperty('lookback');
@@ -1114,6 +1117,21 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     }
   });
 
+  it("a live stream's project defaults to Standard before its source connects", () => {
+    const { client } = manualClient();
+    createRoot((dispose) => {
+      // No identity yet (the stream has not connected): the open project's kind decides.
+      const store = make(feed(), client);
+      expect(store.lookbackLevel()).toBe('off');
+      store.setStreamOpened(true);
+      expect(store.lookbackLevel()).toBe('standard');
+      expect(store.params.source('/lookback/rate')).toBe('default');
+      store.setStreamOpened(false);
+      expect(store.lookbackLevel()).toBe('off');
+      dispose();
+    });
+  });
+
   it('a level set and then taken away (reset, clear, a layer removed) goes back to the default', () => {
     const { client } = manualClient();
     createRoot((dispose) => {
@@ -1122,7 +1140,7 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       expect(store.lookbackLevel()).toBe('standard');
       store.params.reset('/lookback/rate');
       expect(store.lookbackLevel()).toBe('off');
-      expect(store.lookbackRateIsSet()).toBe(false);
+      expect(store.params.source('/lookback/rate')).toBe('default');
       store.params.load(
         readConfig(JSON.stringify({ params: { lookback: { rate: 1 } } }), 'a.json') as LoadedConfig,
       );
@@ -1134,15 +1152,19 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       expect(store.params.source('/lookback/rate')).toBe('project');
       store.params.setBase([]);
       expect(store.lookbackLevel()).toBe('off');
-      expect(store.lookbackRateIsSet()).toBe(false);
+      expect(store.params.source('/lookback/rate')).toBe('default');
       // Reset over a project layer pins the source kind's default (Off), not the engine's rate.
       store.params.setBase([{ tag: 'project', layer: { lookback: { rate: 2 } } }]);
       expect(store.lookbackLevel()).toBe('thorough');
       store.params.reset('/lookback/rate');
       expect(store.lookbackLevel()).toBe('off');
       // An unknown level sets none.
+      store.params.clear();
+      store.params.setBase([]);
+      store.setLookbackLevel('light');
+      expect(store.params.source('/lookback/rate')).toBe('ui');
       store.setLookbackLevel('turbo');
-      expect(store.lookbackRateIsSet()).toBe(false);
+      expect(store.params.source('/lookback/rate')).toBe('default');
       dispose();
     });
   });

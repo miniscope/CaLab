@@ -1213,6 +1213,8 @@ const App: Component = () => {
     setBase: (layers) => pipeline.params.setBase(layers),
     version,
   });
+  // A live stream's setup page shows its Look-back default before the stream connects.
+  createEffect(() => pipeline.setStreamOpened(project.opened()?.live !== undefined));
   // ---- View results (docs/projects.md): a saved export, read-only ----
   const [viewing, setViewing] = createSignal<{
     result: LoadedResult;

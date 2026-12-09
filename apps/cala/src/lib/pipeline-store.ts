@@ -222,9 +222,19 @@ export function createPipelineStore(
    * none set, the source kind's default level applies).
    */
   const [lookbackRateSet, setLookbackRateSig] = createSignal<number | null>(null);
-  /** The open source's default rate: its kind's default level (`lookbackLevelDefault`). */
-  const lookbackRateDefault = (): number =>
-    LOOKBACK_LEVELS[lookbackLevelDefault(flat.identity?.()?.live === true)].rate;
+  /**
+   * The open project is a live stream (`setStreamOpened`), for the source kind before its source
+   * has connected (a live stream's setup page).
+   */
+  const [streamOpened, setStreamOpened] = createSignal(false);
+  /**
+   * The open source's default rate: its kind's default level (`lookbackLevelDefault`). The kind is
+   * the source's identity once there is one, else the open project's.
+   */
+  const lookbackRateDefault = (): number => {
+    const id = flat.identity?.();
+    return LOOKBACK_LEVELS[lookbackLevelDefault(id ? id.live === true : streamOpened())].rate;
+  };
   /** The rate of the next Discover start: the one set, else the source kind's default. */
   const lookbackRate = (): number => lookbackRateSet() ?? lookbackRateDefault();
   /**
@@ -1115,8 +1125,13 @@ export function createPipelineStore(
     lookbackRate,
     /** Set the look-back rate for the next Discover start (out of range: none set). */
     setLookbackRate,
-    /** A rate is set (by the picker, a layer or a run record); false: the source kind's default. */
-    lookbackRateIsSet: (): boolean => lookbackRateSet() !== null,
+    /**
+     * Say whether the open project is a live stream: the source kind of the Look-back level's
+     * default until the source has an identity.
+     */
+    setStreamOpened: (stream: boolean): void => {
+      setStreamOpened(stream);
+    },
     /** The Look-back level of the setting (`custom`: on at a rate no level has). */
     lookbackLevel: (): LookbackLevelOrCustom => lookbackLevelOf(lookback(), lookbackRate()),
     /**
