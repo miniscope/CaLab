@@ -1,5 +1,5 @@
-"""CaBaNA from Python: place cells, the auROC of behaviour states and peri-event responses through
-the Rust core, headless.
+"""CaBaNA from Python: place cells, the auROC of behaviour states, peri-event responses and the
+quality checks (timing, annotated behavior) through the Rust core, headless.
 
 The analysis is ``crates/cabana`` (``calab._native._cabana``), the same code the browser app
 runs; this module reads a session's inputs from a project, calls it and writes the results.
@@ -294,6 +294,125 @@ def clock_progress(a: Any, b: Any) -> dict[str, Any]:
     """Two clocks merged on one time axis: ``t``, and each frame's percent through its own
     recording in ``a_pct`` or ``b_pct`` (``None`` for the other clock's frames)."""
     out: dict[str, Any] = json.loads(_cabana.clock_progress(_f64(a), _f64(b)))
+    return out
+
+
+def _plain(v: Any) -> Any:
+    """JSON-ready: numpy scalars to Python, NaN to ``None``."""
+    if isinstance(v, np.generic):
+        v = v.item()
+    return None if isinstance(v, float) and v != v else v
+
+
+def _column(values: Any) -> list[Any]:
+    return [_plain(v) for v in values]
+
+
+def pair_check(labels: list[str], starts_s: Any, stops_s: Any) -> dict[str, Any]:
+    """Annotation rows whose start and stop do not make a pair (a blank time is NaN).
+
+    ``issues`` lists each row's ``row``, ``label`` and ``kind`` (``no_start``, ``no_stop``,
+    ``reversed``, ``zero``); ``verdict`` is ``"warn"`` when there is any. Keys as in
+    ``crates/cabana/src/qc/behavior.rs`` ``PairCheck``.
+    """
+    out: dict[str, Any] = json.loads(
+        _cabana.pair_check(list(labels), _f64(starts_s), _f64(stops_s))
+    )
+    return out
+
+
+def annotation_qc(
+    labels: list[str],
+    starts_s: Any,
+    stops_s: Any,
+    duration_s: float,
+    limits: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Flags and counts of annotated epochs in a session of ``duration_s``, with CaBaNA's verdicts.
+
+    A blank time must be given as 0, as CaBaNA reads it. ``limits`` may hold ``max_error_pct``
+    (5), ``min_bout_s`` (0.25) and ``merge_gap_s`` (0.5). Keys as in
+    ``crates/cabana/src/qc/behavior.rs`` ``AnnotationQc``: ``epochs`` has one entry per epoch
+    (``flags``, ``short``, ``gap_to_next_s``); ``total`` fails above ``max_error_pct``, the
+    other checks warn on any.
+    """
+    out: dict[str, Any] = json.loads(
+        _cabana.annotation_qc(
+            list(labels), _f64(starts_s), _f64(stops_s), float(duration_s), json.dumps(limits or {})
+        )
+    )
+    return out
+
+
+def merge_bouts(labels: list[str], starts_s: Any, stops_s: Any, gap_s: float = 0.5) -> dict[str, Any]:
+    """Bouts of one label that overlap or are less than ``gap_s`` apart merged into one bout.
+
+    Returns ``epochs`` (label, start_s, stop_s; ordered by start) and ``merged``, the bouts absorbed.
+    """
+    out: dict[str, Any] = json.loads(
+        _cabana.merge_bouts(list(labels), _f64(starts_s), _f64(stops_s), float(gap_s))
+    )
+    return out
+
+
+def drop_short_bouts(
+    labels: list[str], starts_s: Any, stops_s: Any, min_s: float = 0.25
+) -> dict[str, Any]:
+    """Bouts shorter than ``min_s`` removed: ``epochs`` kept, in order, and ``removed``."""
+    out: dict[str, Any] = json.loads(
+        _cabana.drop_short_bouts(list(labels), _f64(starts_s), _f64(stops_s), float(min_s))
+    )
+    return out
+
+
+def join_counts(label_frames: Any, camera_frames: Any) -> dict[str, int]:
+    """Camera frames with no row in a frame-label file (``unscored``) and rows that are no
+    camera frame (``not_in_camera``)."""
+    out: dict[str, int] = json.loads(
+        _cabana.join_counts([int(f) for f in label_frames], [int(f) for f in camera_frames])
+    )
+    return out
+
+
+def frame_agreement(
+    frames: Any, binary: dict[str, Any], categorical: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Where binary (0, 1 or ``None``) and categorical (text or ``None``) frame-label columns disagree.
+
+    One entry per binary column whose name is a value of a categorical column: ``label``,
+    ``conflicts``, ``first_frames`` (up to 5) and ``one_source_only``. A label with
+    conflicts is blocked in CaBaNA. Every column has one value per frame.
+    """
+    out: list[dict[str, Any]] = json.loads(
+        _cabana.frame_agreement(
+            [int(f) for f in frames],
+            json.dumps([[name, _column(v)] for name, v in binary.items()]),
+            json.dumps([_column(v) for v in categorical.values()]),
+        )
+    )
+    return out
+
+
+def markers_outside(times_s: Any, start_s: float, stop_s: float) -> list[int]:
+    """Indices of time markers (s) before ``start_s`` or after ``stop_s``, the neural time span."""
+    out: list[int] = json.loads(_cabana.markers_outside(_f64(times_s), float(start_s), float(stop_s)))
+    return out
+
+
+def label_registry(
+    inputs: list[dict[str, Any]], agreements: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """Every label of every loaded file, and what blocks it.
+
+    ``inputs`` are ``{"source", "file", "slot", "labels": [{"name", "count"}]}`` with ``source`` one
+    of ``epochs``, ``frame_binary``, ``frame_categorical``, ``markers``; ``agreements`` the output
+    of :func:`frame_agreement`. A name in two files is a duplicate in both entries
+    (``duplicate_in``); a frame-label label with conflicts has ``disagreements``; either
+    sets ``blocked``.
+    """
+    out: list[dict[str, Any]] = json.loads(
+        _cabana.label_registry(json.dumps(inputs), json.dumps(agreements or []))
+    )
     return out
 
 
