@@ -977,18 +977,14 @@ never changed. See the README for the protocol and the full option list.
 ## Sharing a recording
 
 The **Run** tab of an opened recording (not a live source) has a **Share recording**
-button, shown when the app is connected to the CaLab community backend. You choose how it is
-shared: **public on DANDI** (CC BY 4.0, citable; after review it appears in the CaLab shared
-recordings collection and under **Browse shared recordings** on the start page, where anyone can
-download it) or **CaLab only** (only the team uses it to develop and benchmark cala). Nothing is
-uploaded until you sign in with your email, fill in the form (indicator, species, brain region,
-scope, and for public recordings subject details) and tick both consent boxes. The raw frames are
+button, shown when the app is connected to the CaLab community backend. A shared recording is
+**CaLab only**: only the CaLab team uses it, to develop and benchmark cala, and the raw data is
+never shared. Nothing is uploaded until you sign in with your email, fill in the form (indicator,
+species, brain region, scope) and tick both consent boxes. The raw frames are
 then compressed without loss in the browser (about 1.65x smaller, up to 10 GB per shared recording) and
 uploaded with `timeStamps.csv` (if the recording has one) and the file names, never folder paths.
 **My shared recordings** lists what you sent, whether it is in the benchmark, and lets you withdraw
-it until the lab has taken it in. After that, contact the CaLab team to have it removed. A
-public recording can be removed until the next version of the DANDI collection is published;
-published versions are permanent.
+it until the lab has taken it in. After that, contact the CaLab team to have it removed.
 
 ## Known limitations
 
