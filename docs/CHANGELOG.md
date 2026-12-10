@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### For developers and evaluation
+
+- Hosting: the deploy workflows build the site in one job and upload it from another, so the SSH deploy keys and the Pages grants are never on a machine that runs `npm ci` or the build. The dev site's cleanup script (`scripts/hosting/calab-dev-cleanup.sh`) removes only regular files inside the dev folder, whatever the file names (`npm run test:hosting`), and `setup-dev-site.sh` authorises the dev key with `rrsync -munge`, so an uploaded symlink is not served. On the server, keys authorised earlier need `-munge` added by hand: see "Releases and hosting" in `docs/CONTRIBUTING.md`.
+
 ### Fixed
 
 - Cala: **View results opens runs that downloaded as a zip** (Safari, Firefox): the export of such a run is also kept in browser storage (newest first, up to 2 GB over every project).
