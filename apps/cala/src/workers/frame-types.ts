@@ -1,7 +1,7 @@
 import type {
   FolderEntry,
   FrameSourceInfo,
-  FramePixels,
+  RecordedPixels,
   SessionInput,
 } from '../lib/frame-source.ts';
 import type { PipelineStepResult } from '../lib/pipeline-types.ts';
@@ -30,6 +30,11 @@ export interface CellsSettings extends Omit<RunCells, 'sessionStarts'> {
    * with this library (`TraceLibrary.toBytes()`). Nothing goes to the slow loop.
    */
   library?: Uint8Array;
+  /**
+   * With `library` (Extract): Discover's final keep region (1 = kept), in force from frame 0 in
+   * stage C and the trace solve. Absent: the sensor FOV mask (a run recorded before keep existed).
+   */
+  keep?: Uint8Array;
   /** Batches in flight to the slow worker (default `FAST_LOOP_DEFAULTS.poolSize`). */
   forwardBuffers?: number;
   /**
@@ -80,8 +85,8 @@ export interface ProbeProgress {
 
 /**
  * Main thread -> pipeline workers. `id` pairs a request with its response. The frame worker takes
- * all but `connect-slow`, `connect-compress`, `release-compress`, `set-discovery` and
- * `set-residual`, which go to the trace worker (`frame-client.ts`).
+ * all but `connect-slow`, `connect-compress`, `connect-solve`, `release-waits`,
+ * `set-discovery` and `set-residual`, which go to the trace worker (`frame-client.ts`).
  */
 export type FrameRequest =
   /** Entries carry their folder path as data: a File property would not survive structured clone. */
@@ -120,11 +125,16 @@ export type FrameRequest =
   /** The port to the compress worker (transferred). */
   | { type: 'connect-compress'; id: number; port: MessagePort }
   /**
+   * The port to the solve worker (transferred; `workers/solve-worker.ts`): Extract's batches are
+   * solved there. Absent: none (Extract solves in the trace worker).
+   */
+  | { type: 'connect-solve'; id: number; port?: MessagePort }
+  /**
    * Trace worker, answered at once: the run is stopped or replaced, so a batch
    * waiting for room in the GPU compressor's ring goes on without the run's
-   * factors, and none waits again.
+   * factors, one waiting for a forward buffer goes on, and none waits again.
    */
-  | { type: 'release-compress'; id: number }
+  | { type: 'release-waits'; id: number }
   /** Turn cell discovery on or off in the running pipeline. */
   | { type: 'set-discovery'; id: number; on: boolean }
   /** Return (or stop returning) the model residual preview in the running pipeline. */
@@ -142,8 +152,19 @@ export type FrameRequest =
    * at the first stage so batches already requested are not released while paused.
    */
   | { type: 'pace'; id: number; fps?: number; paused?: boolean }
+  /**
+   * The port to the front helper worker (transferred; `workers/front-helper-worker.ts`): an Extract
+   * started after it hands every other process batch there. Absent: none (Extract runs every batch
+   * in the frame worker).
+   */
+  | { type: 'link-front'; id: number; port?: MessagePort }
   /** The port to the flat-field worker (transferred; see `workers/flat-field-worker.ts`). */
-  | { type: 'link-flat'; id: number; port: MessagePort };
+  | { type: 'link-flat'; id: number; port: MessagePort }
+  /**
+   * Answered at once: the flat-field estimator of run `session` (-1: any run, a crash) failed, so a
+   * frame-indexed run stops waiting for it (`FrontStage.flatFailed`).
+   */
+  | { type: 'flat-failed'; id: number; session: number };
 
 /** A request before the client stamps it with an `id` (distributes over the union). */
 export type FrameRequestBody = FrameRequest extends infer R
@@ -165,7 +186,7 @@ export type FrameResponse =
       start: number;
       count: number;
       /** `count * width * height` samples; `Uint16Array` for 16-bit. Transferred, not copied. */
-      pixels: FramePixels;
+      pixels: RecordedPixels;
     }
   | { type: 'pipeline-ready'; id: number; plan: PipelinePlan }
   /** Buffers inside `step` are transferred, not copied. */

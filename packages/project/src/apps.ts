@@ -8,7 +8,7 @@
  * An app registers itself when its bundle loads. Another app's entries in a project file are
  * kept as they are when that app is not registered in this bundle (cala never registers CaBaNA).
  */
-import type { ParamSchema } from '@calab/core';
+import { deleteAt, type ParamSchema } from '@calab/core';
 import type { ProjectFile } from './generated/files';
 
 /** What a result covers: one stream, one session, several sessions, or the whole project. */
@@ -32,13 +32,12 @@ export interface AppParamsSpec {
   schemaName: string;
   schema: ParamSchema;
   /**
-   * A run file's `config.requested` as the app loads it as a config (the shared reader has
-   * already dropped the values the recording named, `detected:<id>`). Absent: taken as it is.
+   * Older layout versions this build still reads, each with the fields that version had and this
+   * one does not (JSON pointers; a pointer covers its subtree). Every other field of such a
+   * version means the same in this one, so its params are read with those fields left out.
+   * Absent, or a version not listed: only `version` is read.
    */
-  fromRun?(
-    run: Record<string, unknown>,
-    requested: Record<string, unknown>,
-  ): Record<string, unknown>;
+  dropped?: Readonly<Record<number, readonly string[]>>;
 }
 
 /** What an app registers. */
@@ -80,8 +79,26 @@ export function appArtifact(spec: AppSpec, name: string): AppArtifact {
 }
 
 /**
- * A project's default params for an app: `{}` when the project sets none. Params of any other
- * layout version than the app's are an error: they are never migrated.
+ * `params` of layout `version` as the app's current layout (`AppParamsSpec.dropped`): as they are
+ * at the current version, without the dropped fields at an older version it lists, else null (a
+ * version it does not read).
+ */
+export function paramsAtVersion(
+  spec: AppSpec,
+  version: unknown,
+  params: Record<string, unknown>,
+): Record<string, unknown> | null {
+  if (version === spec.params.version) return params;
+  const gone = typeof version === 'number' ? spec.params.dropped?.[version] : undefined;
+  if (!gone) return null;
+  let out = params;
+  for (const ptr of gone) out = deleteAt(out, ptr);
+  return out;
+}
+
+/**
+ * A project's default params for an app: `{}` when the project sets none. Params of a layout
+ * version the app does not read (`paramsAtVersion`) are an error.
  */
 export function projectDefaults(
   project: Pick<ProjectFile, 'defaults'>,
@@ -90,9 +107,10 @@ export function projectDefaults(
   const d = project.defaults[spec.app];
   if (!d) return { params: {} };
   const v = spec.params.version;
-  if (d.params_version !== v)
+  const params = paramsAtVersion(spec, d.params_version, d.params);
+  if (!params)
     return {
       error: `The project's ${spec.app} defaults are params version ${d.params_version}; this ${spec.app} reads version ${v} only.`,
     };
-  return { params: d.params };
+  return { params };
 }

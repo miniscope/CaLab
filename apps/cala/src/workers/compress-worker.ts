@@ -3,8 +3,7 @@
  * (`CompressRunner`), in its own thread. Batches of frames arrive from the
  * fast worker over the port the main thread connects; windows and factors
  * are files in the origin private file system; status goes to the main
- * thread. With the history review on, each window's factors also go to the
- * review worker over a second port. With helpers (`compress-helper-worker.ts`),
+ * thread. With helpers (`compress-helper-worker.ts`),
  * each window's tiles are shared with them over one port each (`TilePool`).
  * A recording's GPU run (the default) compresses its windows on the GPU (`openGpuCompressor`).
  */
@@ -32,7 +31,6 @@ import type {
   HelperToCoordinator,
   MainToCompress,
 } from './compress-types.ts';
-import type { CompressToReview } from './review-types.ts';
 import { errMsg } from '../lib/errors.ts';
 
 const workerScope = globalThis as unknown as {
@@ -41,11 +39,12 @@ const workerScope = globalThis as unknown as {
 };
 
 let port: MessagePort | null = null;
-let reviewPort: MessagePort | null = null;
 let runner: CompressRunner | null = null;
 let pool: TilePool | null = null;
 let windowPool: WindowPool | null = null;
 let helperPorts: MessagePort[] = [];
+/** Look-back worker 0's tap (`MainToCompress` `tap`; null: none yet). */
+let tapPort: MessagePort | null = null;
 // Messages are handled one at a time, after the WASM module is ready.
 let queue: Promise<void> = Promise.resolve();
 const store = opfsStore();
@@ -64,6 +63,11 @@ function listenHelper(k: number, p: MessagePort): void {
 
 workerScope.onmessage = (e) => {
   const data = e.data;
+  if (data.type === 'tap') {
+    tapPort?.close();
+    tapPort = data.port;
+    return;
+  }
   if (data.type === 'helper-lost') {
     pool?.lost(data.helper);
     windowPool?.lost(data.helper);
@@ -108,11 +112,9 @@ workerScope.onmessage = (e) => {
     return;
   }
   port?.close();
-  reviewPort?.close();
   for (const p of helperPorts) p.close();
   port = data.port;
   const fastPort = data.port;
-  reviewPort = data.review?.port ?? null;
   helperPorts = data.helpers ?? [];
   const tilePool = new TilePool({
     helpers: helperPorts.map((p) => ({
@@ -126,7 +128,6 @@ workerScope.onmessage = (e) => {
   pool = tilePool;
   windowPool = windows;
   helperPorts.forEach((p, k) => listenHelper(k, p));
-  const toReview = reviewPort;
   const r = new CompressRunner({
     store,
     quantize: quantizeTiles,
@@ -154,6 +155,8 @@ workerScope.onmessage = (e) => {
     toMain: { postMessage: (m, t) => workerScope.postMessage(m, t) },
     // The port is two-way: room in the GPU's ring and the chunks' buffers go back to the feed.
     toFast: { postMessage: (m, t) => fastPort.postMessage(m, t ?? []) },
+    // The tap in force when a message goes (look-back worker 0 may be started anew).
+    tap: { postMessage: (m, t) => tapPort?.postMessage(m, t ?? []) },
     pool: tilePool,
     windows,
     extractor: (bytes, signed, params) => {
@@ -172,15 +175,6 @@ workerScope.onmessage = (e) => {
         gpu: (navigator as Navigator & { gpu?: GPU }).gpu,
         layout: tileLayout,
       }),
-    ...(toReview && data.review
-      ? {
-          review: {
-            port: { postMessage: (m: CompressToReview, t) => toReview.postMessage(m, t ?? []) },
-            every: data.review.every,
-            ...(data.review.force !== undefined ? { force: data.review.force } : {}),
-          },
-        }
-      : {}),
   });
   runner = r;
   port.onmessage = (ev: MessageEvent<FastToCompress>) => {

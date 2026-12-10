@@ -4,12 +4,10 @@ import {
   cpuThreads,
   gpuJobs,
   gpuName,
-  reviewRow,
   workersOnThreads,
   type JobRow,
 } from '../lib/compute-summary.ts';
 import type { CompressStatus } from '../workers/compress-types.ts';
-import type { ReviewStatus } from '../workers/review-types.ts';
 
 describe('cpuThreads', () => {
   it('is the reported count, or null when the browser reports none', () => {
@@ -56,7 +54,7 @@ describe('workersOnThreads', () => {
   });
 });
 
-/** A row's figures as the tab reads them: `6 windows`, `reviewing`. */
+/** A row's figures as the tab reads them: `6 windows`, `1 worker`. */
 const words = (r: JobRow): string[] =>
   r.figures.map((f) => (f.value === '' ? f.unit : `${f.value} ${f.unit}`));
 
@@ -95,41 +93,5 @@ describe('the Compress row', () => {
     expect(words(r)).toEqual(['6 windows', '1 worker', '2 waiting']);
     expect(r.detail).toContain('1.5 GB waiting on disk');
     expect(r.detail).toContain('traces back-filled over 1,200 frames at 0.4 ms per frame');
-  });
-});
-
-describe('the History review row', () => {
-  const review = (over: Partial<ReviewStatus>): ReviewStatus => ({
-    reviews: 3,
-    skipped: 0,
-    candidates: 14,
-    running: false,
-    windows: 8,
-    seconds: 38.24,
-    factorBytes: 0,
-    heapBytes: 0,
-    ...over,
-  });
-
-  it('says how often it runs and what it added before the first review', () => {
-    const r = reviewRow(null, 0, 8);
-    expect(words(r)).toEqual(['every 8 windows', '0 cells added']);
-    expect(r.size).toBeNull();
-  });
-
-  it('gives the period in frames once the window length is known', () => {
-    expect(words(reviewRow(null, 2, 8, 75))).toEqual(['every 600 frames', '2 cells added']);
-  });
-
-  it('counts reviews and cells added, and says when one runs', () => {
-    expect(words(reviewRow(review({ running: true }), 1, 1))).toEqual([
-      'every 1 window',
-      '3 reviews',
-      '1 cell added',
-      'reviewing',
-    ]);
-    expect(reviewRow(review({ skipped: 2 }), 6, 8).detail).toBe(
-      '14 candidates found; the last review took 38.2 s; 2 skipped while one ran.',
-    );
   });
 });

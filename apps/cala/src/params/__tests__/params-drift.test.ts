@@ -4,9 +4,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { schemaDefaults, CALA_PARAMS_VERSION } from '../schema.ts';
-import { BG_SETTLE, FINAL_SETTLE_LEVEL_DEFAULT } from '../../lib/settle.ts';
+import { FINAL_SETTLE_LEVEL_DEFAULT } from '../../lib/settle.ts';
 import { VISIT_RATE } from '../../lib/visit-rate.ts';
-import { SPEED_DEFAULTS, CAP_CHOICES, CURVE_PRESET_IDS } from '../../lib/speed-track.ts';
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '../../../../..');
 
@@ -20,27 +19,19 @@ describe('cala params drift', () => {
     expect(checkedIn, 'stale: run `npm run gen:params`').toBe(fresh);
   });
 
-  it('the schema is params version 6', () => {
-    expect(CALA_PARAMS_VERSION).toBe(6);
+  it('the schema is params version 11', () => {
+    expect(CALA_PARAMS_VERSION).toBe(11);
   });
 
   it('the schema defaults are the values the app ships', () => {
     const p = schemaDefaults();
     // Settle.
-    expect(p.settle.background.cap).toBe(BG_SETTLE.rate);
-    expect(p.settle.background.cap).toBe(SPEED_DEFAULTS.cap);
-    expect([...CAP_CHOICES].sort()).toEqual([0, 0.5, 1, 2]);
     expect(p.settle.final.level).toBe(FINAL_SETTLE_LEVEL_DEFAULT);
-    // Discover: the fixed schedule's floor and cap are 2/3 and 4/3 of its target.
+    // Discover: the fixed schedule's cap is 4/3 of its target.
     expect(p.discover.visit.mode).toBe('fixed');
-    expect(VISIT_RATE.floor).toBeCloseTo((2 / 3) * p.discover.visit.target, 12);
     expect(VISIT_RATE.cap).toBeCloseTo((4 / 3) * p.discover.visit.target, 12);
-    // Speed.
-    expect(p.compute.speed.mode).toBe(SPEED_DEFAULTS.mode);
-    expect(p.compute.speed.fps).toBe(SPEED_DEFAULTS.fixedFps);
-    expect(p.compute.speed.curve).toBe(SPEED_DEFAULTS.preset);
-    expect(CURVE_PRESET_IDS).toContain(p.compute.speed.curve);
-    expect(p.compute.speed.auto_budget).toBe(SPEED_DEFAULTS.autoBudget);
+    // Playback: full speed.
+    expect(p.compute.playback).toBe('off');
     // No frame rate is assumed: the recording's, or the override.
     expect(p.time.fps_override).toBeNull();
     expect(Object.keys(p.time)).toEqual(['fps_override']);

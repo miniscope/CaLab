@@ -3,9 +3,10 @@
  * and the pipeline calls, over the message protocol in
  * `workers/frame-types.ts`. The per-frame work is split across three workers
  * (frame -> motion -> trace, see `lib/pipeline-stages.ts`), with the flat-field
- * estimator in a fourth.
+ * estimator in a fourth and, during Extract, the trace solve in a fifth (the solve worker) and every
+ * other batch's read and front half in a sixth (the front helper).
  */
-import type { FolderEntry, FramePixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
+import type { FolderEntry, RecordedPixels, FrameSourceInfo, SessionInput } from './frame-source.ts';
 import type { PipelineStepResult } from './pipeline-types.ts';
 import type { PipelineOptions, PipelinePlan } from './pipeline-plan.ts';
 import type { FlatFieldEvent, FlatFieldMap } from './flat-field.ts';
@@ -13,6 +14,8 @@ import type { ReplayInput } from './pipeline-stages.ts';
 import type { FrameView } from './preview.ts';
 import type { PaceStats } from './frame-pacer.ts';
 import type { CellsSettings } from '../workers/frame-types.ts';
+import type { SolveLink } from '../workers/solve-types.ts';
+import type { FrontHelperLink } from '../workers/front-helper-types.ts';
 import type {
   FrameRequest,
   FrameRequestBody,
@@ -68,7 +71,10 @@ export interface PipelineClient {
    * memory; the next Discover start with the flat field on starts and links another.
    */
   releaseFlatField?(): void;
-  /** Step requests the caller may keep outstanding (default 2; `createFrameClient` sets `PIPELINED_IN_FLIGHT`). */
+  /**
+   * Step requests the caller may keep outstanding (default 2; `createFrameClient` sets
+   * `PIPELINED_IN_FLIGHT`, and `EXTRACT_IN_FLIGHT` while an Extract runs).
+   */
   readonly maxInFlight?: number;
 }
 
@@ -84,9 +90,9 @@ export interface FrameClient extends PipelineClient {
   ): Promise<SessionProbeResult[]>;
   /** Connect to a live source at a WebSocket URL (the worker owns the socket). */
   openLive?(url: string): Promise<FrameSourceInfo>;
-  readFrame(index: number): Promise<FramePixels>;
+  readFrame(index: number): Promise<RecordedPixels>;
   /** `count` consecutive frames in one buffer of `count * width * height` samples. */
-  readFrames(start: number, count: number): Promise<FramePixels>;
+  readFrames(start: number, count: number): Promise<RecordedPixels>;
   /** Hand the trace worker its port to the slow worker (cell discovery). */
   connectSlow?(port: MessagePort): Promise<void>;
   /** Hand the trace worker its port to the compress worker. */
@@ -113,14 +119,27 @@ function expectType<T extends FrameResponse['type']>(
 /** Step requests outstanding on the client: one per stage plus one in transit. */
 export const PIPELINED_IN_FLIGHT = 4;
 
+/**
+ * Extract's step requests outstanding: its stages are the two front workers, motion, the back half
+ * and the solve, one batch each, plus one in transit.
+ */
+export const EXTRACT_IN_FLIGHT = 6;
+
 /** Worker factories (tests pass fakes) and the motion backend. */
 export interface FrameClientOptions {
   /** WebGPU motion correction (default true; falls back to WASM when unavailable). */
   gpu?: boolean;
   makeMotionWorker?: () => WorkerLike;
   makeTraceWorker?: () => WorkerLike;
+  /** Extract's solve worker, started at the first Extract (`false`: none; Extract solves in the trace worker). */
+  makeSolveWorker?: (() => WorkerLike) | false;
   /** The flat-field estimator's worker (`false`: none, so no online flat field). */
   makeFlatFieldWorker?: (() => WorkerLike) | false;
+  /**
+   * Extract's front helper worker, started at the first Extract (`false`: none; the frame worker
+   * runs every batch).
+   */
+  makeFrontWorker?: (() => WorkerLike) | false;
 }
 
 /** Create the pipeline workers, wire their stage and flat-field links, and return the client. */
@@ -149,6 +168,29 @@ export function createFrameClient(
             type: 'module',
           })))
       : null;
+  const makeSolveWorker: (() => WorkerLike) | null =
+    options.makeSolveWorker !== false
+      ? (options.makeSolveWorker ??
+        (() =>
+          new Worker(new URL('../workers/solve-worker.ts', import.meta.url), { type: 'module' })))
+      : null;
+  const makeFrontWorker: (() => WorkerLike) | null =
+    options.makeFrontWorker !== false
+      ? (options.makeFrontWorker ??
+        (() =>
+          new Worker(new URL('../workers/front-helper-worker.ts', import.meta.url), {
+            type: 'module',
+          })))
+      : null;
+  /**
+   * The solve worker (null: none yet, or ended): started by an Extract start and ended by any
+   * other start, so Discover never holds its memory.
+   */
+  let solveWorker: WorkerLike | null = null;
+  /** The front helper worker (null: none yet, or ended), with the solve worker's lifetime. */
+  let frontWorker: WorkerLike | null = null;
+  /** The running pipeline is an Extract (`EXTRACT_IN_FLIGHT` step requests). */
+  let extractRun = false;
   /** The flat-field worker (null: none on this page, or ended by `releaseFlatField`). */
   let flatWorker: WorkerLike | null = null;
   const flatListeners = new Set<(e: FlatFieldEvent) => void>();
@@ -159,15 +201,19 @@ export function createFrameClient(
   const progressListeners = new Map<number, (p: ProbeProgress) => void>();
   let nextId = 1;
   let terminalError: Error | null = null;
-  /** The running pipeline compresses on the GPU (`cells.compressGpu`): its Discover may wait for the GPU. */
-  let gpuRun = false;
   /**
-   * The run is stopped or replaced: a batch of a GPU run waiting for the GPU
-   * compressor's ring (trace worker, answered at once) must not hold it up.
+   * The running pipeline's Discover may wait in the trace worker: for the GPU compressor's ring
+   * (`cells.compressGpu`) or for a forward buffer (a recording's frame-indexed schedule,
+   * `cells.repeatable`).
    */
-  function releaseGpuWait(): void {
-    if (gpuRun) void call({ type: 'release-compress' }, [], traceTarget).catch(() => {});
-    gpuRun = false;
+  let waitRun = false;
+  /**
+   * The run is stopped or replaced: a batch waiting in the trace worker (answered at once, outside
+   * its queue) must not hold it up.
+   */
+  function releaseWaits(): void {
+    if (waitRun) void call({ type: 'release-waits' }, [], traceTarget).catch(() => {});
+    waitRun = false;
   }
 
   function fail(err: Error): void {
@@ -210,11 +256,16 @@ export function createFrameClient(
   function startFlatWorker(make: () => WorkerLike): void {
     const w = make();
     flatWorker = w;
+    // The estimator failing must never stop the pipeline: it is reported, not fatal, and a
+    // frame-indexed run's stage A stops waiting for it (`flat-failed`).
+    const failed = (session: number): void =>
+      void call({ type: 'flat-failed', session }).catch(() => {});
     w.onmessage = (e: MessageEvent<FlatFieldEvent>) => {
+      if (e.data.type === 'error') failed(e.data.session);
       for (const l of flatListeners) l(e.data);
     };
-    // The estimator failing must never stop the pipeline: it is reported, not fatal.
     w.onerror = (e: ErrorEvent) => {
+      failed(-1);
       for (const l of flatListeners)
         l({ type: 'error', session: -1, message: e.message || 'The flat-field worker crashed.' });
     };
@@ -223,6 +274,51 @@ export function createFrameClient(
     w.postMessage({ type: 'flat-link', port: af.port2 }, [af.port2]);
     // The frame worker handles `link-flat` at once, so a request sent after it sees the link.
     void call({ type: 'link-flat', port: af.port1 }, [af.port1]).catch(() => {});
+  }
+  /**
+   * Before a pipeline start: an Extract (`replay`) gets a solve worker linked to the trace worker
+   * (started if none is running); any other run ends it and unlinks it.
+   */
+  async function linkSolveWorker(replay: boolean): Promise<void> {
+    if (!makeSolveWorker || replay === (solveWorker !== null)) return;
+    if (!replay) {
+      solveWorker!.terminate();
+      solveWorker = null;
+      expectType(await call({ type: 'connect-solve' }, [], traceTarget), 'ok');
+      return;
+    }
+    const w = makeSolveWorker();
+    w.onmessage = onmessage;
+    w.onerror = onerror;
+    solveWorker = w;
+    // trace (C) <-> solve worker: steps go out, solved batches' frames come back.
+    const cs = new MessageChannel();
+    w.postMessage({ type: 'solve-link', port: cs.port2 } satisfies SolveLink, [cs.port2]);
+    expectType(
+      await call({ type: 'connect-solve', port: cs.port1 }, [cs.port1], traceTarget),
+      'ok',
+    );
+  }
+  /**
+   * Before a pipeline start: an Extract gets a front helper linked to the frame worker (started
+   * if none is running); any other run ends it and unlinks it.
+   */
+  async function linkFrontWorker(replay: boolean): Promise<void> {
+    if (!makeFrontWorker || replay === (frontWorker !== null)) return;
+    if (!replay) {
+      frontWorker!.terminate();
+      frontWorker = null;
+      expectType(await call({ type: 'link-front' }), 'ok');
+      return;
+    }
+    const w = makeFrontWorker();
+    w.onmessage = onmessage;
+    w.onerror = onerror;
+    frontWorker = w;
+    // frame (A) <-> front helper: batches go out, filled frames come back.
+    const af = new MessageChannel();
+    w.postMessage({ type: 'front-link', port: af.port2 } satisfies FrontHelperLink, [af.port2]);
+    expectType(await call({ type: 'link-front', port: af.port1 }, [af.port1]), 'ok');
   }
   // frame (A) -> motion (B) -> trace (C): jobs go down, freed buffers come back up.
   const ab = new MessageChannel();
@@ -260,7 +356,9 @@ export function createFrameClient(
   }
 
   return {
-    maxInFlight: PIPELINED_IN_FLIGHT,
+    get maxInFlight() {
+      return extractRun ? EXTRACT_IN_FLIGHT : PIPELINED_IN_FLIGHT;
+    },
     subscribePaceStats(listener: (s: PaceStats) => void) {
       paceListeners.add(listener);
       return () => void paceListeners.delete(listener);
@@ -282,11 +380,11 @@ export function createFrameClient(
         }
       : {}),
     async open(entries) {
-      releaseGpuWait();
+      releaseWaits();
       return expectType(await call({ type: 'open', entries }), 'opened').info;
     },
     async openSessions(sessions) {
-      releaseGpuWait();
+      releaseWaits();
       return expectType(await call({ type: 'open-sessions', sessions }), 'opened').info;
     },
     async probe(sessions, onProgress) {
@@ -294,7 +392,7 @@ export function createFrameClient(
       return expectType(res, 'probed').results;
     },
     async openLive(url) {
-      releaseGpuWait();
+      releaseWaits();
       return expectType(await call({ type: 'open-live', url }), 'opened').info;
     },
     async readFrames(start, count) {
@@ -304,11 +402,14 @@ export function createFrameClient(
       return this.readFrames(index, 1);
     },
     async startPipeline(options = {}, cells, replay, flat) {
-      releaseGpuWait();
+      releaseWaits();
       // A Discover run with the flat field on needs its estimator: started again if it was ended.
       if (makeFlatWorker && !flatWorker && !replay && options.flatField !== false)
         startFlatWorker(makeFlatWorker);
-      gpuRun = cells?.compressGpu === true;
+      waitRun = cells?.compressGpu === true || (cells?.repeatable === true && !replay);
+      await linkSolveWorker(replay !== undefined);
+      await linkFrontWorker(replay !== undefined);
+      extractRun = replay !== undefined;
       return expectType(
         await call({
           type: 'pipeline-start',
@@ -345,7 +446,7 @@ export function createFrameClient(
       return expectType(await call({ type: 'pipeline-step' }), 'pipeline-step').step;
     },
     async stopPipeline() {
-      releaseGpuWait();
+      releaseWaits();
       expectType(await call({ type: 'pipeline-stop' }), 'pipeline-stopped');
     },
     dispose() {
@@ -353,6 +454,8 @@ export function createFrameClient(
       worker.terminate();
       for (const w of stageWorkers) w.terminate();
       flatWorker?.terminate();
+      solveWorker?.terminate();
+      frontWorker?.terminate();
       fail(new Error('The frame client was disposed.'));
     },
   };

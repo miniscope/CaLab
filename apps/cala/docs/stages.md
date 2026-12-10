@@ -1,39 +1,56 @@
 # Run stages: Discover, Extract
 
-A cala run is made of named stages. They replace the older "pass 1 / pass 2".
-The names are the same in the UI, the export metadata (`meta_json.stages`), the
-run's event log and these docs.
+A cala run is made of named stages. The names are the same in the UI, the export
+metadata (`meta_json.stages`), the run's event log and these docs.
 
-There used to be a third stage, **Refine**, which replayed the recording from
-frame 0 so footprints could keep converging. It was removed: Discover for a
-recording now runs with **look-back** (re-reads earlier frames for each new
-cell) and ends with the **Final settle** (Thorough by default), which lets the
-footprints converge with the cell set frozen. Evaluation showed that gives
-better footprints (fewer bites and less crosstalk, fewer false cells, the same
-true cells) than Discover + Refine: `tools/cala-eval/results/2026-11-22-beta-gate.md`
-and `tools/cala-eval/results/2026-11-22-settle-size.md`. Results and run records saved
-before the removal may still list `refine` stage runs; they load, and the
-Refine runs show as "Refine (removed stage)".
+There is no Refine stage that replays the recording from frame 0. Discover for a
+recording can run with **look-back** (re-reads earlier frames for each new cell; off by
+default for a recording, see the Look-back level below) and ends
+with the **Final settle** (Thorough by default), which lets the footprints converge
+with the cell set frozen. That gives better footprints (fewer bites and less
+crosstalk, fewer false cells, the same true cells) than Discover followed by a replay:
+`tools/cala-eval/results/2026-11-22-beta-gate.md` and
+`tools/cala-eval/results/2026-11-22-settle-size.md`. Run records that list `refine`
+stage runs load, and those runs show as "Refine (removed stage)".
 
-| Stage        | What it does                                                                                                                                                                                                                            | Streaming | Recording                                                     |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
-| **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. For a recording it runs with look-back and ends with the Final settle. | yes       | yes (first)                                                   |
-| **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                                      | no        | after Discover; once at the end, again if the library changed |
+| Stage        | What it does                                                                                                                                                                                                                                   | Streaming | Recording                                                     |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------------- |
+| **Discover** | Finds cells and builds their footprints from an empty library, with live traces. Every edit is allowed: adds, absorbs, splits, merges, keep tests and deletions. It runs with look-back at its Look-back level and ends with the Final settle. | yes       | yes (first)                                                   |
+| **Extract**  | Solves the final traces of every frame with the footprints frozen.                                                                                                                                                                             | no        | after Discover; once at the end, again if the library changed |
+
+**How a cell leaves the library.** Only evidence against a cell removes it: its keep
+tests fail (on held-out frames where it fired, a smooth local background explains the
+light about as well as its footprint does), or a merge test folds it into a neighbour.
+Silence never does: a cell that shows no event for minutes or hours, or through a whole
+session of a Joint run, stays with its footprint and id. The spot of a deleted or
+merged-away cell is marked, so a cell added there again needs new evidence from after
+the removal.
 
 ## Discover's visit rate
 
 Discover's slow loop refines the model tile by tile ("visits"). How many visits it
 makes per frame sets how many cells it finds and, at high rates, how many false
 cells it adds; footprint and trace quality do not move
-(`tools/cala-eval/results/2026-11-24-visit-budget-sweep.md`). The rate used to be
-whatever time was spare: about 0.2 visits per frame at Max (the cell-model worker
-saturated) and about 4.7 paced at 30 fps, so the result depended on the machine and
-the Speed setting. Discover now sets it from the data (`src/lib/visit-rate.ts`, the
-schedule in `crates/cala/src/discover/visitrate.rs`, `VisitSchedule`; the fixed values
+(`tools/cala-eval/results/2026-11-24-visit-budget-sweep.md`). A rate set by whatever time
+is spare would make the result depend on the machine and the pace, so Discover sets it from
+the data (`src/lib/visit-rate.ts`, the schedule in `crates/cala/src/discover/visitrate.rs`, `VisitSchedule`; the fixed values
 from constant-rate runs on full-length sims and Samara data, see the results note and
 PR #500; recall levels off near 0.2 while false cells keep growing, and visits are most of
 the cell-model worker's time, so the target sits low, at 0.15, for speed; only the first
 ~2000 frames find cells a little later than at 0.25).
+
+### The target is per 600 x 600 native-pixel field
+
+The **Visit rate** (`discover.visit.target`, 0.15) is visits per Discover frame on a
+600 x 600 native-pixel field. The engine multiplies it by the native area the tiles cover
+over 600 x 600 (`SlowLoop::visit_area_factor`: the bounding box of the FOV mask that Discover
+tiles, at the recording's pixels as saved, i.e. processed pixels × K² at spatial binning K) and
+the run record keeps the factor (`work.visit_rate.area_factor`). A full field, binned or not, is
+factor 1; a 300 x 300 crop earns a quarter of the visits per frame, which is what its quarter of
+the field earns on a full field. Tiles are 64 native pixels on a side whatever the optics and
+visits cannot overlap, so the visits a field can hold follow its native area; if tiles ever span
+a tissue size instead, the rule should follow the tiles. A field with a masked rim has fewer
+tiles and so a slightly lower rate. Evidence: `tools/cala-eval/results/2026-12-10-visit-rate-per-area.md`.
 
 ### The target: fixed (the default) or Auto (opt-in)
 
@@ -57,85 +74,106 @@ while visits find new cells and moves it down a ladder of steps of 1/√2 (0.15,
 - It is fed where each visit's result lands, with or without visit workers, so the app
   and `qc_eval --visit-rate auto` follow the same rule.
 
-`?debug&visitrate=fixed` (the default) keeps the target at 0.15. The cap
-and the floor follow the target in force (the values below are the fixed rate's):
+`?debug&visitrate=fixed` (the default) keeps the target at 0.15. The cap follows the target
+in force:
 
-| Bound  | Visits per frame (top) | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------ | ---------------------: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| cap    |    0.2 (4/3 of target) | in the slow loop (`crates/cala/src/discover/visitrate.rs`): ordinary visits are handed out against a credit that grows by the cap per observed Discover frame (banked at most 16 frames' worth, not banked while nothing is due). It covers every ordinary visit, whatever made its tile due (live frames, look-back frames, edits nearby); settle visits, the Final settle and Refine-scope visits are not held. Recordings and live streams.                                   |
-| target |                   0.15 | the governor (`VisitRateGovernor`): every second of run time (longer while a window would hold fewer than 8 visits at the target) it compares the visits per frame **read** with the target; when they fall behind while tiles are due and the cap is not what limits them, it holds the frame loop to the speed at which the measured visit throughput meets the target (down at once, up by at most 25 % per window, released once the hold no longer binds). Recordings only. |
-| floor  |    0.1 (2/3 of target) | below it the hold is cut a further 25 % so the run catches up. Recordings only: a live stream cannot slow down, so it keeps the cap only (which follows the same schedule).                                                                                                                                                                                                                                                                                                      |
+| Bound |                                        Visits per frame (top) | Where                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----- | ------------------------------------------------------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| cap   | 0.2 (4/3 of target; the target on the frame-indexed schedule) | in the slow loop (`crates/cala/src/discover/visitrate.rs`): ordinary visits are handed out against a credit that grows by the cap per observed Discover frame (banked at most 16 frames' worth, not banked while nothing is due). It covers every ordinary visit, whatever made its tile due (live frames, look-back frames, edits nearby); settle visits, the Final settle and Refine-scope visits are not held. Recordings and live streams. |
 
-The hold combines with the Speed setting: the frame loop gets the lower of the two
-(Max, Fixed, Curve and Auto keep their own target; the hold only lowers it). The Speed
-block shows the rate in force during Discover as a **Visit rate** gauge (0 to 0.5 visits per frame,
-the target ticked and its 2/3 to 4/3 band shaded; its tooltip names the schedule, for example
-"Visit rate 0.075 visits/frame (Auto: fewer new cells lately, …)") and says when the hold binds
-(the gauge turns amber, with "Held at N fps to keep refinement up"); the run log gets an entry
-each time the hold or the target moves. Background settle is told the user's target, not the hold, so a held Max
-run does not start it.
+On the frame-indexed schedule every frame is observed and earns exactly its share, so a
+recording makes the same visits at any pace; nothing on the main thread slows the run to keep
+the rate. The main thread only reads it (`VisitRateTracker`): Discover's panel in the Run tab
+shows the rate as a **Visit rate** gauge (0 to 0.5 visits per frame, the target ticked; its
+tooltip names the schedule, for example "Visit rate 0.075 visits/frame (Auto: fewer new cells
+lately, …)"), and the run log gets an entry each time the target moves.
 
-The Speed block's "max" mark is what the run can actually reach: the fast loop's own
-top speed, lowered to what the visits allow once they have held the run back
-(throughput / target in force, the median throughput of the last 5 windows where they
-fell behind, raised when a later window reads faster and keeps up). The floor's Max clamp, curves,
-Auto and the run record's `max_fps_median` use the same figure; `fast_max_fps_median`
-keeps the fast loop's own. A paced run whose visits the cap limits has no such
-reading, so its Max stays the fast loop's. With `?debug&visitrate=off` or on a live
-stream, Max is the fast loop's as before.
-
-The floor and target count visits per frame **read** (dropped batches included), the
-cap per frame observed. At Max the fast loop drops batches for the slow loop (about
-25 % of the frames on the 3k sim); counted per observed frame, dropping frames would
-itself meet the rate, and a run that drops more would visit less over the same
-recording, which is the speed dependence this removes. Because the cap (4/3) is close
-to the target, a run that drops many frames can stay under the target per frame read
-while the cap binds per observed frame; the governor then still slows it, since fewer
-drops is what raises the rate. The run record keeps the
-schedule, its parameters, the target's curve and what the run achieved
-(`work.visit_rate`, [run-record.md](run-record.md)). `?debug&visitrate=off` restores the
-behaviour before the fixed rate (no cap, no hold); qc_eval's `--visit-rate auto|fixed`
-runs the same schedule (with the cap at the target, as a held Max run sits, unless
+The readout counts visits per frame **read** and per frame observed. A live stream drops
+batches for the slow loop when it is busy, so it can sit under the target per frame read
+while the cap binds per observed frame. The run record keeps the schedule, its parameters, the
+target's curve and what the run achieved (`work.visit_rate`, [run-record.md](run-record.md)).
+`?debug&visitrate=off` runs Discover with no cap; qc_eval's `--visit-rate auto|fixed` runs the
+same schedule (with the cap at the target, as on the frame-indexed schedule, unless
 `--visit-cap-ratio` says otherwise) and `--visit-rate R` a bare cap of R.
 
-## Repeatable runs
+**Discover's end.** When Discover reads its last frame, visits may still be out or not
+handed out at all. Its end therefore drains the
+visits first (`SlowRunner.end`): it waits for every visit out, applies each round in slot
+order once the whole round is back, and hands out the visits the cap still allows (the
+credit its frames banked, at most 16 frames' worth) until none is due or allowed. Only then
+does it freeze the cell set for the Final settle, wait for factors, or publish the final
+library. The drain waits on visit results, never on a timer. With the cap off
+(`?debug&visitrate=off`) or a frozen cell set (Apply, a seeded run without Find new cells)
+it only waits for the visits out. `qc_eval` makes its visits in place, so it never has one
+out at Discover's end.
 
-With **Repeatable** on (`compute.repeatable`, off by default; the setup page's field under
-Speed, a config file or a project layer), a recording's Discover at a target speed is
-repeatable in its timing (`RunCells.repeatable`; never for a live stream;
-`?debug&repeatable=0|1` overrides the params for measurement). The slow
-worker hands out tile visits and look-back requests (need-driven and Background settle)
-only at batch ends, and applies what comes back two batches (16 frames) later, in the order
-it went out (`ApplyBarrier`, `src/lib/apply-barrier.ts`); it waits there for anything late.
-Libraries are published at batch ends only and stamped with that batch's last frame; the
-fast loop adopts each one forward-buffer-count + 1 batches after it (`FastLoop.adoptFrame`),
-which is before the slow worker can have freed the buffer for that batch, so it is never
-late while no batch is dropped. At Discover's end the visits out are applied in order and
-look-back answers not yet applied are dropped. Each visit slot has one visit out at a time,
-so it makes at most one visit per two batches. Each look-back worker gets a request at every
-batch end (so two are out on it at once), as many as it would read answering on arrival; a
-request names the library version it is solved with, so one waiting behind another is not
-solved with a newer library that came meanwhile. At Max (no target) results apply as
-they arrive, and so they do from the first batch the fast loop drops (a target the machine
-cannot hold: the run is no longer repeatable, and waiting would only drop more; lockstep at
-the source is the planned answer). The slow worker's status reports the batch ends that waited and the libraries
-the fast loop adopted late (`SlowStatus.repeatable`). The run record says whether a run that
-started repeatable kept its guarantee (`settings.repeatable_result`): a Max stretch, Auto, a lost
-barrier, late libraries, a look-back or settle request given up after its timeout or answered
-with an error (`SlowStatus.repeatable.drops`), or a lost flat-field schedule (`FrontStage.flatLostAt`,
-reported once by the frame worker as `repeatable-lost`) each make it `false`, with the frame.
+## The frame-indexed schedule
 
-The Final settle of a repeatable run whose Discover kept its barrier to the end is
-repeatable too (`FinalSettleDriver`). Its answers are observed in request order: a
+Every recording runs on the frame-indexed schedule (`RunCells.repeatable`, at any playback
+speed); a live stream never does (`?debug&repeatable=0` runs a recording without it, for
+measurement only). Each Discover frame gets a fixed amount of work, handed out in a fixed
+order, and the run takes as long as the machine needs to do it: two runs of a recording with
+the same settings give identical results however fast the machine is, and a slow machine
+takes longer instead of doing less. The fixed amounts are recorded in `work.per_frame` of the
+run record ([run-record.md](run-record.md)).
+
+- **No dropped batches.** The fast loop waits before each batch until one of its forward
+  buffers is free (`ForwardPool.room`), so the slow loop observes every frame. The frame loop
+  runs at the pace of its slowest consumer; a playback speed caps it from above.
+
+- **Playback speed.** By default a recording runs at full speed. The playback speed under
+  Advanced (`compute.playback`: 1×, 2× or 4× the recording's fps) paces the frames read to
+  watch a run as it goes; `?debug&pacefps=N` (measurement) wins over it. Either only paces
+  the frame worker's gate (`lib/frame-pacer.ts`): results and the params fingerprint are the
+  same at any pace. A live stream is paced by its input.
+- **Visits per frame.** The visit cap is the target (`visit_cap_ratio` 1, 0.15 visits per
+  frame): each observed frame earns exactly its share, so a slow or a fast run makes the same
+  visits. Where visits fall short of the target (a small field, whose few zones are busy with
+  the visits out), the run still reads at full speed, and the run record shows the shortfall
+  (`work.visit_rate.achieved_visits_per_frame`). Visits go out on 16 fixed logical slots (`VISIT_SLOTS`), whatever the machine's
+  visit-worker count; slot `i` runs on worker `i % workers`, and a machine with fewer workers
+  queues the rest (each worker answers in order).
+- **Look-back per frame.** At a non-Off Look-back level every Discover frame earns the level's
+  rate in look-back frames, handed out on one look-back worker; none is dropped, so a run
+  delivers its rate exactly (`work.realised.lookback_delivered`).
+- **Fixed apply points.** The slow worker hands out tile visits and look-back requests only at
+  batch ends and applies what comes back a fixed number of frames later, in the order it went
+  out (`ApplyBarrier`, `src/lib/apply-barrier.ts`): a visit 32 frames later
+  (`VISIT_APPLY_LAG_FRAMES`), a look-back answer 16 (`APPLY_LAG_FRAMES`). It waits there for
+  anything late, with no timeout. About 0.15 x 32 visits are out at once, so a longer visit lag
+  waits less at full speed, but no visit goes out on a zone that overlaps one out and the engine banks
+  little credit, so too long a lag makes fewer visits than the target. Libraries are published at batch ends only and stamped with that batch's last
+  frame; the fast loop adopts each one forward-buffer-count + 1 batches after it
+  (`FastLoop.adoptFrame`). The fast loop cannot start that batch before the ack of the batch
+  that published the library, which the slow worker sends after the library on the same
+  port, so a library is never late. At Discover's end the visits and look-back requests out
+  are waited for and applied in order.
+- **Requests name their inputs.** Each look-back worker gets a request at every batch end (so
+  two are out on it at once); a request names the library version it is solved with, so one
+  waiting behind another is not solved with a newer library that came meanwhile.
+
+A wait is never turned into a drop. What can still end the guarantee is a failure, recorded
+with the frame it applies from in `settings.repeatable_result`: a worker that crashes or
+answers with an error (`worker-failed`; look-back, or that settle worker, is off for the rest
+of the run), a lost flat-field schedule (`flat-field`: the estimator failed), or, if one ever
+happens, a dropped batch (`barrier`) or a late library (`late-libraries`). The slow worker's
+status reports the batch ends that waited and their time (`SlowStatus.repeatable`); the run
+record has them, with the fast loop's waits for a forward buffer, in `work.realised.waits`.
+Choosing a route still has timeouts (factors that are not ready, a stalled GPU compressor):
+each picks a route recorded in the run record, and both routes are deterministic.
+
+The Final settle of a frame-indexed run whose Discover kept its barrier to the end is
+repeatable too (`FinalSettleDriver`). Its look-back reads run on worker 0 only: the settle pool
+is not started for it. Its answers are observed in request order: a
 look-back worker's trace solve warm-starts from the frame it solved last, so with answers
 in arrival order the next request went to whichever worker answered first, and the same
-request came back with different traces. In request order every request goes to a fixed
-worker. Its visits go out between pieces of 4 settle frames and are applied in hand-out
-order a fixed number of settle frames later, waiting there for a late one. Each visit worker
-has `SETTLE_VISIT_DEPTH` (2) visit slots: its second visit waits in its queue, so it starts
-work as soon as the first is done instead of when the first is applied. The lag
-(`settleVisitLag`) is whole pieces, as many as let the slots make 1.25 x the settle's visit
-rate (16 frames with 4 visit workers, 8 slots). When too many visits are owed, the oldest out
+request came back with different traces; on one worker in request order, each request
+follows the same one. Its visits go out between pieces of 4 settle frames and are applied in
+hand-out order a fixed number of settle frames later, waiting there for a late one. It uses
+Discover's 16 logical visit slots: with 4 visit workers each has four, so its next visit waits
+in its queue and it starts work as soon as the first is done instead of when the first is
+applied. The lag (`settleVisitLag`) is whole pieces, as many as let the slots make 1.25 x the
+settle's visit rate (32 frames with 16 slots at 0.4 visits per settle frame). When too many visits are owed, the oldest out
 is applied before the next piece instead of the first back. The pay-at-end, the last round
 and a Stop apply a round once all of it is back. The waits are counted in the settle's
 `visits.holds` / `heldMs`.
@@ -143,8 +181,8 @@ and a Stop apply a round once all of it is back. The waits are counted in the se
 The live inputs of look-back are pinned too. Stage A feeds every batch to the flat-field
 estimator (no batch is dropped for a full queue) and puts each map in force at a frame set by
 the batch whose push made it, `FLAT_APPLY_LAG` (128) frames after that batch's end, waiting
-there for the estimator if it is late (after 30 s without an answer maps apply as they
-arrive). Stage C stamps each batch with the map in force and the newest back-state snapshot,
+there for the estimator if it is late, with no timeout. An estimator that fails ends the
+schedule (`flat-field` in `repeatable_result`; maps apply as they arrive from then on). Stage C stamps each batch with the map in force and the newest back-state snapshot,
 and the look-back requests issued at that batch end name both (`LookbackPins`): the look-back
 worker preprocesses them with exactly that snapshot and map, waiting for them, whatever newer
 one came meanwhile.
@@ -165,18 +203,100 @@ page offers 2 × 2 only then. A Joint run's sessions share one binning, a
 seed's footprints must be on the run's grid, and flat-field maps are cached
 per processed frame size.
 
+## Keep region
+
+Registration moves the sensor's FOV mask over the tissue, so near its edge a registered pixel
+holds data in some frames and not in others. **Keep** is the set of registered pixels that held
+data in every frame so far, and every stage in tissue coordinates reads only keep: outside it the
+frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
+
+- **Stage C owns it.** `BackStage` (trace worker) holds the engine's `KeepRegion` and extends it
+  with each batch's shifts before the back half sees the batch. Keep only shrinks (it starts as
+  the unmoved mask and the first shift replaces it). The back half (`Preprocessor.setKeep`)
+  zeroes the frame outside keep before the noise map and the floor see it.
+- **The fast loop** crops its library to keep (`TraceLibrary.cropped`; every worker gives a
+  published library under a keep the same version, `(v & 0xFFFFFFFF) | (k << 32)`), QC takes
+  it, and a `keep` message goes to the slow worker ahead of the batch solved under it.
+- **The slow loop** takes keep between visits (`SlowLoop.setKeep`): footprints are cropped, and a
+  cell whose rounded centre leaves keep is dropped (no tomb; counted as `cells_dropped`). Visit
+  workers and look-back readers get keep too; each look-back request names the keep version it
+  is for, and the reader crops its library to it before solving.
+- **Joint runs**: a session start intersects keep with the new session's first shift (the run's
+  keep only shrinks); the run record lists keep at each session start. Every session's export
+  carries the run's final keep.
+- **Seeded runs and Apply**: the seed's cells are placed first, then cropped to keep like any
+  other; a seed cell whose centre is outside keep is dropped.
+- **Extract** solves every frame under Discover's final keep (`RunRecord.keep`), from frame 0.
+- **Factors** are compressed from the back half's output, so each frame is already 0 outside the
+  keep in force at that frame; the footprints a live stream's Extract on factors solves with are
+  0 outside the final keep.
+- **Seen in**: the run record's `keep` block (run-record.md), the export's `keep_mask` and
+  `meta_json.keep`, the outline on the registered views of the field of view, and over the
+  factors inspector's frame views, whose Raw shows the whole frame.
+
 ## Order
 
 - Extract runs only after Discover has finished and the slow loop has
   published its final library, which comes after the Final settle
   (`stageAvailability` in `src/lib/run-stages.ts`).
 - One replay runs at a time: no Discover restart while Extract runs.
-- **Look-back and the Final settle** are on by default for recordings (the
-  "Look-back refinement" checkbox and the "Final settle" level, Thorough, in
-  the Run tab; `?lookback=0` turns look-back off). They need a recording on
-  disk (one session, or a Joint run of several).
-  Where they cannot run (a live stream) the panel says why, and
-  the footprints get no refinement after Discover.
+- **Look-back and the Final settle** are on by default (`lookback.enabled`,
+  and the **Final settle** level, Thorough, on the setup page), for a
+  recording (one session, or a Joint run of several) and for a live stream on
+  factors (the default; with `?factors=0` a stream has neither). The
+  **Look-back** level's default depends on the source kind: **Off** for a
+  recording and **Standard** for a live stream. After the Final settle a
+  recording's results at Standard equal those at Off, for about 10 % more
+  Discover time; a live stream's footprints are used before any Final settle,
+  and Standard gives sharper ones and cleaner separation of neighbours there
+  (tools/cala-eval/results/2026-12-09-lookback-on-off.md). The default is
+  resolved at each Discover start from the open source (`lookbackLevelDefault`);
+  a rate set by the picker, a config file, a project, step or stream layer or
+  an applied run record wins (`lookback.rate` in any of them counts as set,
+  even at the engine's default 1). Unset, the rate is not asked for: Save
+  config, project defaults and the run's `params.requested` leave it out, and
+  the run record's `settings.lookback_level` and `lookback_rate` give the level
+  that ran. The Look-back level Off stops only Discover's look-back reads: the
+  slow loop's options and the Final settle are those of every other level.
+  `lookback.enabled` off (a config file, or `?lookback=0`, which holds it)
+  is Off on either source kind: the engine runs it as rate 0 whatever
+  `lookback.rate` says, so a recording's default Off and `lookback.enabled`
+  off run the same path.
+  Only a run that cannot have look-back (an Apply run, a seeded run without
+  Find new cells, a source that cannot be re-read) runs without its workers
+  and the Final settle; it is sent `lookback.enabled` off with the cluster
+  replay and merge guard off (`runParamsLayer`).
+- **Look-back reads the factors** on the factor route (a recording's default,
+  and every live stream's).
+  Look-back is need-driven: a rate of re-read frames per Discover frame
+  (`lookback.rate`, 0 to 64), within the last 150 s (`lookback.horizon_s`).
+  The **Look-back** level sets it (`src/lib/lookback-level.ts`), always with
+  `lookback.enabled` on: **Off** 0 (the scheduler then hands out no frame),
+  **Light** 0.5, **Standard** 1, **Thorough** 2. A config file
+  or project layer may give another rate; the run uses it and the level reads
+  Custom. Standard's rate (the engine's default `lookback.rate`, which
+  `qc_eval` runs with) is the one chosen in
+  tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
+  A request carries the stream frames the slow loop had seen when it was taken
+  (`at`); each frame comes from the factors if its window had closed by then,
+  else from the compressor's quantized frames of the open window, which the
+  compress worker taps to look-back worker 0 and keeps until the window is
+  written (`src/lib/factor-tap.ts`). A window closed but not yet written is
+  waited for. The source depends only on frame indices, so a repeatable run
+  stays repeatable. The open buffer holds about one window plus the slow
+  loop's lag, 2 bytes per pixel per frame. If the factors are given up (a
+  compress backlog, the GPU lost), look-back reads the recording from that
+  request on and the run record says why (`work.realised.lookback_source`).
+  The open buffer is bounded at `TAP_MAX_WINDOWS` (3) windows of frames: past
+  it (look-back stuck behind a window the compressor does not write, or the
+  slow loop no longer pruning), the tap gives the factors up for look-back
+  with that reason and holds no more frames.
+  A live stream has no file: a request the factors cannot serve fails, and
+  look-back stops for the rest of its Discover (its Final settle still reads
+  the factors, through a server of its own). On a stream look-back runs behind
+  like the rest of the slow loop: a request waits for the compressor in the
+  look-back worker, never in the fast loop, so frame intake is not held. See
+  `tools/cala-eval/results/2026-12-09-lookback-on-factors.md`.
 - **Extract after Discover** (`stages.extract`, on by default for recordings)
   starts Extract when Discover finishes (its Final settle included). Off, the
   run is **Discover only**: it writes the footprints with the traces Discover
@@ -192,8 +312,10 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   file to replay, so the stream's Discover frames are compressed into factors
   (offset grids) as they come in. When the stream ends, the Final settle
   waits for the last factor window and then settles on frames rebuilt from
-  the factors (cell set frozen, the cluster replay on; Discover itself runs
-  as before). Extract follows on the factors themselves: each window is
+  the factors (cell set frozen). With look-back (the default) Discover runs
+  as on a recording, with look-back on the factors as they are compressed,
+  and look-back worker 0 swaps to the factors for the settle. With look-back
+  off, Discover runs without it and the settle turns the cluster replay on. Extract follows on the factors themselves: each window is
   solved from them without rebuilding a frame (the factor extractor), on
   several helper workers at once; a window where a pixel without data lies
   under a cell is solved on rebuilt frames instead. The export keeps the live traces (`traces_live`) beside Extract's when they
@@ -204,8 +326,7 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   library.
 - **`?factors=0` runs a stream on Discover only**:
   no compression, no settle, no Extract (save the stream and load it as a
-  recording to Extract it). With `?compress` it compresses plain tiles, and
-  `?review` reviews the history on them.
+  recording to Extract it). With `?compress` it compresses plain tiles.
 - **A recording settles on factors compressed on the GPU** by
   default (WebGPU; `src/lib/factor-run.ts`): its Final settle reads
   the factors when they are complete, and re-reads the file, saying
@@ -252,7 +373,7 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   view is left out of the settle's solve (not of the footprints) for the whole
   run.
 - **The window settle engine (the default; internal param).** A Final
-  settle on factors (a live stream's, or a recording's with `?factors=file`)
+  settle on factors (a live stream's, or a recording's on either factor route)
   steps one factor window at a time (`settle.on_factors.engine` `window`);
   `frame` (set it in a config file) feeds the slow loop frame by frame
   instead, each frame rebuilt and solved. The window engine: look-back worker 0 solves every frame of a window, as
@@ -300,12 +421,27 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
 - **Flicker.** Replayed from the record.
 - **Flat field.** Discover's newest map is applied from frame 0. It gets no
   more updates.
+- **Keep region.** Discover's final keep, from frame 0 (see Keep region).
 - **Noise map and preprocessor state.** Rebuilt by the replay from the
   calibrated state.
 - **Not carried over.** The fast loop's trace-solver warm start: the replay
   builds a new engine. QC is not run during Extract; the QC columns of the
   export come from Discover's last snapshot, then are recomputed from the
   extracted traces.
+
+**Where Extract on the file runs.** The frame and motion workers replay the
+front half and the warp as in Discover. The front half of Extract carries
+nothing from frame to frame (the flicker is the recorded one, the flat field
+Discover's last map), so a front helper worker of its own, with its own reader of
+the recording, takes every other batch: it starts from the frame worker's
+calibrated state after calibration and runs the same code, and the frame worker
+keeps the cursor and the per-batch bookkeeping and sends every batch on to the
+motion worker in frame order. The trace worker runs the back half (background,
+noise map) and the FOV images; a solve worker of its own solves the traces,
+batch after batch in frame order with one engine, so the warm start carries from
+batch to batch. The traces are bit for bit those of a single worker. Extract
+makes no preview images (it shows no frames). The solve worker and the front
+helper start with the first Extract and end at the next Discover start.
 
 ## Per-stage readout
 
@@ -348,7 +484,7 @@ compose with the sessions. It is the kind of a plan step, chosen in the project 
   cell ids. The engine runs straight across a boundary, as it did when sessions
   were concatenated by hand.
 - **Look-back in a Joint run.** While Discover runs, look-back (need-driven
-  and the Background settle) re-reads frames of the current session only:
+  only) re-reads frames of the current session only:
   from a session's first frame on, the slow loop never hands out an earlier
   frame (`SlowLoop.setLookbackFloor`), so a frame is never preprocessed across
   a boundary. The Final settle after the last frame samples the whole run (the
@@ -404,8 +540,8 @@ nothing changes, and a one-session run is byte-identical to before.
   - The reference is the previous session's registered frames, not the
     corrector's template, because the template covers only the registration
     region (at most 384 px), too small for a ±40 px search.
-  - Pixels the warp brings in from outside the FOV are missing data, as for
-    the per-frame shifts. The flat-field estimator gets the session's
+  - Pixels the warp brings in from outside the FOV leave keep, as for the
+    per-frame shifts (see Keep region). The flat-field estimator gets the session's
     translation added to each shift, and no frames of a rotated session.
 - **Flicker (stage A).** The flicker reference is re-seated on the new session,
   as at the start of a recording, so a brightness step is not read as flicker

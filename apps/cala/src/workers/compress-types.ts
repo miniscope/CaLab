@@ -68,6 +68,12 @@ export interface CompressInit {
    * download.
    */
   gpuKeepOnWait?: boolean;
+  /**
+   * Feed Discover's look-back on the factors (`CompressToLookback`, on the port of `MainToCompress`
+   * `tap`): every chunk's frames quantized in frame order, each window as it closes and as its
+   * factor file is written, and the end of the factors. Absent: nothing is sent.
+   */
+  tap?: boolean;
 }
 
 /**
@@ -154,6 +160,29 @@ export type CompressToFast =
    * has read it, to carry a later chunk. Transferred.
    */
   | { type: 'free'; session: number; data: Float32Array };
+
+/**
+ * Compress worker -> look-back worker 0 (`CompressInit.tap`), in this order per run: a chunk's
+ * `frames`, then `closed` for a window those frames complete, and `written` once that window's
+ * factor file is whole. `gone`: the run's factors were given up (no `written` follows). A window
+ * of one frame is never `closed` (it is never compressed).
+ */
+export type CompressToLookback =
+  /** Stream frames `start..start + count`, quantized as compressed (`round(value * quant)`); transferred. */
+  | {
+      type: 'frames';
+      session: number;
+      start: number;
+      count: number;
+      quant: number;
+      data: Int16Array;
+    }
+  /** Window `window` holds all its frames; its factor file follows (`written`) unless `gone`. */
+  | { type: 'closed'; session: number; window: CompressedWindow }
+  /** Window `window`'s factor file `f<index>.bin` in the run folder `folder` is whole. */
+  | { type: 'written'; session: number; window: CompressedWindow; folder: string }
+  /** The run's factors were given up: `reason` says why. */
+  | { type: 'gone'; session: number; reason: string };
 
 /** A compressed window: its factor file `f<index>.bin` holds stream frames `start..start + frames`. */
 export interface CompressedWindow {
@@ -266,19 +295,15 @@ export type CompressToMain =
 
 /** Main thread -> compress worker. */
 export type MainToCompress =
-  /**
-   * The port to the fast worker and, on a page that can review its history,
-   * the port to the main thread's review pool, the compressed windows between
-   * two reviews and `force` (`?review`: true, `?review=0`: false; absent: each
-   * run's `factors.history_review` decides).
-   */
+  /** The port to the fast worker. */
   | {
       type: 'connect';
       port: MessagePort;
-      review?: { port: MessagePort; every: number; force?: boolean };
       /** One port per compress helper (`compress-helper-worker.ts`). */
       helpers?: MessagePort[];
     }
+  /** The port to look-back worker 0 (`CompressToLookback`); replaces the one before. */
+  | { type: 'tap'; port: MessagePort }
   /** Helper `helper` crashed or was ended: its tile is redone elsewhere. */
   | { type: 'helper-lost'; helper: number }
   /** A new helper `helper` runs on `port` (after `helper-lost`): it takes work again. */

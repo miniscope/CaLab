@@ -6,9 +6,7 @@
  * Every range is fixed (no auto-scaling): the work plot runs 0 to the number of workers, the
  * speed plot over the Speed track's 10 to 500 fps log scale, the squares 0 to 100 %.
  */
-import { SPEED_SCALE } from './speed-track.ts';
 import {
-  BG_SETTLE_GROUND,
   FAST_STAGE_NAMES,
   IDLE_COLOR,
   KIND_COLOR,
@@ -24,39 +22,19 @@ import {
 } from './work-meter.ts';
 
 /** Colours of the kinds (defined next to their labels in `work-meter.ts`, shared with the History series). */
-export { BG_SETTLE_GROUND, IDLE_COLOR, KIND_COLOR };
-
-/** Background settle's HTML fill: stripes of the settle hue over its tint, so it differs from Final settle by more than colour. */
-export const BG_SETTLE_HATCH = `repeating-linear-gradient(135deg, ${BG_SETTLE_GROUND} 0 3px, ${KIND_COLOR.bgSettle} 3px 5px)`;
+export { IDLE_COLOR, KIND_COLOR };
 
 /** Where the Final settle segment sits: a fixed quarter of the strip's width (PI decision Q8). */
 export const FINAL_SEGMENT_SHARE = 0.25;
+
+/** The speed plots' fixed range: 10 to 500 fps on a log scale, the same on every machine. */
+export const SPEED_SCALE = { lo: 10, hi: 500 } as const;
 
 /** Position 0..1 of `fps` on the log scale (clamped; 0 or less sits at the bottom). */
 export function speedPos(fps: number, scale: { lo: number; hi: number } = SPEED_SCALE): number {
   if (!(fps > scale.lo)) return 0;
   if (fps >= scale.hi) return 1;
   return Math.log(fps / scale.lo) / Math.log(scale.hi / scale.lo);
-}
-
-/**
- * A speed curve's plan as one step line over a strip segment: `plan` is `planLine`'s `{ x, fps }`
- * (x a share 0..1 of the segment, fps 0 for Max, which sits at the top), `yTop` and `yBot` the
- * speed plot's rows. Steps draw flat with a vertical jump between them.
- */
-export function planPath(
-  plan: readonly { x: number; fps: number }[],
-  seg: { x0: number; x1: number },
-  yTop: number,
-  yBot: number,
-): string {
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (const p of plan) {
-    xs.push(seg.x0 + (seg.x1 - seg.x0) * p.x);
-    ys.push(yBot - (yBot - yTop) * speedPos(p.fps > 0 ? p.fps : Infinity));
-  }
-  return linePath(xs, ys);
 }
 
 /** A kind's share in a row's shares or totals (an absent side kind: 0). */
@@ -87,7 +65,6 @@ export function rowLabel(w: WorkerKindShares): string {
   if (w.group === 'slow') return 'cell model';
   if (w.group === 'visit') return n.replace(/^Visit worker /, 'footprint helper ');
   if (w.group === 'compress') return n.replace(/^Compress /, 'compress ');
-  if (w.group === 'review') return 'review';
   if (n.startsWith('Settle worker ')) return n.replace('Settle worker ', 'settle helper ');
   return n.replace('Look-back worker', 'look-back').trim();
 }
@@ -101,11 +78,9 @@ export function rowTitle(w: WorkerKindShares): string {
   if (w.group === 'visit')
     return 'A helper that updates the footprints of cells, in parallel with the cell model.';
   if (w.group === 'compress')
-    return 'Compresses the preprocessed frames into factors, which the settle, the review and Extract read back. Its time waiting on the GPU is not counted.';
-  if (w.group === 'review')
-    return 'The history review: looks for cells the cell model missed in the compressed history.';
+    return 'Compresses the preprocessed frames into factors, which the settle and Extract read back. Its time waiting on the GPU is not counted.';
   if (w.name.startsWith('Settle worker '))
-    return 'A helper that runs the Background settle, and the Final settle at the end.';
+    return 'A helper that runs the Final settle at the end of Discover.';
   return 'Look-back: re-reads earlier frames for each new cell so its footprint and trace are complete.';
 }
 
@@ -351,7 +326,6 @@ export const GRID_GROUP_LABEL: Record<WorkerKindShares['group'], string> = {
   visit: 'Footprint helpers',
   lookback: 'Look-back and settle',
   compress: 'Compress',
-  review: 'Review',
 };
 
 /**
@@ -396,7 +370,7 @@ export function gridGroups(
   return out;
 }
 
-/** The side kinds (Compress, Review) that have squares in `by`, in legend order. */
+/** The side kinds (Compress) that have squares in `by`, in legend order. */
 export function sideKindsShown(by: WorkByKind | null): SideKind[] {
   return SIDE_KINDS.filter((k) => by?.workers.some((w) => w.group === k) === true);
 }

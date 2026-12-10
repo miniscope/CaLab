@@ -37,6 +37,12 @@ failed run uploads `playwright-report/` and `test-results/` (traces from the
 retry) as the `playwright-report-<browser>` artifact. Open a trace with
 `npx playwright show-trace <trace.zip>`.
 
+A job that hits its 20-minute CI timeout is cancelled and uploads nothing, so a
+test has to fail before then. Actions time out after 30 s and navigations after
+60 s (`playwright.config.ts`). A test's own budget (`test.setTimeout`), taken
+twice for the CI retry, has to fit in what the rest of the job leaves. Wrap the
+phases of a long test in `test.step`, so a failure names the phase.
+
 ## What every test gets
 
 Import `test` and `expect` from `./fixtures.ts`, not from `@playwright/test`.

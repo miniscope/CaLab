@@ -3,6 +3,7 @@
  * Config files (`calab-config`) and the setup page's params: load, validation, unknown keys,
  * save with sources, the bound settings, and the µm cell diameter against the engine's own rule.
  */
+import { LOOKBACK_LEVELS, lookbackLevelParams, type LookbackLevel } from '../lib/lookback-level.ts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -166,8 +167,8 @@ describe('readConfig', () => {
     expect(msg('{"format": "cala-run"}')).toMatch(/not a config file/);
     expect(msg('{"format": "calab-config", "app": "cadecon"}')).toMatch(/cadecon/);
     expect(msg('{"format": "calab-config", "version": 99}')).toMatch(/this cala reads version/);
-    expect(msg('{"format": "calab-config", "params_version": 7, "params": {}}')).toMatch(
-      /version 7/,
+    expect(msg('{"format": "calab-config", "params_version": 99, "params": {}}')).toMatch(
+      /version 99/,
     );
     expect(msg('{"hello": 1}')).toMatch(/No cala settings/);
     expect(msg('not json')).toMatch(/Not JSON/);
@@ -305,19 +306,23 @@ describe('the footprint diameter', () => {
       source: 'optics',
       px: 10,
       binningNote: 'binning 1: the 400 px frame is taken as a crop of the 608 px sensor',
+      frameFit: 'cropped',
       sensorMismatch: null,
     });
     expect(diameterPlan(v4, 304)).toMatchObject({
       px: 5,
       binningNote: 'binning 2: the 304 px frame is 1/2 of the 608 px sensor',
+      frameFit: 'binned',
     });
     expect(diameterPlan(v4, 608).binningNote).toBeNull();
+    expect(diameterPlan(v4, 608).frameFit).toBeNull();
     expect(diameterPlan(v4, 0).binningNote).toBeNull();
     // Binning 1 given (as a detected microscope gives it) on a frame that is 1/2 of the sensor:
     // a crop or a subsampled read-out, which the width cannot tell apart.
     expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 304).binningNote).toBe(
       'binning 1: the 304 px frame is 1/2 of the 608 px sensor, taken as a crop; set Sensor binning to 2 if the sensor was binned or subsampled',
     );
+    expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 304).frameFit).toBe('unsure');
     expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 400).binningNote).toBeNull();
     expect(diameterPlan({ optics: { ...v4.optics, binning: 2 } }, 304).binningNote).toBeNull();
   });
@@ -626,8 +631,17 @@ describe('the microscope the recording names', () => {
 });
 
 describe('params versions', () => {
-  it("refuses params of any version but this build's: they are never migrated", () => {
-    for (const v of [1, CALA_PARAMS_VERSION - 1, CALA_PARAMS_VERSION + 1]) {
+  it("refuses params of any version but this build's and the one before (read without its dropped fields)", () => {
+    const prev = readConfig(
+      JSON.stringify({
+        format: 'calab-config',
+        params_version: CALA_PARAMS_VERSION - 1,
+        params: {},
+      }),
+      'prev.json',
+    );
+    expect(isRefusal(prev)).toBe(false);
+    for (const v of [1, CALA_PARAMS_VERSION - 2, CALA_PARAMS_VERSION + 1]) {
       const r = readConfig(
         JSON.stringify({ format: 'calab-config', params_version: v, params: {} }),
         'old.json',
@@ -658,7 +672,6 @@ describe('params ranges', () => {
       { discover: { accept_z: -1 } },
       { compute: { visit_workers: 65 } },
       { motion: { max_shift_um: -1 } },
-      { settle: { background: { cap: 0.667 } } },
       { preprocess: { fov: { rel_threshold: 0 } } },
       { preprocess: { fov: { rel_threshold: 1 } } },
       { discover: { support_alpha: 0 } },
@@ -678,23 +691,33 @@ describe('params ranges', () => {
       for (const factorSettle of [false, true])
         for (const visitMode of ['fixed', 'auto'] as const)
           for (const finalSettleLevel of ['thorough', 'standard', 'quick'] as const)
-            for (const settleCap of [0, 0.5, 1, 2] as const)
-              for (const repeatable of [false, true]) {
-                const layer = runParamsLayer({
-                  lookback,
-                  factorSettle,
-                  visitMode,
-                  flatField: true,
-                  finalSettleLevel,
-                  settleCap,
-                  repeatable,
-                  findNewCells: true,
-                  extract: !repeatable,
-                  qc: true,
-                });
-                expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
-                expect(wasmRefusal(layer)).toBeNull();
-              }
+            for (const extract of [false, true]) {
+              const layer = runParamsLayer({
+                lookback,
+                factorSettle,
+                visitMode,
+                flatField: true,
+                finalSettleLevel,
+                findNewCells: true,
+                extract,
+                qc: true,
+              });
+              expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+              expect(wasmRefusal(layer)).toBeNull();
+            }
+    // Every Look-back level's params.
+    for (const level of Object.keys(LOOKBACK_LEVELS) as LookbackLevel[]) {
+      const p = lookbackLevelParams(level);
+      const layer = runParamsLayer({
+        lookback: p.enabled,
+        ...(p.rate !== undefined ? { lookbackRate: p.rate } : {}),
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+      });
+      expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+      expect(wasmRefusal(layer)).toBeNull();
+    }
   });
 
   it('the engine refuses a derived footprint out of range, as the form does', () => {
@@ -741,7 +764,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 2,
         app: 'cala',
-        params_version: 6,
+        params_version: CALA_PARAMS_VERSION,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: {
           '/scales/cell_diameter_px': 'file:v4.json',
@@ -782,6 +805,43 @@ describe('createParamLayers', () => {
       expect(p.source('/lookback/enabled')).toBe('ui');
       p.clear();
       expect(lookback()).toBe(true);
+      dispose();
+    });
+  });
+
+  it('a bound setting with a default of its own is set or unset, whatever its value', () => {
+    createRoot((dispose) => {
+      let rate: number | null = null;
+      let own = 0;
+      const p = createParamLayers({
+        '/lookback/rate': {
+          get: () => rate ?? own,
+          set: (v) => (rate = v as number),
+          own: { default: () => own, isSet: () => rate !== null, unset: () => (rate = null) },
+        },
+      });
+      // Unset: its own default, read as a default and never saved, whatever the schema's is.
+      expect(p.value('/lookback/rate')).toBe(0);
+      expect(p.source('/lookback/rate')).toBe('default');
+      expect(p.requested()).toEqual({});
+      own = 1;
+      expect(p.value('/lookback/rate')).toBe(1);
+      // A project layer at the schema's default value still sets it.
+      p.setBase([{ tag: 'project', layer: { lookback: { rate: 1 } } }]);
+      expect(rate).toBe(1);
+      expect(p.source('/lookback/rate')).toBe('project');
+      p.setBase([]);
+      expect(rate).toBeNull();
+      // Set elsewhere in the app (no layer): asked for, even at its default value.
+      rate = 1;
+      expect(p.source('/lookback/rate')).toBe('ui');
+      expect(p.requested()).toEqual({ lookback: { rate: 1 } });
+      p.reset('/lookback/rate');
+      expect(rate).toBeNull();
+      p.load(loaded('{"params": {"lookback": {"rate": 1}}}', 'f.json'));
+      expect(rate).toBe(1);
+      p.clear();
+      expect(rate).toBeNull();
       dispose();
     });
   });
@@ -991,8 +1051,8 @@ describe('a config from a past run', () => {
   });
 
   it('refuses a run file of another params version (read from its config)', () => {
-    const r = readConfigJson({ ...run, config: { ...run.config, params_version: 7 } }, 'x');
-    expect(isRefusal(r) && r.message).toContain('Params version 7');
+    const r = readConfigJson({ ...run, config: { ...run.config, params_version: 99 } }, 'x');
+    expect(isRefusal(r) && r.message).toContain('Params version 99');
   });
 
   it("writes a run's request as a config file, with the run's sources", () => {

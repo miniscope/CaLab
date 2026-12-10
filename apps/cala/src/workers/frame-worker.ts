@@ -4,7 +4,8 @@
  * Transferables. During a run it is stage A of `pipeline-stages.ts` (read,
  * preprocess front half, flat-field apply), one job per `pipeline-step`
  * request, sent down to the motion worker over the `link` port; the trace
- * worker answers the request.
+ * worker answers the request. In Extract a front helper worker (`link-front`) runs every
+ * other process batch; this worker still sends every job down, in frame order.
  */
 import { errMsg } from '../lib/errors.ts';
 import { initCalaWasm } from '../lib/cala-wasm.ts';
@@ -15,7 +16,14 @@ import { FrameSource } from '../lib/frame-source.ts';
 import { probeThumb, type ProbeThumb } from '../lib/probe-thumb.ts';
 import { LiveSource, type SocketLike } from '../lib/live-source.ts';
 import type { FrameReader } from '../lib/pipeline-types.ts';
-import { FrontStage, jobTransferables } from '../lib/pipeline-stages.ts';
+import {
+  FrontStage,
+  jobTransferables,
+  type FrontHelper,
+  type FrontHelperBatch,
+  type FrontHelperInit,
+  type StageJob,
+} from '../lib/pipeline-stages.ts';
 import { FramePreviewSetting } from '../lib/frame-preview-setting.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import type {
@@ -25,9 +33,12 @@ import type {
   SessionProbeResult,
 } from './frame-types.ts';
 import type { FlatFieldDown, FlatFieldUp } from './flat-field-types.ts';
+import type { FrontHelperSource, FrontToHelper, HelperToFront } from './front-helper-types.ts';
 import type { StageFree, StageMsg, StageShifts } from './stage-types.ts';
 
 let source: FrameSource | null = null;
+/** How `source` was opened: what a front helper opens too. */
+let sourceInput: FrontHelperSource | null = null;
 /** A live source (the socket lives here): frames arrive while steps wait for them. */
 let live: LiveSource | null = null;
 let liveUrl: string | null = null;
@@ -45,9 +56,74 @@ let frontPool: StagePool | null = null;
 let epoch = 0;
 /** Preprocessed-frame buffers between this stage and the motion stage. */
 const FRONT_BUFFERS = 3;
+/** With a front helper: one more, for the batch the helper holds. */
+const HELPER_FRONT_BUFFERS = FRONT_BUFFERS + 1;
 
-// Online flat field: raw batches + shifts go to the flat-field worker over `flatPort`
-// (never waited for: see `PortSink`), its maps come back and are applied by stage A.
+/** The port to the front helper worker (null: none linked; Extract runs every batch here). */
+let helperPort: MessagePort | null = null;
+let helper: PortFrontHelper | null = null;
+/**
+ * With a front helper: jobs leave for the motion worker in the order they were handed out, a
+ * helper's batch once it answers. Bounded by the front pool (every job holds a buffer).
+ */
+let outChain: Promise<void> = Promise.resolve();
+/** Counts pipeline stops: a chained job of a stopped run is not sent, nor its error reported. */
+let runSeq = 0;
+
+/** The front helper worker as stage A's `FrontHelper`, for one Extract run (`epoch`). */
+class PortFrontHelper implements FrontHelper {
+  private nextId = 0;
+  private readonly waiting = new Map<
+    number,
+    { resolve: (b: FrontHelperBatch) => void; reject: (e: Error) => void }
+  >();
+
+  constructor(
+    private readonly port: MessagePort,
+    private readonly epoch: number,
+    src: FrontHelperSource,
+  ) {
+    this.send({ type: 'open', epoch, source: src });
+  }
+
+  private send(msg: FrontToHelper, transfer: Transferable[] = []): void {
+    this.port.postMessage(msg, transfer);
+  }
+
+  init(init: FrontHelperInit): void {
+    this.send({ type: 'init', epoch: this.epoch, ...init }, [init.preState.buffer as ArrayBuffer]);
+  }
+
+  run(start: number, count: number, out: Float32Array): Promise<FrontHelperBatch> {
+    const id = ++this.nextId;
+    return new Promise((resolve, reject) => {
+      this.waiting.set(id, { resolve, reject });
+      this.send({ type: 'batch', epoch: this.epoch, id, start, count, out }, [
+        out.buffer as ArrayBuffer,
+      ]);
+    });
+  }
+
+  answer(msg: HelperToFront): void {
+    if (msg.epoch !== this.epoch) return;
+    const w = this.waiting.get(msg.id);
+    if (!w) return;
+    this.waiting.delete(msg.id);
+    if (msg.type === 'failed') w.reject(new Error(msg.message));
+    else w.resolve(msg);
+  }
+
+  /** The run ended or was replaced: the helper frees its recording; batches still out fail. */
+  stop(): void {
+    this.send({ type: 'stop', epoch: this.epoch });
+    for (const w of this.waiting.values()) w.reject(new Error('The run was stopped.'));
+    this.waiting.clear();
+  }
+}
+
+// Online flat field: raw batches + shifts go to the flat-field worker over `flatPort` (the post is
+// never waited for: see `PortSink`), its maps come back and are applied by stage A, on the
+// frame-indexed schedule at a fixed frame (`FrontStage.flatSchedule`).
 let flatPort: MessagePort | null = null;
 let flatSink: PortSink | null = null;
 let flatSession = 0;
@@ -130,6 +206,7 @@ function reader(): FrameReader {
 function closeSources(): void {
   source?.dispose();
   source = null;
+  sourceInput = null;
   live?.dispose();
   live = null;
 }
@@ -141,6 +218,10 @@ function openLive(url: string): Promise<LiveSource> {
 }
 
 function stopPipeline(): void {
+  runSeq++;
+  outChain = Promise.resolve();
+  helper?.stop();
+  helper = null;
   if (front) {
     front.dispose();
     front = null;
@@ -159,6 +240,7 @@ async function handle(req: FrameRequest): Promise<void> {
         closeSources();
         liveUrl = null;
         source = await FrameSource.open(req.entries);
+        sourceInput = { entries: req.entries };
         post({ type: 'opened', id: req.id, info: source.info });
         break;
       }
@@ -168,6 +250,7 @@ async function handle(req: FrameRequest): Promise<void> {
         closeSources();
         liveUrl = null;
         source = await FrameSource.openSessions(req.sessions);
+        sourceInput = { sessions: req.sessions };
         post({ type: 'opened', id: req.id, info: source.info });
         break;
       }
@@ -252,15 +335,21 @@ async function handle(req: FrameRequest): Promise<void> {
             : null;
         const stage = new FrontStage(src, req.options, () => frontPool!.acquire(), req.replay, {
           session: flatSession,
-          ...(req.cells?.repeatableFlat ? { repeatable: true } : {}),
+          ...(req.cells?.repeatable ? { repeatable: true } : {}),
           ...(flatSink ? { sink: flatSink } : {}),
           ...(req.flat?.seed ? { initial: req.flat.seed } : {}),
         });
         live?.setRetainFrames(
           Math.max(stage.plan.calibrationFrames, stage.plan.motionWarmupFrames),
         );
+        // Extract with a front helper linked: the helper takes every other process batch.
+        helper =
+          req.replay && helperPort && sourceInput
+            ? new PortFrontHelper(helperPort, epoch, sourceInput)
+            : null;
+        stage.frontHelper = helper;
         frontPool = new StagePool(
-          FRONT_BUFFERS,
+          helper ? HELPER_FRONT_BUFFERS : FRONT_BUFFERS,
           stage.plan.batchSize * stage.setup.width * stage.setup.height,
         );
         stage.framePreview = framePreview.current;
@@ -279,9 +368,9 @@ async function handle(req: FrameRequest): Promise<void> {
       case 'pipeline-step': {
         // A paced step has already waited at the gate (`PacedQueue`), outside the serial queue
         // and before any stage's timing starts, so the wait is not busy time. The answer comes
-        // from the trace worker, with this request's id.
+        // from the trace worker (in Extract, from the solve worker), with this request's id.
         if (!front || !down) throw new Error('The pipeline is not running.');
-        const job = await front.next();
+        const staged = await front.nextStaged();
         // A repeatable run that lost its flat-field schedule: said once, for the run record.
         if (front.flatLostAt !== null && flatLostSaid !== front) {
           flatLostSaid = front;
@@ -293,7 +382,9 @@ async function handle(req: FrameRequest): Promise<void> {
             frame: front.flatLostAt,
           });
         }
-        if (!job) {
+        if (!staged) {
+          // Every job handed out goes down before the end.
+          await outChain;
           flushPaceStats();
           // The flat-field estimator gets no more batches: it says when its last map is out.
           flatSink?.finish();
@@ -303,10 +394,31 @@ async function handle(req: FrameRequest): Promise<void> {
               `cala flat field: ${front.flatWaits} batches waited ${front.flatWaitMs.toFixed(0)} ms for the estimator`,
             );
           down.postMessage({ type: 'end', epoch, id: req.id } satisfies StageMsg);
-        } else {
+        } else if (!helper) {
+          const job = await staged.finish;
           down.postMessage(
             { type: 'job', epoch, id: req.id, job } satisfies StageMsg,
             jobTransferables(job),
+          );
+        } else {
+          // Not awaited: this worker goes on with the next step while the helper runs its batch.
+          const run = runSeq;
+          const port = down;
+          const id = req.id;
+          const e = epoch;
+          outChain = outChain.then(() =>
+            staged.finish.then(
+              (job: StageJob) => {
+                if (run !== runSeq) return;
+                port.postMessage(
+                  { type: 'job', epoch: e, id, job } satisfies StageMsg,
+                  jobTransferables(job),
+                );
+              },
+              (err: unknown) => {
+                if (run === runSeq) post({ type: 'error', id, message: errMsg(err) });
+              },
+            ),
           );
         }
         break;
@@ -330,6 +442,15 @@ async function handle(req: FrameRequest): Promise<void> {
           if (e.data.type === 'free') frontPool?.release(e.data.buffer);
           else front?.onShifts(e.data.start, e.data.dy, e.data.dx, e.data.session);
         };
+        post({ type: 'ok', id: req.id });
+        break;
+      }
+      case 'link-front': {
+        // Unlinked (no port): Extract runs every batch here from the next start on.
+        helperPort?.close();
+        helperPort = req.port ?? null;
+        if (helperPort)
+          helperPort.onmessage = (e: MessageEvent<HelperToFront>) => helper?.answer(e.data);
         post({ type: 'ok', id: req.id });
         break;
       }
@@ -374,6 +495,10 @@ function actNow(req: FrameRequest): boolean {
       }
       if (req.paused === true) gate.pause();
       else if (req.paused === false) gate.resume();
+      post({ type: 'ok', id: req.id });
+      return true;
+    case 'flat-failed':
+      if (req.session === -1 || req.session === flatSession) front?.flatFailed();
       post({ type: 'ok', id: req.id });
       return true;
     case 'set-frame-preview':

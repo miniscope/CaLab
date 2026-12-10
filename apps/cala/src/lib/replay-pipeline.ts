@@ -21,7 +21,7 @@ export function startReplayPipeline(
       previewMaxSide: plan.previewMaxSide,
     },
     // Replay QC is computed from the saved traces, rather than an online monitor.
-    { ...cells, qc: false },
+    { ...cells, qc: false, ...(replay.record.keep ? { keep: replay.record.keep.mask } : {}) },
     {
       frameCount: replay.frames,
       ...replay.record.snapshot(),

@@ -29,7 +29,7 @@ use super::{Calibration, Dims, PreprocessConfig, PreprocessState, Preprocessor, 
 pub const RECORD_STRIDE: usize = 10;
 /// Fields per frame from `frontFrames`.
 pub const FRONT_RECORD_STRIDE: usize = 6;
-/// Fields per frame from `backFrames`.
+/// Fields per frame from `backFramesRegistered`.
 pub const HALF_RECORD_STRIDE: usize = 4;
 
 /// `count` frames of `n` samples each, or an error naming the mismatch.
@@ -44,25 +44,26 @@ fn check_batch(func: &str, len: usize, count: u32, n: usize) -> Result<usize, Js
 }
 
 /// `src` (whole 8-bit frames of `width × height`) binned `k` × `k`
-/// ([`super::binning::bin_frames`]): `⌊width / k⌋ × ⌊height / k⌋` per frame.
+/// ([`super::binning::bin_frames`]): `⌊width / k⌋ × ⌊height / k⌋` block
+/// means per frame, in `f32` (the `*F32` entry points take them).
 #[wasm_bindgen(js_name = binFrames)]
-pub fn bin_frames(src: &[u8], width: u32, height: u32, k: u32) -> Result<Vec<u8>, JsError> {
+pub fn bin_frames(src: &[u8], width: u32, height: u32, k: u32) -> Result<Vec<f32>, JsError> {
     bin_into("binFrames", src, width, height, k)
 }
 
 /// [`bin_frames`] for 16-bit frames.
 #[wasm_bindgen(js_name = binFrames16)]
-pub fn bin_frames16(src: &[u16], width: u32, height: u32, k: u32) -> Result<Vec<u16>, JsError> {
+pub fn bin_frames16(src: &[u16], width: u32, height: u32, k: u32) -> Result<Vec<f32>, JsError> {
     bin_into("binFrames16", src, width, height, k)
 }
 
-fn bin_into<T: super::binning::BinSample + Default>(
+fn bin_into<T: super::binning::BinSample>(
     func: &str,
     src: &[T],
     width: u32,
     height: u32,
     k: u32,
-) -> Result<Vec<T>, JsError> {
+) -> Result<Vec<f32>, JsError> {
     if k == 0 {
         return Err(JsError::new(&format!(
             "{func}: spatial binning must be at least 1"
@@ -71,7 +72,7 @@ fn bin_into<T: super::binning::BinSample + Default>(
     let (w, h, k) = (width as usize, height as usize, k as usize);
     let (bw, bh) = super::binning::binned_dims(w, h, k);
     let frames = src.len().checked_div(w * h).unwrap_or(0);
-    let mut dst = vec![T::default(); frames * bw * bh];
+    let mut dst = vec![0f32; frames * bw * bh];
     super::binning::bin_frames(src, w, h, k, &mut dst).map_err(|e| js_err(func, e))?;
     Ok(dst)
 }
@@ -108,6 +109,12 @@ impl JsWarmup {
     /// Add `count` 16-bit frames.
     #[wasm_bindgen(js_name = pushFrames16)]
     pub fn push_frames16(&mut self, frames: &[u16], count: u32) -> Result<(), JsError> {
+        self.push(frames, count)
+    }
+
+    /// Add `count` frames of `f32` samples (spatially binned frames, `binFrames`).
+    #[wasm_bindgen(js_name = pushFramesF32)]
+    pub fn push_frames_f32(&mut self, frames: &[f32], count: u32) -> Result<(), JsError> {
         self.push(frames, count)
     }
 
@@ -319,17 +326,6 @@ impl JsPreprocessor {
         self.process(input, count, out)
     }
 
-    /// [`Self::process_frames`] for 16-bit input.
-    #[wasm_bindgen(js_name = processFrames16)]
-    pub fn process_frames16(
-        &mut self,
-        input: &[u16],
-        count: u32,
-        out: &mut [f32],
-    ) -> Result<Vec<f64>, JsError> {
-        self.process(input, count, out)
-    }
-
     /// The sensor-coordinate half (hot pixels, flicker, flattening, lines).
     /// Advances the flicker reference; everything else is stateless. Returns
     /// [`FRONT_RECORD_STRIDE`] numbers per frame: input mean, glow mean, row
@@ -348,6 +344,17 @@ impl JsPreprocessor {
     pub fn front_frames16(
         &mut self,
         input: &[u16],
+        count: u32,
+        out: &mut [f32],
+    ) -> Result<Vec<f64>, JsError> {
+        self.front(input, count, out)
+    }
+
+    /// [`Self::front_frames`] for `f32` input (spatially binned frames).
+    #[wasm_bindgen(js_name = frontFramesF32)]
+    pub fn front_frames_f32(
+        &mut self,
+        input: &[f32],
         count: u32,
         out: &mut [f32],
     ) -> Result<Vec<f64>, JsError> {
@@ -382,31 +389,27 @@ impl JsPreprocessor {
         self.front_replay(input, count, offset, gain, out)
     }
 
-    /// The tissue-coordinate half (background, noise map), in place on
-    /// registered frames. Returns [`HALF_RECORD_STRIDE`] numbers per frame:
-    /// frame index, background mean, lowered fraction, snapshot (0/1).
-    #[wasm_bindgen(js_name = backFrames)]
-    pub fn back_frames(&mut self, frames: &mut [f32], count: u32) -> Result<Vec<f64>, JsError> {
-        let n = self.inner.dims().pixels();
-        let count = check_batch("backFrames", frames.len(), count, n)?;
-        let mut rec = Vec::with_capacity(count * HALF_RECORD_STRIDE);
-        for f in frames.chunks_exact_mut(n) {
-            let r = self.inner.back(f).map_err(|e| js_err("backFrames", e))?;
-            rec.extend_from_slice(&[
-                r.frame_index as f64,
-                f64::from(r.floor_mean),
-                f64::from(r.floor_lowered_fraction),
-                f64::from(u8::from(r.snapshot)),
-            ]);
-        }
-        Ok(rec)
+    /// [`Self::front_frames_replay`] for `f32` input (spatially binned frames).
+    #[wasm_bindgen(js_name = frontFramesReplayF32)]
+    pub fn front_frames_replay_f32(
+        &mut self,
+        input: &[f32],
+        count: u32,
+        offset: &[f32],
+        gain: &[f32],
+        out: &mut [f32],
+    ) -> Result<Vec<f64>, JsError> {
+        self.front_replay(input, count, offset, gain, out)
     }
 
-    /// [`Self::back_frames`] for frames motion-corrected by the rigid shifts
-    /// `dy[i]`, `dx[i]` (bicubic): pixels the shift moved in from outside the
-    /// sensor's FOV mask are missing, so they do not enter the noise map or
-    /// the background, and come out at their recent level (NaN before their
-    /// first valid sample; see `Preprocessor::back_masked`).
+    /// The tissue-coordinate half (background, noise map), in place on
+    /// frames motion-corrected by the rigid shifts `dy[i]`, `dx[i]`
+    /// (bicubic). Returns [`HALF_RECORD_STRIDE`] numbers per frame: frame
+    /// index, background mean, lowered fraction, snapshot (0/1). Pixels the
+    /// shift moved in from outside the sensor's FOV mask are missing, so
+    /// they do not enter the noise map or the background, and come out at
+    /// their recent level (NaN before their first valid sample; see
+    /// `Preprocessor::back_masked`).
     #[wasm_bindgen(js_name = backFramesRegistered)]
     pub fn back_frames_registered(
         &mut self,
@@ -524,6 +527,18 @@ impl JsPreprocessor {
             .map_err(|e| js_err("setSourceMask", e))
     }
 
+    /// Restrict the back half to the keep region (`width * height`, 1 =
+    /// kept; `KeepRegion.mask`), or turn that off when empty: the frame is
+    /// 0 outside keep, and every keep pixel is read as data in every frame
+    /// (`backFramesRegistered` takes no validity from the shifts). Keep is not
+    /// part of `state()`: a preprocessor from `fromState` starts without it.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), JsError> {
+        self.inner
+            .set_keep((!keep.is_empty()).then_some(keep))
+            .map_err(|e| js_err("setKeep", e))
+    }
+
     /// Serialized config, calibration and running state.
     pub fn state(&self) -> Vec<u8> {
         self.inner.state().to_bytes()
@@ -544,12 +559,6 @@ impl JsPreprocessor {
         self.inner.restore(&st).map_err(|e| js_err("restore", e))
     }
 
-    /// Stop updating the background (pass 2 with the final estimate).
-    #[wasm_bindgen(js_name = freezeBackground)]
-    pub fn freeze_background(&mut self) {
-        self.inner.background_mut().freeze();
-    }
-
     #[wasm_bindgen(getter)]
     pub fn width(&self) -> u32 {
         self.inner.dims().width as u32
@@ -560,21 +569,10 @@ impl JsPreprocessor {
         self.inner.dims().height as u32
     }
 
-    #[wasm_bindgen(getter, js_name = framesProcessed)]
-    pub fn frames_processed(&self) -> f64 {
-        self.inner.frames_processed() as f64
-    }
-
     /// 1 inside the field of view, 0 outside.
     #[wasm_bindgen(js_name = fovMask)]
     pub fn fov_mask(&self) -> Vec<u8> {
         self.inner.calibration().fov().mask().to_vec()
-    }
-
-    /// 0 ok, 1 hot, 2 cold, 3 stuck.
-    #[wasm_bindgen(js_name = hotPixelFlags)]
-    pub fn hot_pixel_flags(&self) -> Vec<u8> {
-        self.inner.calibration().hot_pixels().flags().to_vec()
     }
 
     /// The current background floor.
@@ -605,12 +603,6 @@ impl JsPreprocessor {
         self.inner
             .set_flat_field_map(map)
             .map_err(|e| js_err("setFlatField", e))
-    }
-
-    /// Whether a flat field is set.
-    #[wasm_bindgen(getter, js_name = hasFlatField)]
-    pub fn has_flat_field(&self) -> bool {
-        self.inner.has_flat_field()
     }
 }
 
@@ -679,6 +671,18 @@ impl JsFlatFieldEstimator {
     pub fn push_frames16(
         &mut self,
         frames: &[u16],
+        count: u32,
+        dy: &[f32],
+        dx: &[f32],
+    ) -> Result<(), JsError> {
+        self.push(frames, count, dy, dx)
+    }
+
+    /// Add `count` frames of `f32` samples (spatially binned frames) and their rigid shifts.
+    #[wasm_bindgen(js_name = pushFramesF32)]
+    pub fn push_frames_f32(
+        &mut self,
+        frames: &[f32],
         count: u32,
         dy: &[f32],
         dx: &[f32],

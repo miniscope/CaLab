@@ -23,7 +23,7 @@ import {
   type ParamIssue,
   type UnknownParam,
 } from '@calab/core';
-import type { AppSpec } from './apps.ts';
+import { paramsAtVersion, type AppSpec } from './apps.ts';
 import { fileText } from './files.ts';
 import { FORMATS, VERSIONS } from './formats.ts';
 import type { ConfigFile } from './generated/files';
@@ -137,9 +137,9 @@ function paramsOf(
       const config = isObject(file.config) ? file.config : {};
       let params: unknown = config.requested ?? {};
       if (isObject(params)) {
-        let kept: Record<string, unknown> = params;
+        let kept = params;
         for (const ptr of detectedPointers(file)) kept = deleteAt(kept, ptr);
-        params = spec.params.fromRun ? spec.params.fromRun(file, kept) : kept;
+        params = kept;
       }
       return { params, kind: 'run', version: config.params_version };
     }
@@ -171,14 +171,16 @@ export function readConfigJson<L extends object = Record<string, unknown>>(
   if ('message' in got) return got;
   const app = spec.app;
   const p = spec.params;
-  if (got.version !== undefined && got.version !== p.version)
+  if (!isObject(got.params)) return refuse('Its params are not an object.');
+  const current =
+    got.version === undefined ? got.params : paramsAtVersion(spec, got.version, got.params);
+  if (!current)
     return refuse(
       `Params version ${String(got.version)}; this ${app} reads version ${p.version} only.`,
     );
-  if (!isObject(got.params)) return refuse('Its params are not an object.');
   const derived = got.kind === 'run' ? derivedSettings(json, spec) : {};
   const pinned = opts.pinDerived ? Object.keys(derived) : [];
-  let params: Record<string, unknown> = got.params;
+  let params: Record<string, unknown> = current;
   for (const ptr of pinned) params = setAt(params, ptr, derived[ptr]);
   const check = checkLayer(p.schema, params);
   if (check.errors.length > 0)

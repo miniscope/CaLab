@@ -4,7 +4,7 @@
  * over the port the main thread connects; published libraries go back over
  * that port, and status plus drawable footprints go to the main thread.
  * With visit workers (one port each), tile visits run there (see
- * `SlowRunner`). Cells a history review found arrive from the main thread.
+ * `SlowRunner`).
  */
 import { initCalaWasm, SeedSource, SlowLoop } from '../lib/cala-wasm.ts';
 import { buildSlowLoop, SlowRunner, type SlowLoopLike } from '../lib/slow-runner.ts';
@@ -22,10 +22,7 @@ let visits: MessagePort[] = [];
 /** The ports to the look-back workers, by index (runs with look-back only; see `SlowRunner`). */
 const lookbackPorts: (MessagePort | null)[] = [];
 let runner: SlowRunner | null = null;
-/** The last pacer target from the main thread (a runner made later starts from it). */
-let pace: { fps: number; paused: boolean } | null = null;
-/** The settle's cap and the settle pool, as last sent (a runner made later starts with them). */
-let cap: number | null = null;
+/** The settle pool, as last sent (a runner made later starts with it). */
 let pool: { session: number; workers: number } | null = null;
 /** The seed of the next run, as last sent (a runner made later gets it). */
 let seed: { session: number; wire: SeedWire } | null = null;
@@ -71,29 +68,11 @@ function report(session: number, err: unknown): void {
 
 workerScope.onmessage = (e) => {
   const data = e.data;
-  if (data.type === 'reviewed') {
-    const r = runner;
-    queue = queue
-      .then(() => r?.handleReviewed(data))
-      .catch((err: unknown) => report(data.session, err));
-    return;
-  }
   if (data.type === 'lookback-port') {
     const i = data.index ?? 0;
     lookbackPorts[i]?.close();
     lookbackPorts[i] = data.port;
     connectLookback(i);
-    return;
-  }
-  // Not queued: a setting the next request reads.
-  if (data.type === 'settle-pace') {
-    runner?.setPace(data.fps, data.paused);
-    pace = { fps: data.fps, paused: data.paused };
-    return;
-  }
-  if (data.type === 'settle-cap') {
-    runner?.setCap(data.cap);
-    cap = data.cap;
     return;
   }
   // Not queued: it must be in place before the run's init, which is.
@@ -135,14 +114,12 @@ workerScope.onmessage = (e) => {
     toFast,
     toMain: { postMessage: (m, t) => workerScope.postMessage(m, t) },
     visits,
-    // Giving way inside an answer of Background settle: a macrotask, unclamped.
+    // Giving way inside a Final settle answer fed in pieces: a macrotask, unclamped.
     defer: (fn) => void pause().then(fn),
   });
   const r = runner;
   if (data.debugTiming) r.setDebugTiming(true);
   if (data.detlog) r.setDetlog(true);
-  if (pace) r.setPace(pace.fps, pace.paused);
-  if (cap !== null) r.setCap(cap);
   if (pool) r.setSettlePool(pool.session, pool.workers);
   if (seed) r.setSeed(seed.session, seed.wire);
   lookbackPorts.forEach((_, i) => connectLookback(i));

@@ -15,19 +15,6 @@ import { visitRateSetting, type VisitRateSetting } from './visit-rate.ts';
 
 // ---- What the flags do (App.tsx) ----
 
-/** `?csettle=yield` or `yieldN`: Background settle feeds each answer N frames at a time. */
-const BG_SETTLE_YIELD = /^yield(\d*)$/;
-
-/** The URL's say on Background settle (null: the URL says nothing; the Speed block's saved cap holds). */
-export interface PageBgSettle {
-  /** On unless `csettle=0`. */
-  on: boolean;
-  /** `csettle=yield` (1) or `csettle=yieldN` (N); null otherwise. */
-  yield: number | null;
-  /** `csrate=R`: the cap, re-read frames per live frame; null without `csrate`. */
-  ceiling: number | null;
-}
-
 /** What the page's flags ask of the app (each as `App.tsx` applies it). */
 export interface PageFlags {
   /** `?debug`. */
@@ -36,10 +23,8 @@ export interface PageFlags {
   gpu: boolean;
   /** `?visits=N`: that many visit workers (null: absent or empty; NaN for a non-number, as given). */
   visits: number | null;
-  /** The factor, compress and review switches (`factorsFromPage`). */
+  /** The factor and compress switches (`factorsFromPage`). */
   factors: PageFactors;
-  /** `?review=N` as given (`reviewEvery` reads it). */
-  review: string | null;
   /** `?debug&lbpool=S`: the settle pool's size (null: from the core count). */
   lbpool: number | null;
   /** `?debug&cpool=D,E[,X]`: the compress pool's widths (null: from the core count). */
@@ -48,23 +33,22 @@ export interface PageFlags {
   flatFieldOff: boolean;
   /** `?noqc`: no online quality control. */
   noqc: boolean;
-  /** `?lookback=0`: look-back (and its Final settle) off. */
+  /**
+   * `?lookback=0`: `lookback.enabled` held off for every start (`forceLookbackOff`): the Look-back
+   * level Off, so Discover's look-back reads nothing; the Final settle runs.
+   */
   lookbackOff: boolean;
   /** `?debug&cbacklog=GB`: the compress backlog cap, GB (NaN: not set; applied only when > 0). */
   cbacklogGb: number;
   /** `?debug&fextract=0`: Extract on factors on rebuilt frames. */
   frameExtract: boolean;
-  /** `?debug&lbpoolmax`: the settle pool starts at Max too. */
+  /** `?debug&lbpoolmax`: the settle pool starts with Discover. */
   poolAtMax: boolean;
   /** `?debug&gpucheck=N`: GPU factors of the first N windows against the CPU's (NaN: not set; applied only when > 0). */
   gpucheck: number;
-  /** `?csettle`, `?csrate` (null: neither is present). */
-  csettle: PageBgSettle | null;
-  /** `?debug&needfirst` (not `=0`): need-driven look-back goes first. */
-  needFirst: boolean;
   /**
-   * `?debug&repeatable=0|1`: every start is not / is repeatable, over the params'
-   * `compute.repeatable` (null: not set, the params decide).
+   * `?debug&repeatable=0|1`: a recording runs with results applied on arrival (`0`) or on the
+   * frame-indexed schedule (`1`, the default; null: not set).
    */
   repeatable: boolean | null;
   /** `?debug&visitrate=off|auto|...` (null: not set). */
@@ -92,14 +76,11 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
   const p = typeof search === 'string' ? new URLSearchParams(search) : search;
   const debug = p.has('debug');
   const visits = p.get('visits');
-  const cs = p.get('csettle');
-  const y = cs !== null && cs !== '0' ? BG_SETTLE_YIELD.exec(cs) : null;
   return {
     debug,
     gpu: p.get('gpu') !== '0',
     visits: visits !== null && visits !== '' ? Number(visits) : null,
     factors: factorsFromPage(p),
-    review: p.get('review'),
     lbpool: debug && p.has('lbpool') ? Number(p.get('lbpool')) || 0 : null,
     cpool: debug ? parsePoolOverride(p.get('cpool')) : null,
     flatFieldOff: p.get('flatfield') === '0',
@@ -109,15 +90,6 @@ export function parsePageFlags(search: string | URLSearchParams): PageFlags {
     frameExtract: debug && p.get('fextract') === '0',
     poolAtMax: debug && p.has('lbpoolmax'),
     gpucheck: debug ? Math.floor(Number(p.get('gpucheck'))) : NaN,
-    csettle:
-      cs !== null || p.has('csrate')
-        ? {
-            on: cs !== '0',
-            yield: y ? (y[1] ? Number(y[1]) : 1) : null,
-            ceiling: p.has('csrate') ? Number(p.get('csrate')) : null,
-          }
-        : null,
-    needFirst: debug && p.has('needfirst') && p.get('needfirst') !== '0',
     repeatable:
       debug && (p.get('repeatable') === '0' || p.get('repeatable') === '1')
         ? p.get('repeatable') === '1'
@@ -164,7 +136,6 @@ export const KNOWN_FLAGS = [
   'visits',
   'compress',
   'factors',
-  'review',
   'pass2',
   'live',
   'visitrate',
@@ -181,8 +152,8 @@ const DEFAULT_FACTORS = JSON.stringify(factorsFromPage(new URLSearchParams()));
 /**
  * Whether a flag changes the run, from `parsePageFlags` (the app's own reading): a debug-only flag
  * needs `?debug`, the off switches (`gpu`, `flatfield`, `lookback`) only at `0`, `visitrate` only
- * as `off` or `auto`, `review` needs a compress worker (every page but `factors=0` without `compress`). Background
- * settle (`csettle`, `csrate`) needs look-back.
+ * as `off` or `auto`. `csettle`, `csrate` and `needfirst` are recorded and change nothing (they
+ * set older builds' Background settle; measurement scripts and results notes still pass them).
  */
 function inEffect(name: string, p: URLSearchParams): boolean {
   const f = parsePageFlags(p);
@@ -193,7 +164,8 @@ function inEffect(name: string, p: URLSearchParams): boolean {
       return f.lookbackOff;
     case 'csettle':
     case 'csrate':
-      return !f.lookbackOff && f.csettle !== null;
+    case 'needfirst':
+      return false;
     case 'pacefps':
       return f.paceFps !== null;
     case 'lbpool':
@@ -214,8 +186,6 @@ function inEffect(name: string, p: URLSearchParams): boolean {
       return f.detlog;
     case 'gpucheck':
       return f.gpucheck > 0;
-    case 'needfirst':
-      return f.needFirst;
     case 'repeatable':
       return f.repeatable !== null;
     case 'smooth':
@@ -232,8 +202,6 @@ function inEffect(name: string, p: URLSearchParams): boolean {
       return f.factors.compressAsked;
     case 'factors':
       return JSON.stringify(f.factors) !== DEFAULT_FACTORS;
-    case 'review':
-      return f.factors.review || f.factors.reviewOff;
     case 'pass2':
       return f.pass2Memory;
     case 'live':

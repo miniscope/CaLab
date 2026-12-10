@@ -22,7 +22,7 @@ import { parseQc } from '../lib/qc.ts';
 import type { FastToSlow, LibraryView, SlowToFast, SlowToMain } from '../workers/slow-types.ts';
 import { lcgClassic } from './blob-movie.ts';
 import { initTestWasm } from './wasm-test.ts';
-import { INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { fakeTraceLibrary, INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_PARAMS, DEFAULT_RUN, engineLayer, resolvedParams } from './params-fixtures.ts';
 import { paramsHandle } from '../lib/params-handle.ts';
 
@@ -73,6 +73,40 @@ describe('ForwardPool (the dropping policy)', () => {
     pool.release(null);
     pool.release(null);
     expect(pool.inFlight).toBe(0);
+  });
+});
+
+describe('ForwardPool (the waiting policy)', () => {
+  it('room is null while a buffer is free; else it waits for a release, oldest first, and counts', async () => {
+    let t = 0;
+    const pool = new ForwardPool(1, 10, () => t);
+    expect(pool.room()).toBeNull();
+    const a = pool.acquire(8)!;
+    const order: string[] = [];
+    const w1 = pool.room()!.then(() => order.push('w1'));
+    const w2 = pool.room()!.then(() => order.push('w2'));
+    t = 40;
+    pool.release(a);
+    await w1;
+    expect(order).toEqual(['w1']);
+    // The first waiter took the buffer: the second still waits.
+    pool.acquire(8);
+    t = 100;
+    pool.release(null);
+    await w2;
+    expect(order).toEqual(['w1', 'w2']);
+    expect(pool.waits).toBe(2);
+    expect(pool.waitMs).toBe(40 + 100);
+    expect(pool.droppedFrames).toBe(0);
+  });
+
+  it('releaseWaits resolves every wait, and later calls do not wait', async () => {
+    const pool = new ForwardPool(1, 10, () => 0);
+    pool.acquire(8);
+    const w = pool.room()!;
+    pool.releaseWaits();
+    await w;
+    expect(pool.room()).toBeNull();
   });
 });
 
@@ -226,11 +260,7 @@ function fakeBackend() {
   const swaps: number[] = [];
   const lib = (bytes: Uint8Array): TraceLibraryLike => {
     const version = bytes[0];
-    return {
-      version,
-      ids: () => Uint32Array.from(libs.get(version) ?? []),
-      free: () => freed.push(version),
-    };
+    return fakeTraceLibrary(version, libs.get(version) ?? [], () => freed.push(version));
   };
   let ids: number[] = [];
   let last = new Float32Array(0);
@@ -304,6 +334,7 @@ describe('FastLoop online QC', () => {
           return engine.processFrames(f, n);
         },
         setNoise: () => void calls.noise++,
+        setKeep: () => {},
         cellMetrics: () => Float64Array.of(7, 9, 0, 1, 8, 2, 1, 0),
         globalMetrics: () => Float64Array.of(2, 0.5),
         neighbours: (slot) => (slot === 0 ? Float64Array.of(8, 0.3, 0.9) : new Float64Array(0)),
@@ -539,14 +570,17 @@ describe('FastLoop (fast worker side of the hand-off)', () => {
     expect(Array.from(out.ids)).toEqual([12, 13]);
     expect(fake.swaps).toEqual([3, 6]);
     expect(fake.engines()).toBe(1);
-    // The JS handles are freed (the engine keeps its own reference).
-    expect(fake.freed).toEqual([3, 6]);
+    // A replaced library's JS handle is freed; the one in hand is kept (it is cropped when the
+    // keep region shrinks) until the loop is disposed.
+    expect(fake.freed).toEqual([3]);
     // The forwarded batch carries the version and cell count that produced its traces.
     const last = port.of('frames').at(-1)!;
     expect(last).toMatchObject({ version: 6, cells: 2 });
     // An older version arriving late is ignored.
     fl.handleSlow({ type: 'library', session: 5, version: 4, bytes: Uint8Array.of(4) });
     expect(fl.process(frames, 9, 3, calibration).version).toBe(6);
+    fl.dispose();
+    expect(fake.freed).toEqual([3, 6]);
   });
 
   it('enables consolidated gradients only for a frozen-library replay', () => {
@@ -808,6 +842,21 @@ describe('SlowRunner (slow worker side of the hand-off)', () => {
     expect(t.toFast.of('library')).toHaveLength(1);
     expect(t.create).toHaveBeenCalledOnce();
   });
+
+  it('publishes a final library for a run that forwarded no batch (Find new cells off, no seed; or no frame past startFrame)', () => {
+    for (const discover of [false, true]) {
+      const port = recorder<FastToSlow>();
+      const fl = fastLoop(port, fakeBackend().backend, { discover, session: 2 });
+      // Frames 0-2 end before startFrame 6: nothing is forwarded either way.
+      fl.process(new Float32Array(12), 0, 3, calibration);
+      expect(port.of('frames')).toHaveLength(0);
+      fl.end();
+      const t = runner(new Set());
+      for (const { msg } of port.sent) t.r.handle(msg);
+      expect(port.of('end')).toEqual([{ type: 'end', session: 2, frames: 3 }]);
+      expect(t.toMain.of('status').at(-1)?.status.final).toBe(true);
+    }
+  });
 });
 
 describe('cell overlay geometry', () => {
@@ -999,6 +1048,7 @@ describe('fast and slow loop over the real WASM bindings', () => {
           return {
             processFrames: (e, f, n) => m.processFrames(e as TraceEngine, f, n),
             setNoise: (n) => m.setNoise(n),
+            setKeep: (k) => m.setKeep(k),
             cellMetrics: () => m.cellMetrics(),
             globalMetrics: () => m.globalMetrics(),
             neighbours: (s) => m.neighbours(s),

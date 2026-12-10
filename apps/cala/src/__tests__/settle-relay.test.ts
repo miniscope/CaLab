@@ -73,6 +73,9 @@ function fakeReader(rand: () => number) {
     pushRows: () => {},
     setBackState: () => {},
     setSession: () => {},
+    setKeep: () => {},
+    useKeep: () => {},
+    framesWithMissing: 0,
     setFlatField: () => {},
     setParams: () => {},
     setLibrary: (v) => {
@@ -96,9 +99,9 @@ function fakeReader(rand: () => number) {
       traces: new Float32Array(p.count),
       timing: { readMs: 0, preprocessMs: 0, solveMs: 0, otherMs: 0, waitMs: 0 },
     }),
-    async serve(frames, out, skip) {
+    async serve(frames, out) {
       reader.applyLibrary();
-      return reader.solve(await reader.prepare(frames, out), skip);
+      return reader.solve(await reader.prepare(frames, out));
     },
     dispose: () => {},
   };

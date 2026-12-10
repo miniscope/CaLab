@@ -28,7 +28,8 @@ export function port<T>(deliver: (m: T) => void, rand: () => number, maxMs: numb
   };
 }
 
-const TILES = 24;
+/** Tiles of the fake: enough that the visits out at once (each blocks its tile and both neighbours) never limit the settle visit rate. */
+const TILES = 64;
 
 /**
  * Tiles in a row; every observed frame adds a slot to two of them, and a tile is due after
@@ -351,8 +352,7 @@ export async function settleRun(sch: Schedule) {
     traces: new Float32Array(0),
   });
   if (sch.repeatable) {
-    // A repeatable Discover: paced, in batches, its visits applied at its batch ends.
-    runner.setPace(60, false);
+    // A repeatable Discover: in batches, its visits applied at its batch ends.
     runner.handle(init);
     const pause = () => new Promise<void>((r) => setTimeout(r, 0));
     for (let s = 0; s < FRAMES; s += PACE_BATCH)

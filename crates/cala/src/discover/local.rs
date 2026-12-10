@@ -452,6 +452,11 @@ pub(crate) fn moat_column(
 
 /// Smooth local background on a patch: a 3 x 3 grid of Gaussian bumps
 /// (spacing a third of the patch side, σ about the spacing), whitened space.
+/// Share of a background map's energy that must lie inside the FOV mask
+/// for [`BgBasis::masked`] to keep it: below it the map's column is a few
+/// tail pixels, nearly dependent on the ridge alone.
+const MASKED_MAP_MIN_ENERGY: f64 = 0.01;
+
 #[derive(Debug, Clone)]
 pub(crate) struct BgBasis {
     pub k: usize,
@@ -464,6 +469,36 @@ pub(crate) struct BgBasis {
 
 impl BgBasis {
     pub fn new(rect: Rect) -> BgBasis {
+        BgBasis::from_maps(BgBasis::gaussians(rect))
+    }
+
+    /// [`Self::new`] restricted to the patch pixels where `inside` (row-major
+    /// over `rect`) holds: each map is 0 elsewhere, so the background is fitted
+    /// to the data and not to the zeros outside the FOV mask. A map with less
+    /// than [`MASKED_MAP_MIN_ENERGY`] of its energy inside is left out (no
+    /// data under it to fit); at least the map with the most energy inside
+    /// stays.
+    pub fn masked(rect: Rect, inside: &[bool]) -> BgBasis {
+        let full = BgBasis::gaussians(rect);
+        let energy = |m: &[f32]| m.iter().map(|&v| f64::from(v) * f64::from(v)).sum::<f64>();
+        let mut kept: Vec<(f64, Vec<f32>)> = full
+            .iter()
+            .map(|m| {
+                let mm: Vec<f32> = m
+                    .iter()
+                    .zip(inside)
+                    .map(|(&v, &i)| if i { v } else { 0.0 })
+                    .collect();
+                (energy(&mm) / energy(m).max(f64::MIN_POSITIVE), mm)
+            })
+            .collect();
+        let best = kept.iter().map(|k| k.0).fold(f64::NEG_INFINITY, f64::max);
+        kept.retain(|k| k.0 >= MASKED_MAP_MIN_ENERGY || k.0 == best);
+        BgBasis::from_maps(kept.into_iter().map(|k| k.1).collect())
+    }
+
+    /// The 3 x 3 grid of Gaussian maps over `rect` (σ a third of its side).
+    fn gaussians(rect: Rect) -> Vec<Vec<f32>> {
         let mut maps = Vec::new();
         let sy = rect.h as f32 / 3.0;
         let sx = rect.w as f32 / 3.0;
@@ -482,7 +517,7 @@ impl BgBasis {
                 maps.push(m);
             }
         }
-        BgBasis::from_maps(maps)
+        maps
     }
 
     /// The same basis (bitwise).
@@ -1877,6 +1912,56 @@ mod equiv_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Least-squares residual of `y` on the basis, summed over `inside`.
+    fn masked_residual(bg: &BgBasis, y: &[f32], inside: &[bool]) -> f64 {
+        let (p, _) = bg.project(y);
+        let c: Vec<f64> = (0..bg.k)
+            .map(|a| (0..bg.k).map(|b| bg.inv[a * bg.k + b] * p[b]).sum())
+            .collect();
+        (0..y.len())
+            .filter(|&i| inside[i])
+            .map(|i| {
+                let fit: f64 = (0..bg.k).map(|a| c[a] * f64::from(bg.maps[a][i])).sum();
+                (f64::from(y[i]) - fit).powi(2)
+            })
+            .sum()
+    }
+
+    /// A patch cut by the FOV mask: the masked basis is 0 outside the mask
+    /// and fits a smooth level inside it as well as the full basis fits it
+    /// on a whole patch; the full basis, pulled to the zeros outside, does
+    /// not.
+    #[test]
+    fn masked_basis_fits_the_data_not_the_zeros_outside_the_mask() {
+        let rect = Rect {
+            y0: 0,
+            x0: 0,
+            h: 48,
+            w: 48,
+        };
+        // The FOV mask leaves out the first 8 columns (a keep strip).
+        let inside: Vec<bool> = (0..rect.len()).map(|i| i % rect.w >= 8).collect();
+        let level: Vec<f32> = (0..rect.len())
+            .map(|i| 5.0 + 0.02 * (i / rect.w) as f32)
+            .collect();
+        let y: Vec<f32> = level
+            .iter()
+            .zip(&inside)
+            .map(|(&v, &i)| if i { v } else { 0.0 })
+            .collect();
+        let masked = BgBasis::masked(rect, &inside);
+        assert!(masked
+            .maps
+            .iter()
+            .all(|m| m.iter().zip(&inside).all(|(&v, &i)| i || v == 0.0)));
+        let whole = vec![true; rect.len()];
+        let reference = masked_residual(&BgBasis::new(rect), &level, &whole);
+        let fit = masked_residual(&masked, &y, &inside);
+        let unmasked = masked_residual(&BgBasis::new(rect), &y, &inside);
+        assert!(fit <= 2.0 * reference + 1e-6, "{fit} vs {reference}");
+        assert!(unmasked > 10.0 * fit, "{unmasked} vs {fit}");
+    }
 
     /// `BgBasis::project` is bitwise one `sum` per map and one for `yᵀy`, for
     /// a tile basis, a basis with an extra map, signed zeros and a patch

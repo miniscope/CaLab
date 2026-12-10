@@ -100,10 +100,10 @@ fn run(fx: &Fixture, core: bool, model: BackgroundModel) -> Vec<f64> {
     }
     let cal = Calibration::from_warmup(&acc, &cfg).unwrap();
     let pre0 = Preprocessor::new(cal.clone(), &cfg).unwrap();
-    // Pass 1 settles the noise map and the background floor; pass 2 (the
-    // solve) uses the floor frozen at the end of pass 1, as pass 2 of the
-    // pipeline does. On a 4 s movie the streaming floor of pass 1 has not
-    // settled yet (a cell active from frame 0 sets it too high).
+    // A first pass settles the noise map and the background floor; the
+    // solve runs on a second pass with the floor frozen at the end of the
+    // first. On a 4 s movie the streaming floor has not settled yet (a cell
+    // active from frame 0 sets it too high).
     let mut pre = pre0;
     let mut buf = vec![0.0f32; n_px];
     for f in fx.movie.chunks_exact(n_px) {

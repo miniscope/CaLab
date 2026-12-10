@@ -4,6 +4,7 @@
  * overrides with the members it exercises.
  */
 import { vi } from 'vitest';
+import type { TraceLibraryLike } from '../lib/fast-loop.ts';
 import type { PublishedLibrary, SlowLoopLike } from '../lib/slow-runner.ts';
 import type { FastToSlow } from '../workers/slow-types.ts';
 import { DEFAULT_PARAMS } from './params-fixtures.ts';
@@ -24,6 +25,28 @@ export function fakeLib(version: number): PublishedLibrary {
     blockPx: 8,
     toBytes: () => Uint8Array.of(version),
     free: vi.fn(),
+  };
+}
+
+/**
+ * A `TraceLibraryLike` of `version` with cells `ids`, reading the pixels where `fov` is nonzero
+ * (absent: every pixel). `cropped` gives the same cells read only inside the keep region, under
+ * the version every worker gives them there (`keep_crop_version`: the published version plus
+ * `keepVersion * 2^32`). `onFree` runs when it is freed.
+ */
+export function fakeTraceLibrary(
+  version: number,
+  ids: readonly number[],
+  onFree: () => unknown = () => {},
+  fov?: Uint8Array,
+): TraceLibraryLike {
+  return {
+    version,
+    ids: () => Uint32Array.from(ids),
+    fovWithin: (keep) => keep.every((k, i) => k !== 0 || (fov !== undefined && fov[i] === 0)),
+    cropped: (keep, keepVersion) =>
+      fakeTraceLibrary((version % 2 ** 32) + keepVersion * 2 ** 32, ids, onFree, keep.slice()),
+    free: () => void onFree(),
   };
 }
 
@@ -54,6 +77,8 @@ export function stubSlowLoop(over: Partial<SlowLoopLike> = {}): SlowLoopLike {
     step: vi.fn(() => undefined),
     finalize: vi.fn(() => fakeLib(1)),
     setNoise: vi.fn(),
+    setKeep: vi.fn(),
+    cellsDroppedByCrop: 0,
     setEditScope: vi.fn(),
     setVisitSchedule: vi.fn(),
     visitSchedule: vi.fn(() => new Float64Array(0)),
@@ -62,7 +87,6 @@ export function stubSlowLoop(over: Partial<SlowLoopLike> = {}): SlowLoopLike {
     applyJob: vi.fn(),
     housekeep: vi.fn(() => undefined),
     publishedLibrary: vi.fn(() => undefined),
-    addReviewed: vi.fn(() => 0),
     cellCount: 0,
     reservoirBytes: 0,
     framesPerTile: 0,
@@ -83,11 +107,6 @@ export function stubSlowLoop(over: Partial<SlowLoopLike> = {}): SlowLoopLike {
     lookbackStats: vi.fn(() => new Float64Array(0)),
     footprintNoise: vi.fn(() => new Float64Array(0)),
     footprintNoiseOn: vi.fn(() => 0),
-    enableSettle: vi.fn(),
-    settleTake: vi.fn(() => new Float64Array(0)),
-    observeSettle: vi.fn(() => true),
-    settleSkipped: vi.fn(),
-    settleStats: vi.fn(() => new Float64Array(0)),
     seedFrom: vi.fn(() => new Float64Array(12)),
     touch: vi.fn(),
     free: vi.fn(),

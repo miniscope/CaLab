@@ -302,7 +302,7 @@ fn real(args: &[String]) {
         for (k, f) in raw.chunks_exact(n_px).enumerate() {
             let t = s as usize + k;
             for (r, &v) in repaired.iter_mut().zip(f) {
-                *r = f32::from(v);
+                *r = v;
             }
             cal.hot_pixels().apply(&mut repaired).unwrap();
             scratch.copy_from_slice(&repaired);
@@ -617,10 +617,10 @@ fn inject(args: &[String]) {
     );
 }
 
-fn apply_flicker(f: &[u8], a: f64, m: f64) -> Vec<u8> {
+fn apply_flicker(f: &[f32], a: f64, m: f64) -> Vec<u8> {
     let (a, g) = (a as f32, (1.0 + m) as f32);
     f.iter()
-        .map(|&v| (a + g * f32::from(v)).round().clamp(0.0, 255.0) as u8)
+        .map(|&v| (a + g * v).round().clamp(0.0, 255.0) as u8)
         .collect()
 }
 

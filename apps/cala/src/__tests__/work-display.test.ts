@@ -9,7 +9,6 @@ import {
   groupedRows,
   squareTitle,
   linePath,
-  planPath,
   plannedSettleFrames,
   rowAriaLabel,
   rowBusy,
@@ -21,9 +20,6 @@ import {
   stackBands,
   stepPoints,
   stoppedLookbackRows,
-  BG_SETTLE_GROUND,
-  BG_SETTLE_HATCH,
-  KIND_COLOR,
   stripLayout,
   thinIndices,
   FINAL_SEGMENT_SHARE,
@@ -43,7 +39,6 @@ const vals = (o: Partial<Record<WorkKind, number>>): Record<WorkKind, number> =>
   live: 0,
   discovery: 0,
   lookback: 0,
-  bgSettle: 0,
   finalSettle: 0,
   ...o,
 });
@@ -75,15 +70,14 @@ describe('rows', () => {
       visit: 0.1,
       housekeep: 0,
       need: 0.1,
-      csettle: 0.2,
       end: 0,
       publish: 0,
       setup: 0,
-      idle: 0.4,
+      idle: 0.6,
     },
     visit: [0.5, 0.6],
     settle: {
-      slow: { live: 0, visit: 0, housekeep: 0, need: 0, csettle: 0, end: 0, publish: 0, setup: 0 },
+      slow: { live: 0, visit: 0, housekeep: 0, need: 0, end: 0, publish: 0, setup: 0 },
       visit: [0, 0],
     },
     lookback: {
@@ -94,12 +88,6 @@ describe('rows', () => {
       kinds: {
         need: {
           busy: 0.7,
-          framesPerS: 0,
-          answers: 0,
-          msPerAnswer: { read: 0, preprocess: 0, solve: 0 },
-        },
-        csettle: {
-          busy: 0.8,
           framesPerS: 0,
           answers: 0,
           msPerAnswer: { read: 0, preprocess: 0, solve: 0 },
@@ -157,11 +145,11 @@ describe('rows', () => {
       group: 'slow' as const,
       shares: vals(shares),
     });
-    const st = squareStack(w({ discovery: 0.3, bgSettle: 0.36 }));
+    const st = squareStack(w({ discovery: 0.3, lookback: 0.36 }));
     // Every kind, in the fixed order (stable segments), zero where the worker did not do it.
     expect(st.map((x) => x.kind)).toEqual([...SQUARE_KINDS]);
     expect(st.find((x) => x.kind === 'discovery')!.pct).toBeCloseTo(30, 10);
-    expect(st.find((x) => x.kind === 'bgSettle')!.pct).toBeCloseTo(36, 10);
+    expect(st.find((x) => x.kind === 'lookback')!.pct).toBeCloseTo(36, 10);
     expect(st.find((x) => x.kind === 'live')!.pct).toBe(0);
     const over = squareStack(w({ discovery: 0.7, lookback: 0.6 }));
     expect(over.reduce((a, x) => a + x.pct, 0)).toBeCloseTo(100, 10);
@@ -262,7 +250,7 @@ describe('stack bands', () => {
   });
   it('a band with no thickness draws nothing', () => {
     const b = stackBands(pts, 10, 0, 100);
-    expect(bandPath(b[4])).toBe('');
+    expect(bandPath(b[3])).toBe('');
     expect(bandPath(b[0])).toMatch(/^M0\.0,90\.0 L10\.0,90\.0 L10\.0,100\.0 L0\.0,100\.0 Z$/);
   });
 });
@@ -310,8 +298,8 @@ describe('accessible names and stopped rows', () => {
     shares: Partial<Record<WorkKind, number>> = {},
   ) => ({ name, group, shares: vals(shares) });
   it('a row names its split as values', () => {
-    expect(rowAriaLabel('slow', w('Slow worker', 'slow', { discovery: 0.3, bgSettle: 0.36 }))).toBe(
-      'slow: 66% busy, Find cells 30%, Background settle 36%',
+    expect(rowAriaLabel('slow', w('Slow worker', 'slow', { discovery: 0.3, lookback: 0.36 }))).toBe(
+      'slow: 66% busy, Find cells 30%, Look-back 36%',
     );
     expect(rowAriaLabel('traces', w('t', 'fast'))).toBe('traces: 0% busy');
   });
@@ -331,12 +319,6 @@ describe('accessible names and stopped rows', () => {
     expect(stoppedLookbackRows(rows, undefined, false)).toEqual([false, false, false, false]);
     // The need-driven worker is never marked by the count.
     expect(stoppedLookbackRows(rows, 0, false)).toEqual([false, false, true, true]);
-  });
-  it('Background settle differs from Final settle by more than lightness', () => {
-    expect(BG_SETTLE_HATCH).toContain('repeating-linear-gradient');
-    expect(BG_SETTLE_HATCH).toContain(KIND_COLOR.finalSettle);
-    expect(BG_SETTLE_HATCH).toContain(BG_SETTLE_GROUND);
-    expect(BG_SETTLE_GROUND).not.toBe(KIND_COLOR.finalSettle);
   });
 });
 
@@ -358,30 +340,7 @@ describe('settlednessFromHints', () => {
   });
 });
 
-describe('the plan line', () => {
-  it('draws steps flat over the segment, Max at the top and fps on the log scale', () => {
-    const seg = { x0: 100, x1: 300 };
-    const d = planPath(
-      [
-        { x: 0, fps: 0 },
-        { x: 0.5, fps: 0 },
-        { x: 0.5, fps: 70.71067811865476 },
-        { x: 1, fps: 70.71067811865476 },
-      ],
-      seg,
-      14,
-      70,
-    );
-    // 10 to 500 fps: 70.7 fps is halfway up the log scale.
-    expect(d).toBe('M100.0,14.0L200.0,14.0L200.0,42.0L300.0,42.0');
-  });
-
-  it('is empty for an empty plan', () => {
-    expect(planPath([], { x0: 0, x1: 10 }, 0, 10)).toBe('');
-  });
-});
-
-describe('the compress and review squares', () => {
+describe('the compress squares', () => {
   /** A reading of the slow worker alone (no visit or look-back workers), with the side shares. */
   const reading = (side?: WorkRates['side']): WorkRates => {
     const b = emptyWork();
@@ -392,26 +351,24 @@ describe('the compress and review squares', () => {
     return r;
   };
 
-  it('adds one row per compress worker and the review worker, after the Discover rows', () => {
-    const by = squareWork(reading({ compress: [0.75, 0.5], review: [1] }));
+  it('adds one row per compress worker, after the Discover rows', () => {
+    const by = squareWork(reading({ compress: [0.75, 0.5] }));
     expect(by.workers.map((w) => [w.group, rowLabel(w)])).toEqual([
       ['slow', 'cell model'],
       ['compress', 'compress worker'],
       ['compress', 'compress helper 1'],
-      ['review', 'review'],
     ]);
-    expect(by.count).toBe(4);
+    expect(by.count).toBe(3);
     expect(by.totals.compress).toBeCloseTo(1.25);
-    expect(by.totals.review).toBe(1);
     // Spare is what no kind claims, over every row.
-    expect(by.totals.spare).toBeCloseTo(0.7 + 0.25 + 0.5 + 0);
-    expect(busyWorkers(by.totals, by.count)).toBeCloseTo(0.3 + 1.25 + 1);
-    expect(gridGroups(by).map((g) => g.label)).toEqual(['Cell model', 'Compress', 'Review']);
-    expect(sideKindsShown(by)).toEqual(['compress', 'review']);
+    expect(by.totals.spare).toBeCloseTo(0.7 + 0.25 + 0.5);
+    expect(busyWorkers(by.totals, by.count)).toBeCloseTo(0.3 + 1.25);
+    expect(gridGroups(by).map((g) => g.label)).toEqual(['Cell model', 'Compress']);
+    expect(sideKindsShown(by)).toEqual(['compress']);
   });
 
   it('fills a side square with its kind and names it in the hover text', () => {
-    const by = squareWork(reading({ compress: [0.6], review: [] }));
+    const by = squareWork(reading({ compress: [0.6] }));
     const row = by.workers[1];
     expect(rowBusy(row)).toBeCloseTo(0.6);
     expect(squareStack(row).filter((s) => s.pct > 0)).toEqual([{ kind: 'compress', pct: 60 }]);
@@ -423,16 +380,16 @@ describe('the compress and review squares', () => {
   });
 
   it('clamps a side share to [0, 1]', () => {
-    const by = squareWork(reading({ compress: [1.4, -0.2, Number.NaN], review: [] }));
+    const by = squareWork(reading({ compress: [1.4, -0.2, Number.NaN] }));
     expect(by.workers.slice(1).map((w) => w.shares.compress)).toEqual([1, 0, 0]);
   });
 
   it('is workByKind without side shares, so the History and time strip keep their kinds', () => {
-    const r = reading({ compress: [0.5], review: [0.5] });
+    const r = reading({ compress: [0.5] });
     expect(workByKind(r).count).toBe(1);
     expect(workByKind(r).totals).not.toHaveProperty('compress');
     expect(squareWork(reading())).toEqual(workByKind(reading()));
-    expect(squareWork(reading({ compress: [], review: [] }))).toEqual(workByKind(reading()));
+    expect(squareWork(reading({ compress: [] }))).toEqual(workByKind(reading()));
     expect(sideKindsShown(workByKind(r))).toEqual([]);
   });
 });

@@ -2,7 +2,7 @@
 
 The cala engine (`calab-cala`): raw 1-photon video to footprints and traces, compiled to WASM for
 `apps/cala`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md`; the domain glossary
-(Discover, Final settle, Extract, look-back, Background settle, visits, factors) is in
+(Discover, Final settle, Extract, look-back, visits, factors) is in
 `apps/cala/CLAUDE.md`. Use those terms here too.
 
 ## Layout (`src/`, pipeline order; module docs in `src/lib.rs`)
@@ -14,7 +14,7 @@ The cala engine (`calab-cala`): raw 1-photon video to footprints and traces, com
 | `motion`     | rigid and piecewise-rigid registration, warps, session alignment                         |
 | `discover`   | the slow loop: add, merge, refine; visits, reservoir, look-back scheduling, visit rate   |
 | `trace`      | the fast loop: traces from a swappable footprint library                                 |
-| `compress`   | windowed low-rank factors, factor files, history review, Extract on factors              |
+| `compress`   | windowed low-rank factors, factor files, Extract on factors                              |
 | `qc`         | online QC of traces, footprints and demixing                                             |
 | `params`     | `CalaParams`: the run parameters, their schema, migrations and engine-unit view          |
 

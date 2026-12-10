@@ -63,7 +63,7 @@ fn read_flickered(
     flicker: &Option<(Vec<f64>, Vec<f64>)>,
     start: u32,
     count: u32,
-) -> Vec<u8> {
+) -> Vec<f32> {
     let mut out = rec.read(start, count);
     if let Some((a, m)) = flicker {
         let px = rec.dims.pixels();
@@ -71,7 +71,7 @@ fn read_flickered(
             let t = start as usize + k;
             let (a, g) = (a[t] as f32, (1.0 + m[t]) as f32);
             for v in f {
-                *v = (a + g * f32::from(*v)).round().clamp(0.0, 255.0) as u8;
+                *v = (a + g * *v).round().clamp(0.0, 255.0);
             }
         }
     }

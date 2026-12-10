@@ -32,7 +32,6 @@ pub mod cuts;
 pub mod gpu;
 pub mod moments;
 pub mod project;
-pub mod review;
 
 #[cfg(feature = "jsbindings")]
 mod js;
@@ -83,15 +82,16 @@ pub struct CompressConfig {
     pub z: f64,
     pub seed: u64,
     /// Buffered values are `round(value * quant)` in `i16`: a resolution of
-    /// `1 / quant` and a range of `± 32767 / quant` (64: 1/64 grey level,
-    /// ± 512 grey levels, for 8-bit recordings). `-32768` is reserved for a
-    /// missing sample ([`MISSING`]).
+    /// `1 / quant` and a range of `± 32767 / quant`; a recording's is
+    /// [`quant_for_bit_depth`] of its samples (64 for 8 bits: 1/64 grey
+    /// level, ± 512 grey levels). `-32768` is reserved for a missing sample
+    /// ([`MISSING`]).
     pub quant: f32,
     /// Threads that share a window's tiles (native builds; wasm uses one).
     pub threads: usize,
     /// How the frame is cut into tiles. Plain for the live factors of
-    /// Discover (the history review reads them as side-by-side tiles); the
-    /// factors that Refine and Extract use are cut on the offset grids.
+    /// Discover; the factors that Refine and Extract use are cut on the
+    /// offset grids.
     pub tiling: Tiling,
 }
 
@@ -107,7 +107,7 @@ impl Default for CompressConfig {
             rho_min: 0.2,
             z: 4.0,
             seed: 0,
-            quant: 64.0,
+            quant: quant_for_bit_depth(8),
             threads: 1,
             tiling: Tiling::Plain,
         }
@@ -687,6 +687,17 @@ pub fn quantize_tiles(
             }
         }
     }
+}
+
+/// The quantization scale ([`CompressConfig::quant`]) for preprocessed
+/// frames of a recording with `bit_depth`-bit samples: `2^(14 − bit_depth)`,
+/// so the buffered range `± 32767 / quant` is twice the samples' full scale
+/// (to within one grey level; a preprocessed value is a sample less its
+/// floor, and the flattening can move it either way) at a power-of-two step:
+/// 64 for 8 bits (1/64 grey level, ± 512 grey levels), 1/4 for 16 bits
+/// (4 grey levels, ± 131068). Values past the range clip.
+pub fn quant_for_bit_depth(bit_depth: u32) -> f32 {
+    2f32.powi(14 - bit_depth as i32)
 }
 
 /// The quantized value of a missing sample (a non-finite pixel). `quantize`
@@ -1335,6 +1346,38 @@ mod tests {
 
     fn quantized(y: &[f32]) -> Vec<i16> {
         y.iter().map(|&v| quantize(v, QUANT)).collect()
+    }
+
+    /// A 16-bit recording's preprocessed values (a 12-bit sensor's events
+    /// reach a few thousand grey levels above the floor) clip at 8-bit
+    /// quantization (± 512) and round-trip at the 16-bit one; 8-bit
+    /// recordings keep 64.
+    #[test]
+    fn the_quantization_range_follows_the_bit_depth() {
+        assert_eq!(quant_for_bit_depth(8), QUANT);
+        let q16 = quant_for_bit_depth(16);
+        for v in [
+            -65535.0f32,
+            -1500.0,
+            600.0,
+            1493.6,
+            4095.0,
+            65535.0,
+            131067.0,
+        ] {
+            let back = f32::from(quantize(v, q16)) / q16;
+            assert!((back - v).abs() <= 0.5 / q16, "{v} -> {back}");
+            let clipped = f32::from(quantize(v, QUANT)) / QUANT;
+            assert!(
+                v.abs() < 512.0 || (clipped - v).abs() > 80.0,
+                "{v} -> {clipped}"
+            );
+        }
+        // The full scale of each bit depth, twice over, fits.
+        for b in 1..=16 {
+            let full = 2.0 * ((1u32 << b) - 1) as f32;
+            assert!(32767.0 / quant_for_bit_depth(b) >= full - 2.0, "{b}");
+        }
     }
 
     #[test]

@@ -15,6 +15,8 @@ import { OKABE_ITO, viridisRGB } from '@calab/ui/chart';
 import {
   pickCell,
   drawDeparted,
+  drawOutline,
+  keepOutline,
   renderOverlay,
   type CellGeometry,
   type OverlayMode,
@@ -110,6 +112,9 @@ const MAX_VIEW = 'max';
 
 const PLAYABLE: ReadonlySet<string> = new Set(['raw', 'preprocessed', 'corrected', 'output']);
 
+/** The live views in the registered frame's coordinates (the keep outline is drawn on these). */
+const REGISTERED_VIEWS: ReadonlySet<string> = new Set(['corrected', 'output', MAX_VIEW]);
+
 export type FovViewName = keyof Omit<BatchPreviews, 'frame' | 'frames' | 'fit'>;
 
 const VIEWS: FovViewOption[] = [
@@ -175,6 +180,12 @@ export interface FovSource {
    * null or absent: not known, so the scale bar is in pixels).
    */
   pixelScale?(): BarScale | null;
+  /**
+   * The keep region over a view (reactive; 1 = kept, `width * height`): the pixels of the
+   * registered frame that held data in every frame so far. Null or absent: none, or a view that is
+   * not registered (keep is in the registered frame's coordinates).
+   */
+  keep?(view: string): Uint8Array | null;
 }
 
 /** The live pipeline's previews as an FOV source; `frameWidth` (px) settles a binning that follows it. */
@@ -197,6 +208,7 @@ export function pipelineFovSource(store: PipelineStore, frameWidth = 0): FovSour
         ? store.maxSoFar()
         : (store.previews()?.fit?.[v as FrameView] ?? store.previews()?.[v as FovViewName] ?? null),
     frame: () => store.previews()?.frame ?? null,
+    keep: (v) => (REGISTERED_VIEWS.has(v) ? store.keepMask() : null),
     setResidual: (on) => store.setResidual(on),
     setPlayView: (v) => store.setPlayView(v),
     emptyText: (v) =>
@@ -227,6 +239,9 @@ const OVERLAYS: { value: OverlayMode; label: string; title: string }[] = [
 const NEW_COLOR: Rgb = [0xf0, 0xe4, 0x42]; // Okabe-Ito yellow
 /** Dotted outline of a cell that just left the library (deleted or merged). */
 const DEPARTED_COLOR: Rgb = [0xd5, 0x5e, 0x00]; // Okabe-Ito vermillion
+/** The keep outline: white, half opaque, so it reads as the frame's edge and not as a cell. */
+const KEEP_COLOR: Rgb = [0xff, 0xff, 0xff];
+const KEEP_ALPHA = 0.55;
 
 /** Outline colour by when the cell was found: early blue to late green (viridis .2-.7). */
 function foundColor(firstSeen: number | undefined, frame: number): Rgb {
@@ -281,7 +296,13 @@ function LegendKey(props: { mode: Scheme; provisional?: boolean }): JSX.Element 
 }
 
 /** The colour-by legend, on a fixed scale per mode. */
-function ColorLegend(props: { cells: CellStore; mode: Scheme; residual: boolean }): JSX.Element {
+function ColorLegend(props: {
+  cells: CellStore;
+  mode: Scheme;
+  residual: boolean;
+  /** The keep outline is drawn. */
+  keep: boolean;
+}): JSX.Element {
   const provisional = () => props.cells.qcBasis() === 'provisional';
   const qcMode = (): ColorMode => (isFunMode(props.mode) ? 'pass' : props.mode);
   const scale = createMemo(() => modeScale(qcMode(), props.cells.qc()?.rows ?? []));
@@ -379,6 +400,19 @@ function ColorLegend(props: { cells: CellStore; mode: Scheme; residual: boolean 
             {g().merges.toLocaleString('en-US')} merged so far)
           </span>
         )}
+      </Show>
+      <Show when={props.keep}>
+        <span
+          class="cala-legend__break"
+          data-testid="legend-keep"
+          title="The solid line bounds the pixels that held data in every frame so far, after motion correction (keep). Every stage reads only these; outside it the frame is 0."
+        >
+          <span
+            class="cala-legend__swatch"
+            style={{ height: '0', 'border-top': `2px solid ${rgbCss(KEEP_COLOR)}` }}
+          />
+          always in view
+        </span>
       </Show>
       <Show when={props.residual}>
         <span class="cala-legend__break">
@@ -686,10 +720,16 @@ export function FovPanel(props: {
 
   // Cells: redraw on a new library, selection, mode, or every 50 frames (new-cell fade).
   const fadeTick = createMemo(() => Math.floor(props.cells.frame() / 50));
+  // The keep outline of the view shown (recomputed only when the mask or the view changes).
+  const keepLine = createMemo(() => {
+    const m = src.keep?.(view()) ?? null;
+    return m ? keepOutline(m, props.width, props.height) : null;
+  });
   createEffect(() => {
     const g = props.cells.geometry();
     const selected = props.cells.selected();
     const show = overlay();
+    const line = keepLine();
     fadeTick();
     const ctx = overlayCanvas.getContext('2d');
     if (!ctx) return;
@@ -697,11 +737,21 @@ export function FovPanel(props: {
     if (overlayCanvas.height !== props.height) overlayCanvas.height = props.height;
     if (!g) {
       ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+      if (line && line.length > 0 && show !== 'off') {
+        const rgba = new Uint8ClampedArray(props.width * props.height * 4);
+        drawOutline(rgba, line, KEEP_COLOR, KEEP_ALPHA);
+        ctx.putImageData(
+          new ImageData(rgba as Uint8ClampedArray<ArrayBuffer>, props.width, props.height),
+          0,
+          0,
+        );
+      }
       return;
     }
     const style = schemeStyle();
     const rgba = renderOverlay(g, { selected, mode: show, ...style });
     if (show !== 'off') {
+      if (line) drawOutline(rgba, line, KEEP_COLOR, KEEP_ALPHA);
       const now = untrack(props.cells.frame);
       for (const d of props.cells.departed()) {
         drawDeparted(
@@ -1115,7 +1165,12 @@ export function FovPanel(props: {
                   </optgroup>
                 </select>
               </label>
-              <ColorLegend cells={props.cells} mode={mode()} residual={residualMap()} />
+              <ColorLegend
+                cells={props.cells}
+                mode={mode()}
+                residual={residualMap()}
+                keep={(keepLine()?.length ?? 0) > 0 && overlay() !== 'off'}
+              />
               <label
                 class="cala-check cala-fov__card-row"
                 title="Residual left after the model, in noise units, per block: hot blocks without an outline are signal no cell explains yet."

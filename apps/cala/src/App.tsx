@@ -47,7 +47,7 @@ import {
   fileFactorNotes,
 } from './lib/factor-run.ts';
 import { FACTOR_STALL_TEXT, FactorSettle, FileSettleChoice } from './lib/factor-settle.ts';
-import { factorName, STOPPED_TEXT } from './lib/compress-runner.ts';
+import { STOPPED_TEXT } from './lib/compress-runner.ts';
 import { parsePageFlags } from './lib/page-flags.ts';
 import { createPass2Store, replayBlocked } from './lib/pass2-store.ts';
 import {
@@ -58,17 +58,6 @@ import {
   type StageName,
   type StageRun,
 } from './lib/run-stages.ts';
-import { createPeriodicReview, reviewWorkers } from './lib/review-pool.ts';
-import type { CompressToReview } from './workers/review-types.ts';
-import { createReviewStore, REVIEW_EVERY_WINDOWS, reviewEvery } from './lib/review-store.ts';
-import { createFinalReview, finalBands } from './lib/final-review.ts';
-import {
-  candidateCentres,
-  historyFrames,
-  recentWindows,
-  reviewOn,
-  type CandidateCentre,
-} from './lib/review-history.ts';
 import { createIndexedDbFlatFieldCache } from './lib/flat-field-cache.ts';
 import { createSlowClient, PARALLEL_FORWARD_BUFFERS } from './lib/slow-client.ts';
 import { threadBudget } from './lib/thread-budget.ts';
@@ -110,15 +99,13 @@ import {
 } from './lib/recent-projects.ts';
 import { LIBRARY_MODE_LABEL } from './lib/session-run.ts';
 import { createLookbackClient } from './lib/lookback-client.ts';
+import { lookbackRateUsed } from './lib/lookback-level.ts';
 import type { ReplayInputs } from './lib/replay-frames.ts';
 import type { LookbackSource } from './workers/lookback-types.ts';
-import { loadSpeedSettings } from './lib/speed-track.ts';
 import { PACE_SLACK } from './lib/frame-pacer.ts';
 import { PACE_BATCH } from './lib/pipeline-plan.ts';
-import { FLOOR, TRACKER } from './lib/speed-floor.ts';
 import { LOOKBACK } from './lib/slow-runner.ts';
-import { BG_SETTLE, noiseMap, SETTLE, settleChange, unitFootprints } from './lib/settle.ts';
-import { GOVERNOR } from './lib/settle-governor.ts';
+import { noiseMap, SETTLE, settleChange, unitFootprints } from './lib/settle.ts';
 import {
   gatherRunRecord,
   primeRunRecordContext,
@@ -140,10 +127,9 @@ import { factorsUnavailable } from './lib/factor-inspect.ts';
 import { FactorSource } from './lib/factor-source.ts';
 import { factorFiles } from './lib/window-store.ts';
 import { FactorWindow, initCalaWasm } from './lib/cala-wasm.ts';
-import { DonatePanel, MyDonationsEntry } from './components/DonatePanel.tsx';
-import { BrowseDonationsEntry } from './components/BrowseDonations.tsx';
-import { createDonationStore } from './lib/donation-store.ts';
-import type { DonationSource } from './workers/donation-types.ts';
+import { SharePanel, MySharesEntry } from './components/SharePanel.tsx';
+import { createShareStore } from './lib/share-store.ts';
+import type { ShareSource } from './workers/share-types.ts';
 import { errMsg } from './lib/errors.ts';
 
 const App: Component = () => {
@@ -151,9 +137,9 @@ const App: Component = () => {
   // `isAuthCallback()` inspects window.location at mount time; the URL
   // doesn't change within a single component lifetime, so the early
   // return is safe.
-  // A donation sign-in link (its own Supabase project) is confirmed against that project.
-  // eslint-disable-next-line solid/components-return-once
+  // A sharing sign-in link (its own Supabase project) is confirmed against that project.
   if (isDonationAuthReturn()) {
+    // eslint-disable-next-line solid/components-return-once
     return (
       <AuthCallback user={donationUser} loading={donationAuthLoading} error={donationAuthError} />
     );
@@ -176,20 +162,12 @@ const App: Component = () => {
   // Cell discovery runs in a worker of its own, fed directly by the frame
   // worker, with its tile visits spread over the spare cores.
   // `?visits=N`: that many visit workers (0 = the slow worker visits itself).
-  // `?review`: the history review of whatever the run compresses, every 8 compressed
-  // windows (`?review=N`: every N), in a worker of its own. One core is left for it.
   // A live stream settles and extracts on the factors Discover writes, and a recording
   // settles on the factors the GPU compresses while Discover runs, by default (`?factors=0`:
   // off); a recording's Extract replays the file (`EXTRACT_FILE_REASON`).
   // On a recording `?factors` runs as with `?compress`, and `?factors=file` compresses on
   // the CPU.
   const pageFactors = flags.factors;
-  // The history review: each run's `factors.history_review` (Advanced, off by default) decides;
-  // `?review` turns it on for every run and `?review=N` reviews every N windows, `?review=0` off.
-  const reviewForce = pageFactors.review ? true : pageFactors.reviewOff ? false : undefined;
-  const reviewWindows = reviewEvery(flags.review) ?? REVIEW_EVERY_WINDOWS;
-  const runReviews = (params: string | undefined): boolean =>
-    reviewForce ?? (params !== undefined && reviewOn(params));
   // The visit workers, the settle pool and the compress pool from one core count
   // (`lib/thread-budget.ts`). The settle pool: S more look-back workers that take only the
   // settle's chunks (worker 0 keeps need-driven look-back and the Final settle), started when a
@@ -199,9 +177,6 @@ const App: Component = () => {
   const cores = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency : undefined;
   const threads = threadBudget(cores, {
     visits: flags.visits,
-    // A core is left for the review only when the URL turns it on for every run: the counts are
-    // fixed when the page loads, before any run's settings are known.
-    review: reviewForce === true,
     lbpool: flags.lbpool,
     cpool: flags.cpool,
   });
@@ -217,42 +192,6 @@ const App: Component = () => {
   const compress = pageFactors.compressWorker
     ? createCompressStore(cells, () => pipeline.plan()?.boundaries ?? [])
     : undefined;
-  // The compress worker asks for a review every few windows; the main thread runs it over band
-  // workers (`review-pool.ts`), and the cells it finds go to the slow loop, on probation.
-  // `?debug`: every candidate passed to the slow loop, with the review it came from (`__cala.reviewed`).
-  const reviewedLog: ({ source: 'periodic' | 'final' } & CandidateCentre)[] | null = flags.debug
-    ? []
-    : null;
-  const applyReviewed =
-    (source: 'periodic' | 'final') =>
-    (session: number, candidates: Float32Array): void => {
-      reviewedLog?.push(...candidateCentres(candidates).map((c) => ({ source, ...c })));
-      slow.addReviewed(session, candidates);
-    };
-  const review = pageFactors.compressWorker
-    ? createReviewStore(reviewWindows, applyReviewed('periodic'))
-    : undefined;
-  const bandWorker = () =>
-    new Worker(new URL('./workers/review-band-worker.ts', import.meta.url), { type: 'module' });
-  const periodic = review
-    ? createPeriodicReview({
-        makeWorker: bandWorker,
-        concurrency: reviewWorkers(cores),
-        toMain: (msg) => review.onMessage(msg),
-      })
-    : undefined;
-  const reviewChannel = periodic ? new MessageChannel() : undefined;
-  if (reviewChannel && periodic) {
-    reviewChannel.port2.onmessage = (e: MessageEvent<CompressToReview>) => periodic.handle(e.data);
-  }
-  // At Discover's end, one more review over the last minutes, in bands over several workers,
-  // before the Final settle starts (`final-review.ts`).
-  const finalReview = review
-    ? createFinalReview({
-        makeWorker: bandWorker,
-        apply: applyReviewed('final'),
-      })
-    : undefined;
   const lbPool = threads.settlePool;
   const cpool = threads.compressPool;
   const compressHelpers = helpersFor(cpool);
@@ -261,27 +200,28 @@ const App: Component = () => {
         client,
         (msg) => compress.onMessage(msg),
         undefined,
-        review && reviewChannel
-          ? {
-              port: reviewChannel.port1,
-              every: review.every,
-              ...(reviewForce !== undefined ? { force: reviewForce } : {}),
-            }
-          : undefined,
         compressHelpers > 0 ? { count: compressHelpers } : undefined,
       )
     : undefined;
   // Look-back: Discover refines footprints as it goes by re-reading past frames in a
-  // worker of its own, and settles at the end (the Final settle).
-  // A recording on disk (one session or a Joint run of several) only.
+  // worker of its own, and settles at the end (the Final settle). A recording on disk (one
+  // session or a Joint run of several) re-reads its files or its factors; a live stream reads
+  // only the factors it compresses, so it has look-back on the factor route only (the pipeline
+  // store decides per run).
   const lookbackClient = createLookbackClient({
     slow,
     pool: lbPool,
+    ...(compressClient ? { tap: (port: MessagePort) => compressClient.tap(port) } : {}),
     source: () => store.source(),
+    stream: () => {
+      const i = store.info();
+      return i?.live ? { width: i.width, height: i.height } : null;
+    },
     blocked: () => {
       const i = store.info();
       if (!i) return 'Open a recording first.';
-      if (i.live) return 'Look-back needs a recording on disk (not a live stream).';
+      if (i.live && !(pageFactors.factors || pageFactors.factorsDefault))
+        return "A live stream's look-back reads its factors, which ?factors=0 turns off.";
       return null;
     },
     onError: (session, message, worker) => {
@@ -370,17 +310,7 @@ const App: Component = () => {
       },
     },
     runHistory,
-    compress && review
-      ? {
-          skip: (reason: string) => compress.skip(reason),
-          heldBytes: () => compress.heldBytes(),
-          reset(session) {
-            compress.reset(session);
-            review.reset(session);
-            finalReview?.reset();
-          },
-        }
-      : compress,
+    compress,
     lookbackClient,
     // Workers ended after the previous run (`releaseAfterDiscover`, `releaseAfterExtract`).
     async () => {
@@ -395,7 +325,7 @@ const App: Component = () => {
     // Read at each run's start (`streamed` is set as a recording opens).
     () => streamed(),
   );
-  // The compress and review workers' busy time joins the work readings (the worker squares).
+  // The compress worker's busy time joins the work readings (the worker squares).
   if (compress) {
     createEffect(
       on(compress.status, (st) => {
@@ -403,25 +333,10 @@ const App: Component = () => {
       }),
     );
   }
-  if (review) {
-    createEffect(
-      on(review.status, (st) => {
-        if (st?.busy) pipeline.noteSideBusy('review', st.busy);
-      }),
-    );
-  }
-  // The Speed block's saved settings (mode, last Fixed speed, Background settle cap); the URL
-  // parameters below win for this page.
-  const speed = loadSpeedSettings();
-  // Each mode's value first (remembered while another mode is chosen), then the mode.
-  pipeline.setSpeedParam('fps', speed.fixedFps, 'setting');
-  pipeline.setSpeedParam('curve', speed.preset, 'setting');
-  pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
-  pipeline.setSpeedParam('mode', speed.mode, 'setting');
-  if (speed.cap === 0) pipeline.setBgSettleOn(false);
-  else pipeline.setBgSettleCeiling(speed.cap);
-  // Look-back (with its Final settle) is on by default for recordings; `?lookback=0` turns it off.
-  if (flags.lookbackOff) pipeline.setLookback(false);
+  // `?lookback=0` holds `lookback.enabled` off for every start, over the setting: the Look-back
+  // level Off (Discover's look-back reads nothing; the Final settle runs).
+  if (flags.lookbackOff)
+    pipeline.forceLookbackOff('Look-back Off: set by the page address (?lookback=0).');
   if (pageFactors.factors) pipeline.setFactors(true);
   pipeline.setFactorsDefault(pageFactors.factorsDefault);
   pipeline.setCompressAsked(pageFactors.compressAsked);
@@ -430,7 +345,7 @@ const App: Component = () => {
   if (flags.cbacklogGb > 0) pipeline.setCompressBacklogCap(flags.cbacklogGb * 2 ** 30);
   // `?debug&fextract=0`: Extract on factors on rebuilt frames, (measurement).
   pipeline.setFrameExtract(flags.frameExtract);
-  // `?debug&lbpoolmax`: the settle pool starts at Max too (measurement: the pooled Final settle at Max).
+  // `?debug&lbpoolmax`: the settle pool starts with Discover (measurement: the pooled Final settle).
   pipeline.setPoolAtMax(flags.poolAtMax);
   if (pageFactors.factorsFile)
     pipeline.setFactorsFile(true, () => {
@@ -443,21 +358,8 @@ const App: Component = () => {
   pipeline.setFactorsGpu(pageFactors.factorsGpu);
   // `?debug&gpucheck=N`: the GPU's factors of the first N windows against the CPU's (measurement).
   pipeline.setGpuCheck(flags.gpucheck > 0 ? flags.gpucheck : 0);
-  // Background settle (settle during Discover) is on under look-back whenever the target is
-  // below Max; `csettle=0` turns it off, `csettle=yield` or `csettle=yieldN` feeds each answer
-  // N frames at a time (1 by default), `csrate=1|0.5` lowers the cap from 2 re-read frames
-  // per live frame.
-  // The URL decides the settle when it says anything about it, over the Speed block's saved cap.
-  if (flags.csettle) {
-    pipeline.setBgSettleOn(flags.csettle.on, 'url');
-    if (flags.csettle.yield !== null) pipeline.setBgSettleYield(flags.csettle.yield);
-    if (flags.csettle.ceiling !== null) pipeline.setBgSettleCeiling(flags.csettle.ceiling, 'url');
-  }
-  // `?debug&needfirst` (measurement only): with one look-back worker, need-driven look-back
-  // goes first and Background settle asks only when it has nothing to ask.
-  if (flags.needFirst) pipeline.setBgSettleNeedFirst(true);
-  // `?debug&repeatable=0|1` (measurement only): every start is not / is repeatable, whatever the
-  // Repeatable setting says.
+  // `?debug&repeatable=0|1` (measurement only): a recording runs on the frame-indexed schedule
+  // (`1`, as without the flag) or applies results on arrival and may drop batches (`0`).
   if (flags.repeatable !== null) pipeline.setRepeatableDebug(flags.repeatable);
   // `?debug&visitrate=off|auto` (measurement only): no Discover visit cap and no hold (the
   // behaviour before the fixed visit rate), or the opt-in Auto schedule instead of the fixed rate (`lib/visit-rate.ts`).
@@ -756,20 +658,6 @@ const App: Component = () => {
       compressClient?.backfill(cells.session(), slow?.version ?? 0);
     }
   });
-  // The final history review's outcome: a failure or a skip is a run warning.
-  if (finalReview) {
-    createEffect(() => {
-      const r = finalReview.result();
-      if (!r) return;
-      if (r.error)
-        runHistory.log({ frame: pipeline.processed(), kind: 'warning', detail: r.error });
-      else
-        console.info(
-          `cala final history review: ${r.candidates} candidates from ${r.windows} windows ` +
-            `in ${r.seconds.toFixed(1)} s over ${r.bands} workers`,
-        );
-    });
-  }
   // A factor run: when the slow loop waits for the factors, begin the settle on them or end
   // the wait; a watchdog gives up on a compressor that stopped while the settle or Extract waits.
   if (compress) {
@@ -798,31 +686,11 @@ const App: Component = () => {
         }
       } else watchdog.reset();
       const i = store.info();
-      // The final history review first: the settle waits for its cells (or its time limit).
-      const reviewing =
-        finalReview?.gate(session, waiting, st?.final === true, () => {
-          const info = compress.factorInfo();
-          const params = pipeline.runParams()?.json;
-          if (!info || !i || !params || info.windows.length === 0 || !runReviews(params))
-            return null;
-          // A periodic review still running stops: the final review covers the same history.
-          periodic?.stop(session);
-          return {
-            session,
-            folder: info.folder,
-            names: recentWindows(info.windows, historyFrames(params)).map(factorName),
-            ...runFrame(i),
-            params,
-            library: cells.libraryBytes() ?? null,
-            bands: finalBands(cores),
-          };
-        }) ?? false;
-      const settleWaiting = waiting && !reviewing;
       const state = compress.factors(ended, frames);
       const a = factorSettle.act({
         session,
         factorRun: pipeline.factorRun(),
-        waiting: settleWaiting,
+        waiting,
         final: st?.final === true,
         state,
         reason: factorsBlocked(state, compress.status(), compress.error()),
@@ -831,7 +699,10 @@ const App: Component = () => {
         height: i?.height ?? 0,
       });
       if (a.kind === 'begin') {
-        lookbackClient.beginFactors?.(a.session, a.factors, pipeline.runParams()?.json);
+        // With look-back, worker 0 already serves this run: the slow worker swaps it to the
+        // factors (`SlowRunner.factors`). Without, it is begun on them now.
+        if (!pipeline.lookbackRun())
+          lookbackClient.beginFactors?.(a.session, a.factors, pipeline.runParams()?.json);
         // With the factors' windows: the window engine's plan is taken from them.
         slow.factorsReady(a.session, a.frames, a.factors);
       } else if (a.kind === 'fail') slow.factorsFailed(a.session, a.reason);
@@ -840,7 +711,7 @@ const App: Component = () => {
       const f = fileChoice.act({
         session,
         factorFile: pipeline.factorFileRun(),
-        waiting: settleWaiting,
+        waiting,
         state: fileState,
         reason: compress.fileBlocked(ended, frames),
         info: compress.factorInfo(),
@@ -855,9 +726,10 @@ const App: Component = () => {
       });
       if (f.kind === 'factors') {
         slow.factorsReady(f.session, f.frames, f.factors);
-        // The Final settle on the factors runs on the settle pool too, at Max as well (after
-        // `factorsReady`, so the slow worker switches the joining workers to the factors).
-        pipeline.startFactorPool(f.session, f.factors);
+        // The Final settle on a live stream's factors runs on the settle pool too (after
+        // `factorsReady`, so the slow worker switches the joining workers to the factors); a
+        // frame-indexed run's reads on look-back worker 0 alone (`FinalSettleDriver`).
+        if (!pipeline.repeatableRun()) pipeline.startFactorPool(f.session, f.factors);
       }
       // The final library is out: the pool started for the Final settle ends before Extract.
       if (st?.final === true) pipeline.endFactorPool(session);
@@ -893,10 +765,6 @@ const App: Component = () => {
       runHistory,
       historyUi,
       compress,
-      review,
-      /** The final history review (null: the review is off): its state and outcome. */
-      finalReview: finalReview ?? null,
-      reviewed: reviewedLog,
       /** Look-back counters of the current run (null: off), and the setting. */
       lookback: () => cells.status()?.lookback ?? null,
       lookbackOn: () => pipeline.lookbackRun(),
@@ -941,13 +809,13 @@ const App: Component = () => {
     });
   }
 
-  // ---- Data donation (docs/data-donation.md): only with a donation backend ----
-  const donation = donationEnabled ? createDonationStore() : null;
-  // Follow the donation sign-in from the start (its own project, if configured),
+  // ---- Share data (docs/data-sharing.md): only with a sharing backend ----
+  const share = donationEnabled ? createShareStore() : null;
+  // Follow the sharing sign-in from the start (its own project, if configured),
   // so a sign-in completed in another tab shows up here.
-  if (donation) initDonationAuth();
-  /** The open recording's files, for a donation (null: live, or nothing open). */
-  const [donationSource, setDonationSource] = createSignal<DonationSource | null>(null);
+  if (share) initDonationAuth();
+  /** The open recording's files, for a share (null: live, or nothing open). */
+  const [shareSource, setShareSource] = createSignal<ShareSource | null>(null);
   /** True while the open recording is read from a web host (`UrlFile`s), not local files. */
   const [streamed, setStreamed] = createSignal(false);
   const isStreamed = (entries: readonly { file: unknown }[]) =>
@@ -998,7 +866,7 @@ const App: Component = () => {
         workers: 0,
       });
     }
-    setDonationSource(info ? { entries: candidate.entries } : null);
+    setShareSource(info ? { entries: candidate.entries } : null);
     setStreamed(info !== null && isStreamed(candidate.entries));
   }
 
@@ -1009,30 +877,18 @@ const App: Component = () => {
   // ---- Run record (docs/run-record.md): how this run was made, saved with every result ----
   const runTrace = new RunTrace();
   pipeline.onPaceChange((fps, frame, source) => runTrace.noteTargetSpeed(fps, frame, source));
-  pipeline.onCapChange((cap, frame, source) => runTrace.noteCap(cap, frame, source));
   pipeline.onPoolStart((workers, frame, forFinal) =>
     runTrace.notePoolStart(workers, frame, forFinal),
   );
   pipeline.onWorkSample((sample) => runTrace.noteSample(sample));
-  // A curve that takes over mid-run replaces the one noted at the start.
-  pipeline.onCurveArmed((curve) => runTrace.noteCurve(curve));
-  // Auto's budget and decisions are kept in the trace, so changing Speed after the run does not lose them.
-  pipeline.onAutoChange((a) => runTrace.noteAuto(a));
-  // The Discover visit rate's summary (floor, target, cap, achieved, time held).
+  // The Discover visit rate's summary (schedule, target, achieved).
   pipeline.onVisitRate((s) => runTrace.noteVisitRate(s));
-  // A Discover start begins a new run: the target speed in force is its first entry.
+  // A Discover start begins a new run: the gate's target its start sets is the first entry.
   createEffect(
     on(
       () => pipeline.status() === 'starting',
       (starting) => {
-        if (!starting) return;
-        runTrace.reset();
-        // What is applied: a live stream is not paced by a target, and has no settle.
-        runTrace.noteTargetSpeed(pipeline.targetNow(), 0, 'run start');
-        runTrace.noteCap(pipeline.capNow(), 0, 'run start');
-        // The curve armed at the start (before this reset) is the run's.
-        runTrace.noteCurve(pipeline.curveNow());
-        runTrace.noteAuto(pipeline.autoNow());
+        if (starting) runTrace.reset();
       },
     ),
   );
@@ -1061,11 +917,9 @@ const App: Component = () => {
       lookbackRun: pipeline.lookbackRun,
       repeatableRun: pipeline.repeatableRun,
       repeatableLost: pipeline.repeatableLost,
-      bgSettleOn: pipeline.bgSettleOn,
-      bgSettleCeiling: pipeline.bgSettleCeiling,
-      bgSettleYield: pipeline.bgSettleYield,
-      bgSettleNeedFirst: pipeline.bgSettleNeedFirst,
       finalSettleLevel: pipeline.runFinalSettleLevel,
+      lookbackLevel: pipeline.runLookbackLevel,
+      lookbackRate: pipeline.runLookbackRate,
       paceFps: pipeline.paceFps,
       smoothPlayback: pipeline.smoothPlayback,
       motionBackend: pipeline.motionBackend,
@@ -1073,7 +927,10 @@ const App: Component = () => {
         const f = pipeline.flatField();
         return { reused: f.reused, keySource: f.key?.source ?? null };
       },
+      keep: () => pipeline.record().keep,
+      framesWithMissing: pipeline.framesWithMissing,
     },
+    extractFramesWithMissing: pass2.framesWithMissing,
     slowStatus: () => cells.status(),
     stageRuns: () => stageLog.runs(),
     info: () => store.info(),
@@ -1096,18 +953,15 @@ const App: Component = () => {
       const e = pipeline.runParams()?.engine;
       return {
         settle: { ...SETTLE, maxFrames: e?.settle.final_max_frames ?? null },
-        csettle: BG_SETTLE,
-        governor: GOVERNOR,
         lookback: {
           ...LOOKBACK,
           jointUpdate: e?.slow_loop.joint_update ?? null,
           jointSign: e?.slow_loop.joint_sign_rule ?? null,
           mergeGuardMinSep: e ? (e.slow_loop.merge_guard_min_sep ?? Infinity) : null,
-          rate: e?.lookback.rate ?? null,
+          rate: e ? lookbackRateUsed(e.lookback.enabled, e.lookback.rate) : null,
           maxFrames: e?.lookback.max_frames ?? null,
         },
         pacer: { PACE_BATCH, PACE_SLACK },
-        floor: { FLOOR, TRACKER },
         factorStorage: { FACTOR_BYTES_PER_PIXEL_FRAME, FACTOR_QUOTA_SHARE },
         // The engine's hot-pixel detector (`crates/cala/src/preprocess/hot_pixels.rs`):
         // the 5x5-median test bounded by the point-spread σ in `record.params.psf_sigma`.
@@ -1180,7 +1034,7 @@ const App: Component = () => {
         inputs,
         `${sessions[0].candidate.name} + ${n - 1} more (${n} sessions)`,
       );
-      setDonationSource(store.info() ? { sessions: inputs } : null);
+      setShareSource(store.info() ? { sessions: inputs } : null);
       setStreamed(store.info() !== null && sessions.some((s) => isStreamed(s.candidate.entries)));
       openedOrThrow();
       void pipeline.start();
@@ -1238,6 +1092,7 @@ const App: Component = () => {
         umPerPixel: pixelScaleOf(pipeline.runParams()?.engine.cell_diameter),
         result: r,
         run: pipeline.record().snapshot(),
+        keepCellsDropped: cells.status()?.keep?.cellsDropped ?? null,
         flatField: pipeline.record().flatFieldApplied,
         flatFieldMap: pipeline.flatFieldMap(),
         bitDepth: i.bitDepth,
@@ -1290,13 +1145,15 @@ const App: Component = () => {
   /** The factors of `r`'s run when this page still holds them, else why not. */
   async function resultFactors(r: ProjectResult): Promise<ResultFactors> {
     const info = compress?.factorInfo() ?? null;
+    const final = compress?.status()?.final === true;
     const why =
       factorsUnavailable({
         compressing: !!compress,
         held: heldFactors,
         result: { run: r.run, session: r.session },
         windows: info?.windows.length ?? 0,
-      }) ?? (compress?.status()?.final ? null : FACTORS_WRITING);
+        final,
+      }) ?? (final ? null : FACTORS_WRITING);
     if (why || !info) return { unavailable: why ?? 'This run kept no factors.' };
     await initCalaWasm();
     const run = pipeline.replayInputs();
@@ -1337,6 +1194,8 @@ const App: Component = () => {
     setBase: (layers) => pipeline.params.setBase(layers),
     version,
   });
+  // A live stream's setup page shows its Look-back default before the stream connects.
+  createEffect(() => pipeline.setStreamOpened(project.opened()?.live !== undefined));
   // ---- View results (docs/projects.md): a saved export, read-only ----
   const [viewing, setViewing] = createSignal<{
     result: LoadedResult;
@@ -1591,27 +1450,16 @@ const App: Component = () => {
         if (!a) return null;
         if (a.flatField !== undefined) pipeline.setFlatEnabled(a.flatField);
         if (a.discover !== undefined) pipeline.setDiscover(a.discover);
-        if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
-        if (a.bgSettleOn !== undefined) pipeline.setBgSettleOn(a.bgSettleOn);
-        if (a.bgSettleCeiling !== undefined) pipeline.setBgSettleCeiling(a.bgSettleCeiling);
-        if (a.bgSettleYield !== undefined) pipeline.setBgSettleYield(a.bgSettleYield);
-        if (a.bgSettleNeedFirst !== undefined) pipeline.setBgSettleNeedFirst(a.bgSettleNeedFirst);
-        if (a.repeatable !== undefined) pipeline.params.set('/compute/repeatable', a.repeatable);
+        if (a.lookbackLevel !== undefined) pipeline.setLookbackLevel(a.lookbackLevel);
+        else if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
+        if (a.lookbackRate !== undefined) pipeline.setLookbackRate(a.lookbackRate);
         if (a.finalSettleLevel !== undefined) pipeline.setFinalSettleLevel(a.finalSettleLevel);
-        if (a.paceFps !== undefined) pipeline.setPaceFps(a.paceFps, 'run record');
-        // A Curve or Auto run replays as a curve: exactly its realised steps (the pace above is
-        // only where it began).
-        if (a.curve) pipeline.setSpeedCurve(a.curve, { preset: 'replay', normalize: false });
         if (a.smoothPlayback !== undefined) pipeline.setSmoothPlayback(a.smoothPlayback);
         // The pool size is fixed at page load: say so rather than run differently in silence.
         const warnings: string[] = [];
         if (a.refineUsed)
           warnings.push(
             'The record ran a Refine stage, which has been removed: look-back and the Final settle replace it, so look-back is kept on for this replay and no Refine run happens.',
-          );
-        if (a.capChangedDuringRun)
-          warnings.push(
-            'The record changed the settle cap during the run; cap changes are not replayed (the starting cap is applied).',
           );
         if (a.lookbackPoolPlanned !== undefined && a.lookbackPoolPlanned !== lbPool)
           warnings.push(
@@ -1630,7 +1478,7 @@ const App: Component = () => {
   async function connectLive(url: string) {
     pipeline.stop();
     openCandidate = null;
-    setDonationSource(null);
+    setShareSource(null);
     setStreamed(false);
     await store.openLive(url);
     if (store.info()) void pipeline.start();
@@ -1887,12 +1735,12 @@ const App: Component = () => {
               visible={tab.active() === 'run'}
             />
             <SessionRunStatus />
-            {/* Donate data: a recording opened from local files (not a stream or the hosted example), with a community backend. */}
-            <Show when={donation && !lp.info.live && !streamed()}>
-              <DonatePanel
-                donation={donation!}
+            {/* Share data: a recording opened from local files (not a stream or the hosted example), with a community backend. */}
+            <Show when={share && !lp.info.live && !streamed()}>
+              <SharePanel
+                share={share!}
                 info={lp.info}
-                source={donationSource()}
+                source={shareSource()}
                 label={store.label()}
                 version={version}
               />
@@ -1930,10 +1778,8 @@ const App: Component = () => {
             pipeline={pipeline}
             cells={cells}
             live={lp.info.live !== undefined}
-            fps={runFps() ?? 0}
             cores={cores}
             compress={pipeline.compressRun() ? compress : undefined}
-            review={review && runReviews(pipeline.runParams()?.json) ? review : undefined}
           />
         ),
         settings: () => (
@@ -2117,11 +1963,8 @@ const App: Component = () => {
                   onOpenLive={(url) => void openLive(url)}
                   liveUrl={liveParam ?? undefined}
                 />
-                <Show when={donation && screen() === 'open'}>
-                  <>
-                    <MyDonationsEntry donation={donation!} />
-                    <BrowseDonationsEntry />
-                  </>
+                <Show when={share && screen() === 'open'}>
+                  <MySharesEntry share={share!} />
                 </Show>
               </>
             }

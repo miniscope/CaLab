@@ -84,7 +84,7 @@ Miniscope V4 CA1 recording, CC0), through the URL in the repository variable
 (eligible for cache, edge TTL one month), so the files are served from
 Cloudflare's edge cache. Without the variable the deploy falls back to the
 bucket's r2.dev URL, which has no edge cache and streams too slowly for a
-smooth run. The bucket is separate from the private donation bucket. The
+smooth run. The bucket is separate from the private CaLab storage bucket. The
 same files are on Hugging Face,
 [`MarcelMB/cala-example-v4-ca1`](https://huggingface.co/datasets/MarcelMB/cala-example-v4-ca1),
 as a download mirror: its CDN is too slow over the single connection a browser
@@ -244,6 +244,12 @@ Extract's file, no transpose): `np.load` still returns the (cells, frames) array
   CaDecon's importer (1 GiB limit, no ZIP64) cannot open it: for very long
   recordings use `np.load` on the cala `.npz`, or export fewer cells.
 
+**Keep region.** Every stage in tissue coordinates reads only the pixels that
+held data in every frame so far after motion correction (`KeepRegion`, owned by
+stage C); outside them the frame is 0, so no stage meets a missing sample.
+Extract uses Discover's final region from frame 0, and the export writes it as
+`keep_mask` (docs/stages.md, Keep region).
+
 **Signed traces.** The trace solve keeps every trace non-negative (for
 stability and against crosstalk between overlapping cells), so a quiet cell's
 `traces` row sits at exactly 0 with half-rectified noise. Deconvolution (CaDecon)
@@ -311,18 +317,19 @@ Every run is the run of a plan step (`lib/multi-run.ts`, `nextAutoAction` in
 - Boundaries: `onSessionBoundary` in `lib/session-boundary.ts` is called by both
   engines and does nothing yet; `session` events go to the run's event log.
 
-## Data donation
+## Share data
 
-**Donate data** (bottom of the Run tab; only with a Supabase backend
-configured, never for a live source) sends the open recording to the lab, either
-public on DANDI (CC BY 4.0, citable, listed on the start page under "Browse donated
-recordings") or CaLab only, as designed in `docs/data-donation.md`. Nothing is encoded or uploaded until the
-donor is signed in (a real account, not the anonymous analytics session), has
-filled the metadata form and ticked both consent boxes. `workers/donation-worker.ts`
-opens its own `FrameSource` and encodes CALARAW1 chunks (`lib/donation-encode.ts`);
-`lib/donation-runner.ts` stores them in OPFS, then creates the donation with
-every file's exact size, uploads each file with a presigned PUT (3 retries) and
-finishes; `lib/donation-store.ts` and `components/DonatePanel.tsx` are the UI.
+**Share data** (bottom of the Run tab; only with a Supabase backend
+configured, never for a live source) shares the open recording through CaLab
+storage (app `cala`, kind `raw-imaging`), into the sharer's personal space or
+one of their labs, as described in `docs/data-sharing.md`. Nothing is encoded
+or uploaded until the sharer is signed in (a real account, not the anonymous
+analytics session), has filled the metadata form and ticked both consent boxes.
+`workers/share-worker.ts` opens its own `FrameSource` and encodes CALARAW1
+chunks (`lib/share-encode.ts`); `lib/share-runner.ts` checks the storage
+limits, stores the chunks in OPFS, hashes every file, creates the share,
+uploads each file with `uploadShareFile` (`@calab/community`) and finishes;
+`lib/share-store.ts` and `components/SharePanel.tsx` are the UI.
 
 ## Live source (beta)
 
@@ -528,9 +535,7 @@ stream ends at Discover's library.
 
 The switches on a stream: `?factors=0` runs it on Discover only, as before
 (with `?compress`: plain tiles and the back-fill). `?compress` alone is a
-factor run. `?review` adds the history review to whatever the run compresses
-(offset grids on the factor routes, plain tiles with `?factors=0&compress`).
-The compress worker exists on every page but `?factors=0`. A recording
+factor run. The compress worker exists on every page but `?factors=0`. A recording
 compresses on the GPU by default (`?factors=gpu`; see `src/lib/factor-run.ts`):
 its Final settle reads those factors when they are complete, and
 `?factors=0` makes it re-read the file. A recording's Extract always replays
@@ -567,70 +572,6 @@ marks the factors unusable and the settle re-reads the file. A Joint run
 takes the same route as a recording. `?factors=file` on a live
 stream means `?factors`.
 
-### History review (Advanced: **History review**, off by default)
-
-With **History review** on (`factors.history_review`, under Advanced ›
-Factors), the run looks every 8 compressed windows, and once more before the
-Final settle, through the last 10 minutes of its compressed history
-(`REVIEW_HISTORY_S`) for cells the slow loop missed
-(`crates/cala/src/compress/review.rs`; not the History tab, which plots a
-run's metrics). It reviews whatever the run compresses: the offset-grid
-factors of a stream or a recording by default (each tile's spatial factors
-weighted by its blending weights), plain tiles with `?factors=0&compress`.
-It is off on a page without the compress worker (`?factors=0` alone).
-`?review` turns it on for every run of the page (`review=N`: every N
-windows) and `?review=0` off, whatever the setting (measurements). It is off
-by default because on sims its candidates are real cells but the final
-library does not change beyond run-to-run noise
-(`tools/cala-eval/results/2026-12-01-history-review-quality.md`). With
-`?review` one core is left for it: below 10 cores Discover has one visit
-worker fewer (8 cores: 2 instead of 3, never fewer than
-`MIN_VISIT_WORKERS`); the setting leaves the counts alone (they are fixed
-when the page loads).
-
-- `src/lib/compress-runner.ts`: every N compressed windows (on the CPU or the
-  GPU) asks for a review of the factor files covering the last 10 minutes
-  (`recentWindows`, `src/lib/review-history.ts`), with the newest library,
-  over a port to the main thread. None after Discover's last frame (the final
-  review takes over).
-- `src/lib/review-pool.ts`: runs a review in 8 bands of grid rows over band
-  workers (`src/workers/review-band-worker.ts`, `src/lib/review-band.ts`), at
-  most `reviewWorkers` at a time while Discover runs (logical cores − 8, 1
-  to 4). Each band reads the files from the run folder in OPFS and keeps only
-  its rows of every tile, blending weights applied (`HistoryReview.setBand`);
-  band 0's worker picks the candidates from every band's statistics
-  (`finishBands`). Nothing is kept between reviews, so a run of any length
-  (days, weeks) costs the same memory. One review at a time: one that comes
-  due meanwhile is skipped.
-- `src/lib/review-store.ts`: passes the candidates to the slow worker
-  (`SlowClient.addReviewed`) and counts the cells added; the Compute tab's
-  History review row (`reviewRow` in `src/lib/compute-summary.ts`) shows how often,
-  the reviews and cells added, with the candidates and the last review's time in its
-  tooltip.
-- `src/lib/slow-runner.ts`: adds the candidates (`SlowLoop.addReviewed`, on
-  probation like any add) once no tile visit is out.
-
-A review keeps only what it reads of each window (the factors, not the
-per-pixel means, discarded variances and valid shares).
-
-**The final review.** The periodic reviews run every few windows, so the
-last minutes of a run would never be reviewed. When Discover has read its
-last frame and the slow loop waits for the factors, the main thread runs one
-more review over the last 10 minutes (`src/lib/final-review.ts`), and only then
-answers the slow loop, so the Final settle refines what it found too:
-
-- A periodic review still running stops (`PeriodicReview.stop`), and the
-  final review runs on the same band pool with `finalBands` workers at a
-  time (logical cores minus 2, 1 to 4): the same candidates as one whole
-  review.
-- The candidates go to the slow loop; if a visit is out, the slow loop holds
-  the factors' answer until they are added (`SlowRunner.factorsHeld`).
-- The final review's work is bounded (the last 10 min, in 8 bands), so the
-  settle waits as long as it makes progress. One that finishes no band within
-  60 s (`FINAL_REVIEW_STALL_MS`), or fails, is dropped with a run warning, and
-  the settle starts without it. Runs without a factor wait
-  (`?factors=0&compress`) have no final review.
-
 A window waits on disk (432 MB at 600 x 600) until it is compressed, so a
 replay faster than the compressor (about 8 ms per frame) queues windows there.
 A short last window keeps fewer components (the rank cut's white-noise test is
@@ -656,12 +597,11 @@ threads`, the CPU threads from `navigator.hardwareConcurrency`) and the Backgrou
   worker's accounting (`SlowStatus.accounting`, `lib/work-meter.ts`), the frame
   loop's stages per batch (`StageBusyMeter`). The compress pool (tile compute
   per slot in `TilePool.busy`, plus the compress worker's own quantising, GPU
-  uploads and back-fill) and the review worker (wall time of its reviews) send a
-  cumulative `BusySnapshot` with their statuses (the compress worker at most
-  once a second while it works); `SideBusyMeter` (`lib/side-busy.ts`) rates
-  them into `WorkRates.side` at each work reading, counting an open span (a
-  helper holding a tile, a review running) as busy until the next snapshot.
-- `squareWork` adds those rows (kinds **Compress** and **Review**) for the
+  uploads and back-fill) sends a cumulative `BusySnapshot` with its status (at
+  most once a second while it works); `SideBusyMeter` (`lib/side-busy.ts`)
+  rates it into `WorkRates.side` at each work reading, counting an open span
+  (a helper holding a tile) as busy until the next snapshot.
+- `squareWork` adds those rows (kind **Compress**) for the
   worker squares and the rail's CPU figure; `workByKind`, the History and the
   time strip keep Discover's kinds only.
 

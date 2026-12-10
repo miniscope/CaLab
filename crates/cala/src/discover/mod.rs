@@ -83,7 +83,13 @@
 //!   over the fitting frames are refitted as one (rank 1 on the union of the
 //!   supports, from the residual plus both cells' fitted signal). The merge
 //!   is accepted unless keeping them separate beats it on held-out frames by
-//!   the same margin an add needs, so add and merge share one test.
+//!   `merge_z` σ of the noise-column null, a smaller margin than the add
+//!   test's `accept_z` (hysteresis: a cell that passed the add test is not
+//!   merged away on one unlucky set of test frames), or when the footprints
+//!   largely coincide and their held-out traces correlate. Under the default
+//!   [`MergeRule::SplitHalf`] a pair that does not largely coincide (or lies
+//!   beyond the separation guard) must also have the same measured shape
+//!   (`merge.rs`).
 //! * **Refine.** Each cell's footprint is re-estimated on a disk
 //!   `scales::REFINE_DISK_GROWTH_PX` (2 px) wider than its support, from
 //!   the residual plus its own signal over the fitting frames where its
@@ -120,19 +126,19 @@
 //! * **Decisions** (`SlowLoop::prune`, every step). Established: at least
 //!   `establish_events` transients and no more failed than passed probes.
 //!   Deleted as unsupported: `delete_fails` failed probes, outnumbering the
-//!   passed ones `fail_ratio` to one. Deleted as silent: not a single
-//!   transient within `probation_frames` of birth. A cell that is mostly
-//!   redundant with one neighbour gets a merge test with it.
+//!   passed ones `fail_ratio` to one. Silence is not evidence against a
+//!   cell: one without transients stays (cells can be quiet for hours, and
+//!   across the sessions of a Joint run). A cell that is mostly redundant
+//!   with one neighbour gets a merge test with it.
 //! * **Merging established cells.** A pair whose merge test was rejected no
 //!   longer blocks the tile's other pairs. Pairs whose filtered footprints
 //!   largely coincide (cosine ≥ 0.5) are tested even when their traces do
 //!   not correlate (an exact fit gives a duplicate no signal). Such a pair
-//!   is merged when its held-out traces move together, or when one of the
-//!   two carries under a quarter of the pair's signal.
-//! * **No oscillation.** A deleted spot keeps a tombstone. Nothing is added
-//!   there for 4^k cooldowns after the k-th deletion, and a new cell there
-//!   needs held-out events from after the deletion. A re-added cell gets a
-//!   probation window that is longer by the number of earlier deletions.
+//!   is merged when its held-out traces move together (`merge_corr`) or
+//!   when the merge test above accepts it.
+//! * **No oscillation.** The spot of a deleted or merged-away cell keeps a
+//!   tombstone. Nothing is added there for 4^k cooldowns after the k-th
+//!   removal, and a new cell there needs held-out events from after it.
 //!
 //! [`SlowLoop::cell_infos`] reports each cell's status and evidence,
 //! [`SlowLoop::take_edit_counts`] gives per-interval counts of adds, merges,
@@ -238,6 +244,7 @@ mod estimate;
 mod evidence;
 mod fpstats;
 mod handout;
+mod keep;
 mod ledger;
 mod local;
 mod lookback;
@@ -291,7 +298,10 @@ pub use window::WindowStep;
 /// Measurement hook: called with every library a [`SlowLoop`] publishes
 /// ([`SlowLoop::publish_tap`]).
 pub type PublishTap = Box<dyn FnMut(&Library) + Send>;
-pub use visitrate::{VisitRateStats, VisitSchedule, VISIT_BANK_FRAMES, VISIT_HOLD_FLOOR_RATIO};
+pub use visitrate::{
+    VisitRateStats, VisitSchedule, VISIT_BANK_FRAMES, VISIT_HOLD_FLOOR_RATIO,
+    VISIT_REFERENCE_FIELD_PX,
+};
 
 #[cfg(feature = "jsbindings")]
 mod js;
@@ -383,8 +393,6 @@ pub struct SlowLoop {
     edits: EditCounts,
     /// Evidence per published cell, by id.
     ledger: HashMap<u64, Evidence>,
-    /// Earlier deletions at the spot a cell was added on, by id.
-    lives: HashMap<u64, u32>,
     /// Projection of the residual onto each slot of the library the ledger
     /// last read (rebuilt when the version changes).
     lproj: LedgerProj,
@@ -458,6 +466,8 @@ pub struct SlowLoop {
     pub(crate) skip_unused: bool,
     /// The Discover visit cap ([`SlowLoop::set_visit_rate`]).
     vrate: visitrate::VisitRate,
+    /// Pixels of the box the tiles cover (the FOV mask's bounding box), processed px.
+    tiled_px: usize,
     // observe() buffers
     model: Vec<f32>,
     z: Vec<f32>,
@@ -484,6 +494,11 @@ pub struct SlowLoop {
     sweep_from: Option<Vec<u32>>,
     /// Bumped by every `set_noise` (a visit must run on the same map).
     noise_gen: u64,
+    /// A keep region was set ([`SlowLoop::set_keep`]): publishes crop late
+    /// cells to the FOV mask first.
+    keep_set: bool,
+    /// Cells removed because their centre left the keep region.
+    cells_dropped_by_crop: u64,
     /// Within a visit: the last problem's Gram terms
     /// ([`Problem::new_reusing`]) and the tile's moat grid (both are
     /// cleared when the visit ends).
@@ -550,6 +565,11 @@ impl SlowLoop {
                 xmax = xmax.max(x);
             }
         }
+        let tiled_px = if ymin <= ymax {
+            (ymax + 1 - ymin) * (xmax + 1 - xmin)
+        } else {
+            0
+        };
         let mut tiles = Vec::new();
         if ymin <= ymax {
             let t = cfg.tile_px;
@@ -603,13 +623,7 @@ impl SlowLoop {
             width: dims.width.div_ceil(2),
             height: dims.height.div_ceil(2),
         };
-        let mut coarse_fov = vec![false; coarse_dims.pixels()];
-        for (i, &m) in fov.iter().enumerate() {
-            if m != 0 {
-                let (y, x) = (i / dims.width, i % dims.width);
-                coarse_fov[(y / 2) * coarse_dims.width + x / 2] = true;
-            }
-        }
+        let coarse_fov = keep::coarse_fov(&fov, dims);
         let coarse_sigma = scales::coarse_sigma_px(cfg.cell_diameter_px);
         let coarse_gauss = RecursiveGaussian::new(coarse_dims, coarse_sigma)
             .map_err(|e| TraceError::InvalidConfig(e.to_string()))?;
@@ -647,7 +661,6 @@ impl SlowLoop {
             stats: SlowStats::default(),
             edits: EditCounts::default(),
             ledger: HashMap::new(),
-            lives: HashMap::new(),
             lproj: LedgerProj {
                 version: u64::MAX,
                 ..LedgerProj::default()
@@ -704,6 +717,8 @@ impl SlowLoop {
             job_seq: 0,
             sweep_from: None,
             noise_gen: 0,
+            keep_set: false,
+            cells_dropped_by_crop: 0,
             gram_memo: None,
             grid_memo: std::cell::RefCell::new(None),
             col_memo: std::cell::RefCell::default(),
@@ -716,6 +731,7 @@ impl SlowLoop {
             fit_on_demand: true,
             skip_unused: true,
             vrate: visitrate::VisitRate::default(),
+            tiled_px,
             cfg,
         };
         s.set_noise(noise)?;
@@ -725,9 +741,11 @@ impl SlowLoop {
     /// Restrict the structural edits from now on (default
     /// [`EditScope::All`]). Applies to visits run by [`SlowLoop::step`] and
     /// to the visits handed out from now on (a [`VisitJob`] carries the
-    /// scope, so a [`VisitRunner`] follows it). A refine replay (the app's
-    /// Refine stage, qc_eval's `--later-passes refine`) sets
-    /// [`EditScope::Refine`] and feeds the recording again from frame 0.
+    /// scope, so a [`VisitRunner`] follows it). The app sets
+    /// [`EditScope::Refine`] for the Final settle and for runs that keep
+    /// their cell set (Apply, or seeded without finding new cells); qc_eval's
+    /// `--later-passes refine` sets it and feeds the recording again from
+    /// frame 0.
     pub fn set_edit_scope(&mut self, scope: EditScope) {
         self.scope = scope;
         if !self.joint_active() {
@@ -1058,78 +1076,6 @@ impl SlowLoop {
         }
         self.pending = true;
         Ok(kept)
-    }
-
-    /// Add cells found by the history review
-    /// ([`crate::compress::review`]): the session's compressed history shows
-    /// them, the add test on a tile's reservoir did not. Each gets a new id
-    /// and starts on probation like any add, so the keep tests still apply.
-    /// A candidate on an existing cell, or on a spot where a cell was
-    /// deleted and the cooldown has not run out, is skipped. Returns how
-    /// many were added; published with the next commit.
-    pub fn add_reviewed(&mut self, footprints: &[Footprint]) -> Result<usize, TraceError> {
-        let d = self.cfg.cell_diameter_px;
-        let quiet = self.cfg.reject_cooldown_frames;
-        let now = self.frames;
-        let mut added = 0;
-        for fp in footprints {
-            crate::trace::check_len("footprint values", fp.height * fp.width, fp.values.len())?;
-            if fp.y0 + fp.height > self.dims.height || fp.x0 + fp.width > self.dims.width {
-                return Err(TraceError::InvalidFootprint(
-                    "reviewed candidate outside the frame".into(),
-                ));
-            }
-            let rect = Rect {
-                y0: fp.y0,
-                x0: fp.x0,
-                h: fp.height,
-                w: fp.width,
-            };
-            let Some(mut cell) = Cell::from_canvas(
-                self.next_id,
-                rect,
-                &fp.values,
-                self.dims,
-                &self.fov,
-                &self.cfg.library,
-                Extent::Given,
-                &mut self.filter,
-                &[],
-            ) else {
-                continue;
-            };
-            let (cy, cx) = cell.center;
-            let close = |y: f32, x: f32| {
-                (y - cy).powi(2) + (x - cx).powi(2) <= (scales::SAME_SPOT_RADIUS_PER_D * d).powi(2)
-            };
-            let taken = self.cells.iter().any(|c| close(c.center.0, c.center.1));
-            let entombed = self.tile_of(cy, cx).is_some_and(|ti| {
-                self.tiles[ti]
-                    .tombs
-                    .iter()
-                    .any(|r| r.2 + quiet * (1u64 << (2 * r.3.min(6))) > now && close(r.0, r.1))
-            });
-            if taken || entombed {
-                continue;
-            }
-            cell.born = now;
-            self.edits.adds += 1;
-            self.stats.adds += 1;
-            self.stats.review_adds += 1;
-            let nb = self.nearest(cy, cx, cell.id);
-            self.log(EditKind::Add, cell.id, nb, cell.center, 0.0);
-            self.churn
-                .on_add(now, cell.id, cell.center, &cell.pix, &cell.filt);
-            self.next_id += 1;
-            let bbox = cell.bbox;
-            self.cells.push(cell);
-            self.touch(bbox);
-            added += 1;
-        }
-        if added > 0 {
-            self.pending = true;
-        }
-        Ok(added)
     }
 }
 

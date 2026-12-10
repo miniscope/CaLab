@@ -4,9 +4,11 @@
  * and batch N-1's trace solve:
  *
  *   FrontStage (A)  read, calibration, motion warm-up front half, preprocess front half,
- *                   flat-field apply (the estimator itself runs in a worker of its own)
+ *                   flat-field apply (the estimator itself runs in a worker of its own);
+ *                   in Extract a `FrontHelper` reads and runs every other process batch
  *   MotionStage (B) the motion corrector (template, warm-up, per-batch registration)
  *   BackStage (C)   preprocess back half (background, noise), fast loop (traces, slow feed)
+ *   SolveStage      Extract only: the fast loop, apart from C (C then runs the back half alone)
  *
  * Each piece of state lives in exactly one stage: the flicker reference in A,
  * the motion template in B, the background and noise map, the trace engine
@@ -18,11 +20,17 @@
  * (buffers transferred, a small credit-based pool per link); the stages
  * themselves are transport-free, so Node tests chain them directly.
  */
-import { MotionCorrector, Preprocessor, PreprocessWarmup, SessionAligner } from './cala-wasm.ts';
-import type { FastLoop } from './fast-loop.ts';
+import {
+  KeepRegion,
+  MotionCorrector,
+  Preprocessor,
+  PreprocessWarmup,
+  SessionAligner,
+} from './cala-wasm.ts';
+import type { CalibrationSource, FastLoop } from './fast-loop.ts';
 import { type FlatFieldApplied, type FlatFieldMap, type FlatFieldSource } from './flat-field.ts';
 import type { FlatFieldSink } from './flat-field-runner.ts';
-import { sessionBoundaries, type FramePixels } from './frame-source.ts';
+import { newFramePixels, sessionBoundaries, type FramePixels } from './frame-source.ts';
 import {
   boundariesInBatch,
   NO_SESSION_HOOKS,
@@ -38,6 +46,7 @@ import {
   type BatchPreviews,
   type FastLoopSetup,
   type FrameReader,
+  type KeepChange,
   type LiveBatchInfo,
   type MotionBackend,
   type PipelineStepResult,
@@ -50,6 +59,7 @@ import {
   type PipelinePlan,
   type PipelineStep,
 } from './pipeline-plan.ts';
+import { FLAT_APPLY_LAG } from './apply-barrier.ts';
 import { GpuMotion } from './gpu-motion.ts';
 import {
   downsampleFrame,
@@ -173,23 +183,14 @@ export interface FlatFieldRun {
   /** Tags the estimator run (echoed by its answers). */
   session?: number;
   /**
-   * A repeatable run (`RunCells.repeatable`): every batch goes to the estimator, and each map takes
-   * effect at a frame fixed by the batch that made it (`FLAT_APPLY_LAG`), not when it arrives.
+   * The frame-indexed schedule (`RunCells.repeatable`): every batch goes to the estimator, and each
+   * map takes effect at a frame fixed by the batch that made it (`FLAT_APPLY_LAG`), not when it
+   * arrives.
    */
   repeatable?: boolean;
 }
 
-/**
- * A repeatable run: frames from the end of the batch whose push made a flat-field map to the first
- * batch that map is in force for. Stage A waits there for the estimator if it is late, so the map
- * in force at every frame depends on the data only.
- */
-export const FLAT_APPLY_LAG = 128;
-
-/** A repeatable run gives up waiting for the estimator after this long (it then counts as lost). */
-const FLAT_WAIT_MAX_MS = 30_000;
-
-/** A repeatable run's batch on its way through the estimator (`FrontStage.flatLedger`). */
+/** The frame-indexed schedule's batch on its way through the estimator (`FrontStage.flatLedger`). */
 interface FlatLedgerEntry {
   end: number;
   /** Pushed, with the newest map's seq after it; or never fed (no sink, a rotated session). */
@@ -234,7 +235,6 @@ export class FrontStage {
   private readonly width: number;
   private readonly height: number;
   private readonly px: number;
-  private readonly sixteen: boolean;
   private readonly factor: number;
   private warmup: PreprocessWarmup | null = null;
   private pre: Preprocessor | null = null;
@@ -261,8 +261,12 @@ export class FrontStage {
   private flatSeq = 0;
   private flatDueSeq = 0;
   private flatWaiter: (() => void) | null = null;
-  /** Repeatable: the estimator stopped answering; maps apply as they arrive from then on. */
+  /** Repeatable: the estimator failed; maps apply as they arrive from then on. */
   private flatLost = false;
+  /** The run is stopped or cut short (`truncate`): a wait for the estimator goes on, unrecorded. */
+  private flatReleased = false;
+  /** The first frame of the batch the next `flatSchedule` call is for (where a failure is recorded). */
+  private flatAt = 0;
   /**
    * Repeatable: the first frame of the batch where the flat-field schedule was lost (null: kept).
    * The run is not repeatable from there; the frame worker reports it once (`repeatable-lost`).
@@ -294,7 +298,7 @@ export class FrontStage {
     );
     const reader = binnedReader(rawReader, spatialBinningOf(this.params.params));
     this.reader = reader;
-    const { width, height, bitDepth, frameCount: recorded } = reader.info;
+    const { width, height, frameCount: recorded } = reader.info;
     const frameCount = replay ? replay.frameCount : recorded;
     if (replay && (replay.frameCount < 1 || replay.frameCount > recorded))
       throw new RangeError(
@@ -313,11 +317,16 @@ export class FrontStage {
     this.width = width;
     this.height = height;
     this.px = width * height;
-    this.sixteen = bitDepth === 16;
     this.factor = previewFactor(width, height, this.plan.previewMaxSide);
     this.warmup = new PreprocessWarmup(width, height, paramsHandle(this.params.json));
-    this.fastSetup = { width, height, batchSize: this.plan.batchSize, params: this.params.json };
-    this.raw = this.sixteen ? new Uint16Array(0) : new Uint8Array(0);
+    this.fastSetup = {
+      width,
+      height,
+      batchSize: this.plan.batchSize,
+      params: this.params.json,
+      bitDepth: reader.info.bitDepth,
+    };
+    this.raw = newFramePixels(reader.info, 0);
   }
 
   /**
@@ -329,6 +338,18 @@ export class FrontStage {
   /** End the recording here: `next()` returns `null` from now on (Discover finished early). */
   truncate(): void {
     this.cursor.truncate();
+    this.flatReleased = true;
+    this.wakeFlat();
+  }
+
+  /**
+   * The flat-field estimator failed (an error or a crash): a frame-indexed run loses its flat-field
+   * schedule here, recorded (`flatLostAt`), and a batch waiting for the estimator goes on.
+   */
+  flatFailed(): void {
+    if (!this.flatRepeatable || this.flatLost || this.flatReleased) return;
+    this.loseFlatSchedule(this.flatAt);
+    this.wakeFlat();
   }
 
   get setup(): StageSetup {
@@ -342,10 +363,36 @@ export class FrontStage {
     };
   }
 
+  /**
+   * Extract: a second front worker that takes every other process batch (null: stage A runs them
+   * all). Set before the first step.
+   */
+  frontHelper: FrontHelper | null = null;
+  /** Extract: the front half of stage A's own process batches (made when calibration ends). */
+  private replayFront: FrontReplay | null = null;
+  /** Extract: process batches handed out so far (the front helper takes the odd ones). */
+  private replayBatches = 0;
+
   /** The next job, or `null` once every frame has been through. */
   async next(): Promise<StageJob | null> {
+    const staged = await this.nextStaged();
+    return staged ? staged.finish : null;
+  }
+
+  /**
+   * The next job, or `null` once every frame has been through. Jobs finish in the order they are
+   * handed out only if the caller awaits them in that order: a front helper's batch finishes when
+   * the helper answers, and stage A goes on with the next step meanwhile.
+   */
+  async nextStaged(): Promise<StagedJob | null> {
     const s = await nextStep(this.cursor, this.reader);
     if (!s) return null;
+    if (s.phase === 'process' && this.replay) return this.replayStep(s);
+    return { finish: Promise.resolve(await this.step(s)) };
+  }
+
+  /** A calibration or motion warm-up step, or a Discover process step. */
+  private async step(s: PipelineStep): Promise<StageJob> {
     const t0 = now();
     const raw = await this.readRaw(s.start, s.count);
     const t1 = now();
@@ -358,8 +405,9 @@ export class FrontStage {
     };
     if (s.phase === 'calibrate') {
       const w = this.warmup!;
-      if (this.sixteen) w.pushFrames16(raw as Uint16Array, s.count);
-      else w.pushFrames(raw as Uint8Array, s.count);
+      if (raw instanceof Float32Array) w.pushFramesF32(raw, s.count);
+      else if (raw instanceof Uint16Array) w.pushFrames16(raw, s.count);
+      else w.pushFrames(raw, s.count);
       let calib: StageCalibration | undefined;
       if (s.last) calib = this.finishCalibration();
       const t2 = now();
@@ -399,16 +447,12 @@ export class FrontStage {
     for (const b of bs) this.sessionHooks.onSessionBoundary(b.index, b.frame);
     // The plan starts every session with a batch (see `PipelinePlan.boundaries`).
     const session = this.plan.sessionFix ? bs.find((b) => b.frame === s.start) : undefined;
-    const rp = this.replay;
-    // A replay applies the recorded flicker; Discover re-seats the reference on the new session.
-    if (session && !rp) this.pre!.beginSessionFront();
-    const sessionReplay = session && rp ? rp.sessionTransforms?.[session.index] : undefined;
+    // Discover re-seats the flicker reference on the new session (Extract replays the recorded flicker).
+    if (session) this.pre!.beginSessionFront();
     // A new flat-field map takes effect here, between batches, never mid-batch.
-    if (this.flatRepeatable && !rp) await this.flatSchedule(s.start);
+    if (this.flatRepeatable) await this.flatSchedule(s.start);
     const flatField = this.takeFlatField(s.start);
-    const frontRec = rp
-      ? this.runFrontReplay(this.pre!, raw, s.count, frontView, s.start)
-      : this.runFront(this.pre!, raw, s.count, frontView);
+    const frontRec = this.runFront(this.pre!, raw, s.count, frontView);
     const t2 = now();
     const last = s.count - 1;
     const flickerOffset = new Float32Array(s.count);
@@ -417,14 +461,6 @@ export class FrontStage {
       flickerOffset[i] = frontRec[i * FRONT_RECORD_STRIDE + 4];
       flickerGain[i] = frontRec[i * FRONT_RECORD_STRIDE + 5];
     }
-    // Extract: the recorded shifts travel with the job (copies: the job's buffers are transferred).
-    const shifts = rp
-      ? {
-          dy: rp.dy.slice(s.start, s.start + s.count),
-          dx: rp.dx.slice(s.start, s.start + s.count),
-          flags: Uint32Array.from(rp.flags.subarray(s.start, s.start + s.count)),
-        }
-      : {};
     // The estimator needs the raw frames with the shifts stage B will find: keep one copy
     // (a memcpy) until they come back, unless the estimator has fallen behind. A repeatable run
     // feeds every batch (the pipeline's buffers bound how many wait here).
@@ -463,7 +499,6 @@ export class FrontStage {
       front,
       flickerOffset,
       flickerGain,
-      ...shifts,
       raw: rawPreview,
       preprocessed,
       ...(view ? { framePreview: view } : {}),
@@ -473,8 +508,74 @@ export class FrontStage {
       ...(live ? { live } : {}),
       ...(flatField ? { flatField } : {}),
       ...(session ? { session } : {}),
+    };
+  }
+
+  /**
+   * An Extract process batch. The bookkeeping (session boundaries, the flat-field event, the
+   * recorded shifts) is done here in batch order; the frames are read and run through the front
+   * half by stage A itself or, every other batch when there is a front helper, by the helper,
+   * whose job finishes when it answers. Extract makes no previews (display work only).
+   */
+  private async replayStep(s: PipelineStep): Promise<StagedJob> {
+    // Waiting for a free buffer is backpressure, not work: it is not timed.
+    const front = await this.acquireFront();
+    const t0 = now();
+    if (s.closes === 'motion-warmup') this.freeWarmupPre();
+    const rp = this.replay!;
+    const bs = boundariesInBatch(this.plan.boundaries, s.start, s.count);
+    for (const b of bs) this.sessionHooks.onSessionBoundary(b.index, b.frame);
+    // The plan starts every session with a batch (see `PipelinePlan.boundaries`).
+    const session = this.plan.sessionFix ? bs.find((b) => b.frame === s.start) : undefined;
+    const sessionReplay = session ? rp.sessionTransforms?.[session.index] : undefined;
+    const flatField = this.takeFlatField(s.start);
+    const end = s.start + s.count;
+    // The recorded shifts travel with the job (copies: the job's buffers are transferred).
+    const job = {
+      step: s,
+      total: this.plan.frameCount,
+      dy: rp.dy.slice(s.start, end),
+      dx: rp.dx.slice(s.start, end),
+      flags: Uint32Array.from(rp.flags.subarray(s.start, end)),
+      ...(flatField ? { flatField } : {}),
+      ...(session ? { session } : {}),
       ...(sessionReplay ? { sessionReplay: [...sessionReplay] as SessionTransform } : {}),
     };
+    const helper = this.replayBatches++ % 2 === 1 ? this.frontHelper : null;
+    // With a front helper every job has a fifth busy entry, the helper's (after the solve worker's).
+    const busy = (own: number, helperMs: number): number[] =>
+      this.frontHelper ? [own, 0, 0, 0, helperMs] : [own, 0, 0];
+    const timings = (r: FrontReplayBatch, otherMs: number): StageTimings => ({
+      readMs: r.readMs,
+      preprocessMs: r.preprocessMs,
+      motionMs: 0,
+      otherMs,
+      traceMs: 0,
+    });
+    if (!helper) {
+      const t1 = now();
+      const r = await this.replayFront!.run(s.start, s.count, front);
+      const t2 = now();
+      const finished: StageJob = {
+        ...job,
+        front,
+        flickerOffset: r.flickerOffset,
+        flickerGain: r.flickerGain,
+        timings: timings(r, t1 - t0),
+        busyMs: busy(t2 - t0, 0),
+      };
+      return { finish: Promise.resolve(finished) };
+    }
+    const own = now() - t0;
+    const finish = helper.run(s.start, s.count, front).then((r): StageJob => ({
+      ...job,
+      front: r.front,
+      flickerOffset: r.flickerOffset,
+      flickerGain: r.flickerGain,
+      timings: timings(r, own),
+      busyMs: busy(own, r.busyMs),
+    }));
+    return { finish };
   }
 
   /**
@@ -532,36 +633,35 @@ export class FrontStage {
     if (!e) return;
     e.done = true;
     e.seq = Math.max(0, seq);
+    this.wakeFlat();
+  }
+
+  private wakeFlat(): void {
     const w = this.flatWaiter;
     this.flatWaiter = null;
     w?.();
   }
 
   /**
-   * A repeatable run, before the batch that starts at `start`: the map in force is the newest made
-   * by a batch that ended at least `FLAT_APPLY_LAG` frames before it. Waits until every such batch
-   * is through the estimator; after `FLAT_WAIT_MAX_MS` without an answer the schedule is lost
-   * (maps apply as they arrive, as without repeatable).
+   * The frame-indexed schedule, before the batch that starts at `start`: the map in force is the
+   * newest made by a batch that ended at least `FLAT_APPLY_LAG` frames before it. Waits until every
+   * such batch is through the estimator, with no timeout; an estimator that fails ends the schedule
+   * (`flatFailed`: maps apply as they arrive from then on), and a stop ends the wait.
    */
   private async flatSchedule(start: number): Promise<void> {
-    if (this.flatLost) return;
+    this.flatAt = start;
+    if (this.flatLost || this.flatReleased) return;
     const upTo = start - FLAT_APPLY_LAG;
     const late = () => [...this.flatLedger.values()].some((e) => e.end <= upTo && !e.done);
     if (late()) {
       const t0 = now();
       this.flatWaits++;
-      while (late() && !this.flatLost) {
-        const answered = await new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => resolve(false), FLAT_WAIT_MAX_MS);
-          this.flatWaiter = () => {
-            clearTimeout(timer);
-            resolve(true);
-          };
+      while (late() && !this.flatLost && !this.flatReleased)
+        await new Promise<void>((resolve) => {
+          this.flatWaiter = resolve;
         });
-        if (!answered) this.loseFlatSchedule(start);
-      }
       this.flatWaitMs += now() - t0;
-      if (this.flatLost) return;
+      if (this.flatLost || this.flatReleased) return;
     }
     for (const [k, e] of this.flatLedger)
       if (e.end <= upTo) {
@@ -577,7 +677,7 @@ export class FrontStage {
     }
   }
 
-  /** The estimator stopped answering: maps from now on apply as they arrive (the newest kept). */
+  /** The estimator failed: maps from now on apply as they arrive (the newest kept). */
   private loseFlatSchedule(start: number): void {
     this.flatLost = true;
     this.flatLostAt = start;
@@ -585,7 +685,7 @@ export class FrontStage {
     if (newest > this.flatSeq) this.offered = { seq: newest, map: this.flatMaps.get(newest)! };
     this.flatMaps.clear();
     this.flatLedger.clear();
-    console.warn('cala flat field: the estimator stopped answering; maps apply as they arrive');
+    console.warn('cala flat field: the estimator failed; maps apply as they arrive');
   }
 
   private takeFlatField(start: number): FlatFieldApplied | undefined {
@@ -645,13 +745,23 @@ export class FrontStage {
       const source: FlatFieldSource = this.replay ? 'replay' : 'cache';
       this.initialEvent = { frame: 0, seq: 0, source, first: true };
     }
+    const rp = this.replay;
+    if (rp) {
+      this.replayFront = new FrontReplay(this.reader, pre, rp);
+      this.frontHelper?.init({
+        preState: pre.state(),
+        ...(initial ? { flatField: initial } : {}),
+        params: this.params.json,
+        flickerOffset: rp.flickerOffset.slice(0, this.plan.frameCount),
+        flickerGain: rp.flickerGain.slice(0, this.plan.frameCount),
+      });
+    }
     this.flatSink?.start({
       session: this.flat?.session ?? 0,
       width: this.width,
       height: this.height,
       fovMask: pre.fovMask(),
       params: this.params.json,
-      sixteen: this.sixteen,
       ...(this.flat?.initial ? { seed: this.flat.initial } : {}),
     });
     return { fovMask: pre.fovMask(), preState: pre.state() };
@@ -663,24 +773,14 @@ export class FrontStage {
     count: number,
     out: Float32Array,
   ): Float64Array {
-    if (this.sixteen) return pre.frontFrames16(raw as Uint16Array, count, out);
-    return pre.frontFrames(raw as Uint8Array, count, out);
-  }
-
-  /** `runFront` with the flicker recorded for frames from `start` (no estimate, no state). */
-  private runFrontReplay(
-    pre: Preprocessor,
-    raw: FramePixels,
-    count: number,
-    out: Float32Array,
-    start: number,
-  ): Float64Array {
-    return frontReplay(pre, raw, count, out, this.replay!, start);
+    if (raw instanceof Float32Array) return pre.frontFramesF32(raw, count, out);
+    if (raw instanceof Uint16Array) return pre.frontFrames16(raw, count, out);
+    return pre.frontFrames(raw, count, out);
   }
 
   private async readRaw(start: number, count: number): Promise<FramePixels> {
     const n = count * this.px;
-    if (this.raw.length < n) this.raw = this.sixteen ? new Uint16Array(n) : new Uint8Array(n);
+    if (this.raw.length < n) this.raw = newFramePixels(this.reader.info, n);
     return this.reader.readFrames(start, count, this.raw.subarray(0, n));
   }
 }
@@ -700,8 +800,109 @@ export function frontReplay(
 ): Float64Array {
   const offset = rec.flickerOffset.subarray(start, start + count);
   const gain = rec.flickerGain.subarray(start, start + count);
+  if (raw instanceof Float32Array) return pre.frontFramesReplayF32(raw, count, offset, gain, out);
   if (raw instanceof Uint16Array) return pre.frontFramesReplay16(raw, count, offset, gain, out);
   return pre.frontFramesReplay(raw, count, offset, gain, out);
+}
+
+/** One Extract batch through `FrontReplay.run`: its flicker record and where the time went, ms. */
+export interface FrontReplayBatch {
+  flickerOffset: Float32Array;
+  flickerGain: Float32Array;
+  /** Reading and decoding the raw frames (waiting on the file included). */
+  readMs: number;
+  /** The front half. */
+  preprocessMs: number;
+}
+
+/**
+ * Extract's front half of one batch: read the frames (binned as the run's), then the front half
+ * with the recorded flicker (`frontReplay`). Nothing carries from one batch to the next, so any
+ * batch, in any order, on any instance whose preprocessor has the same calibrated state and flat
+ * field, gives the same values bit for bit: what lets two front workers share an Extract.
+ * Does not own `pre`.
+ */
+export class FrontReplay {
+  private raw: FramePixels;
+  private readonly px: number;
+
+  constructor(
+    /** The recording, binned as the run's (`binnedReader`). */
+    private readonly reader: FrameReader,
+    private readonly pre: Preprocessor,
+    private readonly rec: Pick<RunSpan, 'flickerOffset' | 'flickerGain'>,
+  ) {
+    const { width, height } = reader.info;
+    this.px = width * height;
+    this.raw = newFramePixels(reader.info, 0);
+  }
+
+  /** Frames `[start, start + count)` into the first `count` frames of `out`. */
+  async run(start: number, count: number, out: Float32Array): Promise<FrontReplayBatch> {
+    const t0 = now();
+    const n = count * this.px;
+    if (this.raw.length < n) this.raw = newFramePixels(this.reader.info, n);
+    const raw = await this.reader.readFrames(start, count, this.raw.subarray(0, n));
+    const t1 = now();
+    const rec = frontReplay(this.pre, raw, count, out.subarray(0, n), this.rec, start);
+    const flickerOffset = new Float32Array(count);
+    const flickerGain = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      flickerOffset[i] = rec[i * FRONT_RECORD_STRIDE + 4];
+      flickerGain[i] = rec[i * FRONT_RECORD_STRIDE + 5];
+    }
+    return { flickerOffset, flickerGain, readMs: t1 - t0, preprocessMs: now() - t1 };
+  }
+}
+
+/**
+ * What a second front worker builds its `FrontReplay` from (`FrontHelper.init`): the calibrated
+ * front half of this Extract, its flat field and recorded flicker, and the run's params (binning).
+ */
+export interface FrontHelperInit {
+  /** `Preprocessor.state()` of stage A's preprocessor after calibration (the flat field not included). */
+  preState: Uint8Array;
+  /** The flat field stage A's preprocessor applies (absent: none). */
+  flatField?: FlatFieldMap;
+  /** The run's resolved params (`StageSetup.params`). */
+  params: string;
+  flickerOffset: Float32Array;
+  flickerGain: Float32Array;
+}
+
+/** `FrontReplayBatch` from a second front worker, with the frames it filled and its busy time. */
+export interface FrontHelperBatch extends FrontReplayBatch {
+  /** The `out` buffer `run` was given, filled. */
+  front: Float32Array;
+  /** Busy time of the second front worker on this batch, ms. */
+  busyMs: number;
+}
+
+/**
+ * Extract: a second front worker that takes every other process batch of stage A
+ * (`FrontStage.frontHelper`; `workers/front-helper-worker.ts`). Stage A keeps the cursor, the
+ * per-batch bookkeeping and the order of the jobs; the helper only reads and runs the front half.
+ */
+export interface FrontHelper {
+  /** Calibration has ended: what the helper builds its front half from. Called once, before `run`. */
+  init(init: FrontHelperInit): void;
+  /** `FrontReplay.run` of frames `[start, start + count)` into `out` (handed over, and returned filled). */
+  run(start: number, count: number, out: Float32Array): Promise<FrontHelperBatch>;
+}
+
+/**
+ * `FrontHelper.init` on the helper's side: the `FrontReplay` of `rawReader` (binned by the run's
+ * params) over a preprocessor restored from `init`, which the caller owns and frees.
+ */
+export function restoreFrontReplay(
+  rawReader: FrameReader,
+  init: FrontHelperInit,
+): { replay: FrontReplay; pre: Preprocessor } {
+  const reader = binnedReader(rawReader, spatialBinningOf(runParams(init.params).params));
+  const pre = Preprocessor.fromState(init.preState);
+  const map = init.flatField;
+  if (map) pre.setFlatField(map.gain, map.offset.length > 0 ? map.offset : undefined, map.dark);
+  return { replay: new FrontReplay(reader, pre, init), pre };
 }
 
 /**
@@ -1016,13 +1217,10 @@ export class MotionStage {
     const n = s.count * this.px;
     const len = records.length / s.count;
     const out = corrected.subarray(0, n);
-    const before = downsampleFrame(
-      out,
-      s.count - 1,
-      this.setup.width,
-      this.setup.height,
-      this.factor,
-    );
+    // Extract shows no frames: no previews.
+    const before = this.setup.replay
+      ? undefined
+      : downsampleFrame(out, s.count - 1, this.setup.width, this.setup.height, this.factor);
     if (job.framePreview === 'corrected')
       job.frames = downsampleFrames(
         out,
@@ -1056,7 +1254,7 @@ export class MotionStage {
     job.dx = dx;
     job.quality = quality;
     job.flags = flags;
-    job.before = before;
+    if (before) job.before = before;
     job.timings.motionMs = t1 - t0;
     job.timings.otherMs += t2 - t1;
     job.busyMs[1] = t2 - t0;
@@ -1104,11 +1302,25 @@ export class MotionStage {
   }
 }
 
-/** Stage C: the preprocessing back half and the fast loop. */
+/**
+ * Stage C: the preprocessing back half and the fast loop.
+ *
+ * Stage C owns the keep region (`KeepRegion`): the pixels of the registered frame that held data
+ * in every frame so far. Discover extends it with every batch's shifts before that batch's back
+ * half; on a change the back half, the fast loop (its library, QC, the slow loop) and the imaging
+ * stats take the new keep before the batch is solved. Extract takes Discover's final keep from
+ * frame 0 and never extends it.
+ */
 export class BackStage {
   private pre: Preprocessor | null = null;
   private fovMask: Uint8Array | null = null;
-  private readonly imaging = new ImagingSampler(() => this.fovMask);
+  /** Discover's keep region (null before calibration and in Extract). */
+  private keep: KeepRegion | null = null;
+  /** The keep mask in force (1 = kept; null before calibration). */
+  private keepMask: Uint8Array | null = null;
+  /** Discover: the keep in force was reported with a batch (the first batch reports it). */
+  private keepReported = false;
+  private readonly imaging = new ImagingSampler(() => this.keepMask ?? this.fovMask);
   private readonly px: number;
   private readonly factor: number;
 
@@ -1125,12 +1337,14 @@ export class BackStage {
    * frames (and after the first batch, and after the first and last batch of
    * every session of a Joint run) the batch result carries the back half's
    * state, which look-back blocks start from (0: never).
+   * `fixedKeep`: Extract, Discover's final keep region (1 = kept), in force from frame 0.
    */
   constructor(
     private readonly setup: StageSetup,
     readonly fast: FastLoop | null,
     readonly projector: FovProjector | null = null,
     private readonly snapshotEvery = 0,
+    private readonly fixedKeep: Uint8Array | null = null,
   ) {
     this.px = setup.width * setup.height;
     this.factor = previewFactor(setup.width, setup.height, setup.plan.previewMaxSide);
@@ -1142,6 +1356,16 @@ export class BackStage {
       this.pre?.free();
       this.pre = Preprocessor.fromState(job.calib.preState);
       this.fovMask = job.calib.fovMask;
+      this.keep?.free();
+      this.keep = null;
+      this.keepReported = false;
+      // Extract never extends keep: it takes Discover's final keep (none: the masked back half).
+      if (this.setup.replay) this.keepMask = this.fixedKeep;
+      else {
+        this.keep = new KeepRegion(this.setup.width, this.setup.height, this.fovMask);
+        this.keepMask = this.keep.mask();
+      }
+      if (this.keepMask) this.pre.setKeep(this.keepMask);
     }
     const s = job.step;
     const t = job.timings;
@@ -1159,7 +1383,9 @@ export class BackStage {
     const t0 = now();
     const n = s.count * this.px;
     const corrected = job.corrected!.subarray(0, n);
-    const session = job.session ? this.beginSession(pre, job, corrected) : undefined;
+    const sessionMask = job.session ? this.sessionSourceMask(job) : null;
+    const keep = this.extendKeep(pre, job, sessionMask);
+    const session = job.session ? this.beginSession(pre, job, corrected, sessionMask) : undefined;
     // The FOV images of the batch's session are folded around the back half, inside the fast
     // loop's WASM call when it makes one. A batch across a session boundary (the plan never
     // cuts one) is split by the projector itself.
@@ -1200,13 +1426,11 @@ export class BackStage {
     split?.addOutput(corrected, s.start, s.count);
     const t1 = now();
     const imaging = this.imaging.sample(pre, s.start, s.count);
-    const output = downsampleFrame(
-      corrected,
-      s.count - 1,
-      this.setup.width,
-      this.setup.height,
-      this.factor,
-    );
+    // Extract shows no frames: no previews.
+    const replay = this.setup.replay === true;
+    const output = replay
+      ? undefined
+      : downsampleFrame(corrected, s.count - 1, this.setup.width, this.setup.height, this.factor);
     const frames =
       job.framePreview === 'output'
         ? downsampleFrames(
@@ -1230,16 +1454,18 @@ export class BackStage {
     t.traceMs = t1 - t0;
     t.otherMs += t3 - t1;
     job.busyMs[2] = t3 - t0;
-    const previews: BatchPreviews = {
-      frame: s.start + s.count - 1,
-      raw: job.raw!,
-      preprocessed: job.preprocessed!,
-      corrected: job.before!,
-      output,
-      ...(frames ? { frames } : {}),
-    };
+    const previews: BatchPreviews | undefined = output
+      ? {
+          frame: s.start + s.count - 1,
+          raw: job.raw!,
+          preprocessed: job.preprocessed!,
+          corrected: job.before!,
+          output,
+          ...(frames ? { frames } : {}),
+        }
+      : undefined;
     const residual = takeResidualPreview(cells, this.setup.width, this.setup.height, this.factor);
-    if (residual) previews.residual = residual;
+    if (residual && previews) previews.residual = residual;
     return {
       kind: 'batch',
       start: s.start,
@@ -1250,7 +1476,7 @@ export class BackStage {
       flags: job.flags!,
       flickerOffset: job.flickerOffset!,
       flickerGain: job.flickerGain!,
-      previews,
+      ...(previews ? { previews } : {}),
       timings: t,
       stageBusyMs: job.busyMs,
       ...(job.motionBackend ? { motionBackend: job.motionBackend } : {}),
@@ -1261,6 +1487,44 @@ export class BackStage {
       ...(session ? { session } : {}),
       ...(job.boundaryNull !== undefined ? { boundaryNull: job.boundaryNull } : {}),
       ...(backState ? { backState } : {}),
+      ...(keep ? { keep } : {}),
+    };
+  }
+
+  /**
+   * Discover: extend the keep region with the batch's shifts (after a session start's source
+   * mask, `sessionMask`), and hand a changed keep to the back half and the fast loop before the
+   * batch is processed. Returns the keep to report (a change, the first batch, a session start),
+   * or undefined.
+   */
+  private extendKeep(
+    pre: Preprocessor,
+    job: StageJob,
+    sessionMask: Uint8Array | null,
+  ): KeepChange | undefined {
+    const k = this.keep;
+    if (!k) return undefined;
+    let changed = sessionMask ? k.beginSession(sessionMask) : false;
+    changed = k.extend(job.dy!, job.dx!) || changed;
+    if (!changed && !job.session && this.keepReported) return undefined;
+    this.keepReported = true;
+    if (changed) {
+      const mask = k.mask();
+      this.keepMask = mask;
+      pre.setKeep(mask);
+      this.fast?.setKeep(mask, k.version, job.session?.index);
+    }
+    const b = k.bounds();
+    let fovPx = 0;
+    for (const v of this.fovMask!) if (v !== 0) fovPx++;
+    return {
+      version: k.version,
+      frame: job.step.start,
+      areaPx: k.area,
+      fovPx,
+      bounds: [b[0], b[1], b[2], b[3]],
+      mask: this.keepMask!.slice(),
+      ...(job.session ? { session: job.session.index } : {}),
     };
   }
 
@@ -1279,26 +1543,36 @@ export class BackStage {
     return { frame: this.lastEnd, state: this.pre.state() };
   }
 
+  /** The FOV mask as B's session warp moved it (the FOV mask itself without a warp). */
+  private sessionSourceMask(job: StageJob): Uint8Array {
+    const t = job.sessionTransform;
+    if (!t) return this.fovMask!;
+    const a = new SessionAligner(
+      this.setup.width,
+      this.setup.height,
+      paramsHandle(this.setup.params),
+    );
+    try {
+      a.setTransform(t[0], t[1], t[2]);
+      return a.sourceMask(this.fovMask!);
+    } finally {
+      a.free();
+    }
+  }
+
   /**
-   * A session starts with this batch: validate its pixels against the FOV
-   * mask as B's session warp moved it, and carry the background floor and
-   * noise map into the new session (fitted on this batch).
+   * A session starts with this batch: validate its pixels against `sessionMask` (the FOV mask
+   * as B's session warp moved it), and carry the background floor and noise map into the new
+   * session (fitted on this batch, over the keep region when one is set).
    */
-  private beginSession(pre: Preprocessor, job: StageJob, corrected: Float32Array): SessionStart {
+  private beginSession(
+    pre: Preprocessor,
+    job: StageJob,
+    corrected: Float32Array,
+    sessionMask: Uint8Array | null,
+  ): SessionStart {
     const t = job.sessionTransform ?? [0, 0, 0];
-    if (job.sessionTransform) {
-      const a = new SessionAligner(
-        this.setup.width,
-        this.setup.height,
-        paramsHandle(this.setup.params),
-      );
-      try {
-        a.setTransform(t[0], t[1], t[2]);
-        pre.setSourceMask(a.sourceMask(this.fovMask!));
-      } finally {
-        a.free();
-      }
-    } else pre.setSourceMask(new Uint8Array(0));
+    pre.setSourceMask(job.sessionTransform && sessionMask ? sessionMask : new Uint8Array(0));
     return sessionStart(
       job,
       t,
@@ -1316,5 +1590,56 @@ export class BackStage {
     this.projector?.free();
     this.pre?.free();
     this.pre = null;
+    this.keep?.free();
+    this.keep = null;
+  }
+}
+
+/**
+ * Extract's solve has no QC and no slow loop, the only readers of the calibration: a read is a
+ * wiring error.
+ */
+const NO_CALIBRATION: CalibrationSource = {
+  fovMask: () => {
+    throw new Error("Extract's solve reads no calibration (no QC, no slow loop).");
+  },
+  noiseSigma: () => {
+    throw new Error("Extract's solve reads no calibration (no QC, no slow loop).");
+  },
+};
+
+/**
+ * Extract's trace solve, apart from stage C (the solve worker, `workers/solve-worker.ts`):
+ * stage C runs the back half without a fast loop and hands every batch's frames here in frame
+ * order. One `FastLoop` solves them in turn, so its warm start carries from batch to batch as it
+ * does in stage C's fused call, and the traces are the same bit for bit.
+ */
+export class SolveStage {
+  /** `fast`: an Extract fast loop (frozen library, no QC, no slow loop); owned here. */
+  constructor(private readonly fast: FastLoop) {}
+
+  /**
+   * Solve `frames` (at least `count * width * height` values, after the back half) of stage C's
+   * batch result `step`, and return the step with its traces, the solve's time added to
+   * `traceMs` and as the fourth `stageBusyMs` entry. Other steps pass through.
+   */
+  handle(step: PipelineStepResult, frames?: Float32Array): PipelineStepResult {
+    if (step.kind !== 'batch') return step;
+    if (!frames) throw new Error('The solve stage got a batch without its frames.');
+    const t0 = now();
+    const cells = this.fast.process(frames, step.start, step.count, NO_CALIBRATION);
+    const ms = now() - t0;
+    const stageBusyMs = [...(step.stageBusyMs ?? [0, 0, 0])];
+    stageBusyMs[3] = ms;
+    return {
+      ...step,
+      cells,
+      timings: { ...step.timings, traceMs: step.timings.traceMs + ms },
+      stageBusyMs,
+    };
+  }
+
+  dispose(): void {
+    this.fast.dispose();
   }
 }

@@ -1,7 +1,8 @@
 /**
  * The main thread's part of the Final settle on a stream's factors: once the
  * slow loop waits (`SettleStatus.waiting`) and the factors are `ready`, it
- * begins look-back worker 0 on them and tells the slow loop; when they are
+ * tells the slow loop, and `App.tsx` begins look-back worker 0 on them (a
+ * stream with look-back: the slow worker swaps worker 0 to them); when they are
  * `unusable` it ends the wait. It releases the worker at the final library
  * or at the next run. Pure: `App.tsx` carries out the actions.
  */

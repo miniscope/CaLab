@@ -15,11 +15,8 @@ import type {
   SlowConnect,
   SlowLookbackPort,
   SeedWire,
-  SlowReviewed,
   SlowSeed,
   SlowLookbackFailed,
-  SlowSettleCap,
-  SlowSettlePace,
   SlowSettlePool,
   SlowFactors,
   SlowStopSettling,
@@ -36,14 +33,8 @@ export interface SlowClient {
   readonly visitWorkers: number;
   /** The footprints `session`'s run starts from (send before the run starts; arrays copied). */
   seed(session: number, seed: SeedWire): void;
-  /** Pass what a history review found to the slow loop (the array is transferred). */
-  addReviewed(session: number, candidates: Float32Array): void;
   /** The port to look-back worker `index` (default 0; transferred; see `lookback-client.ts`). */
   connectLookback(port: MessagePort, index?: number): void;
-  /** The pacer's target live fps (0: Max) and pause, for the settle governor. */
-  settlePace(fps: number, paused: boolean): void;
-  /** The settle's cap, re-read frames per live frame (0 = Off); during a run too. */
-  settleCap(cap: number): void;
   /** Look-back workers 1..`workers` were started for `session`'s run (the settle pool). */
   settlePool(session: number, workers: number): void;
   /** Look-back worker 0 stopped outside any request of `session`'s run: the run goes on without look-back. */
@@ -55,8 +46,8 @@ export interface SlowClient {
   factorsFailed(session: number, reason: string): void;
   /**
    * End the slow worker and its visit workers. Run messages sent while they are ended
-   * (`addReviewed`, `settlePool`, `stopSettling`, `factors*`) are dropped: they belong to a run
-   * that is over. The pacer's target and the settle's cap are kept and sent to the next workers.
+   * (`settlePool`, `stopSettling`, `factors*`) are dropped: they belong to a run
+   * that is over.
    */
   release(): void;
   /**
@@ -93,10 +84,9 @@ export const MAX_VISIT_WORKERS = 4;
 /**
  * The fewest visit workers cala starts, on any machine. Without visit workers the slow
  * worker visits tiles itself against a fixed work budget per frame, which gives
- * fewer visits per frame than the visit rate's target whatever the speed; the
- * visit-rate governor (`visit-rate.ts`) then slows Discover window after window
- * to its 2 fps floor. With one visit worker the visits are limited by time, as on
- * larger machines, and slowing down lets them keep up.
+ * fewer visits per frame than the visit rate's target whatever the speed. With
+ * one visit worker each observed frame earns its share of visits, as on larger
+ * machines; a slow machine takes longer instead of visiting less.
  */
 export const MIN_VISIT_WORKERS = 1;
 
@@ -132,9 +122,6 @@ export function createSlowClient(
     channel: MessageChannel;
     connected: Promise<void>;
   } | null = null;
-  /** The last pacer target and settle cap sent: a slow worker started later gets them first. */
-  let pace: SlowSettlePace | null = null;
-  let cap: SlowSettleCap | null = null;
 
   function start(): NonNullable<typeof live> {
     const worker = makeWorker();
@@ -171,8 +158,6 @@ export function createSlowClient(
       ...(detlog ? { detlog } : {}),
     };
     worker.postMessage(connect, [channel.port2, ...ports]);
-    if (pace) worker.postMessage(pace);
-    if (cap) worker.postMessage(cap);
     const connected = (frames.connectSlow?.(channel.port1) ?? Promise.resolve()).catch(
       (err: unknown) =>
         onMessage({
@@ -200,21 +185,9 @@ export function createSlowClient(
       const msg: SlowSeed = { type: 'seed', session, seed };
       live?.worker.postMessage(msg);
     },
-    addReviewed(session, candidates) {
-      const msg: SlowReviewed = { type: 'reviewed', session, candidates };
-      live?.worker.postMessage(msg, [candidates.buffer as ArrayBuffer]);
-    },
     connectLookback(port, index = 0) {
       const msg: SlowLookbackPort = { type: 'lookback-port', port, ...(index ? { index } : {}) };
       running().worker.postMessage(msg, [port]);
-    },
-    settlePace(fps, paused) {
-      pace = { type: 'settle-pace', fps, paused };
-      live?.worker.postMessage(pace);
-    },
-    settleCap(c) {
-      cap = { type: 'settle-cap', cap: c };
-      live?.worker.postMessage(cap);
     },
     settlePool(session, workers) {
       const msg: SlowSettlePool = { type: 'settle-pool', session, workers };

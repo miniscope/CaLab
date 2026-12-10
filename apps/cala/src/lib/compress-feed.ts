@@ -37,7 +37,7 @@ export interface CompressFeedOptions {
   session: number;
   /** Tile edge, px. */
   tile?: number;
-  /** How the frame is cut into tiles (default plain: the history review reads side-by-side tiles). */
+  /** How the frame is cut into tiles (default plain). */
   tiling?: CompressTiling;
   /** Which frames these are (default Discover's). */
   source?: CompressSource;
@@ -49,7 +49,10 @@ export interface CompressFeedOptions {
   sessionStarts?: readonly number[];
   /** The run's resolved params (`run-params.ts`), for the compress worker's trace solver. */
   params: string;
-  /** Quantized values are `round(value * quant)`: 1/64 grey level, ±512 grey levels. */
+  /**
+   * Quantized values are `round(value * quant)`: a step of `1 / quant` grey levels and a range of
+   * ±32767 / quant. A recording's is `compressQuant` of its bit depth (default: 8-bit, 64).
+   */
   quant?: number;
   /** Compress workers while the recording runs and after its end (absent: one and one). */
   pool?: PoolWidth;
@@ -65,6 +68,8 @@ export interface CompressFeedOptions {
   gpuKeepOnWait?: boolean;
   /** With `gpu`: a wait for room gives up after this long without progress, ms (default `GPU_STALL_S`). */
   stallMs?: number;
+  /** Feed Discover's look-back on the factors (`CompressInit.tap`). */
+  tap?: boolean;
 }
 
 /**
@@ -130,6 +135,7 @@ export class CompressFeed implements CompressFeedLike {
       | 'gpuCheck'
       | 'gpuKeepOnWait'
       | 'stallMs'
+      | 'tap'
       | 'frameCount'
       | 'sessionStarts'
     >
@@ -141,6 +147,7 @@ export class CompressFeed implements CompressFeedLike {
     gpuCheck?: number;
     gpuKeepOnWait?: boolean;
     stallMs?: number;
+    tap?: boolean;
   };
   private readonly px: number;
   /** A recording's windows (null: a stream, or a recording `windowCuts` cannot cut). */
@@ -206,6 +213,7 @@ export class CompressFeed implements CompressFeedLike {
       gpu,
       gpuCheck,
       gpuKeepOnWait,
+      tap,
     } = this.o;
     if (!this.initSent) {
       this.port.postMessage({
@@ -225,6 +233,7 @@ export class CompressFeed implements CompressFeedLike {
         ...(gpu ? { gpu } : {}),
         ...(gpu && gpuCheck ? { gpuCheck } : {}),
         ...(gpu && gpuKeepOnWait ? { gpuKeepOnWait } : {}),
+        ...(tap ? { tap } : {}),
         ...(this.recording ?? {}),
       });
       this.initSent = true;

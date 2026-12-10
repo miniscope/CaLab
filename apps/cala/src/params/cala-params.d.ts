@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 6;
+export type CalaParamsVersion = 11;
 
 /**
  * All run parameters of cala.
@@ -53,7 +53,7 @@ export interface CalaParams {
    */
   lookback: Lookback;
   /**
-   * Background settle and Final settle.
+   * The Final settle.
    */
   settle: Settle;
   /**
@@ -68,10 +68,6 @@ export interface CalaParams {
    * Windowed low-rank factors of the preprocessed frames.
    */
   factors: Factors;
-  /**
-   * What is written to the export.
-   */
-  export: Export;
   /**
    * How much compute the run uses, and whether its results may depend on it.
    */
@@ -129,7 +125,7 @@ export interface Scales {
    */
   psf_sigma_um: number | null;
   /**
-   * The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.
+   * The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics, which then do not change it. `null`: `psf_sigma_um` through the optics.
    * Unit: px.
    */
   psf_sigma_px: number | null;
@@ -449,11 +445,6 @@ export interface Discover {
    */
   event_s: number;
   /**
-   * A cell with no event in this time after its birth is deleted.
-   * Unit: s.
-   */
-  probation_s: number;
-  /**
    * Half-life of the running footprint statistics.
    * Unit: s.
    */
@@ -659,7 +650,7 @@ export interface Visit {
    */
   mode: VisitMode;
   /**
-   * Tile visits per Discover frame.
+   * Tile visits per Discover frame on a 600 x 600 native-pixel field. A smaller or masked field gets its share: the rate is scaled by the tiled native area over 600 x 600, whatever the spatial binning.
    * Unit: visits_per_frame.
    */
   target: number;
@@ -716,7 +707,7 @@ export interface Churn {
  */
 export interface Lookback {
   /**
-   * Re-read earlier frames of the recording for each new cell.
+   * Re-read earlier frames for each new cell (a live stream reads them from its factors). Off reads none, as `rate` 0; the Final settle runs either way.
    */
   enabled: boolean;
   /**
@@ -732,13 +723,9 @@ export interface Lookback {
 }
 
 /**
- * Background settle and Final settle.
+ * The Final settle.
  */
 export interface Settle {
-  /**
-   * Background settle during Discover.
-   */
-  background: BackgroundSettle;
   /**
    * The Final settle at the end of Discover.
    */
@@ -747,17 +734,6 @@ export interface Settle {
    * The slow-loop options of a Final settle on factors.
    */
   on_factors: OnFactors;
-}
-
-/**
- * Background settle during Discover.
- */
-export interface BackgroundSettle {
-  /**
-   * Most frames re-read per live frame to settle footprints. 0: off.
-   * Unit: ratio.
-   */
-  cap: 0 | 0.5 | 1 | 2;
 }
 
 /**
@@ -865,89 +841,28 @@ export interface PassRule {
  */
 export interface Factors {
   /**
-   * Where factors come from and how they are used.
-   */
-  mode: FactorsMode;
-  /**
    * Frames in one factor window: a compute block, so it does not follow the frame rate.
    * Unit: frames.
    */
   window_frames: number;
-  /**
-   * Look back over the last 10 minutes of the compressed recording, every 8 factor windows and once more before the Final settle, for cells Discover missed; they join on probation. On sims its candidates are real cells, but mostly ones Discover finds later anyway. Costs about 0.4 GB and a short wait before the Final settle. Needs factors.
-   */
-  history_review: boolean;
 }
 
 /**
- * Where factors come from and how they are used.
- */
-export type FactorsMode = 'auto' | 'off' | 'plain' | 'file' | 'gpu';
-
-/**
- * What is written to the export.
- */
-export interface Export {
-  /**
-   * Export only the cells that pass QC.
-   */
-  pass_qc_only: boolean;
-}
-
-/**
- * How much compute the run uses.
+ * How much compute the run uses. Nothing here changes results.
  */
 export interface Compute {
   /**
-   * Identical results run to run at a target speed: results apply at fixed points in the frames, and the run waits there for a late one. The Final settle can be noticeably slower on long recordings. No effect at Max or on a live stream.
+   * Play a recording at a multiple of its frame rate, to watch a run as it goes (training, demos). Off: as fast as the machine goes. It paces the frames read and nothing else: a recording's results are the same at any playback speed. No effect on a live stream.
    */
-  repeatable: boolean;
-  /**
-   * The target processing speed.
-   */
-  speed: Speed;
+  playback: Playback;
   /**
    * Visit workers. `null`: from the machine's core count.
    * Unit: count.
    */
   visit_workers: number | null;
-  /**
-   * Settle look-back workers besides the first. `null`: from the machine's core count.
-   * Unit: count.
-   */
-  settle_pool: number | null;
 }
 
 /**
- * The target processing speed.
+ * How fast a recording is played: off (as fast as the machine goes) or a multiple of the recording's frame rate.
  */
-export interface Speed {
-  /**
-   * Max: as fast as the machine goes. Fixed: a target frame rate. Curve: a target that follows a preset curve. Auto: a time budget over Max.
-   */
-  mode: SpeedMode;
-  /**
-   * The target in Fixed mode.
-   * Unit: Hz.
-   */
-  fps: number;
-  /**
-   * The preset curve of Curve mode.
-   */
-  curve: SpeedCurve;
-  /**
-   * Auto's time budget: extra time over a Max run, as a share of it.
-   * Unit: ratio.
-   */
-  auto_budget: 0.5 | 1 | 2;
-}
-
-/**
- * The speed mode.
- */
-export type SpeedMode = 'max' | 'fixed' | 'curve' | 'auto';
-
-/**
- * The preset curves of Curve mode.
- */
-export type SpeedCurve = 'find-fast' | 'step-down';
+export type Playback = 'off' | '1x' | '2x' | '4x';

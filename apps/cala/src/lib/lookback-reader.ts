@@ -70,7 +70,12 @@ import {
 } from './cala-wasm.ts';
 import type { FlatFieldMap } from './flat-field.ts';
 import { paramsHandle } from './params-handle.ts';
-import { sessionOfFrame, type FrameSourceInfo, type FramePixels } from './frame-source.ts';
+import {
+  newFramePixels,
+  sessionOfFrame,
+  type FrameSourceInfo,
+  type FramePixels,
+} from './frame-source.ts';
 import { frontReplay, rigidRecords } from './pipeline-stages.ts';
 import { RunRecord } from './run-record.ts';
 import type { SessionTransform } from './session-boundary.ts';
@@ -87,7 +92,7 @@ import type { LookbackPins } from '../workers/lookback-types.ts';
 export interface HistorySource {
   readonly info: { width: number; height: number; bitDepth: number; frameCount: number } & Pick<
     FrameSourceInfo,
-    'sessions'
+    'sessions' | 'spatialBinning'
   >;
   /** `count` raw frames from global frame `start` (into `out` when given). */
   readFrames(start: number, count: number, out?: FramePixels): Promise<FramePixels>;
@@ -111,6 +116,8 @@ const SETTLE_BLOCK_MAX = -1_000_000;
  * few are enough.
  */
 const PENDING_LIBRARIES_MAX = 8;
+/** Keep regions held by version: a request names one sent shortly before it (it only shrinks, a few dozen times a run). */
+const KEEPS_MAX = 8;
 
 /**
  * Back-state snapshots and flat-field maps kept for pinned requests: a request names the newest at
@@ -155,6 +162,8 @@ export interface LookbackSolved {
   background?: Float32Array;
   /** Where this answer's time went (instrumentation only). */
   timing: LookbackTiming;
+  /** Discover's look-back on factors: frames from written windows and from the open one (absent: not on factors). */
+  from?: { written: number; open: number };
 }
 
 export class LookbackReader {
@@ -190,15 +199,24 @@ export class LookbackReader {
   private front: Preprocessor | null = null;
   private motion: MotionCorrector | null = null;
   /** The block in progress and its copy of the live back half (of the session of its frames). */
-  private block: { seq: number; session: number; pre: Preprocessor } | null = null;
+  private block: { seq: number; session: number; pre: Preprocessor; keep: number } | null = null;
   /**
    * The settle during Discover's chunk in progress (block seq <= `SETTLE_BLOCK_MAX`), a slot of its
    * own: its chunks never free the need-driven block's preprocessor, which goes on across requests.
    */
-  private settleBlock: { seq: number; session: number; pre: Preprocessor } | null = null;
+  private settleBlock: { seq: number; session: number; pre: Preprocessor; keep: number } | null =
+    null;
   private engine: TraceEngine | null = null;
+  /** The library the engine solves with (cropped to the request's keep); owned here. */
+  private lib: TraceLibrary | null = null;
+  /** Published version of the library in hand (the slow loop's). */
   private version = 0;
+  /** Version of the library the engine solves with (the cropped copy's under keep). */
+  private solveVersion = 0;
   private cells = 0;
+  /** Keep regions by version (`setKeep`), the newest few; and the one requests use now. */
+  private readonly keeps = new Map<number, Uint8Array>();
+  private keep: { version: number; mask: Uint8Array } | null = null;
   /** Libraries not applied yet, oldest first (`applyLibrary` may stop at a version before the newest). */
   private pendingLibraries: { version: number; bytes: Uint8Array }[] = [];
   private raw: FramePixels;
@@ -217,9 +235,9 @@ export class LookbackReader {
     private readonly source: HistorySource,
     private readonly opts: { keepSessions?: number } = {},
   ) {
-    const { width, height, bitDepth } = source.info;
+    const { width, height } = source.info;
     this.px = width * height;
-    this.raw = bitDepth === 16 ? new Uint16Array(0) : new Uint8Array(0);
+    this.raw = newFramePixels(source.info, 0);
     this.buf = new Float32Array(this.px);
   }
 
@@ -321,6 +339,31 @@ export class LookbackReader {
     return new Promise((resolve, reject) => this.pinWaiters.push({ ready, resolve, reject }));
   }
 
+  /**
+   * Keep region `version` of Discover (`KeepRegion`; 1 = kept), sent ahead of the requests issued
+   * under it. A request names the one it is preprocessed and solved under (`useKeep`).
+   */
+  setKeep(version: number, mask: Uint8Array): void {
+    this.keeps.set(version, mask);
+    for (const v of this.keeps.keys())
+      if (this.keeps.size > KEEPS_MAX && v !== version) this.keeps.delete(v);
+  }
+
+  /**
+   * The next requests are preprocessed and solved under keep region `version` (undefined: the
+   * sensor FOV mask, as before any keep). Every frame is 0 outside it after the back half, and the
+   * library is cropped to it, so look-back reads only pixels that held data in every frame.
+   */
+  useKeep(version: number | undefined): void {
+    if (version === undefined) {
+      this.keep = null;
+      return;
+    }
+    const mask = this.keeps.get(version);
+    if (!mask) throw new Error(`look-back: keep region ${version} never arrived`);
+    this.keep = { version, mask };
+  }
+
   /** A library the slow loop published (applied before the next solve). */
   setLibrary(version: number, bytes: Uint8Array): void {
     if (version <= (this.pendingLibraries.at(-1)?.version ?? this.version)) return;
@@ -331,18 +374,12 @@ export class LookbackReader {
 
   /**
    * Re-read, preprocess and solve the requested frames, in order, into
-   * `out` (at least `frames.length * width * height` values). A frame with
-   * `skip[i]` set is preprocessed (its block's preprocessor runs on) but not
-   * solved: its traces stay 0 and must not be used. The libraries in hand
-   * when it starts are the ones it solves with.
+   * `out` (at least `frames.length * width * height` values). The libraries
+   * in hand when it starts are the ones it solves with.
    */
-  async serve(
-    frames: LookbackFrame[],
-    out: Float32Array,
-    skip?: ArrayLike<number>,
-  ): Promise<LookbackSolved> {
+  async serve(frames: LookbackFrame[], out: Float32Array): Promise<LookbackSolved> {
     this.applyLibrary();
-    return this.solve(await this.prepare(frames, out), skip);
+    return this.solve(await this.prepare(frames, out));
   }
 
   /**
@@ -375,13 +412,14 @@ export class LookbackReader {
    * library (`applyLibrary` decides which). Synchronous, so no message comes
    * in between its frames.
    */
-  solve(p: LookbackPrepared, skip?: ArrayLike<number>): LookbackSolved {
+  solve(p: LookbackPrepared): LookbackSolved {
     const t0 = performance.now();
     const t = { ...p.timing };
+    this.cropLibrary();
     const traces = new Float32Array(p.count * this.cells);
     let background: Float32Array | undefined;
     for (let i = 0; i < p.count; i++) {
-      if (!this.engine || this.cells === 0 || skip?.[i]) continue;
+      if (!this.engine || this.cells === 0) continue;
       const y = p.out.subarray(i * this.px, (i + 1) * this.px);
       const ts = performance.now();
       traces.set(this.engine.processFrames(y, 1), i * this.cells);
@@ -392,7 +430,7 @@ export class LookbackReader {
     }
     t.otherMs += Math.max(0, performance.now() - t0 - t.solveMs + p.timing.solveMs);
     return {
-      version: this.engine ? this.version : 0,
+      version: this.engine ? this.solveVersion : 0,
       cells: this.cells,
       traces,
       ...(background ? { background } : {}),
@@ -479,7 +517,14 @@ export class LookbackReader {
   private blockPre(seq: number, session: number, state: Uint8Array): Preprocessor {
     const slot = seq <= SETTLE_BLOCK_MAX ? 'settleBlock' : 'block';
     const cur = this[slot];
-    if (cur?.seq === seq && cur.session === session) return cur.pre;
+    // A state does not carry keep either: the keep the request is served under (it only shrinks,
+    // so every pixel in it held data in every frame before it too).
+    const keep = this.keep?.version ?? 0;
+    if (cur?.seq === seq && cur.session === session) {
+      if (cur.keep !== keep && this.keep) cur.pre.setKeep(this.keep.mask);
+      cur.keep = keep;
+      return cur.pre;
+    }
     cur?.pre.free();
     const pre = Preprocessor.fromState(state);
     // A state does not carry the source mask: the FOV as this session's warp moved it (stage C).
@@ -494,7 +539,8 @@ export class LookbackReader {
         a.free();
       }
     }
-    this[slot] = { seq, session, pre };
+    if (this.keep) pre.setKeep(this.keep.mask);
+    this[slot] = { seq, session, pre, keep };
     return pre;
   }
 
@@ -561,10 +607,7 @@ export class LookbackReader {
       const lo = frame - (frame % LOOKBACK_READ_SPAN);
       const n = Math.min(LOOKBACK_READ_SPAN, total - lo);
       if (this.raw.length < n * this.px)
-        this.raw =
-          this.raw instanceof Uint16Array
-            ? new Uint16Array(LOOKBACK_READ_SPAN * this.px)
-            : new Uint8Array(LOOKBACK_READ_SPAN * this.px);
+        this.raw = newFramePixels(this.source.info, LOOKBACK_READ_SPAN * this.px);
       this.rawCount = 0;
       const got = await this.source.readFrames(lo, n, this.raw.subarray(0, n * this.px));
       if (got.buffer !== this.raw.buffer) this.raw = got;
@@ -588,11 +631,32 @@ export class LookbackReader {
     try {
       if (this.engine) this.engine.setLibrary(lib);
       else this.engine = new TraceEngine(lib, paramsHandle(this.runParams()));
-      this.version = lib.version;
-      this.cells = lib.ids().length;
-    } finally {
+    } catch (err) {
       lib.free();
+      throw err;
     }
+    this.lib?.free();
+    this.lib = lib;
+    this.version = lib.version;
+    this.solveVersion = lib.version;
+    this.cells = lib.ids().length;
+  }
+
+  /** The engine's library, cropped to the request's keep when it reads a pixel outside it. */
+  private cropLibrary(): void {
+    const k = this.keep;
+    const lib = this.lib;
+    if (!k || !lib || !this.engine || lib.fovWithin(k.mask)) return;
+    const c = lib.cropped(k.mask, k.version);
+    this.engine.setLibrary(c);
+    lib.free();
+    this.lib = c;
+    this.solveVersion = c.version;
+  }
+
+  /** Frames the trace solve met with a non-finite pixel so far (0 without an engine). */
+  get framesWithMissing(): number {
+    return this.engine?.framesWithMissing ?? 0;
   }
 
   dispose(): void {
@@ -612,6 +676,8 @@ export class LookbackReader {
     this.motion?.free();
     this.motion = null;
     this.engine?.free();
+    this.lib?.free();
+    this.lib = null;
     this.engine = null;
     this.pendingLibraries = [];
   }

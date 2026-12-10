@@ -123,7 +123,6 @@
         "event_z": 4.0,
         "min_events": 2,
         "event_s": 0.15,
-        "probation_s": 240.0,
         "stats_half_life_s": 300.0,
         "reject_cooldown_s": 20.0,
         "event_half_life_s": 100.0,
@@ -180,17 +179,14 @@
       "default": {
         "enabled": true,
         "horizon_s": 150.0,
-        "rate": 2.0
+        "rate": 1.0
       }
     },
     "settle": {
       "$ref": "#/$defs/Settle",
       "title": "Settle",
-      "description": "Background settle and Final settle.",
+      "description": "The Final settle.",
       "default": {
-        "background": {
-          "cap": 2.0
-        },
         "final": {
           "level": "thorough",
           "max_s": null
@@ -230,17 +226,7 @@
       "title": "Factors",
       "description": "Windowed low-rank factors of the preprocessed frames.",
       "default": {
-        "mode": "auto",
-        "window_frames": 600,
-        "history_review": false
-      }
-    },
-    "export": {
-      "$ref": "#/$defs/Export",
-      "title": "Export",
-      "description": "What is written to the export.",
-      "default": {
-        "pass_qc_only": true
+        "window_frames": 600
       }
     },
     "compute": {
@@ -248,15 +234,8 @@
       "title": "Compute",
       "description": "How much compute the run uses, and whether its results may depend on it.",
       "default": {
-        "repeatable": false,
-        "speed": {
-          "mode": "max",
-          "fps": 30.0,
-          "curve": "find-fast",
-          "auto_budget": 1.0
-        },
-        "visit_workers": null,
-        "settle_pool": null
+        "playback": "off",
+        "visit_workers": null
       }
     }
   },
@@ -386,7 +365,7 @@
           "type": ["number", "null"],
           "format": "double",
           "title": "Point-spread σ in pixels",
-          "description": "The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics. A params file of layout version 6 or older that sets it keeps its value, so it reproduces its runs. `null`: `psf_sigma_um` through the optics.",
+          "description": "The point-spread σ in pixels of the recording as saved (divided by `input.spatial_binning`), set directly; overrides `psf_sigma_um` and the optics, which then do not change it. `null`: `psf_sigma_um` through the optics.",
           "minimum": 0.6,
           "maximum": 8.0,
           "default": null,
@@ -1117,19 +1096,6 @@
           "x-scope": "run",
           "x-affects": "results"
         },
-        "probation_s": {
-          "type": "number",
-          "format": "double",
-          "title": "Probation",
-          "description": "A cell with no event in this time after its birth is deleted.",
-          "minimum": 1.0,
-          "maximum": 36000.0,
-          "default": 240.0,
-          "x-unit": "s",
-          "x-level": "advanced",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
         "stats_half_life_s": {
           "type": "number",
           "format": "double",
@@ -1647,7 +1613,7 @@
           "type": "number",
           "format": "double",
           "title": "Visit rate",
-          "description": "Tile visits per Discover frame.",
+          "description": "Tile visits per Discover frame on a 600 x 600 native-pixel field. A smaller or masked field gets its share: the rate is scaled by the tiled native area over 600 x 600, whatever the spatial binning.",
           "minimum": 0.01,
           "maximum": 4.0,
           "default": 0.15,
@@ -1777,11 +1743,10 @@
         "enabled": {
           "type": "boolean",
           "title": "Look-back",
-          "description": "Re-read earlier frames of the recording for each new cell.",
+          "description": "Re-read earlier frames for each new cell (a live stream reads them from its factors). Off reads none, as `rate` 0; the Final settle runs either way.",
           "default": true,
           "x-unit": "none",
           "x-level": "main",
-          "x-when": "recording",
           "x-scope": "run",
           "x-affects": "results"
         },
@@ -1806,7 +1771,7 @@
           "description": "Look-back frames read per Discover frame.",
           "minimum": 0.0,
           "maximum": 64.0,
-          "default": 2.0,
+          "default": 1.0,
           "x-unit": "ratio",
           "x-level": "internal",
           "x-when": "lookback",
@@ -1819,14 +1784,6 @@
     "Settle": {
       "type": "object",
       "properties": {
-        "background": {
-          "$ref": "#/$defs/BackgroundSettle",
-          "title": "Background settle",
-          "description": "Background settle during Discover.",
-          "default": {
-            "cap": 2.0
-          }
-        },
         "final": {
           "$ref": "#/$defs/FinalSettle",
           "title": "Final settle",
@@ -1848,26 +1805,7 @@
           }
         }
       },
-      "description": "Background settle and Final settle."
-    },
-    "BackgroundSettle": {
-      "type": "object",
-      "properties": {
-        "cap": {
-          "type": "number",
-          "format": "double",
-          "title": "Background settle cap",
-          "description": "Most frames re-read per live frame to settle footprints. 0: off.",
-          "default": 2.0,
-          "x-unit": "ratio",
-          "x-level": "main",
-          "enum": [0.0, 0.5, 1.0, 2.0],
-          "x-enum-labels": ["Off", "0.5×", "1×", "2×"],
-          "x-scope": "run",
-          "x-affects": "results"
-        }
-      },
-      "description": "Background settle during Discover."
+      "description": "The Final settle."
     },
     "FinalSettle": {
       "type": "object",
@@ -2098,16 +2036,6 @@
     "Factors": {
       "type": "object",
       "properties": {
-        "mode": {
-          "$ref": "#/$defs/FactorsMode",
-          "title": "Factors",
-          "description": "Where factors come from and how they are used.",
-          "default": "auto",
-          "x-unit": "none",
-          "x-level": "advanced",
-          "x-scope": "run",
-          "x-affects": "results"
-        },
         "window_frames": {
           "type": "integer",
           "format": "uint32",
@@ -2120,95 +2048,22 @@
           "x-level": "internal",
           "x-scope": "run",
           "x-affects": "results"
-        },
-        "history_review": {
-          "type": "boolean",
-          "title": "History review",
-          "description": "Look back over the last 10 minutes of the compressed recording, every 8 factor windows and once more before the Final settle, for cells Discover missed; they join on probation. On sims its candidates are real cells, but mostly ones Discover finds later anyway. Costs about 0.4 GB and a short wait before the Final settle. Needs factors.",
-          "default": false,
-          "x-unit": "none",
-          "x-level": "advanced",
-          "x-scope": "run",
-          "x-affects": "results"
         }
       },
       "description": "Windowed low-rank factors of the preprocessed frames."
     },
-    "FactorsMode": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "auto",
-          "title": "Auto",
-          "description": "The app's choice: factor files on the GPU for a recording, stream factors for a live stream."
-        },
-        {
-          "type": "string",
-          "const": "off",
-          "title": "Off",
-          "description": "No factors."
-        },
-        {
-          "type": "string",
-          "const": "plain",
-          "title": "Plain",
-          "description": "Factors on the CPU, kept in memory."
-        },
-        {
-          "type": "string",
-          "const": "file",
-          "title": "File",
-          "description": "Factors on the CPU, kept in files."
-        },
-        {
-          "type": "string",
-          "const": "gpu",
-          "title": "GPU",
-          "description": "Factors on the GPU."
-        }
-      ],
-      "description": "Where factors come from and how they are used."
-    },
-    "Export": {
-      "type": "object",
-      "properties": {
-        "pass_qc_only": {
-          "type": "boolean",
-          "title": "Only cells that pass QC",
-          "description": "Export only the cells that pass QC.",
-          "default": true,
-          "x-unit": "none",
-          "x-level": "main",
-          "x-affects": "output",
-          "x-scope": "run"
-        }
-      },
-      "description": "What is written to the export."
-    },
     "Compute": {
       "type": "object",
       "properties": {
-        "repeatable": {
-          "type": "boolean",
-          "title": "Repeatable",
-          "description": "Identical results run to run at a target speed: results apply at fixed points in the frames, and the run waits there for a late one. The Final settle can be noticeably slower on long recordings. No effect at Max or on a live stream.",
-          "default": false,
+        "playback": {
+          "$ref": "#/$defs/Playback",
+          "title": "Playback speed",
+          "description": "Play a recording at a multiple of its frame rate, to watch a run as it goes (training, demos). Off: as fast as the machine goes. It paces the frames read and nothing else: a recording's results are the same at any playback speed. No effect on a live stream.",
+          "default": "off",
           "x-unit": "none",
-          "x-level": "main",
-          "x-affects": "results",
+          "x-level": "advanced",
+          "x-affects": "compute",
           "x-scope": "run"
-        },
-        "speed": {
-          "$ref": "#/$defs/Speed",
-          "title": "Speed",
-          "description": "The target processing speed.",
-          "default": {
-            "mode": "max",
-            "fps": 30.0,
-            "curve": "find-fast",
-            "auto_budget": 1.0
-          },
-          "x-widget": "speed"
         },
         "visit_workers": {
           "type": ["integer", "null"],
@@ -2222,125 +2077,39 @@
           "x-level": "internal",
           "x-affects": "compute",
           "x-scope": "run"
-        },
-        "settle_pool": {
-          "type": ["integer", "null"],
-          "format": "uint32",
-          "minimum": 0,
-          "title": "Settle pool",
-          "description": "Settle look-back workers besides the first. `null`: from the machine's core count.",
-          "maximum": 4,
-          "default": null,
-          "x-unit": "count",
-          "x-level": "internal",
-          "x-affects": "compute",
-          "x-scope": "run"
         }
       },
-      "description": "How much compute the run uses."
+      "description": "How much compute the run uses. Nothing here changes results."
     },
-    "Speed": {
-      "type": "object",
-      "properties": {
-        "mode": {
-          "$ref": "#/$defs/SpeedMode",
-          "title": "Speed mode",
-          "description": "Max: as fast as the machine goes. Fixed: a target frame rate. Curve: a target that follows a preset curve. Auto: a time budget over Max.",
-          "default": "max",
-          "x-unit": "none",
-          "x-level": "main",
-          "x-affects": "results",
-          "x-widget": "speed",
-          "x-scope": "run"
-        },
-        "fps": {
-          "type": "number",
-          "format": "double",
-          "title": "Target speed",
-          "description": "The target in Fixed mode.",
-          "minimum": 1.0,
-          "maximum": 1000.0,
-          "default": 30.0,
-          "x-unit": "Hz",
-          "x-level": "main",
-          "x-affects": "results",
-          "x-widget": "speed",
-          "x-scope": "run"
-        },
-        "curve": {
-          "$ref": "#/$defs/SpeedCurve",
-          "title": "Speed curve",
-          "description": "The preset curve of Curve mode.",
-          "default": "find-fast",
-          "x-unit": "none",
-          "x-level": "main",
-          "x-affects": "results",
-          "x-widget": "speed",
-          "x-scope": "run"
-        },
-        "auto_budget": {
-          "type": "number",
-          "format": "double",
-          "title": "Auto time budget",
-          "description": "Auto's time budget: extra time over a Max run, as a share of it.",
-          "default": 1.0,
-          "x-unit": "ratio",
-          "x-level": "main",
-          "x-affects": "results",
-          "x-widget": "speed",
-          "enum": [0.5, 1.0, 2.0],
-          "x-enum-labels": ["+50 %", "+100 %", "+200 %"],
-          "x-scope": "run"
-        }
-      },
-      "description": "The target processing speed."
-    },
-    "SpeedMode": {
+    "Playback": {
       "oneOf": [
         {
           "type": "string",
-          "const": "max",
-          "title": "Max",
+          "const": "off",
+          "title": "Off",
           "description": "As fast as the machine goes."
         },
         {
           "type": "string",
-          "const": "fixed",
-          "title": "Fixed",
-          "description": "A fixed target frame rate."
+          "const": "1x",
+          "title": "1×",
+          "description": "The recording's frame rate."
         },
         {
           "type": "string",
-          "const": "curve",
-          "title": "Curve",
-          "description": "A target that follows a preset curve."
+          "const": "2x",
+          "title": "2×",
+          "description": "Twice the recording's frame rate."
         },
         {
           "type": "string",
-          "const": "auto",
-          "title": "Auto",
-          "description": "A time budget over a Max run."
+          "const": "4x",
+          "title": "4×",
+          "description": "Four times the recording's frame rate."
         }
       ],
-      "description": "The speed mode."
-    },
-    "SpeedCurve": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "find-fast",
-          "title": "Find fast, then settle",
-          "description": "Max for the first half, while most cells are found, then the floor."
-        },
-        {
-          "type": "string",
-          "const": "step-down",
-          "title": "Step down",
-          "description": "Max for the first third, every-frame-seen speed to two thirds, then the floor."
-        }
-      ],
-      "description": "The preset curves of Curve mode."
+      "description": "How fast a recording is played: off (as fast as the machine goes) or a multiple of the recording's frame rate."
     }
   },
-  "x-params-version": 6
+  "x-params-version": 11
 }

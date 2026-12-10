@@ -34,12 +34,11 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
     config,
     `// 2 µm per pixel: 24 µm is 12 px, about the size of the movie's cells.
 {
-  "format": "calab-config", "version": 2, "app": "cala", "params_version": 6,
+  "format": "calab-config", "version": 2, "app": "cala", "params_version": 11,
   "params": {
     "optics": { "sensor_pixel_um": 4, "magnification": 2 },
     "scales": { "cell_body_diameter_um": 24, "footprint_spread": 1 },
-    "discover": { "acept_z": 4 },
-    "compute": { "repeatable": true }
+    "discover": { "acept_z": 4 }
   }
 }`,
   );
@@ -52,15 +51,10 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
   // The settings are on the setup page, before Run.
   const sheet = page.getByTestId('setup-settings');
   await expect(sheet.getByTestId('footprint-readout')).toContainText('assuming a Miniscope V4');
-  // Repeatable sits under Speed, off by default (the schema's default), with its cost.
-  const repeatable = sheet.getByTestId('repeatable-toggle');
-  await expect(repeatable).not.toBeChecked();
-  await expect(sheet.getByTestId('repeatable-note')).toContainText('noticeably slower');
+  // A recording always runs on the frame-indexed schedule: there is no switch for it.
+  await expect(sheet.getByTestId('repeatable-toggle')).toHaveCount(0);
 
   await sheet.getByTestId('config-load-input').setInputFiles(config);
-  // The file turns it on, and says so.
-  await expect(repeatable).toBeChecked();
-  await expect(sheet.getByTestId('param-source-compute-repeatable')).toHaveText('file');
   await expect(sheet.getByTestId('config-file')).toContainText('cala-d12.json');
   await expect(sheet.getByTestId('footprint-readout')).toContainText('Footprint ≈ 12 px (24 µm)');
   await expect(sheet.getByTestId('cell-body-diameter')).toHaveValue('24');
@@ -84,50 +78,65 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
   expect(run.format).toBe('calab-run');
   expect(run.config.ignored).toEqual(['/discover/acept_z']);
   expect(meta.split('acept_z')).toHaveLength(2);
-  // Repeatable came from the file, the run started repeatable, and the record says whether it
-  // kept the guarantee.
-  expect(run.config.sources['/compute/repeatable']).toBe('file:cala-d12.json');
-  expect(run.config.resolved.compute.repeatable).toBe(true);
+  // The recording ran on the frame-indexed schedule, and the record says whether it kept the
+  // guarantee.
+  expect(run.config.resolved.compute.playback).toBe('off');
+  expect(run.record.settings.schedule).toBe('frame-indexed');
   expect(run.record.settings.repeatable).toBe(true);
-  expect(typeof run.record.settings.repeatable_result.repeatable).toBe('boolean');
+  expect(run.record.settings.repeatable_result.repeatable).toBe(true);
+  expect(run.record.work.per_frame.visit_slots).toBe(16);
+  expect(run.record.work.per_frame.visit_apply_lag_frames).toBe(32);
+  expect(run.record.work.per_frame.lookback_apply_lag_frames).toBe(16);
 });
 
 /**
- * The Speed block is part of the settings: a config file sets it on the setup page, and a field
- * the app does not apply is named as not used. A Speed block saved in the browser is restored
- * at start-up.
+ * The playback speed is part of the settings: a config file sets it under Advanced, and a field
+ * the app does not apply is named as not used. A params version 10 config loads without its
+ * Speed block and Repeatable switch.
  */
-test('Cala: a config file sets the Speed block; a field the app does not apply is named', async ({
+test('Cala: a config file sets the playback speed; an older one loads without its Speed block', async ({
   page,
 }) => {
-  const dir = mkdtempSync(join(tmpdir(), 'cala-speed-config-e2e-'));
-  const config = join(dir, 'speed.json');
+  const dir = mkdtempSync(join(tmpdir(), 'cala-playback-config-e2e-'));
+  const config = join(dir, 'playback.json');
   writeFileSync(
     config,
     JSON.stringify({
       params: {
-        compute: { speed: { mode: 'curve', curve: 'step-down' } },
-        export: { pass_qc_only: false },
+        compute: { playback: '4x' },
+        motion: { nonrigid: { enabled: true } },
       },
     }),
   );
-  await page.addInitScript(() => {
-    localStorage.setItem(
-      'cala.speed.v1',
-      JSON.stringify({ mode: 'fixed', fixedFps: 60, preset: 'find-fast', autoBudget: 1, cap: 2 }),
-    );
-  });
+  const old = join(dir, 'v10.json');
+  writeFileSync(
+    old,
+    JSON.stringify({
+      format: 'calab-config',
+      params_version: 10,
+      params: {
+        compute: { repeatable: true, speed: { mode: 'curve', curve: 'step-down' } },
+        motion: { template_tau_s: 30 },
+      },
+    }),
+  );
   await page.goto('Cala/');
   await page.getByTestId('folder-input').setInputFiles(writeMovie(dir));
   const sheet = page.getByTestId('setup-settings');
-  const speed = sheet.getByTestId('speed-control');
-  // The saved Speed block, restored.
-  await expect(speed).toHaveAttribute('data-mode', 'fixed');
   await sheet.getByTestId('config-load-input').setInputFiles(config);
-  await expect(speed).toHaveAttribute('data-mode', 'curve');
-  await expect(sheet.getByTestId('speed-preset')).toHaveValue('step-down');
-  await expect(sheet.getByTestId('config-app-set')).toContainText('/export/pass_qc_only');
+  await expect(page.getByTestId('setup-run-playback')).toContainText('4×');
+  await sheet.getByTestId('params-advanced').locator('summary').first().click();
+  await expect(
+    sheet.getByTestId('playback-speed').getByRole('radio', { name: '4×' }),
+  ).toBeChecked();
+  await expect(sheet.getByTestId('config-app-set')).toContainText('/motion/nonrigid/enabled');
   await expect(sheet.getByTestId('config-app-set')).toContainText('not used');
+  // The older config: its other settings load, and nothing of the Speed block is named.
+  await sheet.getByTestId('config-load-input').setInputFiles(old);
+  await expect(sheet.getByTestId('config-file')).toContainText('v10.json');
+  await expect(sheet.getByTestId('param-source-motion-template_tau_s')).toHaveText('file');
+  await expect(page.getByTestId('setup-run-playback')).toHaveCount(0);
+  await expect(sheet.getByTestId('config-warnings')).toHaveCount(0);
 });
 
 /**

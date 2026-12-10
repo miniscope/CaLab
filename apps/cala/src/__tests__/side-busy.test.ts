@@ -7,24 +7,24 @@ describe('SideBusyMeter', () => {
     m.start(0);
     m.push('compress', { ms: [0, 0], open: [false, false] }, 0);
     m.push('compress', { ms: [500, 1000], open: [false, false] }, 1000);
-    expect(m.take(1000)).toEqual({ compress: [0.5, 1], review: [] });
+    expect(m.take(1000)).toEqual({ compress: [0.5, 1] });
     m.push('compress', { ms: [500, 1250], open: [false, false] }, 1900);
-    expect(m.take(2000)).toEqual({ compress: [0, 0.25], review: [] });
+    expect(m.take(2000)).toEqual({ compress: [0, 0.25] });
   });
 
   it('counts an open span as busy until the next snapshot, never going backwards', () => {
     const m = new SideBusyMeter();
     m.start(0);
-    // A review starts at 0 and runs: its worker is busy the whole of each reading.
-    m.push('review', { ms: [0], open: [true] }, 0);
-    expect(m.take(1000)?.review).toEqual([1]);
-    expect(m.take(2000)?.review).toEqual([1]);
+    // A window's compression starts at 0 and runs: its worker is busy the whole of each reading.
+    m.push('compress', { ms: [0], open: [true] }, 0);
+    expect(m.take(1000)?.compress).toEqual([1]);
+    expect(m.take(2000)?.compress).toEqual([1]);
     // It ended at 1.5 s: the 2 s already shown are not taken back, the next intervals pay them.
-    m.push('review', { ms: [1500], open: [false] }, 2100);
-    expect(m.take(3000)?.review).toEqual([0]);
-    m.push('review', { ms: [1500], open: [true] }, 3000);
-    expect(m.take(4000)?.review).toEqual([0.5]);
-    expect(m.take(5000)?.review).toEqual([1]);
+    m.push('compress', { ms: [1500], open: [false] }, 2100);
+    expect(m.take(3000)?.compress).toEqual([0]);
+    m.push('compress', { ms: [1500], open: [true] }, 3000);
+    expect(m.take(4000)?.compress).toEqual([0.5]);
+    expect(m.take(5000)?.compress).toEqual([1]);
   });
 
   it('starts a worker seen for the first time at its current total', () => {
@@ -52,11 +52,11 @@ describe('SideBusyMeter', () => {
 
   it('gives null before the interval is opened, and forgets everything on reset', () => {
     const m = new SideBusyMeter();
-    m.push('review', { ms: [0], open: [true] }, 0);
+    m.push('compress', { ms: [0], open: [true] }, 0);
     expect(m.take(1000)).toBeNull();
-    expect(m.take(2000)?.review).toEqual([1]);
+    expect(m.take(2000)?.compress).toEqual([1]);
     m.reset();
     expect(m.take(3000)).toBeNull();
-    expect(m.take(4000)).toEqual({ compress: [], review: [] });
+    expect(m.take(4000)).toEqual({ compress: [] });
   });
 });

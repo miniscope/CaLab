@@ -8,13 +8,12 @@
   --accent-hover: #573182;
   --accent-muted: rgba(106, 61, 154, 0.1);
   /* Work kinds that are not a stage hue (`KIND_COLOR` in lib/work-meter.ts): Read frames a light
-     step of Discover blue, Look-back a teal, Compress an olive, Review an amber, idle worker time
-     a neutral. With the stage hues they pass the palette validator's colour-vision and
-     normal-vision checks, all pairs; Read frames sits above its lightness band. */
+     step of Discover blue, Look-back a teal, Compress an olive, idle worker time a neutral.
+     With the stage hues they pass the palette validator's colour-vision and normal-vision
+     checks, all pairs; Read frames sits above its lightness band. */
   --work-read: #84b9f3;
   --work-lookback: #00a888;
   --work-compress: #7b6a00;
-  --work-review: #c99700;
   --work-idle: #e9e9e9;
   /* Joint-run id groups (project view): Okabe-Ito in its fixed order, each with the label ink
      that reaches 4.5:1 on it. Validated as a set (dataviz palette validator, all pairs). */
@@ -35,8 +34,7 @@
 /* Dark values of cala's own tokens, on the selectors of the shared dark set (tokens.css); the
    two blocks are identical. With the dark stage hues, the work steps pass the palette
    validator's colour-vision, normal-vision and contrast checks on the dark surface, all pairs;
-   Read frames, Look-back and Review sit above its lightness band (lighter than a series step), and
-   Background settle is told apart from Final settle by its hatch or dash. Joint id 0 takes a
+   Read frames and Look-back sit above its lightness band (lighter than a series step). Joint id 0 takes a
    lighter blue so the dark label ink reaches 4.5:1. The hidden themes (synthwave, lab notebook;
    `tokens.css`) get their own values after these two blocks. */
 @media (prefers-color-scheme: dark) {
@@ -47,7 +45,6 @@
     --work-read: #86bcfa;
     --work-lookback: #40c99a;
     --work-compress: #8a7f1c;
-    --work-review: #e0a81c;
     --work-idle: #3a3a3a;
     --ids-0: #2a8fd6;
   }
@@ -60,7 +57,6 @@
   --work-read: #86bcfa;
   --work-lookback: #40c99a;
   --work-compress: #8a7f1c;
-  --work-review: #e0a81c;
   --work-idle: #3a3a3a;
   --ids-0: #2a8fd6;
 }
@@ -72,7 +68,6 @@
   --work-read: #8fdcff;
   --work-lookback: #4ef0c0;
   --work-compress: #8a7f1c;
-  --work-review: #e0a81c;
   --work-idle: #3a2858;
   --ids-0: #2a8fd6;
 }
@@ -85,7 +80,6 @@
   --work-read: #7fa6d6;
   --work-lookback: #2f8a73;
   --work-compress: #7b6a00;
-  --work-review: #c99700;
   --work-idle: #dcdfd5;
 }
 
@@ -1454,39 +1448,28 @@
   gap: var(--space-xs);
 }
 
-/* Donate data (bottom of the Run tab, components/DonatePanel.tsx) */
-.cala-donate {
+/* Share data (bottom of the Run tab, components/SharePanel.tsx) */
+.cala-share {
   margin: var(--space-md) 0 0;
   font-size: 0.9rem;
 }
-.cala-donate__cta {
+.cala-share__cta {
   padding: var(--space-sm) var(--space-md);
   border: 1px solid var(--success);
   border-left-width: 4px;
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--success) 7%, transparent);
 }
-.cala-donate__title {
+.cala-share__title {
   margin: 0;
   font-size: 1rem;
   font-weight: 600;
   color: var(--success);
 }
-.cala-donate__lead {
+.cala-share__lead {
   margin: var(--space-xs) 0 0;
 }
-.cala-donate__choice {
-  display: block;
-  margin: 0.25rem 0;
-}
-.cala-donate__age {
-  display: flex;
-  gap: 0.5rem;
-}
-.cala-donate__age input {
-  width: 6rem;
-}
-.cala-donate__button {
+.cala-share__button {
   margin-top: var(--space-xs);
   padding: 6px 16px;
   border: 1px solid var(--success);
@@ -1496,24 +1479,31 @@
   font-weight: 600;
   cursor: pointer;
 }
-.cala-donate__button:hover {
+.cala-share__button:hover {
   filter: brightness(1.1);
 }
-.cala-donate__button:focus-visible {
+.cala-share__button:focus-visible {
   outline: 2px solid var(--success);
   outline-offset: 2px;
 }
-.cala-donate__why {
+.cala-share__why {
   margin: var(--space-xs) 0;
   padding-left: var(--space-lg);
 }
-.cala-donate__why li {
+.cala-share__why li {
   margin: var(--space-xs) 0;
 }
-.cala-donate__note {
+.cala-share__note {
   margin: 0;
 }
-.cala-donate__link {
+.cala-share__disclaimer {
+  margin: 0;
+  padding: var(--space-xs) var(--space-sm);
+  border-left: 3px solid var(--accent);
+  background: var(--bg-secondary, transparent);
+  font-size: 0.85rem;
+}
+.cala-share__link {
   margin-top: var(--space-xs);
   padding: 0;
   border: none;
@@ -1523,78 +1513,90 @@
   font-size: 0.85rem;
   cursor: pointer;
 }
-.cala-donate__link:hover {
+.cala-share__link:hover {
   text-decoration: underline;
 }
-.cala-donate-entry {
+.cala-share-entry {
   max-width: 720px;
   margin: var(--space-md) auto 0;
   font-size: 0.9rem;
   text-align: center;
 }
-.cala-donate-entry .cala-donate__mine,
-.cala-donate-entry .cala-donate__auth {
+.cala-share-entry .cala-share__mine,
+.cala-share-entry .cala-share__auth {
   text-align: left;
 }
-.cala-donate__form {
+.cala-share__form {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
 }
-.cala-donate__group {
+.cala-share__group {
   margin: 0;
   padding: var(--space-xs) var(--space-sm) var(--space-sm);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
 }
-.cala-donate__group legend {
+.cala-share__group legend {
   color: var(--text-secondary);
   font-size: 0.85rem;
 }
-.cala-donate__field {
+.cala-share__field {
   display: grid;
   grid-template-columns: 8rem 1fr;
   align-items: center;
   gap: var(--space-sm);
   margin: var(--space-xs) 0;
 }
-.cala-donate__field input,
-.cala-donate__field textarea {
+.cala-share__field input,
+.cala-share__field select,
+.cala-share__field textarea {
   min-width: 0;
   font: inherit;
 }
-.cala-donate__fps {
+.cala-share__fps {
   width: 6rem;
 }
-.cala-donate__check {
+.cala-share__check {
   display: block;
   margin: var(--space-xs) 0;
 }
-.cala-donate__actions {
+.cala-share__terms {
+  margin: 0 0 var(--space-xs) var(--space-lg);
+  font-size: 0.85rem;
+}
+.cala-share__terms summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+.cala-share__actions {
   margin: var(--space-sm) 0 0;
 }
-.cala-donate__progress {
+.cala-share__progress {
   margin: var(--space-sm) 0;
 }
-.cala-donate__label {
+.cala-share__file-progress {
+  margin-top: var(--space-xs);
+}
+.cala-share__label {
   font-family: var(--font-mono);
 }
-.cala-donate__done {
+.cala-share__done {
   color: var(--success);
 }
-.cala-donate__mine {
+.cala-share__mine {
   margin: var(--space-md) 0 0;
 }
-.cala-donate__subtitle {
+.cala-share__subtitle {
   margin: 0 0 var(--space-xs);
   font-size: 0.9rem;
 }
-.cala-donate__list {
+.cala-share__list {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.cala-donate__item {
+.cala-share__item {
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -1602,35 +1604,18 @@
   padding: var(--space-xs) 0;
   border-bottom: 1px solid var(--border-subtle);
 }
-.cala-donate__badge {
-  padding: 0 var(--space-xs);
-  border: 1px solid var(--success);
-  border-radius: var(--radius-sm);
-  color: var(--success);
-  font-size: 0.8rem;
-}
 @media (max-width: 600px) {
-  .cala-donate__field {
+  .cala-share__field {
     grid-template-columns: 1fr;
   }
 }
 
-.cala-browse__filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-  margin: 0.5rem 0;
-}
-.cala-browse__cite {
-  margin: 0.5rem 0;
-  font-size: 0.9em;
-}
-.cala-donate__preset {
+.cala-share__preset {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
 }
-.cala-donate__preset select {
+.cala-share__preset select {
   max-width: 100%;
 }
 

@@ -13,6 +13,8 @@ import pytest
 
 from calab.io import FormatError, load_cadecon_result, load_cala_export
 
+from .project_fixture import write_cala_export
+
 TS = Path(__file__).parent / "fixtures" / "ts"
 
 
@@ -33,6 +35,19 @@ def test_cala_export_written_by_the_ts_writer():
     assert ex.centroids_yx.shape == (2, 2)
     with pytest.raises(KeyError):
         ex.traces("traces_live")
+
+
+def test_cala_export_keep_mask(tmp_path):
+    assert load_cala_export(TS / "cala-export.npz").keep_mask is None
+    keep = np.zeros((8, 8), dtype=np.uint8)
+    keep[1:, 1:] = 1
+    write_cala_export(tmp_path / "k.npz", np.zeros((1, 4)), 20.0, keep_mask=keep)
+    ex = load_cala_export(tmp_path / "k.npz")
+    assert ex.keep_mask is not None and ex.keep_mask.shape == (8, 8)
+    assert int(ex.keep_mask.sum()) == 49
+    write_cala_export(tmp_path / "bad.npz", np.zeros((1, 4)), 20.0, keep_mask=keep[1:])
+    with pytest.raises(FormatError, match="keep_mask"):
+        load_cala_export(tmp_path / "bad.npz")
 
 
 def test_cadecon_activity_written_by_the_ts_writer():

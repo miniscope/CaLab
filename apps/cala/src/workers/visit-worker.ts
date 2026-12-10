@@ -37,6 +37,10 @@ function handle(msg: OwnerToVisit): void {
     worker.setNoise(msg.noise);
     return;
   }
+  if (msg.type === 'keep') {
+    worker.setKeep(msg.mask);
+    return;
+  }
   const t0 = performance.now();
   const bytes = worker.run(msg.bytes);
   post({ type: 'result', session, bytes, ms: performance.now() - t0 }, [

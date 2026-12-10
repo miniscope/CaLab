@@ -1,5 +1,5 @@
 //! Cluster history replay: a joint footprint update for overlapping cells
-//! (`demix-bench/design_joint_update.md`, Stage 1; [`super::JointUpdate`]).
+//! ([`super::JointUpdate`]).
 //!
 //! A later-born neighbour is born from a residual that the older cell's
 //! trace already explains, so it starts "bitten": without the light under
@@ -498,6 +498,15 @@ impl ClusterStore {
             }
         }
         a
+    }
+
+    /// Make [`Self::covers`] false for every member: the next replay moves
+    /// the store to the members' current disks (on the current FOV mask),
+    /// keeping its history on the pixels both sets share.
+    pub fn invalidate_disks(&mut self) {
+        for d in &mut self.disks {
+            d.1 = f32::NEG_INFINITY;
+        }
     }
 
     /// Whether every member's statistics disk `(center, radius)` still

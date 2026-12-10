@@ -26,7 +26,9 @@
 pub enum CellStatus {
     /// Added recently and not yet confirmed by transients after its birth.
     Probation,
-    /// Has shown enough transients (and few enough dips) after its birth.
+    /// Has shown `establish_events` transients after its birth and passed at
+    /// least as many probes as it failed (shown in the app; no edit depends
+    /// on it).
     Established,
 }
 
@@ -39,22 +41,23 @@ impl CellStatus {
     }
 }
 
-/// Why a cell was removed from the library.
+/// Why a cell was removed from the library. Silence is never a reason: a
+/// cell without transients has given no evidence against itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DeleteReason {
-    /// No transients after its birth within the probation window.
-    Silent,
     /// On held-out frames where the fast loop says it fired, a smooth local
     /// background explains the signal about as well as its footprint does
     /// (diffuse light, a neighbour's leftover light or halo, a noise pattern).
     Unsupported,
+    /// Its centre left the keep region ([`super::SlowLoop::set_keep`]).
+    Cropped,
 }
 
 impl DeleteReason {
     pub fn as_str(self) -> &'static str {
         match self {
-            DeleteReason::Silent => "silent",
             DeleteReason::Unsupported => "unsupported",
+            DeleteReason::Cropped => "cropped",
         }
     }
 }

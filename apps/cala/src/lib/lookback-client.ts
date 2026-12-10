@@ -9,17 +9,16 @@
  * Look-back pool (`pool` = S, from the core count, `settlePoolSize`): S more
  * look-back workers, each with its own channel to the slow worker (index 0
  * need-driven look-back and the Final settle, 1..S the settle's chunks). They
- * start only when a run first goes below Max (`startPool`, possibly mid-run;
- * a run at Max never starts them) and then get their own copy of everything
- * above: what the run recorded so far (`begin`, every row, the newest flat
+ * start with Discover only under `?debug&lbpoolmax` (`startPool`) and then get
+ * their own copy of everything above: what the run recorded so far (`begin`, every row, the newest flat
  * field) at once, the back half's state from its next snapshot. Only after
  * that snapshot does the slow worker hear of them (`settlePool`), so no
  * request reaches a worker that cannot serve it; it sends them its current
  * library then. A run's `reset` ends them (worker 0 stays until `release`), so a
- * run at Max after a paced one holds no pool workers.
+ * later run holds no pool workers.
  *
- * A run at Max (or one whose pool never started) gets the pool at Discover's
- * end when its Final settle reads the recording's factors
+ * A run whose pool never started gets the pool at Discover's end when its Final settle reads the
+ * recording's factors
  * (`startFactorPool`): those workers open the factors with the run's params,
  * need nothing Discover recorded, and are announced to the slow worker at once.
  *
@@ -38,7 +37,9 @@ import type {
   LookbackSource,
   LookbackToMain,
   MainToLookback,
+  StreamSource,
 } from '../workers/lookback-types.ts';
+import { binnedSize } from './run-params.ts';
 
 /** What the pipeline store feeds look-back (all per Discover `session`). */
 export interface LookbackFeed {
@@ -50,9 +51,10 @@ export interface LookbackFeed {
    */
   begin(session: number, spatialBinning?: number): boolean;
   /**
-   * A live stream with `?factors` ends and its factors are ready: start
+   * A live stream without look-back ends and its factors are ready: start
    * look-back worker 0 on them (no pool, nothing recorded is fed), with the
    * run's resolved params (undefined: none yet; `params` sends them later).
+   * A stream with look-back is swapped to them by the slow worker instead.
    */
   beginFactors?(session: number, factors: FactorSource['factors'], params?: string): void;
   /** Discover recorded frames `start..start + dy.length` (the arrays are copied). */
@@ -72,6 +74,11 @@ export interface LookbackFeed {
   /** The run's resolved params (`run-params.ts`), once the pipeline has them. */
   params(session: number, params: string): void;
   /**
+   * Discover's look-back of `session` reads the factors the run compresses (the compress worker
+   * taps them to worker 0; `RunCells.lookbackFactors`). Call it before the run's first frame.
+   */
+  discoverFactors?(session: number): void;
+  /**
    * A Joint run: Discover re-registered session `index` by `transform`
    * (`RunRecord.noteSession`). Call it before that batch's `rows`.
    */
@@ -84,19 +91,14 @@ export interface LookbackFeed {
   final?(session: number): void;
   /** The run stopped. */
   reset(session: number): void;
-  /** The pacer's target live fps (0: Max) and pause, for the settle governor (`SlowRunner.setPace`). */
-  pace?(fps: number, paused: boolean): void;
-  /** The settle's cap, re-read frames per live frame (0 = Off; `SlowRunner.setCap`), during a run too. */
-  cap?(cap: number): void;
   /**
-   * `session`'s run went below Max: start the settle pool for it (once per
+   * Start the settle pool for `session`'s run during Discover (`?debug&lbpoolmax`; once per
    * run; nothing when the pool size is 0). Returns the pool workers in the run.
    */
   startPool?(session: number): number;
   /**
    * `session`'s Discover ended and its Final settle reads the recording's factors: start the
-   * settle pool for that settle if it is not running (a run at Max, or one whose Background
-   * settle was off). Its workers open the factors themselves, need nothing Discover recorded,
+   * settle pool for that settle if it is not running. Its workers open the factors themselves, need nothing Discover recorded,
    * and are announced to the slow worker at once. Returns the pool workers in the run.
    */
   startFactorPool?(session: number, factors: FactorSource['factors']): number;
@@ -125,17 +127,27 @@ export type LookbackWorkerLike = Pick<
 /** What the look-back client is built from. */
 export interface LookbackClientOptions {
   slow: Pick<SlowClient, 'connectLookback'> &
-    Partial<Pick<SlowClient, 'settlePace' | 'settleCap' | 'settlePool' | 'lookbackFailed'>>;
+    Partial<Pick<SlowClient, 'settlePool' | 'lookbackFailed'>>;
   /** The settle pool's size S: look-back workers besides worker 0 (default 0; `settlePoolSize`). */
   pool?: number;
   /** The open recording's files (null: none, or a live source). */
   source: () => LookbackSource | null;
-  /** Why look-back cannot run besides the source (e.g. a live stream; null: it can). */
+  /**
+   * The open live source's frame size, unbinned (null: not a live source). A stream's look-back
+   * reads only the factors it compresses (`StreamSource`).
+   */
+  stream?: () => { width: number; height: number } | null;
+  /** Why look-back cannot run besides the source (null: it can). */
   blocked: () => string | null;
   /** A look-back worker error (worker 0: it stops look-back for the run; a pool worker: that worker only; Discover goes on). */
   onError?: (session: number, message: string, worker: number) => void;
   makeWorker?: () => LookbackWorkerLike;
   makeChannel?: () => { port1: MessagePort; port2: MessagePort };
+  /**
+   * The compress worker's end of worker 0's tap (`CompressClient.tap`), wired whenever worker 0
+   * starts (absent: no compress worker, so look-back never reads the factors in Discover).
+   */
+  tap?: (port: MessagePort) => void;
 }
 
 /** One `rows` call, kept for a pool worker that joins mid-run. */
@@ -195,7 +207,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
   let run: {
     session: number;
     active: number;
-    source: LookbackSource | FactorSource;
+    source: LookbackSource | FactorSource | StreamSource;
     rows: RowsChunk[];
     /** Every flat-field map of the run so far with its seq (a pinned request may name an older one). */
     flats: { map: FlatFieldMap | null; seq: number }[];
@@ -212,6 +224,13 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     /** Pool workers started but not yet announced to the slow worker (they wait for a back state). */
     joining: number;
   } | null = null;
+  /**
+   * Run `session` is a live stream's: its look-back reads only the factors, so what Discover
+   * records for re-reading a file (rows, back states, flat-field maps) is neither fed nor kept.
+   */
+  function streamRun(session: number): boolean {
+    return run?.session === session && 'stream' in run.source;
+  }
   /** The same message to every worker in the run; `copy(i)` gives worker `i` its own payload and transfer list. */
   function postAll(copy: (i: number) => [MainToLookback, Transferable[]]): void {
     const n = run ? Math.min(run.active, workers.length) : workers.length;
@@ -251,6 +270,11 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     const ch = o.makeChannel?.() ?? new MessageChannel();
     w.postMessage({ type: 'connect', port: ch.port2 } satisfies MainToLookback, [ch.port2]);
     o.slow.connectLookback(ch.port1, i);
+    if (i === 0 && o.tap) {
+      const t = o.makeChannel?.() ?? new MessageChannel();
+      w.postMessage({ type: 'tap', port: t.port2 } satisfies MainToLookback, [t.port2]);
+      o.tap(t.port1);
+    }
     workers.push(w);
   }
 
@@ -262,12 +286,17 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
 
   return {
     blocked() {
-      return o.blocked() ?? (o.source() ? null : 'Open a recording on disk first.');
+      return o.blocked() ?? (o.source() || o.stream?.() ? null : 'Open a recording on disk first.');
     },
     begin(session, spatialBinning = 1) {
       const recording = o.source();
-      const source =
+      const live = o.stream?.() ?? null;
+      let source: LookbackSource | StreamSource | null =
         recording && spatialBinning !== 1 ? { ...recording, spatialBinning } : recording;
+      if (!source && live) {
+        const [width, height] = binnedSize(live.width, live.height, spatialBinning);
+        source = { stream: { width, height } };
+      }
       if (!source || o.blocked() !== null) return false;
       run = {
         session,
@@ -305,6 +334,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       );
     },
     rows(session, start, dy, dx, flags, flickerOffset, flickerGain) {
+      if (streamRun(session)) return;
       // Kept for a pool worker that joins later (a few bytes a frame), while the pool may still start.
       if (run?.session === session && run.active === 1 && poolSize > 0)
         run.rows.push({
@@ -331,6 +361,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       });
     },
     backState(session, snap) {
+      if (streamRun(session)) return;
       // Kept for a pool that starts later (one copy, the newest only).
       if (run?.session === session && run.active === 1 && poolSize > 0)
         run.newest = { frame: snap.frame, state: snap.state.slice() };
@@ -353,7 +384,12 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       if (run?.session === session) run.params = params;
       postAll(() => [{ type: 'params', session, params }, []]);
     },
+    discoverFactors(session) {
+      if (run?.session === session)
+        workers[0]?.postMessage({ type: 'discover-factors', session } satisfies MainToLookback);
+    },
     flatField(session, map, seq) {
+      if (streamRun(session)) return;
       if (run?.session === session) run.flats.push({ map, seq });
       // Copied (the pipeline store keeps its map).
       postAll(() => [{ type: 'flat', session, map, seq }, []]);
@@ -380,20 +416,14 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       run = null;
       workers[0]?.postMessage({ type: 'reset', session } satisfies MainToLookback);
       // The pool ends with the run (its workers hold a reader, a frame pool and a library each):
-      // a later run at Max holds none, and a later paced run starts fresh ones.
+      // a later run holds none.
       for (const w of workers.slice(1)) w.terminate();
       workers = workers.slice(0, 1);
-    },
-    pace(fps, paused) {
-      o.slow.settlePace?.(fps, paused);
-    },
-    cap(cap) {
-      o.slow.settleCap?.(cap);
     },
     startPool(session) {
       const r = run;
       if (!r || r.session !== session) return 0;
-      if ('factors' in r.source) return 0;
+      if ('factors' in r.source || 'stream' in r.source) return 0;
       if (r.active > 1 || poolSize === 0) return r.active - 1;
       const rows = joinRows(r.rows);
       r.rows = [];
@@ -442,7 +472,7 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
     startFactorPool(session, factors) {
       const r = run;
       if (!r || r.session !== session) return 0;
-      if ('factors' in r.source) return 0;
+      if ('factors' in r.source || 'stream' in r.source) return 0;
       if (r.active > 1 || poolSize === 0) return r.active - 1;
       // Nothing recorded is needed now: the rows kept for a late pool go.
       r.rows = [];
