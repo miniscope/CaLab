@@ -368,8 +368,8 @@ const App: Component = () => {
   pipeline.setFactorsGpu(pageFactors.factorsGpu);
   // `?debug&gpucheck=N`: the GPU's factors of the first N windows against the CPU's (measurement).
   pipeline.setGpuCheck(flags.gpucheck > 0 ? flags.gpucheck : 0);
-  // `?debug&repeatable=0|1` (measurement only): every start is not / is repeatable, whatever the
-  // Repeatable setting says.
+  // `?debug&repeatable=0|1` (measurement only): a recording runs on the frame-indexed schedule
+  // (`1`, as without the flag) or applies results on arrival and may drop batches (`0`).
   if (flags.repeatable !== null) pipeline.setRepeatableDebug(flags.repeatable);
   // `?debug&visitrate=off|auto` (measurement only): no Discover visit cap and no hold (the
   // behaviour before the fixed visit rate), or the opt-in Auto schedule instead of the fixed rate (`lib/visit-rate.ts`).
@@ -736,9 +736,10 @@ const App: Component = () => {
       });
       if (f.kind === 'factors') {
         slow.factorsReady(f.session, f.frames, f.factors);
-        // The Final settle on the factors runs on the settle pool too, at Max as well (after
-        // `factorsReady`, so the slow worker switches the joining workers to the factors).
-        pipeline.startFactorPool(f.session, f.factors);
+        // The Final settle on a live stream's factors runs on the settle pool too (after
+        // `factorsReady`, so the slow worker switches the joining workers to the factors); a
+        // frame-indexed run's reads on look-back worker 0 alone (`FinalSettleDriver`).
+        if (!pipeline.repeatableRun()) pipeline.startFactorPool(f.session, f.factors);
       }
       // The final library is out: the pool started for the Final settle ends before Extract.
       if (st?.final === true) pipeline.endFactorPool(session);

@@ -12,9 +12,9 @@
  * never touch the same cells (see `discover/shard.rs`). This worker then
  * only observes, so it keeps up with the fast loop.
  *
- * Its stalls (a tile visit or a library rebuild) only
- * delay this worker; the fast worker drops batches for it instead of waiting
- * (see `ForwardPool`).
+ * Its stalls (a tile visit or a library rebuild) delay this worker; on a
+ * recording the fast worker then waits for a free forward buffer, on a live
+ * stream it drops batches instead (see `ForwardPool`).
  *
  * Look-back (`SlowInit.lookback`; the scheduler is the
  * engine's, `discover/lookback.rs`): after each observed batch of Discover
@@ -51,12 +51,16 @@
  * order they complete, so footprints can differ slightly from run to run;
  * each pool worker keeps its own factor cache.
  *
- * A repeatable run (`SlowInit.repeatable`, while paced, in Discover): visits and Discover's
- * look-back requests go out at batch ends only, and what comes back is held and applied at a
- * fixed later batch end in the order it went out (`ApplyBarrier`); this worker waits there for
- * anything late. Libraries are published at batch ends only and stamped with that batch's last
- * frame, so the fast loop adopts each at a fixed frame (`FastLoop.adoptFrame`). At Discover's
- * end the visits out are applied in order and look-back answers not yet applied are dropped.
+ * The frame-indexed schedule (`SlowInit.repeatable`, every recording, at any speed): in Discover,
+ * visits and look-back requests go out at batch ends only, on `VISIT_SLOTS` logical visit slots
+ * (whatever the number of visit workers) and look-back worker 0, and what comes back is held and
+ * applied at a fixed later batch end in the order it went out (`ApplyBarrier`); this worker waits
+ * there for anything late, with no timeout. Libraries are published at batch ends only and stamped
+ * with that batch's last frame, so the fast loop adopts each at a fixed frame
+ * (`FastLoop.adoptFrame`). At Discover's end everything out is waited for and applied in order.
+ * The Final settle reads on look-back worker 0 alone and applies its visits in hand-out order
+ * (`FinalSettleDriver`). A look-back or visit worker that fails is a recorded failure
+ * (`SlowStatus.drops`), never a wait that ends on a clock.
  */
 import type {
   FactorSource,
@@ -82,11 +86,12 @@ import type {
   VisitToOwner,
 } from '../workers/slow-types.ts';
 import { libraryViewTransferables, seedReport, visitRateCounters } from '../workers/slow-types.ts';
-import { APPLY_LAG_BATCHES, ApplyBarrier } from './apply-barrier.ts';
+import { APPLY_LAG_BATCHES, ApplyBarrier, VISIT_SLOTS } from './apply-barrier.ts';
 import { DetLog, fnvBytes } from './detlog.ts';
 import { errMsg } from './errors.ts';
 import { FinalSettleDriver, type FinalSettleHost, type Settle } from './final-settle-driver.ts';
 import { normalizeRunCells } from './run-cells.ts';
+import { runParams } from './run-params.ts';
 import type { ResolvedParams } from './cala-wasm.ts';
 import { paramsHandle } from './params-handle.ts';
 import {
@@ -159,8 +164,11 @@ export interface SlowLoopLike {
   readonly cellsDroppedByCrop: number;
   /** Restrict the structural edits. */
   setEditScope(scope: string): void;
-  /** Run the Discover visit rate's schedule of the params (`discover.visit`). */
-  setVisitSchedule(): void;
+  /**
+   * Run the Discover visit rate's schedule of the params (`discover.visit`); `capAtTarget`: the cap
+   * is the target in force (the frame-indexed schedule), else 4/3 of it.
+   */
+  setVisitSchedule(capAtTarget: boolean): void;
   /** The schedule's parameters (`visitRateCounters`' `schedule`; empty: none). */
   visitSchedule(): Float64Array | number[];
   /** `[rate, credit, frames, visits, cappedFrames, dueTiles, earned, target, holdFloor, auto, rung, yieldSlow, yieldFast, fedVisits, fedNew, rungChanges]` (`visitRateCounters`). */
@@ -277,7 +285,7 @@ export const LOOKBACK = {
   windowFrameMs: 1_000,
 } as const;
 
-/** How long look-back waits for the answer to `req` before giving up, ms. */
+/** How long look-back waits for the answer to `req` before giving up, ms (not on a recording). */
 export function lookbackTimeoutMs(req: Pick<LookbackReq, 'window'>): number {
   return req.window
     ? Math.max(LOOKBACK.timeoutMs, req.window.frames * LOOKBACK.windowFrameMs)
@@ -427,11 +435,14 @@ export class SlowRunner {
   private scope: EditScopeName = 'all';
   private statusAt = -Infinity;
   /**
-   * Per visit slot: a visit is out. Slot `i` posts to visit worker `i % visits.length`; there is one
-   * slot per worker, except in a repeatable Final settle (`setVisitDepth`), where each worker has
-   * `depth` slots and its jobs wait in its queue, served in the order they were posted.
+   * Per visit slot: a visit is out. Slot `i` posts to visit worker `i % visits.length`. There is
+   * one slot per worker on a live stream; the frame-indexed schedule has `VISIT_SLOTS` in Discover
+   * and `VISIT_SLOTS * depth` in its Final settle (`setVisitDepth`). A worker with more than one
+   * slot keeps their jobs in its queue and answers them in the order they were posted (`slotQueue`).
    */
   private busy: boolean[];
+  /** Per visit worker: the slots of its jobs out, in the order posted (its answers come in that order). */
+  private slotQueue: number[][] = [];
   /** The Final settle's visit rate, visits per settle frame fed (`SlowInit.settleVisitRate`; 0: none). */
   private settleRate = 0;
   private jobs = 0;
@@ -466,6 +477,10 @@ export class SlowRunner {
   private lbOn = false;
   /** Stream frames the slow loop has seen in Discover (a look-back request on factors carries it). */
   private lbAt = 0;
+  /** Discover's look-back rate, re-read frames per observed frame (0 with `lookback.enabled` off). */
+  private lbRate = 0;
+  /** Look-back frames Discover's observed frames earned at `lbRate` (`LookbackStatus.earned`). */
+  private lbEarned = 0;
   /** Discover's look-back frames by source (null: no answer yet). */
   private lbSource: LookbackSourceCounts | null = null;
   // ---- the Final settle on a stream's factors (`SlowInit.factorSettle`) ----
@@ -541,12 +556,11 @@ export class SlowRunner {
   /** A repeatable run's visits and look-back requests out, and the answers held until due. */
   private bar = new ApplyBarrier<BarrierResult>();
   /**
-   * A repeatable run's look-back requests out under the barrier, by id, and their timeouts'
-   * cancels. A worker gets one at every batch end, so up to `APPLY_LAG_BATCHES` are out on it at
-   * once (`lbReqs` holds the one request out on the arrival path).
+   * The look-back requests out under the barrier, by id. Worker 0 gets one at every batch end, so
+   * up to `APPLY_LAG_BATCHES` are out on it at once (`lbReqs` holds the one request out on the
+   * arrival path). They are waited for with no timeout.
    */
   private lbBar = new Map<number, LookbackReq>();
-  private lbBarTimers = new Map<number, () => void>();
   /** The last stream frame of the batch being observed (the barrier's clock). */
   private batchEnd = 0;
   /** The live inputs after that batch (`FastToSlow` `pins`), named by the requests issued at its end. */
@@ -859,14 +873,13 @@ export class SlowRunner {
   }
 
   /**
-   * Discover of a repeatable run at a target speed: hand-outs at batch ends, answers applied at
-   * the apply barrier (`ApplyBarrier`). At Max nothing waits: results apply as they arrive.
+   * Discover on the frame-indexed schedule, at any speed: hand-outs at batch ends, answers applied
+   * at the apply barrier (`ApplyBarrier`). Otherwise results apply as they arrive.
    */
   private get barrierOn(): boolean {
     return (
       this.init?.repeatable === true &&
       this.barrierLostAt === null &&
-      this.pace.fps > 0 &&
       this.run === 1 &&
       this.scope === 'all' &&
       !this.ending &&
@@ -911,13 +924,11 @@ export class SlowRunner {
   }
 
   /**
-   * Discover's last frame is in: the visits out are waited for and applied in hand-out order;
-   * look-back answers not yet applied are dropped (their requests count as cut short, as without
-   * the barrier).
+   * Discover's last frame is in: everything out (visits and look-back requests) is waited for and
+   * applied in hand-out order, so the last batches get their look-back as every other batch did.
    */
   private async barrierEnd(): Promise<void> {
     try {
-      this.dropBarrierRequests();
       const t0 = this.now();
       if (!this.bar.ready(Infinity)) {
         this.barrierWaits++;
@@ -986,17 +997,23 @@ export class SlowRunner {
           ...(run.sessionStarts ? { sessionStarts: run.sessionStarts } : {}),
           ...(run.repeatable ? { repeatable: true } : {}),
         };
+        // The frame-indexed schedule's fixed logical slots (`VISIT_SLOTS`).
+        this.setVisitDepth(1);
         this.loop = this.clock.span('setup', () => this.deps.create(this.init!));
         this.seedDue = this.seed?.session === msg.session;
         this.applyRun = this.seedDue && this.seed!.wire.apply;
         if (this.seed && this.seed.session < msg.session) this.seed = null;
         // The Discover visit rate's schedule (`fixed` or `auto`; `discover/visitrate.rs`) sets
         // the cap on ordinary visits in Discover's edit scope (the Final settle and Refine runs
-        // are not held); without one, no cap.
-        if (run.visitSchedule) this.loop.setVisitSchedule();
+        // are not held); without one, no cap. The frame-indexed schedule delivers every visit the
+        // credit allows, so its cap is the target itself (the visit rate per frame); a live stream
+        // keeps 4/3 of it.
+        if (run.visitSchedule) this.loop.setVisitSchedule(run.repeatable === true);
         this.settleRate = run.settleVisitRate ?? 0;
         this.run = 1;
         this.lbOn = lookback;
+        const lbParams = lookback ? runParams(params).params.lookback : null;
+        this.lbRate = lbParams?.enabled ? lbParams.rate : 0;
         this.factorOn = this.init.factorSettle === true;
         this.factorFile = run.factorFile === true && this.lbOn;
         if (this.lbOn && !this.lbPort) this.lbError = 'The look-back worker is not connected.';
@@ -1114,15 +1131,17 @@ export class SlowRunner {
     this.publish(loop.finalize());
   }
 
-  /** A message from visit worker `i`. */
-  handleVisit(i: number, msg: VisitToOwner): void {
+  /** A message from visit worker `w`. */
+  handleVisit(w: number, msg: VisitToOwner): void {
     if (msg.session !== this.session || !this.loop) return;
     try {
-      if (msg.type === 'error') throw new Error(`visit worker ${i}: ${msg.message}`);
-      // A repeatable run: held until its batch end (`applyDue`), or in the Final settle until
-      // its frames-fed point (`FinalSettleDriver.visitArrived`).
+      if (msg.type === 'error') throw new Error(`visit worker ${w}: ${msg.message}`);
+      // The slot of the oldest job out on this worker (it answers in the order they were posted).
+      const i = this.slotQueue[w]?.shift() ?? w;
+      // The frame-indexed schedule: held until its batch end (`applyDue`), or in the Final settle
+      // until its frames-fed point (`FinalSettleDriver.visitArrived`, keyed by worker).
       if (this.bar.arrive('visit', i, msg)) return;
-      if (this.finalSettle.visitArrived(i, msg)) return;
+      if (this.finalSettle.visitArrived(w, msg)) return;
       if (this.draining) {
         this.drainArrived(i, msg);
         return;
@@ -1154,15 +1173,24 @@ export class SlowRunner {
   }
 
   /**
-   * `depth` visit slots per visit worker (`busy`): set as a repeatable Final settle starts (a
-   * worker then has up to `depth` jobs queued) and back to 1 as it ends; a run's reset makes it 1
-   * too. Throws with a visit out (the slots would lose track of it).
+   * Visit slots per visit worker on a live stream, `VISIT_SLOTS` on the frame-indexed schedule:
+   * the slots `setVisitDepth` multiplies.
+   */
+  private get visitSlotBase(): number {
+    return this.init?.repeatable === true ? VISIT_SLOTS : this.visits.length;
+  }
+
+  /**
+   * `depth` times `visitSlotBase` visit slots (`busy`): depth 1 as a run starts, `depth` as a
+   * frame-indexed Final settle starts (a worker then has more jobs queued) and 1 again as it ends.
+   * Throws with a visit out (the slots would lose track of it).
    */
   private setVisitDepth(depth: number): void {
     if (this.busy.some((b) => b)) throw new Error('visit slots changed with a visit out');
-    const n = this.visits.length * Math.max(1, Math.floor(depth));
+    const n = this.parallel ? this.visitSlotBase * Math.max(1, Math.floor(depth)) : 0;
     this.busy = new Array<boolean>(n).fill(false);
     this.jobSettle = new Array<boolean>(n).fill(false);
+    this.slotQueue = [];
     this.slotSeq = [];
   }
 
@@ -1333,6 +1361,7 @@ export class SlowRunner {
           const tn = this.dt ? this.now() : 0;
           this.sessionFloor(loop, msg.start);
           loop.lookbackNote(msg.start + msg.count, observed);
+          this.lbEarned += this.lbRate * observed;
           this.dt?.add('live.lookbackNote', this.now() - tn);
           this.tm('live.lookbackRequest', () => this.lookbackRequest());
         }
@@ -1387,6 +1416,7 @@ export class SlowRunner {
           this.det.row('take', this.detAt, this.takeSeq, i, fnvBytes(bytes));
         }
         this.busy[i] = true;
+        (this.slotQueue[i % this.visits.length] ??= []).push(i);
         this.jobSettle[i] = settling;
         if (settling && this.dt) this.visitDetail('bytes', bytes.byteLength);
         if (settling && this.dt) this.handOutDetail(loop, bytes.byteLength);
@@ -1607,33 +1637,22 @@ export class SlowRunner {
   }
 
   /**
-   * The Final settle is repeatable (`FinalSettleDriver`): a repeatable run whose Discover was
-   * paced and kept its apply barrier to its last frame (a run at Max stays as it was).
+   * The Final settle is repeatable (`FinalSettleDriver`): a run on the frame-indexed schedule whose
+   * Discover kept its apply barrier to its last frame.
    */
   private get settleRepeatable(): boolean {
-    return (
-      this.init?.repeatable === true &&
-      this.barrierLostAt === null &&
-      this.pace.fps > 0 &&
-      this.run === 1
-    );
+    return this.init?.repeatable === true && this.barrierLostAt === null && this.run === 1;
   }
 
-  /** `req` went out under the barrier: held there until due, at most `LOOKBACK.timeoutMs`. */
+  /**
+   * `req` went out under the barrier: held there until due, with no timeout (a worker that fails
+   * says so, `lookbackWorkerFailed`).
+   */
   private awaitBarrier(req: LookbackReq): void {
     const { port, id } = req;
     this.lbBar.set(id, req);
     this.bar.issue('lookback', port, this.batchEnd, id);
     this.lbSentAt[port] = this.epochNow();
-    this.lbBarTimers.set(
-      id,
-      this.timer(() => {
-        if (!this.lbBar.delete(id)) return;
-        this.lbBarTimers.delete(id);
-        this.bar.cancel('lookback', port, id);
-        this.timedOut(req);
-      }, LOOKBACK.timeoutMs),
-    );
   }
 
   /**
@@ -1658,11 +1677,15 @@ export class SlowRunner {
     this.lbPorts[req.port]?.postMessage({ type: 'drop', session: this.session, id: req.id });
   }
 
-  /** `req` is the request out on its port: wait for its answer, at most `lookbackTimeoutMs`. */
+  /**
+   * `req` is the request out on its port: wait for its answer, at most `lookbackTimeoutMs` on a
+   * live stream; on the frame-indexed schedule with no timeout (a worker that fails says so).
+   */
   private awaitAnswer(req: LookbackReq): void {
     const { port, id } = req;
     this.lbReqs[port] = req;
     this.lbSentAt[port] = this.epochNow();
+    if (this.init?.repeatable === true) return;
     this.lbTimers[port] = this.timer(() => {
       const failed = this.lbReqs[port];
       if (failed?.id !== id) return;
@@ -1691,11 +1714,13 @@ export class SlowRunner {
    */
   lookbackWorkerFailed(session: number, message: string): void {
     if (session !== this.session || !this.loop || !this.lbOn || this.lbError !== undefined) return;
-    const req = this.lbReqs[0];
+    const req = this.lbReqs[0] ?? [...this.lbBar.values()].find((q) => q.port === 0) ?? null;
     this.lbTimers[0]?.();
     this.lbTimers[0] = null;
     this.lbReqs[0] = null;
     if (req) this.recordDrop('worker-failed', req);
+    // Requests out under the barrier are never answered: the batch end waiting for them goes on.
+    this.dropBarrierRequests();
     // The worker serves need-driven look-back and the Final settle too: all of it is off.
     this.lookbackFailed(message);
     if (this.finalSettle.state) this.finalSettle.settlePump();
@@ -1758,8 +1783,6 @@ export class SlowRunner {
     // A request out under the barrier: held until its batch end (`applyDue`).
     const held = msg.session === this.session ? this.lbBar.get(msg.id) : undefined;
     if (loop && held?.port === port) {
-      this.lbBarTimers.get(msg.id)?.();
-      this.lbBarTimers.delete(msg.id);
       this.bar.arrive('lookback', port, msg, msg.id);
       return;
     }
@@ -1926,9 +1949,7 @@ export class SlowRunner {
       const m = it.result;
       if (m && m.type === 'frames') this.releaseFrames(m, it.key);
     }
-    for (const cancel of this.lbBarTimers.values()) cancel();
     this.lbBar.clear();
-    this.lbBarTimers.clear();
   }
 
   /** The user's "Stop settling": publish the final library at once, with what was refined. */
@@ -2239,6 +2260,7 @@ export class SlowRunner {
           : this.settleStatus,
       error: this.lbError ?? this.lbDiscoverError,
       ...(this.lbSource ? { source: this.lbSource } : {}),
+      earned: this.lbEarned,
     });
   }
 
@@ -2367,6 +2389,7 @@ export class SlowRunner {
     this.scope = 'all';
     this.statusAt = -Infinity;
     this.busy = this.visits.map(() => false);
+    this.slotQueue = [];
     this.jobs = 0;
     this.visitMsSum = 0;
     this.visitMsN = 0;
@@ -2388,6 +2411,8 @@ export class SlowRunner {
     this.lbTimers = [];
     this.lbOn = false;
     this.lbAt = 0;
+    this.lbRate = 0;
+    this.lbEarned = 0;
     this.lbSource = null;
     this.factorOn = false;
     this.factorWait = null;
@@ -2400,9 +2425,7 @@ export class SlowRunner {
     this.askTimer?.();
     this.askTimer = null;
     this.lbReqs = [];
-    for (const cancel of this.lbBarTimers.values()) cancel();
     this.lbBar.clear();
-    this.lbBarTimers.clear();
     // (The look-back worker's run is reset too, which lets a held request go.)
     this.lbHeld = null;
     this.lbPortOff = [];

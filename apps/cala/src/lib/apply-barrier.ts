@@ -1,8 +1,10 @@
 /**
- * Repeatable Discover (`SlowInit.repeatable`, paced runs): the slow worker hands out visits and
- * look-back requests only at batch ends and applies what comes back at a fixed later batch end,
- * in the order it went out, whatever order the answers arrive in. This ledger keeps what is out,
- * holds what came back early, and says when a batch end has to wait for something late.
+ * The frame-indexed schedule (`SlowInit.repeatable`, every recording, at any speed): the slow
+ * worker hands out visits and look-back requests only at batch ends and applies what comes back at
+ * a fixed later batch end, in the order it went out, whatever order the answers arrive in. This
+ * ledger keeps what is out, holds what came back early, and says when a batch end has to wait for
+ * something late. The schedule's fixed amounts are here too (`APPLY_LAG_BATCHES`, `VISIT_SLOTS`,
+ * `FLAT_APPLY_LAG`).
  *
  * Pure (no workers, no clocks), so the order rules are unit-tested on their own; `SlowRunner`
  * owns the waiting and the applying. The frame clock is the caller's: stream frames in Discover,
@@ -20,6 +22,23 @@ export const APPLY_LAG_BATCHES = 2;
 
 /** The lag in stream frames (counted in frames, so a dropped batch does not move it). */
 export const APPLY_LAG_FRAMES = APPLY_LAG_BATCHES * PACE_BATCH;
+
+/**
+ * Visit slots of the frame-indexed schedule: fixed, so which visits are out together never depends
+ * on the machine. Slot `i` posts to visit worker `i % workers`; a machine with fewer workers than
+ * slots queues the rest on its workers (each answers in order). Equal to the most visit workers a
+ * machine starts (`MAX_VISIT_WORKERS`), where every slot has a worker of its own. With
+ * `APPLY_LAG_BATCHES` they allow `VISIT_SLOTS / APPLY_LAG_FRAMES` visits per frame.
+ */
+export const VISIT_SLOTS = 4;
+
+/**
+ * The frame-indexed schedule: frames from the end of the batch whose push made a flat-field map to
+ * the first batch that map is in force for. Stage A waits there for the estimator if it is late,
+ * with no timeout, so the map in force at every frame depends on the data only
+ * (`FrontStage.flatSchedule`).
+ */
+export const FLAT_APPLY_LAG = 128;
 
 /** What went out: a visit to slot `key`, or a look-back request `id` to worker `key`. */
 export type BarrierKind = 'visit' | 'lookback';

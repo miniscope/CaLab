@@ -62,18 +62,16 @@ export interface RunCells {
    */
   settleVisitRate?: number;
   /**
-   * A repeatable run (recordings; absent = off, as for live streams): while paced, the slow
-   * worker hands out visits and look-back requests at batch ends only and applies their results
-   * a fixed number of frames later, in hand-out order (`ApplyBarrier`), and the fast loop adopts
-   * each library at the frame it is stamped with. Off: results are applied as they arrive.
+   * The frame-indexed schedule (every recording; absent for a live stream): at any speed, the fast
+   * loop forwards every batch (waiting for a free buffer, `FastLoop.forwardRoom`) and adopts each
+   * library at the frame it is stamped with; the slow worker hands out visits and look-back
+   * requests at batch ends only, on fixed logical slots and lanes, and applies their results a
+   * fixed number of frames later in hand-out order (`ApplyBarrier`), waiting for a late one; stage
+   * A feeds every batch to the flat-field estimator and puts each map in force at a frame fixed by
+   * the data (`FLAT_APPLY_LAG`). So results depend on the input and settings only. Absent: results
+   * are applied as they arrive and a batch is dropped when the slow loop is busy.
    */
   repeatable?: boolean;
-  /**
-   * A repeatable run that starts at a target speed: stage A feeds every batch to the flat-field
-   * estimator and puts each map in force at a frame fixed by the data (`FLAT_APPLY_LAG`). Absent
-   * at Max (stage A never waits for the estimator there), as the slow worker's barrier is off.
-   */
-  repeatableFlat?: boolean;
 }
 
 /**
@@ -102,7 +100,6 @@ export function normalizeRunCells(c: RunCells): RunCells {
       ? { settleVisitRate: c.settleVisitRate }
       : {}),
     ...(c.repeatable === true ? { repeatable: true } : {}),
-    ...(c.repeatable === true && c.repeatableFlat === true ? { repeatableFlat: true } : {}),
   };
 }
 

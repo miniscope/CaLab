@@ -334,7 +334,7 @@ async function handle(req: FrameRequest): Promise<void> {
             : null;
         const stage = new FrontStage(src, req.options, () => frontPool!.acquire(), req.replay, {
           session: flatSession,
-          ...(req.cells?.repeatableFlat ? { repeatable: true } : {}),
+          ...(req.cells?.repeatable ? { repeatable: true } : {}),
           ...(flatSink ? { sink: flatSink } : {}),
           ...(req.flat?.seed ? { initial: req.flat.seed } : {}),
         });
@@ -494,6 +494,10 @@ function actNow(req: FrameRequest): boolean {
       }
       if (req.paused === true) gate.pause();
       else if (req.paused === false) gate.resume();
+      post({ type: 'ok', id: req.id });
+      return true;
+    case 'flat-failed':
+      if (req.session === -1 || req.session === flatSession) front?.flatFailed();
       post({ type: 'ok', id: req.id });
       return true;
     case 'set-frame-preview':

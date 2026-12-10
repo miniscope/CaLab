@@ -14,7 +14,7 @@ import type { FovProjections } from './fov-projection.ts';
 import {
   runParams as parseRunParams,
   mergeLayers,
-  repeatableAsked,
+  frameIndexedAsked,
   runParamsLayer,
   spatialBinningOf,
   binnedSize,
@@ -252,14 +252,12 @@ export function createPipelineStore(
     setLookbackRateSig(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 64 ? v : null);
   };
   /**
-   * Repeatable runs come from the run's params (`compute.repeatable`, off by default; the setup
-   * page's Repeatable field, a config file or a project layer): at a target speed, the slow worker
-   * applies results at batch barriers and the fast loop adopts libraries at stamped frames
-   * (`RunCells.repeatable`). A live stream never is. `?debug&repeatable=0|1` overrides the params
-   * for every start (measurement; null: no override).
+   * Every recording runs on the frame-indexed schedule (`RunCells.repeatable`, `frameIndexedAsked`);
+   * a live stream never does. `?debug&repeatable=0|1` decides for a recording instead
+   * (measurement; null: no override).
    */
   let repeatableDebug: boolean | null = null;
-  /** The current run is repeatable (a recording with `compute.repeatable` on at its start). */
+  /** The current run is on the frame-indexed schedule (a recording, unless `?debug&repeatable=0`). */
   const [repeatableRun, setRepeatableRun] = createSignal(false);
   /** The current run (its `session`); a frame worker's `repeatable-lost` of another run is ignored. */
   let runSession = -1;
@@ -570,7 +568,12 @@ export function createPipelineStore(
             (t.readMs + t.preprocessMs + t.motionMs + t.otherMs + t.traceMs) / step.count;
           runHistory.batch(step, rate, perFrame, lag);
         }
-        if (step.cells) workReadout.noteForwardDrops(step.cells.droppedFrames);
+        if (step.cells)
+          workReadout.noteForward(
+            step.cells.droppedFrames,
+            step.cells.forwardWaits,
+            step.cells.forwardWaitMs,
+          );
         if (step.cells && cells) cells.onBatch(step.start, step.count, step.cells, t);
         totals = {
           readMs: totals.readMs + t.readMs,
@@ -825,7 +828,7 @@ export function createPipelineStore(
       }
       setSeedRun(seedPlan);
       const applyRun = seedPlan?.request.apply === true;
-      const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
+      const rep = frameIndexedAsked(live, repeatableDebug);
       setRepeatableRun(rep);
       const joint = jointOf();
       let runPlan = factorRunPlan({
@@ -963,7 +966,6 @@ export function createPipelineStore(
             // The Final settle's visit rate (a recording's or a stream's settle; with visit workers).
             ...(discover() && !applyRun ? { settleVisitRate: settleVisits } : {}),
             repeatable: rep,
-            repeatableFlat: rep && speed.paceFps() > 0,
           }),
           qc,
           residual: residual(),
@@ -1208,7 +1210,7 @@ export function createPipelineStore(
     lookbackBlocked: () =>
       lookbackFeed ? lookbackFeed.blocked() : 'Look-back is not available here.',
     lookbackRun,
-    /** `?debug&repeatable=0|1` (measurement): every start is (not) repeatable; null: the params decide. */
+    /** `?debug&repeatable=0|1` (measurement): a recording runs (not) on the frame-indexed schedule; null: it does. */
     setRepeatableDebug(on: boolean | null): void {
       repeatableDebug = on;
     },

@@ -286,11 +286,13 @@ export class FinalSettleDriver {
   state: Settle | null = null;
 
   /**
-   * The look-back workers the Final settle asks: worker 0, and on a recording's
-   * factors every pool worker in the settle that was switched to them.
+   * The look-back workers the Final settle asks: worker 0, and on factors every pool worker in the
+   * settle that was switched to them, except on the frame-indexed schedule: there worker 0 alone,
+   * so which worker solves which request (its trace solve warm-starts from the request before) never
+   * depends on the pool size or on when a pool worker joined.
    */
   private finalSettlePorts(): number[] {
-    if (!this.r.factorSource) return [0];
+    if (!this.r.factorSource || this.r.init?.repeatable === true) return [0];
     return [0, ...this.r.settlePorts().filter((i) => this.r.lbFactors[i])];
   }
 

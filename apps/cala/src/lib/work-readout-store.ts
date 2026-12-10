@@ -48,6 +48,9 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
   const workSampleListeners: ((s: WorkSample) => void)[] = [];
   /** Frames the fast loop did not forward to the slow loop, as of the last batch (this run). */
   let forwardDrops: number | null = null;
+  /** Batches the fast loop waited for a forward buffer, and the wait, ms, as of the last batch (this run). */
+  let forwardWaits: number | null = null;
+  let forwardWaitMs: number | null = null;
   const workRater = new WorkRater();
   const maxFpsEstimator = new MaxFpsEstimator();
   /**
@@ -131,6 +134,21 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
             processed: untrack(processed),
             observed: st.accounting.observedFrames ?? null,
             forwardDrops,
+            forwardWaits,
+            forwardWaitMs,
+            ...(st.repeatable
+              ? {
+                  barrierWaits: st.repeatable.barrierWaits,
+                  barrierWaitMs: st.repeatable.barrierWaitMs,
+                }
+              : {}),
+            ...(st.lookback?.earned !== undefined
+              ? {
+                  lookbackEarned: st.lookback.earned,
+                  lookbackHanded: st.lookback.requested,
+                  lookbackObserved: st.lookback.pushed,
+                }
+              : {}),
             paceLateMs: ps?.lateMs ?? null,
             paceReanchors: ps?.reanchors ?? null,
             lookbackSource: st.lookback?.source ?? null,
@@ -211,6 +229,8 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
   /** A run starts or stops: every meter and readout is cleared. */
   function reset(): void {
     forwardDrops = null;
+    forwardWaits = null;
+    forwardWaitMs = null;
     tailClosed = false;
     lastAccounting = null;
     workRater.reset();
@@ -232,9 +252,14 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
     onBirths,
     noteBatch,
     reset,
-    /** Frames the fast loop did not forward to the slow loop, as of the batch just in. */
-    noteForwardDrops(n: number): void {
-      forwardDrops = n;
+    /**
+     * Frames the fast loop did not forward to the slow loop, and the batches that waited for a
+     * forward buffer with the wait (ms), as of the batch just in.
+     */
+    noteForward(drops: number, waits: number, waitMs: number): void {
+      forwardDrops = drops;
+      forwardWaits = waits;
+      forwardWaitMs = waitMs;
     },
     /** The run's stages begin: the stage and side busy meters' clocks start now. */
     start(): void {

@@ -107,6 +107,9 @@ async function handle(msg: StageMsg): Promise<void> {
       if (s.phase === 'process') {
         const room = stage.fast?.compressRoom(s.start, s.count);
         if (room) await room;
+        // The frame-indexed schedule (a recording): a forward buffer for this batch, or wait.
+        const forward = stage.fast?.forwardRoom();
+        if (forward) await forward;
       }
       const step = stage.handle(msg.job);
       const corrected = msg.job.corrected;
@@ -199,9 +202,10 @@ workerScope.onmessage = (e) => {
       solvePort.onmessage = (ev: MessageEvent<StageFree>) =>
         up?.postMessage(ev.data, [ev.data.buffer.buffer as ArrayBuffer]);
     workerScope.postMessage({ type: 'ok', id: data.id });
-  } else if (data.type === 'release-compress') {
-    // Stop or a new run: answered at once, not in the queue (a batch may be waiting for the GPU there).
-    stage?.fast?.releaseCompress();
+  } else if (data.type === 'release-waits') {
+    // Stop or a new run: answered at once, not in the queue (a batch may be waiting there for the
+    // GPU's ring or for a forward buffer).
+    stage?.fast?.releaseWaits();
     workerScope.postMessage({ type: 'ok', id: data.id });
   } else if (data.type === 'set-discovery') {
     stage?.fast?.setDiscovery(data.on && slowPort !== null);

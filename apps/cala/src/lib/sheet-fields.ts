@@ -11,7 +11,8 @@ import type { ParamField } from '@calab/core';
  */
 export const SHEET_OMITS: Record<string, string> = {
   '/settle/background/cap': 'set by the Speed block (Compute)',
-  '/compute/': 'the Speed block; Repeatable is rendered under it (`RepeatableField`)',
+  '/compute/':
+    'the Speed block; `compute.repeatable` is set by the start (every recording runs on the frame-indexed schedule)',
   '/input/crop': 'the motion-safe crop is automatic',
   '/input/spatial_binning':
     'its switch under Advanced, "Process at half resolution" (`SpatialBinningField`)',
