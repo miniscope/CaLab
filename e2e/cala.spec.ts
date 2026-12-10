@@ -17,7 +17,7 @@ test('Cala: the landing page lists it as a beta and its start page loads cleanly
   await page.goto('./');
   const card = page
     .getByRole('link')
-    .filter({ has: page.getByRole('heading', { level: 2, name: 'Cala', exact: true }) });
+    .filter({ has: page.getByRole('heading', { level: 3, name: 'Cala', exact: true }) });
   await expect(card).toContainText('Beta');
   await card.click();
   await expect(page).toHaveURL(/\/CaLab\/Cala\/$/);

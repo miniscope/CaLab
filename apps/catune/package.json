@@ -17,7 +17,8 @@
     "pipeline": {
       "input": "Traces",
       "output": "deconvolution parameters, tuned by eye",
-      "step": 2
+      "step": 2,
+      "approach": "Manual"
     },
     "status": "stable",
     "screenshot": "screenshot.png"

@@ -7,7 +7,7 @@
     "id": "storage",
     "displayName": "Storage",
     "description": "Share imaging and behavior data with the CaLab team, privately",
-    "longDescription": "Upload calcium imaging recordings, behavior annotations, traces and results for the CaLab tools. Only you and the CaLab team can see your shares, and nothing is public. Your files move to the lab server, where the CaLab team reviews each share; the upload storage only holds them on the way.",
+    "longDescription": "Upload raw calcium imaging recordings, behavior annotations, traces and results for the CaLab tools. Only you and the CaLab team can see your shares, and nothing is public. One file/session or many is up to you.",
     "features": [
       "Drag in files or whole folders; each file's kind is recognized and can be changed",
       "Large files upload in parts, can be paused, and resume after a reload",
@@ -17,6 +17,7 @@
     ],
     "status": "beta",
     "hidden": false,
+    "aside": true,
     "screenshot": "card.svg"
   },
   "scripts": {
