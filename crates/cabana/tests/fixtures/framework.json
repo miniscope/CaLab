@@ -2,7 +2,7 @@
  "source": {
   "repo": "miniscope/CaBaNA",
   "branch": "backend-framework",
-  "commit": "1517f76cb94b3ec64e7a81e483cb0477d5df2acd",
+  "commit": "0ab5301cb0e681557a4ac7293d180fae847fb3be",
   "script": "scripts/export_calab_fixture.py"
  },
  "defaults": {
