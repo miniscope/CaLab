@@ -415,9 +415,10 @@ export function createSpeedControl(deps: SpeedControlDeps) {
 
   /**
    * The run is running: the gate gets the target, and a Discover run gets this run's visit
-   * governor (a live stream keeps the cap in the slow loop only).
+   * governor (a live stream keeps the cap in the slow loop only; a run on the frame-indexed
+   * schedule, `frameIndexed`, is measured but never held).
    */
-  function startRun(discover: boolean, live: boolean): void {
+  function startRun(discover: boolean, live: boolean, frameIndexed = false): void {
     if (paceRun()) sendPace({ fps: paceFps });
     setVisitHold(null);
     setVisitAchieved(null);
@@ -430,6 +431,7 @@ export function createSpeedControl(deps: SpeedControlDeps) {
           visitRateMode(vs === 'off', live),
           VISIT_RATE,
           vs === 'off' ? null : vs,
+          frameIndexed,
         )
       : null;
     setVisitMode(visitGov?.mode ?? null);

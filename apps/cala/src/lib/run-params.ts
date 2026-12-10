@@ -78,7 +78,7 @@ export interface RunParamsSettings {
   extract?: boolean;
   /** Online QC of the traces (`qc.enabled`; absent: the default). */
   qc?: boolean;
-  /** A repeatable run (`compute.repeatable`; absent: the default). */
+  /** The frame-indexed schedule (`compute.repeatable`, `frameIndexedAsked`; absent: the default). */
   repeatable?: boolean;
   /** Global flicker correction (`preprocess.flicker`; absent: the default). */
   flicker?: Flicker;
@@ -149,12 +149,13 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
 }
 
 /**
- * Whether a start asks for a repeatable run: `compute.repeatable` of the layers under its
- * settings, else the schema default (off). A debug override (non-null) wins.
+ * Whether a start runs on the frame-indexed schedule (`RunCells.repeatable`): every recording, never
+ * a live stream. `debug` (`?debug&repeatable=0|1`, non-null) decides for a recording instead: `0`
+ * runs it with results applied on arrival, as a live stream, for measurement. The start writes the
+ * answer into the run's `compute.repeatable`, over any layer's value.
  */
-export function repeatableAsked(base: ParamsLayer, debug: boolean | null = null): boolean {
-  if (debug !== null) return debug;
-  return (base.compute?.repeatable ?? schemaDefaults().compute.repeatable) === true;
+export function frameIndexedAsked(live: boolean, debug: boolean | null = null): boolean {
+  return !live && debug !== false;
 }
 
 /** What `resolveParams` needs of the recording. */

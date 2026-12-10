@@ -9,7 +9,6 @@ import { sectionOfBlock, type StagePlan } from '../lib/setup-view.ts';
 import {
   ConfigBar,
   SpatialBinningField,
-  RepeatableField,
   SettingsForm,
   SheetSlot,
   type ProjectParams,
@@ -224,7 +223,6 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
               setup={true}
             />
           </section>
-          <RepeatableField pipeline={props.pipeline} live={props.live} />
         </Show>
         <SpatialBinningField pipeline={props.pipeline} frameWidth={props.frameWidth} />
         {form('advanced', 'params-advanced-form')}

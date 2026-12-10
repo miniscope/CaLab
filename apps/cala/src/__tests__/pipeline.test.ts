@@ -1343,6 +1343,60 @@ describe('pipeline message protocol', () => {
 });
 
 describe('pipeline store: the Discover visit hold', () => {
+  it('never holds a recording on the frame-indexed schedule, however far behind its visits are', async () => {
+    await createRoot(async (dispose) => {
+      const { client, steps } = manualClient();
+      const setPace = vi.fn(async (_p: { fps?: number; paused?: boolean }) => {});
+      let now = 0;
+      const statusCbs: ((st: never) => void)[] = [];
+      const cells = {
+        onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+        onError: () => {},
+        reset: () => {},
+        fps: () => 20,
+        setFps: () => {},
+      };
+      const store = createPipelineStore(
+        { ...client, setPace },
+        {},
+        () => now,
+        cells as never,
+        true,
+        undefined,
+        { identity: () => ({ frames: 100000, width: 1, height: 1, folder: 'x' }) as never },
+      );
+      await store.start();
+      expect(store.repeatableRun()).toBe(true);
+      expect(store.visitMode()).toBe('on');
+      steps[0].resolve(batch(0, 8));
+      await flush();
+      // 200 fps read, 1/32 visits per frame (a small field), tiles always due: far below the floor.
+      let read = 0;
+      for (let i = 0; i < 80; i++) {
+        now += 250;
+        read += 50;
+        const st = {
+          run: 1,
+          frame: read,
+          consumed: read,
+          observed: read,
+          counters: { visits: Math.floor(read / 32), adds: 0 },
+          visitRate: { cappedFrames: 0, dueTiles: 1 },
+        };
+        for (const cb of statusCbs) cb(st as never);
+      }
+      expect(store.visitAchieved()!).toBeLessThan(VISIT_RATE.floor);
+      expect(store.visitHold()).toBeNull();
+      expect(store.gatePace()).toBe(0);
+      expect(setPace).not.toHaveBeenCalledWith(
+        expect.objectContaining({ fps: expect.any(Number) }),
+      );
+      // Max stays the fast loop's own top speed.
+      expect(store.runMaxFps()).toBeCloseTo(1000 / 6);
+      dispose();
+    });
+  });
+
   it('holds a saturated Max run, lets a lower user target win, and never logs a target change', async () => {
     await createRoot(async (dispose) => {
       const { client, steps } = manualClient();
@@ -1369,7 +1423,10 @@ describe('pipeline store: the Discover visit hold', () => {
       store.onPaceChange((fps) => targets.push(fps));
       const summaries: number[] = [];
       store.onVisitRate((s) => summaries.push(s.held_s));
+      // The on-arrival path (`?debug&repeatable=0`): it drops batches, so slowing down adds visits.
+      store.setRepeatableDebug(false);
       await store.start();
+      expect(store.repeatableRun()).toBe(false);
       expect(store.status()).toBe('running');
       expect(store.visitMode()).toBe('on');
       // 200 fps read, 0.1 visits per frame, tiles always due: behind the target.

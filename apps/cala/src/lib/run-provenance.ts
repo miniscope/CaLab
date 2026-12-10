@@ -24,6 +24,12 @@
  * `RUN_RECORD_VERSION` only when an existing field changes meaning.
  */
 import { binnedSize, psfRecord, spatialBinningOf, type RunParams } from './run-params.ts';
+import {
+  APPLY_LAG_FRAMES,
+  FLAT_APPLY_LAG,
+  VISIT_APPLY_LAG_FRAMES,
+  VISIT_SLOTS,
+} from './apply-barrier.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
 import type {
   LookbackSourceCounts,
@@ -266,6 +272,15 @@ export interface RunCounters {
   observed: number | null;
   /** Frames the fast loop did not forward to the slow loop. */
   forwardDrops: number | null;
+  /** Batches the fast loop waited for a free forward buffer, and the wait, ms (null: not reported). */
+  forwardWaits?: number | null;
+  forwardWaitMs?: number | null;
+  /** Batch ends the slow worker waited at its apply barrier, and the wait, ms (absent: not a frame-indexed run). */
+  barrierWaits?: number;
+  barrierWaitMs?: number;
+  /** Discover's look-back frames earned at its rate and handed out (`LookbackStatus`; absent: no look-back). */
+  lookbackEarned?: number;
+  lookbackHanded?: number;
   /** Pacer: lateness dropped at re-anchors (ms) and the re-anchors (null: it never paced). */
   paceLateMs: number | null;
   paceReanchors: number | null;
@@ -509,6 +524,28 @@ export interface RealisedWork {
   frames_missed_by_slow_loop: number | null;
   /** Frames the fast loop did not forward to the slow loop. */
   forward_drops: number | null;
+  /**
+   * What Discover waited on (the frame-indexed schedule; null: not reported): batches the fast
+   * loop waited for a free forward buffer (the slow worker behind), and batch ends the slow worker
+   * waited at its apply barrier for a visit or look-back answer, each with the wait, s.
+   */
+  waits?: {
+    forward: { count: number; s: number } | null;
+    barrier: { count: number; s: number } | null;
+  };
+  /**
+   * Discover's need-driven look-back as delivered (null: look-back off or not reported): the
+   * rate asked (`lookback.rate`), frames its observed frames earned at that rate, frames handed
+   * out, and the frames handed out per observed Discover frame. Idle budget is not banked:
+   * `earned - handed` is what no cell needed.
+   */
+  lookback_delivered?: {
+    rate: number;
+    earned: number;
+    handed: number;
+    discover_frames: number;
+    per_frame: number | null;
+  } | null;
   /** Lateness the pacer dropped at re-anchors, ms, and how often it re-anchored. */
   pace_late_ms: number | null;
   pace_reanchors: number | null;
@@ -535,18 +572,68 @@ export interface RealisedWork {
   } | null;
 }
 
-/** The Speed block's mode for a run: `stream` for a live source, else what was set. */
-/** Why a run that started repeatable is not (`settings.repeatable_result.lost`). */
+/**
+ * The fixed work per Discover frame of a frame-indexed run (`work.per_frame`): every observed frame
+ * earns `visit_rate` ordinary visits (the cap is the target, `visit_cap_ratio` 1) and `lookback_rate`
+ * look-back frames, handed out at batch ends on `visit_slots` slots and `lookback_lanes` look-back
+ * workers; a visit applies `visit_apply_lag_frames` and a look-back answer
+ * `lookback_apply_lag_frames` after its hand-out; a flat-field map is in force `flat_apply_lag_frames`
+ * after the batch that made it; the Final settle's visits go out on `settle_visit_slots` slots.
+ * Constants of the schedule (`apply-barrier.ts`) or settings of the run, never of the machine.
+ */
+export interface PerFrameWork {
+  visit_rate: number | null;
+  visit_cap_ratio: number;
+  visit_slots: number;
+  lookback_rate: number;
+  lookback_lanes: number;
+  visit_apply_lag_frames: number;
+  lookback_apply_lag_frames: number;
+  flat_apply_lag_frames: number;
+  settle_visit_slots: number;
+}
+
+/** `work.realised.lookback_delivered` from the run's counters (null: no look-back counted). */
+export function lookbackDelivered(
+  rate: number,
+  n: RunCounters | null | undefined,
+): RealisedWork['lookback_delivered'] {
+  if (!n || n.lookbackEarned === undefined || n.lookbackHanded === undefined) return null;
+  const frames = n.observed ?? null;
+  return {
+    rate,
+    earned: n.lookbackEarned,
+    handed: n.lookbackHanded,
+    discover_frames: frames ?? 0,
+    per_frame: frames && frames > 0 ? n.lookbackHanded / frames : null,
+  };
+}
+
+/** `work.per_frame` of a frame-indexed run with visit target `visitRate` and look-back rate `lookbackRate`. */
+export function perFrameWork(visitRate: number | null, lookbackRate: number): PerFrameWork {
+  return {
+    visit_rate: visitRate,
+    visit_cap_ratio: 1,
+    visit_slots: VISIT_SLOTS,
+    lookback_rate: lookbackRate,
+    lookback_lanes: 1,
+    visit_apply_lag_frames: VISIT_APPLY_LAG_FRAMES,
+    lookback_apply_lag_frames: APPLY_LAG_FRAMES,
+    flat_apply_lag_frames: FLAT_APPLY_LAG,
+    settle_visit_slots: VISIT_SLOTS,
+  };
+}
+
+/** Why a run on the frame-indexed schedule is not repeatable (`settings.repeatable_result.lost`). */
 export interface RepeatableLoss {
   /**
-   * `max`: the target was Max at some point (results apply as they arrive); `auto`: Auto picks
-   * targets from the machine's speed (conservative: it starts by measuring at Max; a change
-   * between two target speeds is not a cause, the barriers are frame-indexed); `barrier`: the fast loop dropped a batch, so the slow
-   * worker's apply barrier ended; `late-libraries`: the fast loop adopted libraries after their
-   * stamped frame; `flat-field`: the flat-field estimator stopped answering, so its maps applied
-   * as they arrived; `lookback-timeout`: a look-back or settle request got no answer within
-   * `lookbackTimeoutMs` and was given up; `worker-failed`: a look-back or settle worker answered
-   * with an error (look-back or that settle worker is off for the rest of the run).
+   * `barrier`: the fast loop dropped a batch, so the slow worker's apply barrier ended;
+   * `late-libraries`: the fast loop adopted libraries after their stamped frame; `flat-field`: the
+   * flat-field estimator failed, so its maps applied as they arrived; `worker-failed`: a look-back
+   * or settle worker answered with an error or crashed (look-back or that settle worker is off for
+   * the rest of the run). Records of older builds may also say `max` (the target was Max), `auto`
+   * (Auto speed) or `lookback-timeout` (a request given up after its timeout); this build writes
+   * none of them: the schedule holds at any speed and waits with no timeout.
    */
   cause:
     | 'max'
@@ -563,12 +650,10 @@ export interface RepeatableLoss {
 }
 
 /**
- * A repeatable run's outcome: `repeatable` false with the causes when it lost its guarantee.
- * The ask stays in `settings.repeatable` and `params.requested` (a replay asks again).
+ * A frame-indexed run's outcome: `repeatable` false with the causes when it lost its guarantee.
+ * The speed it ran at is not a cause.
  */
 export function repeatableResult(o: {
-  speedMode: string;
-  targetSpeed: readonly { frame: number; fps: number }[];
   slow: {
     lateLibraries: number;
     lostAt: number | null;
@@ -577,11 +662,6 @@ export function repeatableResult(o: {
   frameWorker: readonly { cause: 'flat-field'; frame: number }[];
 }): { repeatable: boolean; lost: RepeatableLoss[] } {
   const lost: RepeatableLoss[] = [];
-  if (o.speedMode === 'auto') lost.push({ cause: 'auto', frame: null });
-  else {
-    const atMax = o.targetSpeed.find((c) => !(c.fps > 0));
-    if (atMax) lost.push({ cause: 'max', frame: atMax.frame });
-  }
   if (o.slow?.lostAt != null) lost.push({ cause: 'barrier', frame: o.slow.lostAt });
   if ((o.slow?.lateLibraries ?? 0) > 0)
     lost.push({ cause: 'late-libraries', frame: null, count: o.slow!.lateLibraries });
@@ -590,6 +670,7 @@ export function repeatableResult(o: {
   return { repeatable: lost.length === 0, lost };
 }
 
+/** The Speed block's mode for a run: `stream` for a live source, else what was set. */
 export function speedModeOf(o: {
   live: boolean;
   targetSpeed: readonly TargetSpeedChange[];
@@ -700,10 +781,14 @@ export interface RunRecordInput {
   settle: SettleSummary | null;
   settleTimes: SettleTimes;
   targetSpeed: readonly TargetSpeedChange[];
-  /** Work shape: look-back workers in the run (1 + the pool started), visit workers. */
+  /**
+   * Work shape: look-back workers in the run (1 + the pool started), visit workers, and the work
+   * per Discover frame (`perFrameWork`; null: not a frame-indexed run).
+   */
   work: {
     pool: number | null;
     visit_workers: number | null;
+    per_frame?: PerFrameWork | null;
   };
   /** What the run realised (null: not known); `work.realised`. */
   realised?: RealisedWork | null;
@@ -1076,15 +1161,16 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       // so records compare with older ones, which may say `auto-below-max` and a cap.
       background_settle: 'off',
       settle_cap: 'off',
+      // How Discover's work was scheduled: `frame-indexed` (a recording: fixed work per frame in a
+      // fixed order at whatever pace the machine manages), `stream` (a live stream: paced by the
+      // input, results applied on arrival), `arrival` (a recording with `?debug&repeatable=0`).
+      schedule:
+        info?.live !== undefined ? 'stream' : p.repeatableRun?.() ? 'frame-indexed' : 'arrival',
       ...(p.repeatableRun ? { repeatable: p.repeatableRun() } : {}),
-      // Whether a run that started repeatable kept its guarantee to the end, and if not, why.
+      // Whether a frame-indexed run kept its guarantee to the end, and if not, why.
       ...(p.repeatableRun?.()
         ? {
             repeatable_result: repeatableResult({
-              speedMode,
-              targetSpeed: src.trace.targetSpeedChanges().length
-                ? src.trace.targetSpeedChanges()
-                : [{ frame: 0, fps: startFps }],
               slow: st?.repeatable ? { ...st.repeatable, drops: st.drops } : null,
               frameWorker: p.repeatableLost?.() ?? [],
             }),
@@ -1177,6 +1263,9 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
     work: {
       pool: 1 + (pool?.workers ?? 0),
       visit_workers: src.visitWorkers(),
+      per_frame: p.repeatableRun?.()
+        ? perFrameWork(runParamsNow?.params.discover.visit.target ?? null, p.lookbackRate())
+        : null,
     },
     visitRate: src.trace.visitRate(),
     realised: {
@@ -1184,6 +1273,17 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       frames_missed_by_slow_loop:
         n && n.observed !== null ? Math.max(0, n.processed - n.observed) : null,
       forward_drops: n?.forwardDrops ?? null,
+      waits: {
+        forward:
+          n?.forwardWaits != null
+            ? { count: n.forwardWaits, s: (n.forwardWaitMs ?? 0) / 1000 }
+            : null,
+        barrier:
+          n?.barrierWaits !== undefined
+            ? { count: n.barrierWaits, s: (n.barrierWaitMs ?? 0) / 1000 }
+            : null,
+      },
+      lookback_delivered: lookbackDelivered(p.lookbackRate(), n),
       pace_late_ms: n?.paceLateMs ?? null,
       pace_reanchors: n?.paceReanchors ?? null,
       max_fps_median: src.trace.maxFpsMedian(),

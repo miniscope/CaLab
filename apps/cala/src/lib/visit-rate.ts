@@ -25,8 +25,11 @@
  *   up, the frame loop is held to a lower speed, the speed at which the
  *   measured visit throughput meets the target; below the floor (2/3 of the
  *   target) it is cut harder. The Speed setting still applies: the effective
- *   target is the lower of the two (`effectivePace`). Recordings only: a live
- *   stream cannot slow down.
+ *   target is the lower of the two (`effectivePace`). Recordings on the
+ *   on-arrival path only (`?debug&repeatable=0`): a live stream cannot slow
+ *   down, and on the frame-indexed schedule every frame is observed and its
+ *   visits apply at fixed frames, so slowing down adds no visits per frame (the
+ *   governor there measures and reports, never holds).
  *
  * The floor and target count visits per frame **read** (the stream frames
  * Discover went through, dropped batches included), the cap per frame
@@ -267,6 +270,11 @@ export const HOLD_LOG_MAX = 200;
  * Holds the frame loop's speed so that Discover's visits keep up with the
  * target rate. Feed it every slow-worker status of a Discover run (`update`);
  * it acts once per window and returns the new hold when it changes.
+ *
+ * On the frame-indexed schedule (`frameIndexed`) it measures and reports only: there the visits
+ * per frame are set by frames (every batch observed, a fixed apply lag, fixed slots), so a slower
+ * frame loop adds no visits, and a hold would only slow the run, down to `minHoldFps` where
+ * visits are short of the target for want of free zones (a small field).
  */
 export class VisitRateGovernor {
   private hold: number | null = null;
@@ -300,6 +308,8 @@ export class VisitRateGovernor {
     readonly mode: VisitRateMode,
     private readonly k: VisitRateConstants = VISIT_RATE,
     readonly schedule: VisitSchedule | null = mode === 'off' ? null : 'fixed',
+    /** The run is on the frame-indexed schedule: never holds, and `visitMaxFps` is null. */
+    readonly frameIndexed = false,
   ) {}
 
   /** The hold now, fps (null: none). */
@@ -441,8 +451,9 @@ export class VisitRateGovernor {
     const credit = dEarned ?? cap * dObs;
     const capBound =
       dObs > 0 && (dVisits + 1 >= k.capBoundCredit * credit || dCapped >= k.capBoundShare * dObs);
-    // Measured in every mode (the record); only `on` holds the speed.
-    if (this.mode !== 'on') return null;
+    // Measured in every mode (the record); only `on` holds the speed, and never on the
+    // frame-indexed schedule.
+    if (this.mode !== 'on' || this.frameIndexed) return null;
     // With the cap near the target, dropped frames alone can keep the rate per frame read below the
     // target while the cap binds per observed frame: then slowing down (fewer drops) is what helps.
     const dropBound = capBound && dObs < k.dropMargin * dRead * (target / cap);

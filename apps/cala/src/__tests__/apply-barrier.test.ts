@@ -1,11 +1,16 @@
 // @vitest-environment node
 /**
- * Repeatable runs (`RunCells.repeatable`): the apply barrier's ledger, the slow worker handing
- * out and applying at batch ends whatever order and time results arrive in, and the fast loop
- * adopting stamped libraries at a fixed frame.
+ * The frame-indexed schedule (`RunCells.repeatable`): the apply barrier's ledger, the slow worker
+ * handing out and applying at batch ends whatever order and time results arrive in and whatever
+ * the speed, and the fast loop adopting stamped libraries at a fixed frame.
  */
 import { describe, expect, it, vi } from 'vitest';
-import { APPLY_LAG_FRAMES, ApplyBarrier } from '../lib/apply-barrier.ts';
+import {
+  APPLY_LAG_FRAMES,
+  ApplyBarrier,
+  VISIT_APPLY_LAG_FRAMES,
+  VISIT_SLOTS,
+} from '../lib/apply-barrier.ts';
 import { FastLoop, type TraceBackend } from '../lib/fast-loop.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
 import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.ts';
@@ -62,6 +67,17 @@ describe('ApplyBarrier', () => {
     expect(b.ready(Infinity)).toBe(true);
   });
 
+  it('gives visits and look-back requests each their own lag', () => {
+    const b = new ApplyBarrier<string>(32, 16);
+    const v = b.issue('visit', 0, 8);
+    const l = b.issue('lookback', 0, 8, 1);
+    b.arrive('visit', 0, 'v');
+    b.arrive('lookback', 0, 'l', 1);
+    expect(b.takeDue(24).map((it) => it.seq)).toEqual([l]);
+    expect(b.takeDue(32)).toEqual([]);
+    expect(b.takeDue(40).map((it) => it.seq)).toEqual([v]);
+  });
+
   it('refuses to take an answer that is not back', () => {
     const b = new ApplyBarrier<string>(16);
     b.issue('visit', 0, 0);
@@ -85,10 +101,13 @@ function frames(start: number, count = 8): Frames {
 }
 
 /**
- * A runner with two visit workers and a look-back worker that never answer by themselves: the
- * test delivers what they were sent (`deliver`). Every slow-loop call is logged in `calls`.
+ * A runner with `workers` visit workers (default 2) and a look-back worker that never answer by
+ * themselves: the test delivers what they were sent (`deliver`). Every slow-loop call is logged in
+ * `calls`.
  */
-function setup(o: { repeatable?: boolean; pace?: number; lookback?: boolean } = {}) {
+function setup(
+  o: { repeatable?: boolean; pace?: number; lookback?: boolean; workers?: number } = {},
+) {
   const calls: string[] = [];
   let job = 0;
   let housekeeps = 0;
@@ -130,7 +149,7 @@ function setup(o: { repeatable?: boolean; pace?: number; lookback?: boolean } = 
   const timers: { fn: () => void; cancelled: boolean }[] = [];
   const toFast: SlowToFast[] = [];
   const toMain: SlowToMain[] = [];
-  const visits = [0, 1].map((slot) => ({
+  const visits = Array.from({ length: o.workers ?? 2 }, (_, slot) => ({
     postMessage: (m: OwnerToVisit) => {
       if (m.type === 'job') sentVisits.push({ slot, bytes: m.bytes });
       if (m.type === 'keep') visitKeeps.push({ slot, mask: Array.from(m.mask) });
@@ -165,31 +184,38 @@ function setup(o: { repeatable?: boolean; pace?: number; lookback?: boolean } = 
     ...(o.lookback !== false ? { lookback: true } : {}),
     ...(o.repeatable !== false ? { repeatable: true } : {}),
   });
-  /** Send back what the workers were sent so far (`order`: as sent, or the reverse). */
+  /**
+   * Send back what the workers were sent so far (`order`: as sent, or the reverse). A visit worker
+   * answers its own jobs in the order it got them (it is one queue), so `reverse` reverses the
+   * order across workers and kinds only.
+   */
   function deliver(order: 'sent' | 'reverse'): void {
-    const v = sentVisits.splice(0);
+    const sent = sentVisits.splice(0);
+    const byWorker = [...new Set(sent.map((x) => x.slot))].reverse();
+    const v =
+      order === 'reverse' ? byWorker.flatMap((w) => sent.filter((x) => x.slot === w)) : sent;
     const l = sentLb.splice(0);
-    const answers: (() => void)[] = [
-      ...v.map(({ slot, bytes }) => () => {
-        const m: VisitToOwner = { type: 'result', session: 1, bytes, ms: 1 };
-        r.handleVisit(slot, m);
-      }),
-      ...l.map((req) => () => {
-        const n = req.items.length / 4;
-        const m: LookbackToSlow = {
-          type: 'frames',
-          session: 1,
-          id: req.id,
-          version: 1,
-          count: n,
-          cells: 0,
-          frames: new Float32Array(2 * n),
-          traces: new Float32Array(0),
-        };
-        r.handleLookback(m, 0);
-      }),
-    ];
-    if (order === 'reverse') answers.reverse();
+    if (order === 'reverse') l.reverse();
+    const visitAnswers: (() => void)[] = v.map(({ slot, bytes }) => () => {
+      const m: VisitToOwner = { type: 'result', session: 1, bytes, ms: 1 };
+      r.handleVisit(slot, m);
+    });
+    const lbAnswers: (() => void)[] = l.map((req) => () => {
+      const n = req.items.length / 4;
+      const m: LookbackToSlow = {
+        type: 'frames',
+        session: 1,
+        id: req.id,
+        version: 1,
+        count: n,
+        cells: 0,
+        frames: new Float32Array(2 * n),
+        traces: new Float32Array(0),
+      };
+      r.handleLookback(m, 0);
+    });
+    const answers =
+      order === 'reverse' ? [...lbAnswers, ...visitAnswers] : [...visitAnswers, ...lbAnswers];
     for (const a of answers) a();
   }
   return {
@@ -209,6 +235,8 @@ function setup(o: { repeatable?: boolean; pace?: number; lookback?: boolean } = 
 }
 
 const pause = () => Promise.resolve();
+/** `[p1, p2, ..., pn]`. */
+const seq = (p: string, n: number) => Array.from({ length: n }, (_, k) => `${p}${k + 1}`);
 const tick = () => new Promise<void>((res) => setTimeout(res, 0));
 
 /**
@@ -248,18 +276,41 @@ describe('SlowRunner apply barrier', () => {
   it('applies results the lag after hand-out, not on arrival', async () => {
     const t = setup();
     await t.r.handleAsync(frames(48), pause);
-    expect(t.calls.filter((c) => c.startsWith('t'))).toEqual(['t1', 't2']);
+    // Every logical slot gets a visit, in turn on two workers.
+    expect(t.calls.filter((c) => c.startsWith('t'))).toEqual(seq('t', VISIT_SLOTS));
+    expect(t.sentVisits.map((v) => v.slot)).toEqual(seq('', VISIT_SLOTS).map((_, i) => i % 2));
     t.deliver('sent');
     expect(t.calls.some((c) => c.startsWith('a') || c.startsWith('l'))).toBe(false);
-    // One batch later: not due yet (the lag is two batches).
-    await t.r.handleAsync(frames(56), pause);
-    expect(APPLY_LAG_FRAMES).toBe(16);
-    expect(t.calls.some((c) => c.startsWith('a') || c.startsWith('l'))).toBe(false);
-    // No new hand-out while both slots are out; a look-back request at every batch end.
-    expect(t.calls.filter((c) => c === 'k')).toHaveLength(2);
-    await t.r.handleAsync(frames(64), pause);
-    const i = t.calls.lastIndexOf('o71');
-    expect(t.calls.slice(i + 1, i + 6)).toEqual(['a1', 'a2', 'l2', 'p1', 't3']);
+    // Handed out at the batch end 56: look-back answers apply `APPLY_LAG_FRAMES` later, visits
+    // `VISIT_APPLY_LAG_FRAMES` later, each at its batch end however early it came.
+    expect(APPLY_LAG_FRAMES).toBeLessThan(VISIT_APPLY_LAG_FRAMES);
+    for (let start = 56; start + 8 <= 56 + VISIT_APPLY_LAG_FRAMES; start += 8) {
+      const before = t.calls.length;
+      await t.r.handleAsync(frames(start), pause);
+      t.deliver('sent');
+      const now = t.calls.slice(before);
+      const end = start + 8;
+      expect(now.some((c) => c.startsWith('l'))).toBe(end >= 56 + APPLY_LAG_FRAMES);
+      if (end < 56 + VISIT_APPLY_LAG_FRAMES) {
+        expect(now.some((c) => c.startsWith('a'))).toBe(false);
+        // No new hand-out while every slot is out.
+        expect(now.some((c) => c.startsWith('t'))).toBe(false);
+        continue;
+      }
+      // Due: applied in hand-out order, then the slots go out again.
+      const a = now.findIndex((c) => c.startsWith('a'));
+      expect(now.slice(a, a + VISIT_SLOTS)).toEqual(seq('a', VISIT_SLOTS));
+      expect(now.slice(a + VISIT_SLOTS).find((c) => c.startsWith('t'))).toBe(`t${VISIT_SLOTS + 1}`);
+    }
+  });
+
+  it('makes the same slow-loop calls on 1, 2 or 4 visit workers (fixed logical slots)', async () => {
+    const one = await drive('late', { workers: 1 });
+    const two = await drive('eager', { workers: 2 });
+    const four = await drive('late', { workers: 4 });
+    expect(one.calls.filter((c) => c.startsWith('a')).length).toBeGreaterThan(4);
+    expect(two.calls).toEqual(one.calls);
+    expect(four.calls).toEqual(one.calls);
   });
 
   it('waits at the batch end for a late result', async () => {
@@ -301,7 +352,7 @@ describe('SlowRunner apply barrier', () => {
     t.deliver('reverse');
     await end;
     const fin = t.calls.length;
-    expect(t.calls.slice(fin - 2)).toEqual(['a1', 'a2']);
+    expect(t.calls.slice(fin - VISIT_SLOTS)).toEqual(seq('a', VISIT_SLOTS));
     const libs = t.toFast.filter((m) => m.type === 'library');
     // The final library is not stamped (the fast loop is done with Discover).
     expect(libs.at(-1)).not.toHaveProperty('frame');
@@ -315,26 +366,32 @@ describe('SlowRunner apply barrier', () => {
     await tick();
     t.deliver('sent');
     await p;
-    expect(t.calls.filter((c) => c.startsWith('a'))).toEqual(['a1', 'a2']);
+    expect(t.calls.filter((c) => c.startsWith('a'))).toEqual(seq('a', VISIT_SLOTS));
     t.deliver('sent');
     // Applied on arrival now.
-    expect(t.calls.filter((c) => c.startsWith('a'))).toEqual(['a1', 'a2', 'a3', 'a4']);
+    expect(t.calls.filter((c) => c.startsWith('a'))).toEqual(seq('a', 2 * VISIT_SLOTS));
     const status = t.toMain.filter((m) => m.type === 'status').at(-1);
     expect(status?.type === 'status' && status.status.repeatable?.lostAt).toBe(56);
   });
 
-  it('applies on arrival when the run is not repeatable, or at Max', async () => {
-    for (const o of [{ repeatable: false }, { pace: 0 }]) {
-      const t = setup(o);
-      await t.r.handleAsync(frames(48), pause);
-      t.deliver('sent');
-      expect(t.calls.filter((c) => c.startsWith('a'))).toEqual(['a1', 'a2']);
-      const a = await drive('eager', o);
-      const b = await drive('late', o);
-      // (Without the barrier the arrival schedule shows in the calls.)
-      expect(b.calls).not.toEqual(a.calls);
-      expect(a.toFast.some((m) => m.type === 'library' && m.frame !== undefined)).toBe(false);
-    }
+  it('holds the barrier at Max as at a target speed', async () => {
+    const paced = await drive('late', { pace: 30 });
+    const max = await drive('eager', { pace: 0 });
+    expect(max.calls).toEqual(paced.calls);
+    expect(max.toFast.some((m) => m.type === 'library' && m.frame !== undefined)).toBe(true);
+  });
+
+  it('applies on arrival when the run is not frame-indexed (a live stream)', async () => {
+    const o = { repeatable: false };
+    const t = setup(o);
+    await t.r.handleAsync(frames(48), pause);
+    t.deliver('sent');
+    expect(t.calls.filter((c) => c.startsWith('a'))).toEqual(['a1', 'a2']);
+    const a = await drive('eager', o);
+    const b = await drive('late', o);
+    // (Without the barrier the arrival schedule shows in the calls.)
+    expect(b.calls).not.toEqual(a.calls);
+    expect(a.toFast.some((m) => m.type === 'library' && m.frame !== undefined)).toBe(false);
   });
 });
 
@@ -369,13 +426,13 @@ describe('SlowRunner apply barrier: look-back requests', () => {
     expect(seen()).toEqual([]);
     t.deliver('sent');
     await t.r.handleAsync(frames(64), pause);
-    expect(seen()).toEqual(['l2']);
+    expect(seen()).toEqual([`l${VISIT_SLOTS}`]);
     expect(t.released).toHaveLength(1);
     const sent = t.sentLb.splice(0);
     t.deliver('sent');
     t.sentLb.push(...sent);
     await t.r.handleAsync(frames(72), pause);
-    expect(seen()).toEqual(['l2', 'l2']);
+    expect(seen()).toEqual([`l${VISIT_SLOTS}`, `l${VISIT_SLOTS}`]);
     expect(t.released).toHaveLength(2);
     // Two out on the worker again (the ones sent at 64 and 72, after library 1 at 64).
     expect(t.sentLb.map((q) => [q.id, q.version])).toEqual([
@@ -401,45 +458,56 @@ describe('SlowRunner apply barrier: look-back requests', () => {
     expect(t.sentLb.every((q) => q.pins === undefined)).toBe(true);
   });
 
-  it('a timed-out request is not waited for; the other one out is still applied', async () => {
+  it('starts no timeout; a failed look-back worker ends the wait and is recorded', async () => {
     const t = setup({ lookback: true });
     await t.r.handleAsync(frames(48), pause);
     await t.r.handleAsync(frames(56), pause);
-    const [a, b] = t.sentLb.splice(0);
+    expect(t.timers).toHaveLength(0);
+    t.sentLb.splice(0);
     t.deliver('sent');
-    // The first request's timeout fires before its answer comes; the second is answered.
-    t.timers[0].fn();
-    t.r.handleLookback(answer(b), 0);
-    // Its late answer is ignored, and its buffer goes back.
-    t.r.handleLookback(answer(a), 0);
-    expect(t.released).toHaveLength(1);
-    await t.r.handleAsync(frames(64), pause);
-    await t.r.handleAsync(frames(72), pause);
-    expect(t.calls.filter((c) => c.startsWith('l'))).toEqual(['l2']);
+    // The batch at 64 waits for the request sent at 48, which never comes.
+    let done = false;
+    const p = t.r.handleAsync(frames(64), pause).then(() => {
+      done = true;
+    });
+    await tick();
+    expect(done).toBe(false);
+    // The worker crashed: the main thread says so; the batch goes on without its answers.
+    t.r.lookbackWorkerFailed(1, 'Look-back worker 0 crashed.');
+    await p;
+    expect(t.calls.filter((c) => c.startsWith('l'))).toEqual([]);
     const status = t.toMain.filter((m) => m.type === 'status').at(-1);
-    expect(status?.type === 'status' && status.status.lookback?.error).toMatch(/no answer/);
+    expect(status?.type === 'status' && status.status.lookback?.error).toMatch(/crashed/);
+    expect(status?.type === 'status' && status.status.drops).toEqual([
+      { cause: 'worker-failed', frame: 72 },
+    ]);
   });
 
-  it("at Discover's end drops the answers held and gives their buffers back", async () => {
+  it("at Discover's end waits for the answers out and applies them in order", async () => {
     const t = setup({ lookback: true });
     await t.r.handleAsync(frames(48), pause);
     await t.r.handleAsync(frames(56), pause);
     const [a, b] = t.sentLb.splice(0);
-    t.r.handleLookback(answer(a), 0);
+    t.r.handleLookback(answer(b), 0);
     t.deliver('sent');
-    const end = t.r.handleAsync({ type: 'end', session: 1 }, pause);
+    let ended = false;
+    const end = t.r.handleAsync({ type: 'end', session: 1 }, pause).then(() => {
+      ended = true;
+    });
     await tick();
+    // `a` is not back: the end waits for it.
+    expect(ended).toBe(false);
+    t.r.handleLookback(answer(a), 0);
     // (Only the visits: the Final settle's requests are not this test's.)
     t.sentLb.splice(0);
     t.deliver('sent');
     await end;
-    // `a` held: dropped and given back; `b` comes after the end: ignored, given back too.
-    expect(t.released).toHaveLength(1);
-    t.r.handleLookback(answer(b), 0);
+    // Both observed, in request order, and both buffers back.
+    expect(t.calls.filter((c) => c.startsWith('l'))).toEqual([
+      `l${VISIT_SLOTS}`,
+      `l${VISIT_SLOTS}`,
+    ]);
     expect(t.released).toHaveLength(2);
-    expect(t.calls.filter((c) => c.startsWith('l'))).toEqual([]);
-    // Neither timeout is still running.
-    expect(t.timers.slice(0, 2).every((x) => x.cancelled)).toBe(true);
   });
 });
 
@@ -629,6 +697,78 @@ describe('FastLoop stamped libraries', () => {
       .map((c) => c[0] as FastToSlow)
       .filter((m) => m.type === 'frames');
     expect(sent.at(-1)).toMatchObject({ lateLibraries: 1 });
+  });
+
+  it('waiting for a forward buffer, no batch is dropped and no stamped library is late', async () => {
+    const swaps: number[] = [];
+    const backend: TraceBackend = {
+      libraryFromBytes: (bytes) => fakeTraceLibrary(bytes[0], [1]),
+      newEngine(l) {
+        swaps.push(l.version);
+        return {
+          setLibrary: (n) => swaps.push(n.version),
+          processFrames: (_f, count) => new Float32Array(count),
+          lastBackground: () => new Float32Array(0),
+          free() {},
+        };
+      },
+    };
+    const posted: Frames[] = [];
+    const fl = new FastLoop(
+      {
+        width: 2,
+        height: 2,
+        batchSize: 8,
+        session: 5,
+        params: DEFAULT_PARAMS,
+        poolSize: 2,
+        qc: false,
+        repeatable: true,
+      },
+      { postMessage: (m: FastToSlow) => void (m.type === 'frames' && posted.push(m)) },
+      backend,
+    );
+    const calibration = {
+      fovMask: () => new Uint8Array(4).fill(1),
+      noiseSigma: () => new Float32Array(4).fill(1),
+    };
+    // A slow worker that answers each batch a few ticks later, as slowly as it likes: a library
+    // stamped at the batch's end, then the ack (the order on the real port).
+    let version = 1;
+    const slow = (m: Frames) =>
+      setTimeout(() => {
+        fl.handleSlow({
+          type: 'library',
+          session: 5,
+          version: ++version,
+          bytes: Uint8Array.of(version),
+          frame: m.start + m.count,
+        });
+        fl.handleSlow({
+          type: 'ack',
+          session: 5,
+          frames: m.frames,
+          start: m.start,
+          count: m.count,
+          observed: m.count,
+        });
+      }, 3);
+    const px = new Float32Array(32);
+    let waited = 0;
+    for (let s = 48; s < 48 + 8 * 20; s += 8) {
+      const room = fl.forwardRoom();
+      if (room) {
+        waited++;
+        await room;
+      }
+      const sent = posted.length;
+      const batch = fl.process(px, s, 8, calibration);
+      expect(batch.droppedFrames).toBe(0);
+      for (const m of posted.slice(sent)) slow(m);
+    }
+    expect(waited).toBeGreaterThan(5);
+    expect(posted.every((m) => m.lateLibraries === undefined)).toBe(true);
+    fl.dispose();
   });
 
   it('adopts an unstamped library at the next batch, as before', () => {

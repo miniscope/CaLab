@@ -333,6 +333,36 @@ describe('VisitRateGovernor', () => {
     }
   });
 
+  it('never holds on the frame-indexed schedule, where visits per frame do not rise as the run slows', () => {
+    // A small field: one zone, so one visit is out at a time and a visit applies 32 frames after
+    // hand-out: about 1/32 visits per frame read at any speed, below the floor.
+    const gov = new VisitRateGovernor('on', VISIT_RATE, 'fixed', true);
+    let t = 0;
+    let read = 0;
+    for (let i = 0; i < 400; i++) {
+      t += 250;
+      read += 50;
+      const change = gov.update({
+        now: t,
+        framesRead: read,
+        observed: read,
+        visits: Math.floor(read / 32),
+        cappedFrames: 0,
+        dueTiles: 1,
+        userFps: 0,
+      });
+      expect(change).toBeNull();
+    }
+    expect(gov.fps).toBeNull();
+    expect(gov.visitMaxFps).toBeNull();
+    const summary = gov.summary();
+    expect(summary.mode).toBe('on');
+    expect(summary.held_s).toBe(0);
+    expect(summary.min_hold_fps).toBeNull();
+    expect(summary.achieved_visits_per_frame!).toBeLessThan(VISIT_RATE.floor);
+    expect(summary.below_floor_s).toBeGreaterThan(0);
+  });
+
   it('waits for the warm-up before acting', () => {
     const gov = new VisitRateGovernor('on');
     for (let i = 1; i <= 20; i++) {

@@ -180,9 +180,7 @@ Discover 26 s left · whole run about 2 min`; a live stream has no "/"). Times l
 - **Speed**: the running stage's speed now (Discover's frames per second, the Final
   settle's re-read rate, Extract's rate), on a fixed log scale from 10 to 500 fps. The
   black tick is the target (none at Max), the grey tick the floor (the slowest speed that
-  still gains anything). It turns amber with ⚠ while Discover is held slower than your
-  Speed setting to keep its visit rate up. A grey dash while paused and once the run is
-  done.
+  still gains anything). A grey dash while paused and once the run is done.
 - **CPU**: one square per CPU thread the browser reports (a meter above 32 threads), as
   many filled, in the running stage's colour, as cala's workers kept busy over the last
   second, and the figure ("5.8 of 18 busy", or "idle"). A browser cannot read other
@@ -304,7 +302,7 @@ to a live stream does not start a run. It shows the **setup page**, from top to 
   **Cell body diameter**; **Fine-tune** (folded) holds the footprint spread and **Custom
   optics** (folded) the microscope's sensor and lens values.
   **Advanced** holds **Process at half resolution (2 × 2)**, detection and merging details,
-  plus Speed and Repeatable for recordings. The camera paces a live stream.
+  plus Speed for recordings. The camera paces a live stream.
 - **The run bar**, which stays at the bottom of the window however far the page is scrolled:
   what will run (sessions, frames, recording length, the stages in order, the speed, the
   footprint) and **Run** (one session) or **Run plan** (several). When the run cannot start,
@@ -430,18 +428,16 @@ the stages that will run, in order. The settings are grouped:
   recording as they are, with their ids, then Extract). The cells are aligned to the new
   session first; cells that leave the frame are dropped and counted, and the run page shows
   the source, the cells kept and the shift.
-- **Repeatable runs** (under **Speed**; off by default): **Repeatable** on makes two runs of
-  the same recording with the same settings at a target speed give identical results. The
-  run applies its results at fixed points in the frames and waits there for a late one, so
-  the Final settle can be noticeably slower on long recordings (about +40 % on a 10-file
-  30 fps recording). It has no effect at **Max** or on a live stream (the field is greyed
-  out for a stream). It is saved and loaded with config files and project defaults, and the
-  run file records it with where it came from (`config.sources`). If a repeatable run could
-  not keep its guarantee (it was at Max for a while, the fast loop dropped a batch, the
-  flat-field estimator stopped answering), the run record says so in
-  `settings.repeatable_result` with the cause and the frame. A second run of the same
-  recording starts from the flat-field map the first one stored, so it can still differ from
-  the first.
+- **Repeatable results.** A recording always gives the same results for the same settings,
+  at any speed and on a faster or slower machine: each frame gets a fixed amount of
+  refinement and look-back work, handed out and applied at fixed frames, and the run waits
+  for it instead of skipping it. A slower machine takes longer; it does not find fewer cells.
+  **Speed** only caps how fast the run may go. If a run could not keep this (a worker
+  crashed, the flat-field estimator failed), the run record says so in
+  `settings.repeatable_result` with the cause and the frame. A live stream is paced by its
+  camera and can skip work when the machine falls behind, so its results can differ between
+  runs. A second run of the same recording starts from the flat-field map the first one
+  stored, so it can still differ from the first.
 
 A setting that is not its default shows where it came from (**set** here, **file**,
 **preset**, or **project**, **step** or **stream** for a value the project gives: see below) and a ↺ to

@@ -391,12 +391,8 @@ describe('App', () => {
     expect(
       root.querySelector('[data-testid="params-advanced"] [data-testid="setup-speed"]'),
     ).not.toBeNull();
-    // Repeatable sits under Speed, off by default (the schema's default), with its note.
-    const repeatable = root.querySelector<HTMLInputElement>('[data-testid="repeatable-toggle"]');
-    expect(repeatable?.checked).toBe(false);
-    expect(root.querySelector('[data-testid="repeatable-note"]')?.textContent).toContain(
-      'No effect at Max',
-    );
+    // A recording always runs on the frame-indexed schedule: there is no Repeatable switch.
+    expect(root.querySelector('[data-testid="repeatable-toggle"]')).toBeNull();
     // Run opens the run page, which starts at once.
     run(root);
     await vi.waitFor(() => expect(fake.startPipeline).toHaveBeenCalledTimes(1));

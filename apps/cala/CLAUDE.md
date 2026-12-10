@@ -51,7 +51,10 @@ Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
   dropped; keep that when adding messages.
 - Large buffers are transferred, and pooled buffers come back as `free` acks; never read a buffer
   after transferring it.
-- Workers talk over `MessagePort`s the main thread wires; the fast loop never waits for the slow loop.
+- Workers talk over `MessagePort`s the main thread wires. A recording runs on the frame-indexed
+  schedule (`RunCells.repeatable`): the fast loop waits for a free forward buffer, the slow worker
+  waits at its apply barrier and stage A waits for the flat-field map due, so every result depends
+  on the data only. A live stream never waits for the slow loop: it drops batches instead.
 
 ## Rules the code must respect
 
@@ -65,8 +68,9 @@ Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
   assumed rate.
 - **Footprints have no size caps, spatial penalties or sparsity penalties.** A footprint is a
   contiguous single-peaked somatic blob by definition, not by penalty.
-- **Converge, don't gate.** Early false cells are tolerated and pruned with accumulating evidence;
-  the fast loop is never blocked by the slow loop.
+- **Converge, don't gate.** Early false cells are tolerated and pruned with accumulating evidence.
+  On a live stream the fast loop is never blocked by the slow loop; on a recording the frame loop
+  runs at the pace of its slowest consumer, so a slow machine takes longer but finds the same cells.
 - **Reproducibility record in every export.** A new setting, tunable or URL flag that changes
   results is added to the run record (`src/lib/run-provenance.ts`) and `apps/cala/docs/run-record.md`.
 - **Raw data is read-only.** Results go to the project's `calab-project/` tree, never into raw folders.

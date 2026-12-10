@@ -25,6 +25,8 @@ import {
   type RunRecordSources,
 } from '../lib/run-provenance.ts';
 import type { StageRun } from '../lib/run-stages.ts';
+import { DEFAULT_RUN } from './params-fixtures.ts';
+import { VISIT_APPLY_LAG_FRAMES, VISIT_SLOTS } from '../lib/apply-barrier.ts';
 import { DEV_PAGE_FLAGS, KNOWN_FLAGS, urlFlags } from '../lib/page-flags.ts';
 
 /** A loosely typed JSON document, for reading the record in assertions. */
@@ -366,24 +368,60 @@ describe('gatherRunRecord', () => {
     });
   });
 
-  it('a repeatable run records whether it stayed repeatable, and why not', () => {
-    const run = (pipe: object, slow: object | null) =>
-      gatherRunRecord({
+  it('a frame-indexed run records its schedule, its fixed work per frame, and whether it stayed repeatable', () => {
+    const run = (pipe: object, slow: object | null, counters: object | null = null) => {
+      const trace = new RunTrace();
+      if (counters) trace.counters = () => counters as never;
+      return gatherRunRecord({
         ...gatherSources(),
         pipeline: { ...gatherSources().pipeline, repeatableRun: () => true, ...pipe },
+        params: () => DEFAULT_RUN,
         slowStatus: () => slow,
+        trace,
       } as never) as Rec;
-    // Kept: paced throughout, no barrier lost, no flat-field loss.
-    const kept = run({ paceFps: () => 30 }, { repeatable: { lateLibraries: 0, lostAt: null } });
-    expect(kept.settings).toMatchObject({
-      repeatable: true,
-      repeatable_result: { repeatable: true, lost: [] },
+    };
+    // Kept at a target speed and at Max alike: the speed is never a cause.
+    for (const paceFps of [() => 30, () => 0]) {
+      const kept = run({ paceFps }, { repeatable: { lateLibraries: 0, lostAt: null } });
+      expect(kept.settings).toMatchObject({
+        schedule: 'frame-indexed',
+        repeatable: true,
+        repeatable_result: { repeatable: true, lost: [] },
+      });
+    }
+    const counted = run({}, null, {
+      processed: 800,
+      observed: 800,
+      forwardDrops: 0,
+      forwardWaits: 12,
+      forwardWaitMs: 3400,
+      barrierWaits: 5,
+      barrierWaitMs: 250,
+      lookbackEarned: 1600,
+      lookbackHanded: 1600,
     });
-    // At Max the setting asks, but the run cannot keep it.
-    const max = run({}, null);
-    expect(max.settings).toMatchObject({
-      repeatable: true,
-      repeatable_result: { repeatable: false, lost: [{ cause: 'max', frame: 0 }] },
+    const work = counted.work as Record<string, Record<string, unknown>>;
+    expect(work.per_frame).toEqual({
+      visit_rate: DEFAULT_RUN.params.discover.visit.target,
+      visit_cap_ratio: 1,
+      visit_slots: VISIT_SLOTS,
+      lookback_rate: 2,
+      lookback_lanes: 1,
+      visit_apply_lag_frames: VISIT_APPLY_LAG_FRAMES,
+      lookback_apply_lag_frames: 16,
+      flat_apply_lag_frames: 128,
+      settle_visit_slots: VISIT_SLOTS,
+    });
+    expect(work.realised.waits).toEqual({
+      forward: { count: 12, s: 3.4 },
+      barrier: { count: 5, s: 0.25 },
+    });
+    expect(work.realised.lookback_delivered).toEqual({
+      rate: 2,
+      earned: 1600,
+      handed: 1600,
+      discover_frames: 800,
+      per_frame: 2,
     });
     // A lost barrier and a lost flat-field schedule, each with its frame.
     const lost = run(
@@ -403,53 +441,44 @@ describe('gatherRunRecord', () => {
       pipeline: { ...gatherSources().pipeline, repeatableRun: () => false },
     } as never) as Rec;
     expect(off.settings.repeatable).toBe(false);
+    expect(off.settings.schedule).toBe('arrival');
     expect(off.settings.repeatable_result).toBeUndefined();
+    expect((off.work as Record<string, unknown>).per_frame).toBeNull();
   });
 
-  it('repeatableResult: Auto, a Max stretch and late libraries', () => {
-    expect(
-      repeatableResult({ speedMode: 'auto', targetSpeed: [], slow: null, frameWorker: [] }),
-    ).toEqual({ repeatable: false, lost: [{ cause: 'auto', frame: null }] });
+  it('repeatableResult: the speed is never a cause; late libraries and a lost barrier are', () => {
+    expect(repeatableResult({ slow: null, frameWorker: [] })).toEqual({
+      repeatable: true,
+      lost: [],
+    });
     expect(
       repeatableResult({
-        speedMode: 'fixed',
-        targetSpeed: [
-          { frame: 0, fps: 30 },
-          { frame: 500, fps: 0 },
-        ],
-        slow: { lateLibraries: 2, lostAt: null },
-        frameWorker: [],
+        slow: { lateLibraries: 2, lostAt: 800 },
+        frameWorker: [{ cause: 'flat-field', frame: 960 }],
       }),
     ).toEqual({
       repeatable: false,
       lost: [
-        { cause: 'max', frame: 500 },
+        { cause: 'barrier', frame: 800 },
         { cause: 'late-libraries', frame: null, count: 2 },
+        { cause: 'flat-field', frame: 960 },
       ],
     });
   });
 
-  it('repeatableResult: dropped look-back and settle work, each with its frame', () => {
+  it('repeatableResult: failed look-back and settle work, each with its frame', () => {
     expect(
       repeatableResult({
-        speedMode: 'fixed',
-        targetSpeed: [{ frame: 0, fps: 30 }],
         slow: {
           lateLibraries: 0,
           lostAt: null,
-          drops: [
-            { cause: 'lookback-timeout', frame: 640 },
-            { cause: 'worker-failed', frame: 904 },
-          ],
+          drops: [{ cause: 'worker-failed', frame: 904 }],
         },
         frameWorker: [],
       }),
     ).toEqual({
       repeatable: false,
-      lost: [
-        { cause: 'lookback-timeout', frame: 640 },
-        { cause: 'worker-failed', frame: 904 },
-      ],
+      lost: [{ cause: 'worker-failed', frame: 904 }],
     });
   });
 

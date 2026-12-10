@@ -283,6 +283,12 @@ export interface LookbackStatus {
   pushed: number;
   heldOut: number;
   dropped: number;
+  /**
+   * Look-back frames Discover's observed frames earned at the look-back rate (`lookback.rate` per
+   * frame; absent: not counted). Idle budget is not banked, so `earned - requested` is what no cell
+   * needed (plus less than one frame of credit in hand).
+   */
+  earned?: number;
   /** Cell births noted, and cells that still need look-back frames. */
   births: number;
   inNeed: number;

@@ -47,8 +47,8 @@ export interface PageFlags {
   /** `?debug&gpucheck=N`: GPU factors of the first N windows against the CPU's (NaN: not set; applied only when > 0). */
   gpucheck: number;
   /**
-   * `?debug&repeatable=0|1`: every start is not / is repeatable, over the params'
-   * `compute.repeatable` (null: not set, the params decide).
+   * `?debug&repeatable=0|1`: a recording runs with results applied on arrival (`0`) or on the
+   * frame-indexed schedule (`1`, the default; null: not set).
    */
   repeatable: boolean | null;
   /** `?debug&visitrate=off|auto|...` (null: not set). */
