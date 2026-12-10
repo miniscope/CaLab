@@ -38,6 +38,12 @@ export interface AppParamsSpec {
    * Absent, or a version not listed: only `version` is read.
    */
   dropped?: Readonly<Record<number, readonly string[]>>;
+  /**
+   * Per older version it reads, a rewrite of its params into this version's meaning, applied
+   * before `dropped`: for a field whose value this version carries in another field. Pure; it
+   * returns the params it is given when nothing applies.
+   */
+  migrate?: Readonly<Record<number, (params: Record<string, unknown>) => Record<string, unknown>>>;
 }
 
 /** What an app registers. */
@@ -80,7 +86,7 @@ export function appArtifact(spec: AppSpec, name: string): AppArtifact {
 
 /**
  * `params` of layout `version` as the app's current layout (`AppParamsSpec.dropped`): as they are
- * at the current version, without the dropped fields at an older version it lists, else null (a
+ * at the current version, migrated (`AppParamsSpec.migrate`) and without the dropped fields at an older version it lists, else null (a
  * version it does not read).
  */
 export function paramsAtVersion(
@@ -91,7 +97,7 @@ export function paramsAtVersion(
   if (version === spec.params.version) return params;
   const gone = typeof version === 'number' ? spec.params.dropped?.[version] : undefined;
   if (!gone) return null;
-  let out = params;
+  let out = spec.params.migrate?.[version as number]?.(params) ?? params;
   for (const ptr of gone) out = deleteAt(out, ptr);
   return out;
 }

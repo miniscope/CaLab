@@ -99,7 +99,6 @@ import {
 } from './lib/recent-projects.ts';
 import { LIBRARY_MODE_LABEL } from './lib/session-run.ts';
 import { createLookbackClient } from './lib/lookback-client.ts';
-import { lookbackRateUsed } from './lib/lookback-level.ts';
 import type { ReplayInputs } from './lib/replay-frames.ts';
 import type { LookbackSource } from './workers/lookback-types.ts';
 import { PACE_SLACK } from './lib/frame-pacer.ts';
@@ -333,7 +332,7 @@ const App: Component = () => {
       }),
     );
   }
-  // `?lookback=0` holds `lookback.enabled` off for every start, over the setting: the Look-back
+  // `?lookback=0` holds `lookback.rate` at 0 for every start, over the setting: the Look-back
   // level Off (Discover's look-back reads nothing; the Final settle runs).
   if (flags.lookbackOff)
     pipeline.forceLookbackOff('Look-back Off: set by the page address (?lookback=0).');
@@ -913,7 +912,6 @@ const App: Component = () => {
       flatEnabled: pipeline.flatEnabled,
       discover: pipeline.discover,
       residual: pipeline.residual,
-      lookback: pipeline.lookback,
       lookbackRun: pipeline.lookbackRun,
       repeatableRun: pipeline.repeatableRun,
       repeatableLost: pipeline.repeatableLost,
@@ -958,7 +956,7 @@ const App: Component = () => {
           jointUpdate: e?.slow_loop.joint_update ?? null,
           jointSign: e?.slow_loop.joint_sign_rule ?? null,
           mergeGuardMinSep: e ? (e.slow_loop.merge_guard_min_sep ?? Infinity) : null,
-          rate: e ? lookbackRateUsed(e.lookback.enabled, e.lookback.rate) : null,
+          rate: e?.lookback.rate ?? null,
           maxFrames: e?.lookback.max_frames ?? null,
         },
         pacer: { PACE_BATCH, PACE_SLACK },
@@ -1451,7 +1449,6 @@ const App: Component = () => {
         if (a.flatField !== undefined) pipeline.setFlatEnabled(a.flatField);
         if (a.discover !== undefined) pipeline.setDiscover(a.discover);
         if (a.lookbackLevel !== undefined) pipeline.setLookbackLevel(a.lookbackLevel);
-        else if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
         if (a.lookbackRate !== undefined) pipeline.setLookbackRate(a.lookbackRate);
         if (a.finalSettleLevel !== undefined) pipeline.setFinalSettleLevel(a.finalSettleLevel);
         if (a.smoothPlayback !== undefined) pipeline.setSmoothPlayback(a.smoothPlayback);

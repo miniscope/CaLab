@@ -51,7 +51,7 @@ pub struct JsSlowLoop {
     traces: FrameTraces,
     /// Held-out decision per stream frame (`observe` with `stream`).
     held: HeldOutRecord,
-    /// Look-back (concurrent Refine; on when the params' `lookback.enabled`).
+    /// Look-back (concurrent Refine; reads no frame at the params' `lookback.rate` 0).
     lookback: Option<LookBack>,
     /// The params' Discover visit schedule (`setVisitSchedule` installs it).
     visit: VisitSchedule,
@@ -203,7 +203,7 @@ impl JsSlowLoop {
     /// `fov` and `noise` (per-pixel σ of the preprocessed frames) come from
     /// the preprocessor, which must have been built from the same `params`
     /// (the slow loop's flattening copies its). The loop always has
-    /// look-back, at the params' rate (0 with `lookback.enabled` off), so
+    /// look-back, at the params' rate (0 reads none), so
     /// `observe` needs the stream index of every frame (its held-out
     /// decision is recorded).
     #[wasm_bindgen(constructor)]

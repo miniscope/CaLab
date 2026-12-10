@@ -504,6 +504,15 @@ describe('app registry', () => {
       a: 1,
       b: { kept: 4 },
     });
+    const migrating: AppSpec = {
+      ...spec,
+      params: {
+        ...spec.params,
+        migrate: { 1: (q) => (q.a === 1 ? { ...q, b: { new: 9 } } : q) },
+      },
+    };
+    expect(paramsAtVersion(migrating, 1, { a: 1, b: { old: 3 } })).toEqual({ a: 1, b: { new: 9 } });
+    expect(paramsAtVersion(migrating, 1, { a: 2, b: { old: 3 } })).toEqual({ a: 2 });
     expect(paramsAtVersion(spec, 2, { gone: 1 })).toEqual({ gone: 1 });
     expect(paramsAtVersion(spec, 0, {})).toBeNull();
     expect(paramsAtVersion(spec, '1', {})).toBeNull();

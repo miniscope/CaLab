@@ -44,7 +44,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A params file of any other
 /// `params_version` is refused: params are never migrated.
-pub const PARAMS_VERSION: u32 = 11;
+pub const PARAMS_VERSION: u32 = 12;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -1413,13 +1413,6 @@ impl Default for Churn {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Lookback {
-    /// Re-read earlier frames for each new cell (a live stream reads them from its factors). Off
-    /// reads none, as `rate` 0; the Final settle runs either way.
-    #[schemars(
-        title = "Look-back",
-        extend("x-unit" = "none", "x-level" = "main")
-    )]
-    pub enabled: bool,
     /// How far before a cell's birth its frames are re-read.
     #[schemars(
         title = "Look-back horizon",
@@ -1427,11 +1420,12 @@ pub struct Lookback {
         extend("x-unit" = "s", "x-level" = "advanced", "x-when" = "lookback")
     )]
     pub horizon_s: f64,
-    /// Look-back frames read per Discover frame.
+    /// Look-back frames read per Discover frame: re-reads of earlier frames for each new cell (a
+    /// live stream reads them from its factors). 0 reads none; the Final settle runs at any rate.
     #[schemars(
-        title = "Look-back rate",
+        title = "Look-back",
         range(min = 0.0, max = 64.0),
-        extend("x-unit" = "ratio", "x-level" = "internal", "x-when" = "lookback")
+        extend("x-unit" = "ratio", "x-level" = "main")
     )]
     pub rate: f64,
 }
@@ -1439,7 +1433,6 @@ pub struct Lookback {
 impl Default for Lookback {
     fn default() -> Lookback {
         Lookback {
-            enabled: true,
             horizon_s: 150.0,
             // See tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
             rate: 1.0,
