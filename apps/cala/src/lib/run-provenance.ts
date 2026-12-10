@@ -274,10 +274,9 @@ export interface RunCounters {
   /** Batch ends the slow worker waited at its apply barrier, and the wait, ms (absent: not a frame-indexed run). */
   barrierWaits?: number;
   barrierWaitMs?: number;
-  /** Discover's look-back frames earned at its rate, handed out and observed (`LookbackStatus`; absent: no look-back). */
+  /** Discover's look-back frames earned at its rate and handed out (`LookbackStatus`; absent: no look-back). */
   lookbackEarned?: number;
   lookbackHanded?: number;
-  lookbackObserved?: number;
   /** Pacer: lateness dropped at re-anchors (ms) and the re-anchors (null: it never paced). */
   paceLateMs: number | null;
   paceReanchors: number | null;
@@ -532,15 +531,14 @@ export interface RealisedWork {
   };
   /**
    * Discover's need-driven look-back as delivered (null: look-back off or not reported): the
-   * rate asked (`lookback.rate`), frames its observed frames earned at that rate, frames handed out
-   * and observed, and the frames handed out per observed Discover frame. Idle budget is not banked:
+   * rate asked (`lookback.rate`), frames its observed frames earned at that rate, frames handed
+   * out, and the frames handed out per observed Discover frame. Idle budget is not banked:
    * `earned - handed` is what no cell needed.
    */
   lookback_delivered?: {
     rate: number;
     earned: number;
     handed: number;
-    observed: number;
     discover_frames: number;
     per_frame: number | null;
   } | null;
@@ -600,7 +598,6 @@ export function lookbackDelivered(
     rate,
     earned: n.lookbackEarned,
     handed: n.lookbackHanded,
-    observed: n.lookbackObserved ?? 0,
     discover_frames: frames ?? 0,
     per_frame: frames && frames > 0 ? n.lookbackHanded / frames : null,
   };

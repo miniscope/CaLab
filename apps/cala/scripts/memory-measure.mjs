@@ -64,7 +64,9 @@
  *   names need a WASM build that keeps its name section: add `-g` to the `wasm-opt` list in
  *   `crates/cala/Cargo.toml` locally and rebuild; release builds strip it.
  *   At Extract's end every run logs `EXTRACT_INFO` (seconds, cells, route) and writes the final
- *   library (`<tag>-library.bin`) and the motion and flicker record (`<tag>-record.json`).
+ *   library (`<tag>-library.bin`) and the motion and flicker record (`<tag>-record.json`). Every
+ *   run writes its run record at the end (`<tag>-runrecord.json`, as `__cala.runRecord()` gives
+ *   it), and `--detlog` saves the determinism log at Look-back Off too, once the Final settle ends.
  *
  * Opens `<folder>` through the folder input with `?debug`. With `--single` it is one recording
  * folder. Otherwise (`--project`, the default) it is a parent of several session folders: the
@@ -1226,6 +1228,7 @@ while (!stop) {
       L(`DISCOVER_DONE ${r.t.toFixed(1)}s`);
       await saveLibrary('live');
       await saveLibrary('final');
+      if (detlog) await saveDetlog();
       stop = 'done';
     }
     if (r.st?.pst === 'error') stop = 'error';
@@ -1273,6 +1276,9 @@ while (!stop) {
 }
 L('STOP ' + stop);
 await saveWork();
+// The run record as an export would write it (`__cala.runRecord`), as `<tag>-runrecord.json`.
+const record = await page.evaluate(() => window.__cala.runRecord?.() ?? null).catch(() => null);
+if (record) writeFileSync(join(out, `${tag}-runrecord.json`), JSON.stringify(record));
 const readouts = await page
   .$$eval('.cala-readout', (els) => els.map((e) => e.textContent?.trim()).filter(Boolean))
   .catch(() => []);

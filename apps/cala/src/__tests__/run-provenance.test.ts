@@ -398,7 +398,6 @@ describe('gatherRunRecord', () => {
       barrierWaitMs: 250,
       lookbackEarned: 1600,
       lookbackHanded: 1600,
-      lookbackObserved: 1584,
     });
     const work = counted.work as Record<string, Record<string, unknown>>;
     expect(work.per_frame).toEqual({
@@ -419,7 +418,6 @@ describe('gatherRunRecord', () => {
       rate: 2,
       earned: 1600,
       handed: 1600,
-      observed: 1584,
       discover_frames: 800,
       per_frame: 2,
     });

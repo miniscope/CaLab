@@ -146,7 +146,6 @@ export function createWorkReadout(deps: WorkReadoutDeps) {
               ? {
                   lookbackEarned: st.lookback.earned,
                   lookbackHanded: st.lookback.requested,
-                  lookbackObserved: st.lookback.pushed,
                 }
               : {}),
             paceLateMs: ps?.lateMs ?? null,
