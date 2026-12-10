@@ -1,10 +1,10 @@
 // @vitest-environment node
 /**
  * A run's export, loaded back with Load config, starts the same run: the same resolved params
- * and fingerprint, and the Speed block the run started at, whatever the loading page's Speed
- * block held before.
+ * and fingerprint, and the playback speed the run started at, whatever the loading page held.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
+import { CALA_PARAMS_VERSION } from '../params/schema.ts';
 import { isRefusal, readConfigJson } from '../lib/config-file.ts';
 import { resolveRunParams } from '../lib/params-handle.ts';
 import type { PipelineOptions } from '../lib/pipeline-plan.ts';
@@ -58,61 +58,67 @@ function exportedRunFile(store: PipelineStore, run: RunParams): unknown {
   return JSON.parse(JSON.stringify(file)) as unknown;
 }
 
-/** The loading page: a Speed block at Fixed 120 fps, with other values remembered for each mode. */
-function otherSpeed(s: PipelineStore): void {
-  s.setSpeedParam('curve', 'find-fast', 'setting');
-  s.setSpeedParam('auto_budget', 0.5, 'setting');
-  s.setPaceFps(120, 'setting');
-}
+const PLAYBACK = '/compute/playback';
 
-const CASES: [string, (s: PipelineStore) => void][] = [
-  ['Fixed 45 fps', (s) => s.setPaceFps(45, 'setting')],
-  // The default Fixed target: the export does not name it, so the load must not keep 120.
-  ['Fixed 30 fps', (s) => s.setPaceFps(30, 'setting')],
-  [
-    'Curve, step down',
-    (s) => {
-      s.setSpeedParam('curve', 'step-down', 'setting');
-      s.setSpeedParam('mode', 'curve', 'setting');
-    },
-  ],
-  [
-    'Auto, +200 %',
-    (s) => {
-      s.setSpeedParam('auto_budget', 2, 'setting');
-      s.setSpeedParam('mode', 'auto', 'setting');
-    },
-  ],
-  ['Max', (s) => s.setPaceFps(0, 'setting')],
+const CASES: [string, string][] = [
+  ['Off (full speed)', 'off'],
+  ['1x', '1x'],
+  ['2x', '2x'],
+  ['4x', '4x'],
 ];
 
 describe('export, then Load config', () => {
-  it.each(CASES)('%s: the same params, fingerprint and Speed block', async (_, speed) => {
+  it.each(CASES)('%s: the same params, fingerprint and playback speed', async (_, playback) => {
     const a = await started((s) => {
-      speed(s);
-      s.params.set('/compute/repeatable', true);
+      s.params.set(PLAYBACK, playback);
       s.params.set('/discover/accept_z', 4.5);
     });
-    // What ran is the run's value.
-    expect(a.run.params.compute.speed).toEqual(a.store.speedParams());
+    expect(a.run.params.compute.playback).toBe(playback);
     const cfg = readConfigJson(exportedRunFile(a.store, a.run), 'cala-export.npz');
     if (isRefusal(cfg)) throw new Error(cfg.message);
     const b = await started((s) => {
-      otherSpeed(s);
+      s.params.set(PLAYBACK, playback === '4x' ? '1x' : '4x');
       s.params.load(cfg);
     });
     expect(b.run.params).toEqual(a.run.params);
     expect(b.run.fingerprint).toBe(a.run.fingerprint);
-    expect(b.store.speedParams()).toEqual(a.store.speedParams());
-    expect(b.store.paceTarget()).toBe(a.store.paceTarget());
-    expect(b.store.speedCurve()?.preset ?? null).toBe(a.store.speedCurve()?.preset ?? null);
-    expect(b.store.autoBudget()).toBe(a.store.autoBudget());
   });
 
-  it('a paced run and a Max run have different fingerprints', async () => {
-    const max = await started((s) => s.setPaceFps(0, 'setting'));
-    const fixed = await started((s) => s.setPaceFps(45, 'setting'));
-    expect(fixed.run.params.compute.speed.mode).toBe('fixed');
-    expect(fixed.run.fingerprint).not.toBe(max.run.fingerprint);
+  it('a paced run and a full-speed run have the same fingerprint', async () => {
+    const max = await started(() => {});
+    const paced = await started((s) => s.params.set(PLAYBACK, '2x'));
+    expect(paced.run.params.compute.playback).toBe('2x');
+    expect(paced.run.fingerprint).toBe(max.run.fingerprint);
+  });
+});
+
+describe('a params version 10 config', () => {
+  const v10 = (params: Record<string, unknown>) => ({
+    format: 'calab-config',
+    app: 'cala',
+    params_version: CALA_PARAMS_VERSION - 1,
+    params,
+  });
+
+  it('loads without its Speed block and Repeatable switch', async () => {
+    const cfg = readConfigJson(
+      v10({
+        compute: { repeatable: true, speed: { mode: 'curve', curve: 'step-down', fps: 45 } },
+        discover: { accept_z: 4.5 },
+      }),
+      'old.json',
+    );
+    if (isRefusal(cfg)) throw new Error(cfg.message);
+    expect(cfg.layer).toEqual({ discover: { accept_z: 4.5 } });
+    expect(cfg.unknown).toEqual([]);
+    expect(cfg.ignored).toEqual({});
+    const run = await started((s) => s.params.load(cfg));
+    expect(run.run.params.discover.accept_z).toBe(4.5);
+    expect(run.run.params.compute.playback).toBe('off');
+  });
+
+  it('is refused at any other old version', () => {
+    const cfg = readConfigJson({ ...v10({}), params_version: CALA_PARAMS_VERSION - 2 }, 'x.json');
+    expect(isRefusal(cfg)).toBe(true);
   });
 });

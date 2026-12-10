@@ -480,9 +480,8 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   expect(run.config.resolved.scales.cell_diameter_px).toBe(14);
   expect(run.config.resolved.motion.template_tau_s).toBe(30);
 
-  // A new recording takes that run's settings from its export: what it asked for and the speed
-  // it ran at (Max). Its data set only the frame rate, which belongs to the recording: nothing
-  // to pin.
+  // A new recording takes that run's settings from its export: what it asked for. Its data set
+  // only the frame rate, which belongs to the recording: nothing to pin.
   const other = writeRecording(base, 'Other_Miniscope');
   await test.step('a new recording loads the export as its config', async () => {
     await page.goto('Cala/');
@@ -496,7 +495,7 @@ test("Cala: project defaults and a session's own value reach the run file; its e
     await openAdvanced(page);
     await expect(badge(page, '/scales/cell_diameter_px')).toHaveText('file');
     await expect(badge(page, '/motion/template_tau_s')).toHaveText('file');
-    await expect(page.getByTestId('config-count')).toHaveText('3 set');
+    await expect(page.getByTestId('config-count')).toHaveText('2 set');
     await expect(page.getByTestId('config-pin-derived')).toHaveCount(0);
   });
   const out2 = join(base, 'unzipped2');
@@ -509,7 +508,6 @@ test("Cala: project defaults and a session's own value reach the run file; its e
   expect(second.config.sources).toEqual({
     '/scales/cell_diameter_px': 'file:cala-export.npz',
     '/motion/template_tau_s': 'file:cala-export.npz',
-    '/compute/speed/mode': 'file:cala-export.npz',
   });
 
   // From a saved result back to the setup page with its settings: the first recording opened

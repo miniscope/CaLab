@@ -63,7 +63,7 @@ function setup(
     /** Pool workers connected, and in the run's pool from its start (unless `join` is false). */
     pool?: number;
     join?: boolean;
-    /** The pacer's target (default 30 fps; 0 = Max). */
+    /** The simulated live frame rate (default 30 fps; 0: the fake clock's fastest). */
     pace?: number;
     /** More of the run's init (e.g. `factorFile`). */
     init?: Partial<typeof INIT>;
@@ -103,8 +103,7 @@ function setup(
       },
       i,
     );
-  // From the main thread before the run's init: the target, the pool.
-  r.setPace(pace, false);
+  // From the main thread before the run's init: the pool.
   if (ports > 1 && o.join !== false) r.setSettlePool(1, ports - 1);
   r.handle({ ...INIT, ...o.init });
   const requests = (i: number) => toLb[i].filter((m): m is Req => m.type === 'request');

@@ -708,10 +708,8 @@ export function ProjectView(props: ProjectViewProps): JSX.Element {
 
       <SetupSettings
         pipeline={props.pipeline}
-        cells={props.cells}
         projectParams={props.projectParams}
         frameWidth={format().width}
-        fps={format().fps}
         live={live()}
         stages={stages()}
         onInvalid={onInvalid}

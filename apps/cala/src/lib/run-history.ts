@@ -517,18 +517,16 @@ export interface HistoryBatch {
   imaging?: { frame: number; noiseSigma: number; background: number };
 }
 
-/** The `setting` events of the speed control. */
-export type SpeedSettingKey = 'target_speed' | 'speed_floor' | 'speed_auto';
+/** The `setting` events of the pace: the frame gate's target (`target_speed`). */
+export type SpeedSettingKey = 'target_speed';
 
 const SPEED_SETTING_LABEL: Record<SpeedSettingKey, string> = {
   target_speed: 'Speed target',
-  speed_floor: 'Speed floor',
-  speed_auto: 'Auto speed',
 };
 
-/** A speed as the log words it: a number is fps, 0 is Max; a word is left as it is. */
+/** A speed as the log words it: a number is fps, 0 is full speed; a word is left as it is. */
 const speedText = (v: number | string): string =>
-  typeof v === 'number' ? (v > 0 ? `${v} fps` : 'Max') : v;
+  typeof v === 'number' ? (v > 0 ? `${v} fps` : 'full speed') : v;
 
 /** An empty store with every series registered. */
 function freshStore(workers: number): StreamHistory {
@@ -793,8 +791,8 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
   }
 
   /**
-   * A change of the speed control at stream frame `frame`, as a `setting` event
-   * (`target_speed`, `speed_floor`, `speed_auto`); 0 as a speed is Max.
+   * A change of the frame gate's target at stream frame `frame`, as a `setting` event
+   * (`target_speed`); 0 as a speed is full speed.
    */
   function speedSetting(
     key: SpeedSettingKey,
@@ -802,10 +800,10 @@ export function createRunHistory(clock: () => number = () => Date.now()) {
     from: number | string,
     to: number | string,
     detail?: string,
-    /** Who set it, when not the user (`curve`, `auto`): named in the text and kept as `data.source`. */
+    /** What set it (`playback`, `url`, ...): named in the text and kept as `data.source`. */
     source?: string,
   ): void {
-    const by = source === 'curve' || source === 'auto' ? ` (${source})` : '';
+    const by = source ? ` (${source})` : '';
     log({
       frame,
       kind: 'setting',

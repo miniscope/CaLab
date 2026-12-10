@@ -521,8 +521,6 @@ export class SlowRunner {
   private lbPortBusy: number[] = [];
   /** Per look-back worker: the part of `lbPortBusy` on Final-settle answers (`WorkStatus.lookbackWorkerEndBusyMs`). */
   private lbPortEndBusy: number[] = [];
-  /** The pacer's target and pause (`setPace`; kept across runs: the main thread sends it when it changes). */
-  private pace = { fps: 0, paused: false };
   /**
    * A Joint run: the first frame of the current session (`SlowInit.sessionStarts`).
    * Discover's look-back never re-reads a frame before it.
@@ -782,15 +780,6 @@ export class SlowRunner {
     for (let i = 1; i < this.lbPorts.length; i++)
       if (this.lbPorts[i] && this.lbRun[i] && this.lbLib[i] && !this.lbPortOff[i]) out.push(i);
     return out;
-  }
-
-  /**
-   * The pacer's target live fps (0: unpaced, Max) and whether the run is
-   * paused, from the main thread (kept across runs). A repeatable run's apply
-   * barrier and its Final settle's repeatability need a paced Discover.
-   */
-  setPace(fps: number, paused: boolean): void {
-    this.pace = { fps: Number.isFinite(fps) && fps > 0 ? fps : 0, paused };
   }
 
   /**

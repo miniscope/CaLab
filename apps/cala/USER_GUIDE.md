@@ -61,7 +61,7 @@ A **Miniscope recording folder**: a numbered series of `.avi` files, plus the si
   [Dataverse](https://doi.org/10.25346/S6SGHPCZ)) straight from the web: nothing is
   downloaded first, and frames are fetched as the run reads them. It runs like a folder
   of your own, except that results download as zips (there is no folder to write to).
-  It streams about 7 MB per second of recording, more at Max speed, so use a fast
+  It streams about 7 MB per second of recording, more when it runs faster than real time, so use a fast
   connection. It runs slower than files on your computer, by how much depends on your
   connection and where you are; the run screen's header says **Streamed from the web** with the download speed of
   the last 3 s. While it opens, the preview shows how many of its video files are open and how much has downloaded; the first open
@@ -97,7 +97,7 @@ have during a run has one place:
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Is it working, how far along? | The rail's stage track and status line, with the run's buttons and any problem; the **Run** tab's steps for the detail                    |
 | What is it finding?           | The field of view and Onsets; the rail's **Cells**; the **Run** tab's plots over the recording; the **Cell**, **QC** and **History** tabs |
-| Is my computer coping?        | The rail's **Speed** and its CPU, Memory and GPU lines; the **Compute** tab for the Speed control, the workers and the time per frame     |
+| Is my computer coping?        | The rail's **Speed** and its CPU, Memory and GPU lines; the **Compute** tab for the workers and the time per frame                        |
 | What exactly did the run do?  | The **Settings** tab (settings used and the recording's facts); **Export** on the rail when the run is done                               |
 
 The rail and the tab row never scroll, and the rail keeps one height through every
@@ -178,9 +178,9 @@ Discover 26 s left · whole run about 2 min`; a live stream has no "/"). Times l
   Final settle, **final** once Discover's set is done. Hover for the reason, the library
   version and its lag.
 - **Speed**: the running stage's speed now (Discover's frames per second, the Final
-  settle's re-read rate, Extract's rate), on a fixed log scale from 10 to 500 fps. The
-  black tick is the target (none at Max), the grey tick the floor (the slowest speed that
-  still gains anything). A grey dash while paused and once the run is done.
+  settle's re-read rate, Extract's rate), on a fixed log scale from 10 to 500 fps. A
+  recording runs at full speed; with a **Playback speed** (under Advanced) the black tick is
+  its target. A grey dash while paused and once the run is done.
 - **CPU**: one square per CPU thread the browser reports (a meter above 32 threads), as
   many filled, in the running stage's colour, as cala's workers kept busy over the last
   second, and the figure ("5.8 of 18 busy", or "idle"). A browser cannot read other
@@ -302,10 +302,13 @@ to a live stream does not start a run. It shows the **setup page**, from top to 
   **Cell body diameter**; **Fine-tune** (folded) holds the footprint spread and **Custom
   optics** (folded) the microscope's sensor and lens values.
   **Advanced** holds **Process at half resolution (2 × 2)**, detection and merging details,
-  plus Speed for recordings. The camera paces a live stream.
+  plus **Playback speed** for recordings: **Off** (the default) runs as fast as your machine
+  goes; **1×**, **2×** or **4×** plays the recording at that multiple of its frame rate, to
+  watch a run as it goes. The results are the same at any playback speed. The camera paces a
+  live stream.
 - **The run bar**, which stays at the bottom of the window however far the page is scrolled:
-  what will run (sessions, frames, recording length, the stages in order, the speed, the
-  footprint) and **Run** (one session) or **Run plan** (several). When the run cannot start,
+  what will run (sessions, frames, recording length, the stages in order, the playback speed
+  when one is set, the footprint) and **Run** (one session) or **Run plan** (several). When the run cannot start,
   the button is greyed and the reason is written beside it: the sessions are still being read,
   the plan is empty or has an error, the footprint is outside 4 to 64 px on the frames of a
   session in the run, or a field holds text that is not a valid value. **Show** scrolls to the
@@ -429,10 +432,10 @@ the stages that will run, in order. The settings are grouped:
   session first; cells that leave the frame are dropped and counted, and the run page shows
   the source, the cells kept and the shift.
 - **Repeatable results.** A recording always gives the same results for the same settings,
-  at any speed and on a faster or slower machine: each frame gets a fixed amount of
+  at any playback speed and on a faster or slower machine: each frame gets a fixed amount of
   refinement and look-back work, handed out and applied at fixed frames, and the run waits
   for it instead of skipping it. A slower machine takes longer; it does not find fewer cells.
-  **Speed** only caps how fast the run may go. If a run could not keep this (a worker
+  The playback speed only caps how fast the run may go. If a run could not keep this (a worker
   crashed, the flat-field estimator failed), the run record says so in
   `settings.repeatable_result` with the cause and the frame. A live stream is paced by its
   camera and can skip work when the machine falls behind, so its results can differ between
@@ -461,19 +464,19 @@ each came from to `cala-config.json`; **Load config…** reads one back, for ano
 recording or another animal. A config file is JSON, may carry `//` comments, and may list
 only some settings: the rest keep their defaults. Load refuses a file with a value outside
 a setting's range and names it; a key that is not a setting is listed (with the setting it
-probably meant) and kept in the file, but not used. The **Speed** block is part of the
-settings: a file that sets any of its fields sets the block (the fields it leaves out take
-their defaults). A setting the app does not apply (the visit worker count, the crop region,
-non-rigid motion) is named under the buttons as not used, and the run uses its default. **Clear** returns every setting, the Speed block included, to its
+probably meant) and kept in the file, but not used. The **Playback speed** is part of the
+settings. A setting the app does not apply (the visit worker count, the crop region,
+non-rigid motion) is named under the buttons as not used, and the run uses its default. **Clear** returns every setting, the playback speed included, to its
 default. An example is in `apps/cala/docs/example-config.json`; every setting, its unit and
 its range are in `crates/cala/schema/cala-params.schema.json`. The export's run record
 holds what was asked for, where each value came from, and the footprint diameter in pixels
 the run used. Config files of the older layout (params version 1, an **Expected cell
 diameter** in µm) still load: that diameter becomes the cell body with a spread of 1, so it
-gives the same pixels.
+gives the same pixels. Config files of params version 10 load too, without their Speed block
+and Repeatable switch (a recording runs at full speed with repeatable results).
 
 **Load config…** also takes a run's `calab-run.json` or a past export (`.npz`): it loads
-what that run **asked for** and the speed it ran at, not what its data set, so the new run
+what that run **asked for** (its playback speed included), not what its data set, so the new run
 reads its frame rate and microscope from its own recording. **Also pin what the data set**
 loads the microscope that run's recording named too, as settings. The frame rate is never
 pinned: it belongs to the recording, and a run always reads its own. **Config (.json)** in the Export
@@ -499,8 +502,7 @@ card at the top of the tab; the rail's alert line names it too.
   running step is a panel with its header (name, state, percent), its bar and its meter
   rows, each on a fixed range (the rail has its speed and time left):
   - Discover: **Visit rate** first (visits per frame on a fixed 0 to 0.5 scale, the target
-    tick and its allowed band, 2/3 to 4/3 of the target, shaded; amber with ⚠ and a note
-    while the run is held slower than your Speed setting to keep it up), then, with
+    tick and its allowed band, 2/3 to 4/3 of the target, shaded), then, with
     look-back, **Cells waiting for data** (of the cells found) and **Look-back re-read**
     (frames), and **Lag behind reading**: how many frames the cell
     model is behind the frames read (fixed 0 to 60 s of recording).
@@ -528,9 +530,8 @@ card at the top of the tab; the rail's alert line names it too.
     churn, stable, explained, residual). **Cells at frame** is the count at each QC
     snapshot (once per second of recording); it stops at the end of Discover, so
     afterwards the rail's **Cells** is the current count.
-  - **fps** on a fixed 10 to 500 log scale: the target dashed (Max at the top), the speed
-    achieved solid, the floor dotted, and in Curve mode the plan in long dashes; a thin
-    line marks each change of target.
+  - **fps** on a fixed 10 to 500 log scale: the playback target dashed (at the top at full
+    speed) and the speed achieved solid; a thin line marks each change of target.
   - **Workers busy, by kind**, 0 to the number of workers: each reading (about once a
     second) covers the time since the reading before it, so the bands are steps; the
     interval since the last reading is drawn up to the playhead and settles when its
@@ -581,21 +582,8 @@ select it.
 a row to select the cell; its sort, filter and columns stay while you look at other tabs.
 **History** is described [below](#the-history-view-how-the-run-evolves).
 
-**Compute tab.** Where the run's machine time goes, in four sections:
+**Compute tab.** Where the run's machine time goes, in three sections:
 
-- **Speed** (also on the setup page): **Max**, **Fixed**, **Curve** or **Auto**. Max and
-  Fixed show the track, fixed 10 to 500 fps on a log scale: the hatched start is where
-  going slower gains nothing, the **floor** tick is the slowest useful speed, the **max**
-  tick what this machine reaches now (a target above it behaves as Max), and a light fill
-  shows the speed achieved. The labels over the track never overlap: when they would, the
-  max label wins. Drag the thumb, or use the arrow keys, to set a Fixed target; at Max the
-  thumb sits on the **Max** stop. **Curve** shows its plan instead of the track: the target
-  over the recording (0 to 100 %, same fps scale, the floor dotted, a line where Discover is
-  now). **Auto** shows its time budget: before the run, a bar of a Max run's time plus the
-  extra time you allow; during the run, **Budget used** in seconds of the budget (paused
-  time does not count). When the run is held slower than this setting to keep Discover's
-  visit rate up, a line here says why. The setup page also shows the **Visit rate** gauge;
-  on the run page it is the first row of Discover's panel in the Run tab.
 - **Workers**, with how many run on your CPU threads (e.g. `11 on your 10 CPU threads`:
   there can be more workers than threads; the system shares the threads out, and many
   workers wait for work most of the time): one 28 px square per worker (a browser thread),
@@ -719,20 +707,17 @@ A run has two named stages: **Discover** and **Extract** (see
    opt in with `?debug&visitrate=auto`, instead keeps 0.15 while new cells keep turning up,
    slides down to about 0.04 as they stop, and goes back up if new cells appear later.
    Once the field is mapped it saves visits (about half on a
-   30,000-frame recording), but Discover is only a little faster for it (3–8 % at Max in our tests on long
+   30,000-frame recording), but Discover is only a little faster for it (3–8 % at full speed in our tests on long
    recordings, little on short ones), and it finds a few fewer cells: the late,
    rarely active cells that extra visits still pick up (1–2 % of matched cells on
    simulations, about 5 % of cells on real data), so it is not the default.) The **Visit rate**
-   row of Discover's panel (Run tab; a gauge in Speed on the setup page) shows the visits
+   row of Discover's panel (Run tab) shows the visits
    per frame achieved (0 to 0.5), the target in force ticked and the allowed band shaded;
    its tooltip says which schedule runs.
-   Within the rate, a run never makes more than 4/3 and, on a recording, never fewer
-   than 2/3 of its visits per frame: on a fast Speed setting or at **Max**, when the
-   workers cannot keep up, the run is held slower than asked: the visit rate and the
-   rail's Speed turn amber with ⚠, and the Speed control (Compute tab) says "Held at N fps
-   to keep refinement up"; a slow or paced run no
-   longer over-visits. The same recording then gives about the same cells at any speed
-   and on any machine. A live stream cannot slow down, so it keeps only the upper limit.
+   On a recording every frame gets exactly its share of visits, and the run waits for
+   them when the workers cannot keep up, so the same recording gives the same cells at any
+   playback speed and on any machine. A live stream cannot wait: it never makes more than
+   4/3 of the rate per frame, and can make fewer when the machine falls behind.
 3. **The Final settle ends Discover.** At a **Look-back** level above Off (a live
    stream's default, Standard), Discover also re-reads earlier frames for each new cell,
    so footprints converge as it goes. After the last frame it runs a **Final settle** (Thorough by default; pick Quick,

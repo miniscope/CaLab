@@ -6,17 +6,17 @@ import { frameClientOn } from './fake-workers.ts';
 import { MAX_FRAMES_PER_READ } from '../lib/frame-source.ts';
 import type { PaceStats } from '../lib/frame-pacer.ts';
 import type { PipelineStepResult } from '../lib/pipeline-types.ts';
-import { PipelineCursor, type PipelineStep } from '../lib/pipeline-plan.ts';
+import { makePlan, PipelineCursor, type PipelineStep } from '../lib/pipeline-plan.ts';
 import { createPipelineStore, MAX_IN_FLIGHT, ThroughputMeter } from '../lib/pipeline-store.ts';
 import { downsampleFrame, previewFactor } from '../lib/preview.ts';
 import { createRunHistory } from '../lib/run-history.ts';
 import type { FlatFieldEvent, FlatFieldMap } from '../lib/flat-field.ts';
 import type { LookbackFeed } from '../lib/lookback-client.ts';
 import { FINAL_SETTLE_LEVEL_DEFAULT } from '../lib/settle.ts';
-import { VISIT_RATE } from '../lib/visit-rate.ts';
 import type { FrameRequest, FrameResponse } from '../workers/frame-types.ts';
-import { testPlan } from './params-fixtures.ts';
+import { runAtPlayback, testPlan } from './params-fixtures.ts';
 import { readConfig, type LoadedConfig } from '../lib/config-file.ts';
+import { VISIT_RATE } from '../lib/visit-rate.ts';
 
 function walk(cursor: PipelineCursor): PipelineStep[] {
   const steps: PipelineStep[] = [];
@@ -200,14 +200,16 @@ describe('pipeline store backpressure', () => {
     });
   });
 
-  it('tells the frame worker the pace, and pause and resume, without holding requests itself', async () => {
+  it('tells the frame worker the playback pace, and pause and resume, without holding requests itself', async () => {
     const { client, steps } = manualClient();
     const setPace = vi.fn(async () => {});
     await createRoot(async (dispose) => {
+      client.startPipeline.mockImplementation(async () => makePlan(100, runAtPlayback('2x')));
       const store = createPipelineStore({ ...client, setPace });
-      store.setPaceFps(30);
       await store.start();
-      expect(setPace).toHaveBeenLastCalledWith({ fps: 30 });
+      // 2x the run's 20 fps.
+      expect(setPace).toHaveBeenLastCalledWith({ fps: 40, paused: false });
+      expect(store.paceTarget()).toBe(40);
       // The main thread keeps its requests outstanding as without a pace: the worker's gate waits.
       expect(client.stepPipeline).toHaveBeenCalledTimes(MAX_IN_FLIGHT);
       store.pause();
@@ -221,29 +223,28 @@ describe('pipeline store backpressure', () => {
     });
   });
 
-  it('exposes the target speed as a signal (0: Max) and the floor prior for the Speed control', () => {
+  it('runs at full speed by default', async () => {
     const { client } = manualClient();
-    createRoot((dispose) => {
-      const store = createPipelineStore({ ...client, setPace: vi.fn(async () => {}) });
+    const setPace = vi.fn(async () => {});
+    await createRoot(async (dispose) => {
+      const store = createPipelineStore({ ...client, setPace });
+      await store.start();
       expect(store.paceTarget()).toBe(0);
-      expect(store.floor().prior).toBe(true);
-      store.setPaceFps(80);
-      expect(store.paceTarget()).toBe(80);
-      store.setPaceFps(0);
-      expect(store.paceTarget()).toBe(0);
+      expect(store.targetNow()).toBe(0);
       dispose();
     });
   });
 
-  it('keeps URL-set targets apart, and a live run has no applied target', () => {
+  it('lets ?debug&pacefps win over the playback speed, and never paces a live run', async () => {
     const { client } = manualClient();
-    createRoot((dispose) => {
-      const store = createPipelineStore({ ...client, setPace: vi.fn(async () => {}) });
+    await createRoot(async (dispose) => {
+      const setPace = vi.fn(async () => {});
+      const store = createPipelineStore({ ...client, setPace });
+      client.startPipeline.mockImplementation(async () => makePlan(100, runAtPlayback('4x')));
       store.setPaceFps(30, 'url');
-      expect(store.paceFromUrl()).toBe(true);
-      store.setPaceFps(60, 'setting');
-      expect(store.paceFromUrl()).toBe(false);
-      expect(store.targetNow()).toBe(60);
+      await store.start();
+      expect(setPace).toHaveBeenLastCalledWith({ fps: 30, paused: false });
+      expect(store.targetNow()).toBe(30);
       dispose();
     });
     createRoot((dispose) => {
@@ -262,232 +263,13 @@ describe('pipeline store backpressure', () => {
     });
   });
 
-  describe('speed curve', () => {
-    /** A store over a 100-frame recording (batches of 8) with the curve applied the way the app does. */
-    function curveStore(dispose: () => void) {
-      const { client, steps } = manualClient();
-      const history = createRunHistory();
-      const store = createPipelineStore(
-        { ...client, setPace: vi.fn(async () => {}) },
-        {},
-        undefined,
-        undefined,
-        true,
-        undefined,
-        { identity: () => ({ frames: 100, width: 1, height: 1, folder: 'x' }) as never },
-        history,
-      );
-      const seen: [number, number, string][] = [];
-      store.onPaceChange((fps, frame, source) => seen.push([fps, frame, source]));
-      const armed: string[] = [];
-      store.onCurveArmed((c) => armed.push(`${c.preset}@${c.armed_at_frame}`));
-      return { store, steps, history, seen, armed, dispose };
-    }
-
-    it('takes the first step as the run start target, changes it at the boundary, and logs source curve', async () => {
-      await createRoot(async (dispose) => {
-        const { store, steps, history, seen, armed } = curveStore(dispose);
-        store.setPaceFps(60, 'setting');
-        // Not normalised (a replay): a 30 fps step that begins at 8 % of 100 frames.
-        store.setSpeedCurve(
-          {
-            points: [
-              { at: 0, fps: 'max' },
-              { at: 0.08, fps: 30 },
-            ],
-          },
-          { preset: 'replay', normalize: false },
-        );
-        seen.length = 0;
-        await store.start();
-        // The curve's Max was applied before the run began (so 'run start' is Max, not the old 60).
-        expect(store.targetNow()).toBe(0);
-        expect(seen[0]).toEqual([0, 0, 'curve']);
-        expect(armed).toEqual(['replay@0']);
-        expect(store.curveNow()?.effective_points).toHaveLength(2);
-        steps[0].resolve(batch(0, 8));
-        await flush();
-        expect(store.targetNow()).toBe(30);
-        expect(seen[seen.length - 1]).toEqual([30, 8, 'curve']);
-        // One change, logged once with its source; further batches change nothing.
-        steps[1].resolve(batch(8, 8));
-        await flush();
-        const ev = history
-          .events()
-          .ofKind('setting')
-          .filter((e) => e.key === 'target_speed');
-        expect(ev).toHaveLength(1);
-        expect(ev[0]).toMatchObject({ from: 0, to: 30, frame: 8, data: { source: 'curve' } });
-        expect(ev[0].detail).toContain('(curve)');
-        dispose();
-      });
-    });
-
-    it('merges a paced step shorter than the minimum when it normalises, and records both versions', async () => {
-      await createRoot(async (dispose) => {
-        const { store, steps, seen, dispose: d } = curveStore(dispose);
-        store.setSpeedCurve(
-          {
-            points: [
-              { at: 0, fps: 'max' },
-              { at: 0.08, fps: 30 },
-            ],
-          },
-          { preset: 'custom' },
-        );
-        await store.start();
-        // 92 frames at 30 fps is 3 s, under the 20 s minimum: the 30 fps step is merged away.
-        const rec = store.curveNow()!;
-        expect(rec.points).toHaveLength(2);
-        expect(rec.effective_points).toEqual([{ at: 0, fps: 'max' }]);
-        steps[0].resolve(batch(0, 8));
-        await flush();
-        expect(store.targetNow()).toBe(0);
-        expect(seen.filter(([, , src]) => src === 'curve')).toHaveLength(1);
-        d();
-      });
-    });
-
-    it('is taken back by anyone else setting the target, and ends with Discover', async () => {
-      await createRoot(async (dispose) => {
-        const { store, steps } = curveStore(dispose);
-        store.setSpeedCurve(
-          {
-            points: [
-              { at: 0, fps: 'max' },
-              { at: 0.5, fps: 30 },
-            ],
-          },
-          { normalize: false },
-        );
-        expect(store.speedCurve()?.curve.points).toHaveLength(2);
-        await store.start();
-        store.setPaceFps(45, 'setting');
-        expect(store.speedCurve()).toBeNull();
-        expect(store.curveNow()).toBeNull();
-        steps[0].resolve(batch(0, 64));
-        await flush();
-        // The curve would be at 30 by now; the user's 45 stays.
-        expect(store.targetNow()).toBe(45);
-        dispose();
-      });
-    });
-
-    it('can be chosen mid-run and follows from that frame', async () => {
-      await createRoot(async (dispose) => {
-        const { store, steps, armed } = curveStore(dispose);
-        await store.start();
-        steps[0].resolve(batch(0, 8));
-        await flush();
-        store.setSpeedCurve(
-          {
-            points: [
-              { at: 0, fps: 20 },
-              { at: 0.5, fps: 40 },
-            ],
-          },
-          { normalize: false },
-        );
-        expect(armed).toEqual(['custom@8']);
-        expect(store.targetNow()).toBe(20);
-        dispose();
-      });
-    });
-
-    it('installs another policy through armPolicy, and keeps the merged count of a curve', async () => {
-      await createRoot(async (dispose) => {
-        const { store } = curveStore(dispose);
-        store.setSpeedCurve({
-          points: [
-            { at: 0, fps: 20 },
-            { at: 0.5, fps: 40 },
-          ],
-        });
-        await store.start();
-        expect(store.armedCurve()?.merged).toBeGreaterThanOrEqual(0);
-        store.armPolicy({ source: 'auto', target: () => ({ fps: 33, phase: 'p' }) }, 0, null);
-        expect(store.targetNow()).toBe(33);
-        dispose();
-      });
-    });
-
-    it('Auto arms its policy at the run start (source auto) and any other setter takes it back', async () => {
-      await createRoot(async (dispose) => {
-        const { store, seen } = curveStore(dispose);
-        store.setSpeedCurve({ points: [{ at: 0, fps: 20 }] });
-        store.setAutoBudget(1);
-        expect(store.autoBudget()).toBe(1);
-        expect(store.speedCurve()).toBeNull();
-        seen.length = 0;
-        await store.start();
-        // Max is not measured yet: Auto goes at Max, as an Auto change.
-        expect(seen[0]).toEqual([0, 0, 'auto']);
-        expect(store.autoNow()).toEqual({ extraTimeShare: 1, decisions: [] });
-        expect(store.curveNow()).toBeNull();
-        store.setPaceFps(40, 'setting');
-        expect(store.autoBudget()).toBeNull();
-        expect(store.autoNow()).toBeNull();
-        store.setAutoBudget(2);
-        store.setSpeedCurve({ points: [{ at: 0, fps: 20 }] });
-        expect(store.autoBudget()).toBeNull();
-        dispose();
-      });
-    });
-
-    it('without a frame count, Auto and a curve hold Max rather than a stale Fixed target', async () => {
-      for (const kind of ['auto', 'curve']) {
-        await createRoot(async (dispose) => {
-          const { client } = manualClient();
-          const store = createPipelineStore(
-            { ...client, setPace: vi.fn(async () => {}) },
-            {},
-            undefined,
-            undefined,
-            true,
-            undefined,
-            { identity: () => ({ width: 1, height: 1, folder: 'x' }) as never },
-          );
-          store.setPaceFps(40, 'setting');
-          if (kind === 'auto') store.setAutoBudget(1);
-          else store.setSpeedCurve({ points: [{ at: 0, fps: 20 }] });
-          expect(store.targetNow()).toBe(40);
-          await store.start();
-          expect(store.targetNow()).toBe(0);
-          dispose();
-        });
-      }
-    });
-
-    it('does nothing for a stream (no frame count), and a curve of nothing clears it', () => {
-      createRoot((dispose) => {
-        const { client } = manualClient();
-        const store = createPipelineStore(
-          { ...client, setPace: vi.fn(async () => {}) },
-          {},
-          undefined,
-          undefined,
-          true,
-          undefined,
-          { identity: () => ({ live: true }) as never },
-        );
-        store.setSpeedCurve({ points: [{ at: 0, fps: 20 }] });
-        expect(store.speedCurve()).not.toBeNull();
-        void store.start();
-        expect(store.curveNow()).toBeNull();
-        store.setSpeedCurve({ points: [] });
-        expect(store.speedCurve()).toBeNull();
-        dispose();
-      });
-    });
-  });
-
   it('never leaves the gate held: pause, pace off, resume, pace on', async () => {
     const { client } = manualClient();
     const setPace = vi.fn(async () => {});
     await createRoot(async (dispose) => {
       const store = createPipelineStore({ ...client, setPace });
-      store.setPaceFps(30);
       await store.start();
+      store.setPaceFps(30);
       store.pause();
       store.setPaceFps(0);
       store.resume();
@@ -694,9 +476,8 @@ function fakeWorker(reply: (req: FrameRequest) => FrameResponse) {
 }
 
 describe('pipeline store: the settle pool', () => {
-  function feedSpy(order: string[]) {
-    const calls: { pace: [number, boolean][]; pool: number[] } = {
-      pace: [],
+  function feedSpy() {
+    const calls: { pool: number[] } = {
       pool: [],
     };
     const feed: LookbackFeed = {
@@ -707,10 +488,6 @@ describe('pipeline store: the settle pool', () => {
       flatField: () => {},
       params: () => {},
       reset: () => {},
-      pace: (fps, paused) => {
-        order.push('pace');
-        calls.pace.push([fps, paused]);
-      },
       startPool: (session) => {
         calls.pool.push(session);
         return 1;
@@ -732,49 +509,26 @@ describe('pipeline store: the settle pool', () => {
       feed,
     );
 
-  it('a run at Max sends the target before its start and never starts the pool', async () => {
-    const order: string[] = [];
-    const { feed, calls } = feedSpy(order);
-    const { client } = manualClient();
-    client.startPipeline.mockImplementation(async () => {
-      order.push('start');
-      return testPlan(100);
-    });
-    await createRoot(async (dispose) => {
-      const store = make(feed, client);
-      store.setLookback(true);
-      await store.start();
-      expect(order.slice(0, 2)).toEqual(['pace', 'start']);
-      expect(calls.pace.at(-1)).toEqual([0, false]);
-      expect(calls.pool).toEqual([]);
-      dispose();
-    });
-  });
-
-  it('going below Max does not start the pool; with lbpoolmax it starts with the look-back Discover', async () => {
-    const order: string[] = [];
-    const { feed, calls } = feedSpy(order);
-    const { client } = manualClient();
-    await createRoot(async (dispose) => {
-      const store = make(feed, client);
-      const started: [number, number, boolean][] = [];
-      store.onPoolStart((workers, frame, forFinal) => started.push([workers, frame, forFinal]));
-      store.setLookback(true);
-      await store.start();
-      const session = (
-        client.startPipeline.mock.calls[0] as unknown as [unknown, { session: number }]
-      )[1].session;
-      expect(session).toBeGreaterThan(0);
-      store.setPaceFps(60);
-      store.setPaceFps(45);
-      expect(calls.pool).toEqual([]);
-      expect(started).toEqual([]);
-      store.setPoolAtMax(true);
-      store.setPaceFps(30);
-      expect(calls.pool).toEqual([session]);
-      expect(started).toEqual([[1, 0, false]]);
-      dispose();
-    });
+  it('a run never starts the pool before its Final settle; with lbpoolmax it starts with Discover', async () => {
+    for (const atMax of [false, true]) {
+      const { feed, calls } = feedSpy();
+      const { client } = manualClient();
+      await createRoot(async (dispose) => {
+        const store = make(feed, client);
+        const started: [number, number, boolean][] = [];
+        store.onPoolStart((workers, frame, forFinal) => started.push([workers, frame, forFinal]));
+        store.setLookback(true);
+        store.setPoolAtMax(atMax);
+        client.startPipeline.mockImplementation(async () => makePlan(100, runAtPlayback('1x')));
+        await store.start();
+        const session = (
+          client.startPipeline.mock.calls[0] as unknown as [unknown, { session: number }]
+        )[1].session;
+        expect(calls.pool).toEqual(atMax ? [session] : []);
+        expect(started).toEqual(atMax ? [[1, 0, false]] : []);
+        dispose();
+      });
+    }
   });
 
   /**
@@ -786,7 +540,7 @@ describe('pipeline store: the settle pool', () => {
     async function finalRun(order: ('done' | 'finished' | 'map')[], flat = true) {
       const log: string[] = [];
       const feed: LookbackFeed = {
-        ...feedSpy([]).feed,
+        ...feedSpy().feed,
         backState: () => void log.push('back'),
         flatField: () => void log.push('flat'),
         params: () => {},
@@ -834,25 +588,6 @@ describe('pipeline store: the settle pool', () => {
 
     it('goes at the last back state when no estimator runs', async () => {
       expect(await finalRun(['done'], false)).toEqual(['back', 'final']);
-    });
-  });
-
-  it('a run started below Max never starts the pool', async () => {
-    const order: string[] = [];
-    const { feed, calls } = feedSpy(order);
-    const { client } = manualClient();
-    client.startPipeline.mockImplementation(async () => {
-      order.push('start');
-      return testPlan(100);
-    });
-    await createRoot(async (dispose) => {
-      const store = make(feed, client);
-      store.setLookback(true);
-      store.setPaceFps(60);
-      await store.start();
-      expect(calls.pool).toEqual([]);
-      expect(order.indexOf('start')).toBeGreaterThan(order.indexOf('pace'));
-      dispose();
     });
   });
 });
@@ -1342,62 +1077,8 @@ describe('pipeline message protocol', () => {
   });
 });
 
-describe('pipeline store: the Discover visit hold', () => {
-  it('never holds a recording on the frame-indexed schedule, however far behind its visits are', async () => {
-    await createRoot(async (dispose) => {
-      const { client, steps } = manualClient();
-      const setPace = vi.fn(async (_p: { fps?: number; paused?: boolean }) => {});
-      let now = 0;
-      const statusCbs: ((st: never) => void)[] = [];
-      const cells = {
-        onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
-        onError: () => {},
-        reset: () => {},
-        fps: () => 20,
-        setFps: () => {},
-      };
-      const store = createPipelineStore(
-        { ...client, setPace },
-        {},
-        () => now,
-        cells as never,
-        true,
-        undefined,
-        { identity: () => ({ frames: 100000, width: 1, height: 1, folder: 'x' }) as never },
-      );
-      await store.start();
-      expect(store.repeatableRun()).toBe(true);
-      expect(store.visitMode()).toBe('on');
-      steps[0].resolve(batch(0, 8));
-      await flush();
-      // 200 fps read, 1/32 visits per frame (a small field), tiles always due: far below the floor.
-      let read = 0;
-      for (let i = 0; i < 80; i++) {
-        now += 250;
-        read += 50;
-        const st = {
-          run: 1,
-          frame: read,
-          consumed: read,
-          observed: read,
-          counters: { visits: Math.floor(read / 32), adds: 0 },
-          visitRate: { cappedFrames: 0, dueTiles: 1 },
-        };
-        for (const cb of statusCbs) cb(st as never);
-      }
-      expect(store.visitAchieved()!).toBeLessThan(VISIT_RATE.floor);
-      expect(store.visitHold()).toBeNull();
-      expect(store.gatePace()).toBe(0);
-      expect(setPace).not.toHaveBeenCalledWith(
-        expect.objectContaining({ fps: expect.any(Number) }),
-      );
-      // Max stays the fast loop's own top speed.
-      expect(store.runMaxFps()).toBeCloseTo(1000 / 6);
-      dispose();
-    });
-  });
-
-  it('holds a saturated Max run, lets a lower user target win, and never logs a target change', async () => {
+describe('pipeline store: the Discover visit-rate readout', () => {
+  it('reads the visit rate without ever pacing a full-speed run', async () => {
     await createRoot(async (dispose) => {
       const { client, steps } = manualClient();
       const setPace = vi.fn(async (_p: { fps?: number; paused?: boolean }) => {});
@@ -1422,63 +1103,96 @@ describe('pipeline store: the Discover visit hold', () => {
       const targets: number[] = [];
       store.onPaceChange((fps) => targets.push(fps));
       const summaries: number[] = [];
-      store.onVisitRate((s) => summaries.push(s.held_s));
-      // The on-arrival path (`?debug&repeatable=0`): it drops batches, so slowing down adds visits.
-      store.setRepeatableDebug(false);
+      store.onVisitRate((s) => summaries.push(s.frames_read));
       await store.start();
-      expect(store.repeatableRun()).toBe(false);
       expect(store.status()).toBe('running');
       expect(store.visitMode()).toBe('on');
-      // 200 fps read, 0.1 visits per frame, tiles always due: behind the target.
+      // 200 fps read, 0.1 visits per frame: below the target, and the run is not slowed.
       let read = 0;
-      const feed = (steps: number, fps: number, perFrame: number) => {
-        for (let i = 0; i < steps; i++) {
+      for (let i = 0; i < 20; i++) {
+        now += 250;
+        read += 50;
+        const st = {
+          run: 1,
+          frame: read,
+          consumed: read,
+          observed: read,
+          counters: { visits: read * 0.1, adds: 0 },
+          visitRate: { cappedFrames: 0, dueTiles: 5 },
+        };
+        for (const cb of statusCbs) cb(st as never);
+      }
+      steps[0].resolve(batch(0, 8));
+      await flush();
+      expect(store.visitAchieved()).toBeCloseTo(0.1, 2);
+      expect(store.maxFps()).toBeCloseTo(1000 / 6);
+      expect(store.paceFps()).toBe(0);
+      expect(setPace).not.toHaveBeenCalled();
+      expect(targets.every((t) => t === 0)).toBe(true);
+      dispose();
+    });
+  });
+
+  for (const onArrival of [false, true]) {
+    it(`never paces a recording whose visits sit far below the target (a small field${onArrival ? ', ?debug&repeatable=0' : ''})`, async () => {
+      await createRoot(async (dispose) => {
+        const { client, steps } = manualClient();
+        const setPace = vi.fn(async (_p: { fps?: number; paused?: boolean }) => {});
+        let now = 0;
+        const statusCbs: ((st: never) => void)[] = [];
+        const cells = {
+          onStatus: (cb: (st: never) => void) => statusCbs.push(cb),
+          onError: () => {},
+          reset: () => {},
+          fps: () => 20,
+          setFps: () => {},
+        };
+        const store = createPipelineStore(
+          { ...client, setPace },
+          {},
+          () => now,
+          cells as never,
+          true,
+          undefined,
+          { identity: () => ({ frames: 100000, width: 1, height: 1, folder: 'x' }) as never },
+        );
+        const targets: number[] = [];
+        store.onPaceChange((fps) => targets.push(fps));
+        if (onArrival) store.setRepeatableDebug(false);
+        await store.start();
+        expect(store.repeatableRun()).toBe(!onArrival);
+        expect(store.visitMode()).toBe('on');
+        steps[0].resolve(batch(0, 8));
+        await flush();
+        // 200 fps read, 1/32 visits per frame (one zone, a visit applies 32 frames after
+        // hand-out), tiles always due.
+        let read = 0;
+        for (let i = 0; i < 80; i++) {
           now += 250;
-          read += fps / 4;
+          read += 50;
           const st = {
             run: 1,
             frame: read,
             consumed: read,
             observed: read,
-            counters: { visits: read * perFrame, adds: 0 },
-            visitRate: { cappedFrames: 0, dueTiles: 5 },
+            counters: { visits: Math.floor(read / 32), adds: 0 },
+            visitRate: { cappedFrames: 0, dueTiles: 1 },
           };
           for (const cb of statusCbs) cb(st as never);
         }
-      };
-      // The fast loop alone could read 1000 / 6 fps (6 ms a frame).
-      steps[0].resolve(batch(0, 8));
-      await flush();
-      expect(store.runMaxFps()).toBeCloseTo(1000 / 6);
-      feed(20, 200, 0.1);
-      // Max is what the visits allow: 0.1 x 200 = 20 visits/s keep the target at 133 fps.
-      expect(store.runMaxFps()).toBeCloseTo(20 / VISIT_RATE.target, 0);
-      expect(store.maxFps()).toBeCloseTo(1000 / 6);
-      const hold = store.visitHold();
-      expect(hold).not.toBeNull();
-      expect(hold!).toBeLessThan(200);
-      expect(setPace).toHaveBeenLastCalledWith({ fps: hold, paused: false });
-      expect(store.gatePace()).toBe(hold);
-      // The user's own target stays Max: no target_speed change was logged.
-      expect(targets).toEqual([]);
-      expect(store.paceFps()).toBe(0);
-      expect(summaries.length).toBeGreaterThan(0);
-      // A user target below the hold wins at the gate.
-      store.setPaceFps(5);
-      expect(setPace).toHaveBeenLastCalledWith({ fps: 5, paused: false });
-      // Back to Max: the hold applies again.
-      store.setPaceFps(0);
-      expect(setPace).toHaveBeenLastCalledWith({ fps: store.visitHold(), paused: false });
-      // Pause and resume while held only toggle the gate's pause.
-      store.pause();
-      expect(setPace).toHaveBeenLastCalledWith({ paused: true });
-      store.resume();
-      expect(setPace).toHaveBeenLastCalledWith({ paused: false });
-      dispose();
+        expect(store.visitAchieved()!).toBeLessThan(VISIT_RATE.target / 2);
+        expect(store.paceFps()).toBe(0);
+        expect(setPace).not.toHaveBeenCalledWith(
+          expect.objectContaining({ fps: expect.any(Number) }),
+        );
+        expect(targets.every((t) => t === 0)).toBe(true);
+        expect(store.maxFps()).toBeCloseTo(1000 / 6);
+        dispose();
+      });
     });
-  });
+  }
 
-  it('does not hold with ?debug&visitrate=off', async () => {
+  it('starts no visit schedule with ?debug&visitrate=off', async () => {
     await createRoot(async (dispose) => {
       const { client, steps } = manualClient();
       let now = 0;
@@ -1516,11 +1230,10 @@ describe('pipeline store: the Discover visit hold', () => {
         };
         for (const cb of statusCbs) cb(st as never);
       }
-      expect(store.visitHold()).toBeNull();
-      // Max stays the fast loop's own top speed.
+      expect(store.visitAchieved()).toBeCloseTo(0.1, 2);
       steps[0].resolve(batch(0, 8));
       await flush();
-      expect(store.runMaxFps()).toBeCloseTo(1000 / 6);
+      expect(store.maxFps()).toBeCloseTo(1000 / 6);
       dispose();
     });
   });
@@ -1558,7 +1271,7 @@ describe('pipeline store: the Discover visit hold', () => {
           undefined,
         );
         expect(store.visitSchedule()).toBe(setting);
-        // The engine reports Auto's floor: 200 fps read at 0.04 visits per frame keeps it, no hold.
+        // The engine reports Auto's floor: 200 fps read at 0.04 visits per frame.
         let read = 0;
         let visits = 0;
         for (let i = 0; i < 40; i++) {
@@ -1585,7 +1298,6 @@ describe('pipeline store: the Discover visit hold', () => {
         }
         expect(store.visitTarget()).toBe(0.0375);
         expect(store.visitYield()).toBe(0.01);
-        expect(store.visitHold()).toBeNull();
         expect(records.at(-1)).toBe(0.0375);
         dispose();
       });

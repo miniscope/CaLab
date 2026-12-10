@@ -1,7 +1,6 @@
 /**
- * The Final settle's pool of look-back workers on the main thread, for the pipeline store: the
- * pacer target the slow worker is told, and the settle pool (started for a Final settle on the
- * recording's factors, or with Discover under `?debug&lbpoolmax`).
+ * The Final settle's pool of look-back workers on the main thread, for the pipeline store: started
+ * for a Final settle on the recording's factors, or with Discover under `?debug&lbpoolmax`.
  */
 import { untrack, type Accessor } from 'solid-js';
 import type { LookbackFeed } from './lookback-client.ts';
@@ -15,15 +14,11 @@ export interface SettlePoolDeps {
   lookbackSession: () => number;
   status: Accessor<string>;
   processed: Accessor<number>;
-  /** The run's frame gate is paced (`paceFps` applies). */
-  paceRun: () => boolean;
-  /** The target speed, frames per second. */
-  paceFps: () => number;
 }
 
-/** The pacer target relay and the settle pool. */
+/** The settle pool. */
 export function createSettlePoolControl(deps: SettlePoolDeps) {
-  const { lookbackFeed, status, processed, paceRun } = deps;
+  const { lookbackFeed, status, processed } = deps;
   // `?debug&lbpoolmax`: the settle pool starts with Discover (measurement: the pooled Final settle at Max).
   let poolAtMax = false;
   /** Told when a run's settle pool starts (its workers, the frame reached); the run record's log. */
@@ -31,12 +26,7 @@ export function createSettlePoolControl(deps: SettlePoolDeps) {
   /** The look-back session whose pool start was told (once per run). */
   let poolNoted = 0;
 
-  /** The pacer as the slow worker sees it (0 = Max): sent whenever it may have changed. */
-  function tellSettlePace(): void {
-    lookbackFeed?.pace?.(paceRun() ? deps.paceFps() : 0, untrack(status) === 'paused');
-    startSettlePool();
-  }
-  /** With `?debug&lbpoolmax`, the settle pool starts once a look-back run is going (mid-run too). */
+  /** With `?debug&lbpoolmax`, the settle pool starts with a look-back run's Discover. */
   function startSettlePool(): void {
     if (!poolAtMax) return;
     const st = untrack(status);
@@ -45,7 +35,7 @@ export function createSettlePoolControl(deps: SettlePoolDeps) {
     if (!lookbackSession) return;
     notePool(lookbackFeed?.startPool?.(lookbackSession) ?? 0, false);
   }
-  /** The run record notes the pool's first start only (this runs on every pace change). */
+  /** The run record notes the pool's first start only. */
   function notePool(n: number, forFinal: boolean): void {
     const lookbackSession = deps.lookbackSession();
     if (n <= 0 || poolNoted === lookbackSession) return;
@@ -86,7 +76,7 @@ export function createSettlePoolControl(deps: SettlePoolDeps) {
   }
 
   return {
-    tellSettlePace,
+    startSettlePool,
     /** The settle pool starts with Discover too (measurement). */
     setPoolAtMax(on: boolean): void {
       poolAtMax = on;

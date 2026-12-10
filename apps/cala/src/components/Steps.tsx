@@ -5,7 +5,7 @@
  */
 import { Icon, MeterRow, Sparkline } from '@calab/ui';
 import { formatElapsed } from '@calab/ui/chart';
-import { fmtVisitRate, visitHoldText, visitRateText } from '../lib/visit-rate.ts';
+import { fmtVisitRate, visitRateText } from '../lib/visit-rate.ts';
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { Pass2Store } from '../lib/pass2-store.ts';
@@ -18,7 +18,7 @@ import {
   settleNote,
   type LookbackFacts,
 } from '../lib/lookback-text.ts';
-import { RAIL_SPEED_RANGE, RAIL_VISIT_RANGE, VISIT_BAND } from '../lib/rail-view.ts';
+import { RAIL_SPEED_RANGE, RAIL_VISIT_RANGE } from '../lib/rail-view.ts';
 import { createSampled } from '../lib/sampled.ts';
 import {
   STATE_WORD,
@@ -82,8 +82,6 @@ export function createSteps(src: () => StepSources): () => StepView[] {
       extractFps: p.fps(),
       autoExtract: s.extractRun(),
       factorRun: s.factorRun(),
-      // The visit hold, only while it binds (below the user's target, or any hold at Max).
-      visitHold: visitHoldText(s.visitHold(), s.paceTarget()) !== null ? s.visitHold() : null,
     });
   };
 }
@@ -327,7 +325,6 @@ export function DiscoverBody(props: {
           ? {
               achieved: s.visitAchieved(),
               target,
-              hold: visitHoldText(s.visitHold(), s.paceTarget(), target ?? undefined),
               text: visitRateText(s.visitMode(), s.visitSchedule(), target, s.visitYield()),
             }
           : null,
@@ -357,27 +354,20 @@ export function DiscoverBody(props: {
     >
       <Show when={snap().visits}>
         {(v) => (
-          <div title={[v().text, v().hold].filter(Boolean).join('. ')}>
+          <div title={v().text ?? undefined}>
             <MeterRow
               label="Visit rate"
               value={v().achieved}
               min={RAIL_VISIT_RANGE.min}
               max={RAIL_VISIT_RANGE.max}
               target={v().target ?? undefined}
-              band={
-                v().target !== null
-                  ? [v().target! * VISIT_BAND[0], v().target! * VISIT_BAND[1]]
-                  : undefined
-              }
-              tone={v().hold ? 'warning' : 'discover'}
+              tone="discover"
               size="sm"
               display={v().achieved !== null ? v().achieved!.toFixed(2) : undefined}
               unit="/frame"
               format={(x) =>
                 `${fmtVisitRate(x)} visits per frame` +
-                (v().target !== null
-                  ? `, target ${fmtVisitRate(v().target!)} (tick), allowed ${fmtVisitRate(v().target! * VISIT_BAND[0])} to ${fmtVisitRate(v().target! * VISIT_BAND[1])} (shaded)`
-                  : '') +
+                (v().target !== null ? `, target ${fmtVisitRate(v().target!)} (tick)` : '') +
                 `; fixed range ${RAIL_VISIT_RANGE.min} to ${RAIL_VISIT_RANGE.max}`
               }
               testid="discover-visit-rate"

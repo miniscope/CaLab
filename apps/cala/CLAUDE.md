@@ -24,7 +24,7 @@ The engine is `crates/cala` (its own `CLAUDE.md`); the only WASM import point is
 | **spatial binning** | K × K raw pixels averaged into one as frames are read, before every stage (`input.spatial_binning`)                                                                                                                     | binning (that is `optics.binning`, at acquisition)     |
 | **run record**      | the reproducibility block folded into `calab-run.json` (`src/lib/run-provenance.ts`, `apps/cala/docs/run-record.md`)                                                                                                    | provenance blob                                        |
 | **session**         | one recording (a stream) of a project; a plan step runs **Joint** (one run, one library) or **Separate** (one run each); a single recording or a live stream is a project of one session (`apps/cala/docs/projects.md`) |                                                        |
-| **Speed / target**  | the user-set target fps; **Max** = unpaced                                                                                                                                                                              |                                                        |
+| **playback speed**  | a recording's pace to watch it, 1×/2×/4× its fps (`compute.playback`); **Off** = full speed, the default; never changes results                                                                                         | Speed, target, Max                                     |
 
 ## Workers (`src/workers`, one owner per job)
 
@@ -60,9 +60,10 @@ Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
 
 - **Fixed display ranges, no auto-contrast.** Images and charts use declared ranges; re-fit is a
   user action. A change in contrast or amplitude must stay visible.
-- **Results never silently depend on machine speed.** Any compute budget (target speed, visit
-  rate, pool sizes) is user-visible or a fixed constant, and is recorded in the run
-  record. Schedules key on frames or data (e.g. new cells per visit), never wall time.
+- **Results never silently depend on machine speed.** Any compute budget (visit rate, pool
+  sizes) is user-visible or a fixed constant, and is recorded in the run record. Schedules key
+  on frames or data (e.g. new cells per visit), never wall time; a recording's pace (the playback
+  speed) only paces the frames read.
 - **Real fps for time-based parameters.** Convert seconds to frames with the recording's fps;
   a recording with no fps fails to resolve unless `time.fps_override` gives the rate; there is no
   assumed rate.

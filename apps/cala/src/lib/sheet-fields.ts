@@ -10,16 +10,14 @@ import type { ParamField } from '@calab/core';
  * whole block.
  */
 export const SHEET_OMITS: Record<string, string> = {
-  '/settle/background/cap': 'set by the Speed block (Compute)',
   '/compute/':
-    'the Speed block; `compute.repeatable` is set by the start (every recording runs on the frame-indexed schedule)',
+    'the playback speed: its field under Advanced, "Playback speed" (`PlaybackField`); visit workers: the core count',
   '/input/crop': 'the motion-safe crop is automatic',
   '/input/spatial_binning':
     'its switch under Advanced, "Process at half resolution" (`SpatialBinningField`)',
   '/seed/': 'its slot (footprints of a past run)',
   '/flat_field/enabled': 'decided per device by the flat-field store',
-  '/discover/visit/':
-    "the Speed block's visit-rate setting; the governor's floor and cap follow the target the engine reports",
+  '/discover/visit/': 'the visit-rate setting (`?debug&visitrate`); the engine sets the target',
   '/qc/enabled': "the page's QC switch",
   '/discover/merge/guard_min_sep_d': 'follows Look-back',
   '/time/fps_override': "its field beside the Data card's Frame rate tile (`FpsOverrideField`)",
@@ -45,9 +43,8 @@ export function sheetShows(f: ParamField, lookbackOn: boolean): boolean {
  */
 export const SET_AT_START: Record<string, string> = {
   '/flat_field/enabled': 'the flat-field store decides it per device',
-  '/discover/visit/mode': "the Speed block's visit-rate setting",
+  '/discover/visit/mode': 'the visit-rate setting (`?debug&visitrate`)',
   '/qc/enabled': "the page's QC switch",
-  '/settle/background/cap': 'the Speed block',
 };
 
 /** Fields a Discover start with look-back off sets: the options look-back is validated with. */

@@ -75,21 +75,12 @@ describe('every recording runs on the frame-indexed schedule', () => {
   it('a recording is frame-indexed, whatever the layers say; a live stream never', async () => {
     expect(frameIndexedAsked(false)).toBe(true);
     expect(frameIndexedAsked(true)).toBe(false);
-    const { options, cells } = await startSent();
-    expect(resolved(options).params.compute.repeatable).toBe(true);
+    const { cells } = await startSent();
     expect(cells.repeatable).toBe(true);
-    // A config file's `compute.repeatable` off does not take a recording off the schedule.
-    const file = await startSent((s) =>
-      s.params.load({
-        name: 'c.json',
-        layer: { compute: { repeatable: false } },
-        unknown: [],
-        ignored: {},
-        kind: 'config',
-      }),
-    );
-    expect(file.cells.repeatable).toBe(true);
-    expect(resolved(file.options).params.compute.repeatable).toBe(true);
+    // A playback speed paces the run and keeps it on the schedule.
+    const paced = await startSent((s) => s.params.set('/compute/playback', '2x'));
+    expect(paced.cells.repeatable).toBe(true);
+    expect(resolved(paced.options).params.compute.playback).toBe('2x');
   });
 
   it('`?debug&repeatable=0` runs a recording on the arrival path (measurement)', async () => {
@@ -97,7 +88,6 @@ describe('every recording runs on the frame-indexed schedule', () => {
     expect(frameIndexedAsked(true, true)).toBe(false);
     const off = await startSent((s) => s.setRepeatableDebug(false));
     expect(off.cells.repeatable).toBeUndefined();
-    expect(resolved(off.options).params.compute.repeatable).toBe(false);
     const on = await startSent((s) => s.setRepeatableDebug(true));
     expect(on.cells.repeatable).toBe(true);
   });

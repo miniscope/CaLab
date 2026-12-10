@@ -78,12 +78,8 @@ export interface RunParamsSettings {
   extract?: boolean;
   /** Online QC of the traces (`qc.enabled`; absent: the default). */
   qc?: boolean;
-  /** The frame-indexed schedule (`compute.repeatable`, `frameIndexedAsked`; absent: the default). */
-  repeatable?: boolean;
   /** Global flicker correction (`preprocess.flicker`; absent: the default). */
   flicker?: Flicker;
-  /** The Speed block as the start paces it (`compute.speed`; absent: the default). */
-  speed?: CalaParams['compute']['speed'];
   /** A layer under the settings (absent: none): its keys apply unless a setting sets them. */
   base?: ParamsLayer;
 }
@@ -133,14 +129,6 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
         }
       : {}),
     ...(s.qc !== undefined ? { qc: { enabled: s.qc } } : {}),
-    ...(s.repeatable !== undefined || s.speed
-      ? {
-          compute: {
-            ...(s.repeatable !== undefined ? { repeatable: s.repeatable } : {}),
-            ...(s.speed ? { speed: { ...s.speed } } : {}),
-          },
-        }
-      : {}),
     ...(s.flicker ? { preprocess: { flicker: s.flicker } } : {}),
   };
   let base = (s.base ?? {}) as Record<string, unknown>;
@@ -151,8 +139,7 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
 /**
  * Whether a start runs on the frame-indexed schedule (`RunCells.repeatable`): every recording, never
  * a live stream. `debug` (`?debug&repeatable=0|1`, non-null) decides for a recording instead: `0`
- * runs it with results applied on arrival, as a live stream, for measurement. The start writes the
- * answer into the run's `compute.repeatable`, over any layer's value.
+ * runs it with results applied on arrival, as a live stream, for measurement.
  */
 export function frameIndexedAsked(live: boolean, debug: boolean | null = null): boolean {
   return !live && debug !== false;

@@ -1,5 +1,4 @@
-import { VISIT_RATE, VisitRateGovernor } from '../lib/visit-rate.ts';
-import type { AutoDecision } from '../lib/speed-auto.ts';
+import { VISIT_RATE, VisitRateTracker } from '../lib/visit-rate.ts';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -12,20 +11,16 @@ import {
   gatherRunRecord,
   machineContext,
   resetRunRecordContext,
-  curveFromChanges,
   repeatableResult,
   RunTrace,
   settingsFromRecord,
-  sliderSchedule,
-  speedModeOf,
   thinOldest,
   type WorkSample,
-  WORK_SLIDER_SLOTS,
   type RunRecordInput,
   type RunRecordSources,
 } from '../lib/run-provenance.ts';
 import type { StageRun } from '../lib/run-stages.ts';
-import { DEFAULT_RUN } from './params-fixtures.ts';
+import { DEFAULT_RUN, runAtPlayback } from './params-fixtures.ts';
 import { VISIT_APPLY_LAG_FRAMES, VISIT_SLOTS } from '../lib/apply-barrier.ts';
 import { DEV_PAGE_FLAGS, KNOWN_FLAGS, urlFlags } from '../lib/page-flags.ts';
 
@@ -191,13 +186,8 @@ describe('buildRunRecord', () => {
     expect(r.machine).toHaveProperty('hardware_concurrency');
   });
 
-  it('always has the named slots for later PRs, null until filled', () => {
-    const r = buildRunRecord(input()) as Rec;
-    expect(Object.keys(r.slots)).toEqual([...WORK_SLIDER_SLOTS]);
-    for (const k of WORK_SLIDER_SLOTS) expect(r.slots[k]).toBeNull();
-    const filled = buildRunRecord(input({ slots: { floor_estimate: { fps: 41 } } })) as Rec;
-    expect(filled.slots.floor_estimate).toEqual({ fps: 41 });
-    expect(filled.slots.curve_schedule).toBeNull();
+  it('has no slots block (the Speed block it held is gone)', () => {
+    expect(buildRunRecord(input()) as Rec).not.toHaveProperty('slots');
   });
 
   it('says plainly when no settle ran', () => {
@@ -295,7 +285,7 @@ describe('gatherRunRecord', () => {
     const run = (psf: { px: number; um: number | null; source: string }) =>
       ({
         json: '{}',
-        params: {},
+        params: DEFAULT_RUN.params,
         context: { fps: 20, frame: [752, 480] },
         fingerprint: 'f',
         engine: { cell_diameter: { px: 16, source: 'optics', um_per_px: 1 }, psf_sigma: psf },
@@ -495,13 +485,12 @@ describe('gatherRunRecord', () => {
     expect(r.settings).toMatchObject({
       flat_field: true,
       residual_preview: false,
-      background_settle: 'off',
-      settle_cap: 'off',
       lookback_level: 'thorough',
       lookback_rate: 2,
       lookback_pool: { planned_S: 1, started_S: 0, started_at_frame: null },
       final_settle_level: 'standard',
       target_speed_fps: 0,
+      playback: 'off',
       library_mode: 'joint',
       export_pass_qc_only: true,
     });
@@ -517,17 +506,15 @@ describe('gatherRunRecord', () => {
     expect(r.software.git_commit).toBeNull();
   });
 
-  it('records the settle keys of earlier records as off, and the pool actually started', () => {
+  it('records the pool actually started', () => {
     const src = sources();
-    // At Max all run: the pool never started.
+    // No pool all run.
     let r = gatherRunRecord(src) as Rec;
     expect(r.settings).toMatchObject({
-      background_settle: 'off',
-      settle_cap: 'off',
       lookback_pool: { planned_S: 1, started_S: 0, started_at_frame: null },
     });
     expect(r.work).toMatchObject({ pool: 1 });
-    // Paced from frame 640: the first start counts.
+    // Started with Discover at frame 640 (`?debug&lbpoolmax`): the first start counts.
     src.trace.notePoolStart(1, 640);
     src.trace.notePoolStart(1, 900);
     r = gatherRunRecord(src) as Rec;
@@ -544,7 +531,7 @@ describe('gatherRunRecord', () => {
       started_S: 0,
       started_for: null,
     });
-    // A run at Max: the pool starts at Discover's end, for the Final settle on the factors.
+    // The pool starts at Discover's end, for the Final settle on the factors.
     src.trace.notePoolStart(1, 23_711, true);
     expect((gatherRunRecord(src) as Rec).settings.lookback_pool).toEqual({
       planned_S: 1,
@@ -773,6 +760,7 @@ describe('settingsFromRecord', () => {
           settle_yield_frames: 4,
           need_first: true,
           repeatable: false,
+          speed_mode: 'curve',
           lookback_pool: { planned_S: 1, started_S: 1, started_at_frame: 300 },
           final_settle_level: 'quick',
           target_speed_fps: 30,
@@ -784,9 +772,7 @@ describe('settingsFromRecord', () => {
       finalSettleLevel: 'quick',
       flatField: false,
       lookback: true,
-      repeatable: false,
       lookbackPoolPlanned: 1,
-      paceFps: 30,
       smoothPlayback: false,
     });
     // A record from a build with another level name restores nothing for it.
@@ -851,14 +837,10 @@ describe('settingsFromRecord', () => {
     expect(clean.refineUsed).toBeUndefined();
   });
 
-  it('ignores the Background settle keys of older records and still writes them off', () => {
-    const rec = buildRunRecord(
-      input({ settings: { lookback: true, background_settle: 'off', settle_cap: 'off' } }),
-    );
-    expect(settingsFromRecord(rec)).toEqual({ lookback: true });
-    const written = (rec as Rec).settings;
-    expect(written.background_settle).toBe('off');
-    expect(written.settle_cap).toBe('off');
+  it('ignores the Background settle and Speed keys of older records and writes none', () => {
+    const rec = gatherRunRecord(gatherSources()) as Rec;
+    for (const k of ['background_settle', 'settle_cap', 'speed_mode'])
+      expect(rec.settings).not.toHaveProperty(k);
     const v1 = (settings: Record<string, unknown>) => ({
       record_version: 1,
       settings: { lookback: true, target_speed_fps: 60, ...settings },
@@ -872,7 +854,15 @@ describe('settingsFromRecord', () => {
           settle_yield_frames: 0,
         }),
       ),
-    ).toEqual({ lookback: true, paceFps: 60 });
+    ).toEqual({ lookback: true });
+    // A Curve or Auto run of an older build restores its other settings and no pace.
+    const curve = {
+      record_version: 2,
+      settings: { lookback: true, speed_mode: 'auto', repeatable: true, target_speed_fps: 0 },
+      target_speed: { changes: [{ at: 't', frame: 0, fps: 100, source: 'auto' }] },
+      slots: { curve_schedule: null, auto_decisions: [], auto_extra_time_share: 1 },
+    };
+    expect(settingsFromRecord(curve)).toEqual({ lookback: true });
     expect(settingsFromRecord({ ...v1({}), record_version: 0 })).toBeNull();
   });
 });
@@ -880,16 +870,6 @@ describe('settingsFromRecord', () => {
 const sample = (over: Partial<WorkSample> = {}): WorkSample => ({
   frame: 100,
   maxFps: 200,
-  floor: {
-    fps: 30,
-    published: null,
-    seeAllFps: 62,
-    limiting: 'look-back',
-    confidence: 'prior',
-    terms: { lookbackNeed: 40, slowWorker: 70, visits: null },
-  },
-  floorInputs: null,
-  floorChanged: false,
   running: true,
   counters: {
     processed: 1000,
@@ -903,39 +883,6 @@ const sample = (over: Partial<WorkSample> = {}): WorkSample => ({
 });
 
 describe('speed record fields', () => {
-  it('keeps the floor over a run: the start value, each published change, the last inputs', () => {
-    const t = new RunTrace(() => new Date('2026-11-22T10:00:00.000Z'));
-    expect(t.floorEstimate()).toBeNull();
-    t.noteSample(sample());
-    const inputs = { needRate: 2 } as unknown as WorkSample['floorInputs'];
-    t.noteSample(
-      sample({
-        frame: 900,
-        floorChanged: true,
-        floorInputs: inputs,
-        floor: { ...sample().floor, fps: 40, published: 40, confidence: 'paced' },
-      }),
-    );
-    // Not a change: no row, but the inputs move on.
-    t.noteSample(
-      sample({ frame: 1200, floorInputs: { needRate: 1 } as unknown as WorkSample['floorInputs'] }),
-    );
-    const f = t.floorEstimate()!;
-    expect(f.start).toEqual({ fps: 30, confidence: 'prior' });
-    expect(f.changes).toHaveLength(1);
-    expect(f.changes[0]).toMatchObject({
-      frame: 900,
-      fps: 40,
-      seeAllFps: 62,
-      limiting: 'look-back',
-      confidence: 'paced',
-      at: '2026-11-22T10:00:00.000Z',
-    });
-    expect(f.last_inputs).toEqual({ needRate: 1 });
-    t.reset();
-    expect(t.floorEstimate()).toBeNull();
-  });
-
   it('takes the median Max estimate', () => {
     const t = new RunTrace();
     for (const max of [100, 300, 200, null]) t.noteSample(sample({ maxFps: max }));
@@ -943,21 +890,6 @@ describe('speed record fields', () => {
     t.noteSample(sample({ maxFps: 400 }));
     expect(t.maxFpsMedian()).toBe(250);
     expect(new RunTrace().maxFpsMedian()).toBeNull();
-    // Without a separate fast-loop reading the fast median is the same as Max's.
-    expect(t.fastMaxFpsMedian()).toBe(250);
-    expect(new RunTrace().fastMaxFpsMedian()).toBeNull();
-  });
-
-  it('keeps the held Max and the fast loop top speed apart while the visits hold the run', () => {
-    const t = new RunTrace();
-    for (const [held, fast] of [
-      [120, 290],
-      [125, 300],
-      [130, 310],
-    ] as const)
-      t.noteSample(sample({ maxFps: held, fastMaxFps: fast }));
-    expect(t.maxFpsMedian()).toBe(125);
-    expect(t.fastMaxFpsMedian()).toBe(300);
   });
 
   it('keeps the counts of Discover for later: the last reading wins, and the Max readings stop at its end', () => {
@@ -984,30 +916,12 @@ describe('speed record fields', () => {
     // 11 rows over a cap of 10: the oldest 5 are halved (1 and 3 kept), the newest 6 stay.
     expect(thinOldest(rows, 10)).toEqual([1, 3, 5, 6, 7, 8, 9, 10]);
     expect(thinOldest([1, 2, 3], 10)).toEqual([1, 2, 3]);
-    const t = new RunTrace();
-    for (let i = 0; i < 2500; i++)
-      t.noteSample(
-        sample({ frame: i, floorChanged: true, floor: { ...sample().floor, published: 30 + i } }),
-      );
-    const f = t.floorEstimate()!;
-    expect(f.changes.length).toBeLessThanOrEqual(2000);
-    expect(f.changes[f.changes.length - 1].frame).toBe(2499);
   });
 
-  it('names the mode: stream, auto, curve, fixed or max', () => {
-    const at = (fps: number, source = 'run start') => [{ at: 't', frame: 0, fps, source }];
-    expect(speedModeOf({ live: true, targetSpeed: at(30), curve: false })).toBe('stream');
-    expect(speedModeOf({ live: false, targetSpeed: at(0), curve: false })).toBe('max');
-    expect(speedModeOf({ live: false, targetSpeed: at(60), curve: false })).toBe('fixed');
-    expect(speedModeOf({ live: false, targetSpeed: at(0), curve: true })).toBe('curve');
-    expect(speedModeOf({ live: false, targetSpeed: at(60, 'auto'), curve: true })).toBe('auto');
-    expect(speedModeOf({ live: false, targetSpeed: [], curve: false })).toBe('max');
-  });
-
-  it('fills speed_mode, work.realised and the slots when it gathers', () => {
+  it('fills work.realised and the playback speed when it gathers', () => {
     const trace = new RunTrace();
-    trace.noteTargetSpeed(60, 0, 'run start');
-    trace.noteSample(sample({ floorChanged: true, floor: { ...sample().floor, published: 40 } }));
+    trace.noteTargetSpeed(60, 0, 'playback');
+    trace.noteSample(sample());
     const src: RunRecordSources = {
       ...gatherSources(),
       trace,
@@ -1015,9 +929,11 @@ describe('speed record fields', () => {
         ...gatherSources().pipeline,
         paceFps: () => 60,
       },
+      params: () => runAtPlayback('2x'),
     };
     const r = gatherRunRecord(src) as Rec;
-    expect(r.settings.speed_mode).toBe('fixed');
+    expect(r.settings.playback).toBe('2x');
+    expect(r.settings.target_speed_fps).toBe(60);
     expect(r.work.realised).toMatchObject({
       achieved_fps_mean: 20,
       frames_missed_by_slow_loop: 50,
@@ -1025,197 +941,18 @@ describe('speed record fields', () => {
       pace_late_ms: 120,
       pace_reanchors: 4,
       max_fps_median: 200,
-      fast_max_fps_median: 200,
       lookback_source: { written: 900, open: 50, file: 0, file_reason: null },
     });
-    expect(r.slots.slider_schedule).toEqual(sliderSchedule());
-    expect(r.slots.slider_schedule.scale).toEqual([10, 500]);
-    expect(r.slots.floor_estimate.changes[0].fps).toBe(40);
-    expect(r.slots.curve_schedule).toBeNull();
-    expect(r.slots.auto_decisions).toBeNull();
+    expect(r.work.realised).not.toHaveProperty('fast_max_fps_median');
     // A source with none of the new readouts still gathers; the fields are null.
     const old = gatherRunRecord(gatherSources()) as Rec;
     expect(old.work.realised.forward_drops).toBeNull();
     expect(old.work.realised.lookback_source).toBeNull();
-    expect(old.slots.floor_estimate).toBeNull();
+    expect(old.settings.playback).toBe('off');
   });
 });
 
-describe('the curve in the record', () => {
-  it('goes in curve_schedule and makes the mode curve, as set and as run', () => {
-    const trace = new RunTrace();
-    trace.noteTargetSpeed(0, 0, 'run start');
-    trace.noteTargetSpeed(60, 6000, 'curve');
-    trace.noteCurve({
-      preset: 'find-fast',
-      points: [
-        { at: 0, fps: 'max' },
-        { at: 0.5, fps: 'floor' },
-      ],
-      effective_points: [{ at: 0, fps: 'max' }],
-      armed_at_frame: 0,
-    });
-    const r = gatherRunRecord(
-      { ...gatherSources(), trace },
-      { slots: { auto_decisions: null } },
-    ) as Rec;
-    expect(r.settings.speed_mode).toBe('curve');
-    expect(r.slots.curve_schedule).toEqual({
-      preset: 'find-fast',
-      points: [
-        { at: 0, fps: 'max' },
-        { at: 0.5, fps: 'floor' },
-      ],
-      effective_points: [{ at: 0, fps: 'max' }],
-      armed_at_frame: 0,
-    });
-    expect(r.target_speed.changes[1].source).toBe('curve');
-    trace.reset();
-    expect(trace.curve()).toBeNull();
-    expect((gatherRunRecord({ ...gatherSources(), trace }) as Rec).slots.curve_schedule).toBeNull();
-  });
-});
-
-describe('Auto in the record', () => {
-  it('fills auto_decisions and auto_extra_time_share, and the mode is auto', () => {
-    const trace = new RunTrace();
-    trace.noteTargetSpeed(0, 0, 'run start');
-    trace.noteTargetSpeed(100, 0, 'auto');
-    const decisions: AutoDecision[] = [
-      { frame: 0, fps: 100, reason: 'budget', max_fps: 200, left_s: 120 },
-    ];
-    const src = gatherSources();
-    trace.noteAuto({ extraTimeShare: 1, decisions });
-    const r = gatherRunRecord({ ...src, trace }) as Rec;
-    expect(r.settings.speed_mode).toBe('auto');
-    expect(r.slots.auto_decisions).toEqual(decisions);
-    expect(r.slots.auto_extra_time_share).toBe(1);
-    // Auto that held Max all run still names the mode (no change with source auto).
-    const quiet = new RunTrace();
-    quiet.noteTargetSpeed(0, 0, 'run start');
-    quiet.noteAuto({ extraTimeShare: 2, decisions: [] });
-    const q = gatherRunRecord({ ...src, trace: quiet }) as Rec;
-    expect(q.settings.speed_mode).toBe('auto');
-    expect(q.slots.auto_extra_time_share).toBe(2);
-    quiet.reset();
-    expect(quiet.auto()).toBeNull();
-    const none = gatherRunRecord({ ...src, trace: new RunTrace() }) as Rec;
-    expect(none.slots.auto_decisions).toBeNull();
-    expect(none.slots.auto_extra_time_share).toBeNull();
-  });
-
-  it('replays the targets Auto realised as a curve', () => {
-    const rec = JSON.parse(
-      JSON.stringify(
-        buildRunRecord(
-          input({
-            settings: { speed_mode: 'auto', target_speed_fps: 0 },
-            targetSpeed: [
-              { at: 't0', frame: 0, fps: 0, source: 'run start' },
-              { at: 't1', frame: 0, fps: 100, source: 'auto' },
-              { at: 't2', frame: 3000, fps: 120, source: 'auto' },
-              { at: 't3', frame: 9000, fps: 0, source: 'auto' },
-            ],
-          }),
-        ),
-      ),
-    );
-    rec.input.frames = 12000;
-    const a = settingsFromRecord(rec);
-    expect(a?.speedMode).toBe('auto');
-    expect(a?.curve).toEqual({
-      points: [
-        { at: 0, fps: 100 },
-        { at: 0.25, fps: 120 },
-        { at: 0.75, fps: 'max' },
-      ],
-    });
-  });
-});
-
-describe('replaying a curve', () => {
-  it('turns realised changes into a curve over the recording, merging repeats', () => {
-    expect(
-      curveFromChanges(
-        [
-          { frame: 0, fps: 0 },
-          { frame: 500, fps: 0 },
-          { frame: 1000, fps: 40 },
-          { frame: 1000, fps: 60 },
-          { frame: 1500, fps: 60 },
-          { frame: 1800, fps: 0 },
-        ],
-        2000,
-      ),
-    ).toEqual({
-      points: [
-        { at: 0, fps: 'max' },
-        { at: 0.5, fps: 60 },
-        { at: 0.9, fps: 'max' },
-      ],
-    });
-    expect(curveFromChanges([], 100)).toBeNull();
-    expect(curveFromChanges([{ frame: 0, fps: 30 }], 0)).toBeNull();
-  });
-
-  it('settingsFromRecord replays a Curve or Auto run as a curve, and only those', () => {
-    const rec = (mode: string) =>
-      JSON.parse(
-        JSON.stringify(
-          buildRunRecord(
-            input({
-              settings: { speed_mode: mode, target_speed_fps: 0 },
-              targetSpeed: [
-                { at: 't0', frame: 0, fps: 0, source: 'run start' },
-                { at: 't1', frame: 3000, fps: 45, source: 'auto' },
-              ],
-            }),
-          ),
-        ),
-      );
-    expect(settingsFromRecord(rec('auto'))).toMatchObject({
-      speedMode: 'auto',
-      curve: {
-        points: [
-          { at: 0, fps: 'max' },
-          { at: 0.5, fps: 45 },
-        ],
-      },
-    });
-    expect(settingsFromRecord(rec('curve'))!.curve!.points).toHaveLength(2);
-    expect(settingsFromRecord(rec('fixed'))!.speedMode).toBe('fixed');
-    expect(settingsFromRecord(rec('bogus'))!.speedMode).toBeUndefined();
-  });
-
-  it('replays any run with more than one distinct target as a curve, whatever its mode', () => {
-    const rec = (mode: string, fps: number[]) =>
-      JSON.parse(
-        JSON.stringify(
-          buildRunRecord(
-            input({
-              settings: { speed_mode: mode, target_speed_fps: fps[0] },
-              targetSpeed: fps.map((f, k) => ({
-                at: `t${k}`,
-                frame: k * 3000,
-                fps: f,
-                source: k ? 'setting' : 'run start',
-              })),
-            }),
-          ),
-        ),
-      );
-    expect(settingsFromRecord(rec('fixed', [0, 60]))!.curve!.points).toEqual([
-      { at: 0, fps: 'max' },
-      { at: 0.5, fps: 60 },
-    ]);
-    expect(settingsFromRecord(rec('fixed', [60, 120]))!.curve!.points).toEqual([
-      { at: 0, fps: 60 },
-      { at: 0.5, fps: 120 },
-    ]);
-    // One target all through: no curve.
-    expect(settingsFromRecord(rec('fixed', [60]))!.curve).toBeUndefined();
-  });
-
+describe('the pace in the record', () => {
   it('records the settings the run started with, not the end-of-run values', () => {
     const trace = new RunTrace();
     trace.noteTargetSpeed(0, 0, 'run start');
@@ -1226,30 +963,29 @@ describe('replaying a curve', () => {
       pipeline: { ...gatherSources().pipeline, paceFps: () => 60 },
     }) as Rec;
     expect(r.settings.target_speed_fps).toBe(0);
-    expect(settingsFromRecord(JSON.parse(JSON.stringify(r)))).toMatchObject({ paceFps: 0 });
+    expect(r.target_speed.changes.map((c: Rec) => c.fps)).toEqual([0, 60]);
+    // The pace is never applied from a record: it never changes a recording's results.
+    expect(settingsFromRecord(JSON.parse(JSON.stringify(r)))).not.toHaveProperty('paceFps');
   });
 });
 
 describe('run record: the Discover visit rate', () => {
   it('writes work.visit_rate as given and null without one', () => {
     expect((buildRunRecord(input()) as Rec).work.visit_rate).toBeNull();
-    const summary = new VisitRateGovernor('on').summary();
+    const summary = new VisitRateTracker('on').summary();
     const r = buildRunRecord(input({ visitRate: summary })) as Rec;
     expect(r.work.visit_rate).toMatchObject({
       mode: 'on',
-      floor: VISIT_RATE.floor,
       target: VISIT_RATE.target,
-      cap: VISIT_RATE.cap,
-      held_s: 0,
-      min_hold_fps: null,
     });
+    expect(r.work.visit_rate).not.toHaveProperty('held_s');
   });
 
   it('keeps the summary in the trace until the next run', () => {
     const t = new RunTrace();
     expect(t.visitRate()).toBeNull();
-    t.noteVisitRate(new VisitRateGovernor('cap-only').summary());
-    expect(t.visitRate()?.mode).toBe('cap-only');
+    t.noteVisitRate(new VisitRateTracker('off').summary());
+    expect(t.visitRate()?.mode).toBe('off');
     t.reset();
     expect(t.visitRate()).toBeNull();
   });
