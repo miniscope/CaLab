@@ -176,8 +176,9 @@ of `shares` (apply migrations `022` to `027` in the donation project first) and 
 holder of the R2 keys. Each login has its own storage limit; a share is seen
 by its uploader and admins only. `create` records the sharing terms version
 (`SHARE_TERMS_VERSION` in the function and in `@calab/community`; bump both
-together when the terms change). Same bucket, R2 keys and
-`INGEST_TOKEN` as `donation`; objects go under `shares/<share_id>/`. Deploy
+together when the terms change). Same bucket and R2 keys as `donation`, and
+the same `INGEST_TOKEN` unless `SHARE_INGEST_TOKEN` gives the function its
+own; objects go under `shares/<share_id>/`. Deploy
 without gateway JWT verification (the lab server's pull job uses
 `x-ingest-token`):
 
@@ -186,41 +187,69 @@ supabase functions deploy share --no-verify-jwt --project-ref <your-project-ref>
 supabase secrets set --project-ref <your-project-ref> SHARE_NOTIFY_EMAILS=... SHARE_ADMIN_URL=...
 ```
 
-| Secret                                                                                   | Purpose                                                                                                          |
-| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `INGEST_TOKEN` | As for `donation` (already set if `donation` is deployed in the same project).                                   |
-| `SHARE_MAX_BYTES`                                                                        | Optional. Per-share limit in bytes (default 500 GiB).                                                            |
-| `SHARE_USER_LIMIT_BYTES`                                                                 | Optional. Storage per user: bytes of their shares not rejected or deleted (default 500 GiB).                     |
-| `SHARE_MAX_OPEN_PER_USER`                                                                | Optional. Shares per user that are uploading or awaiting review (default 3).                                     |
-| `SHARE_GLOBAL_CAP_BYTES`                                                                 | Optional. Bytes R2 may hold at once: the shares the lab server has not pulled yet (default 1 TiB).               |
-| `SHARE_NEW_USER_LIMIT_BYTES`                                                             | Optional. Storage of an account before one of its shares is approved (default 25 GiB).                           |
-| `SHARE_NEW_USER_MAX_OPEN`                                                                | Optional. Shares such an account may have uploading or awaiting review (default 1).                              |
-| `SHARE_NEW_POOL_BYTES`                                                                   | Optional. Bytes all such accounts may hold together (default 250 GiB).                                           |
-| `SHARE_STALE_HOURS`                                                                      | Optional. An upload without activity for this many hours is deleted, multiparts aborted (default 48).            |
-| `SHARE_UPLOAD_DEADLINE_HOURS`                                                            | Optional. A share still uploading this many hours after create is deleted, active or not (default 168).          |
-| `SHARE_MAX_CREATES_PER_DAY`                                                              | Optional. Shares one user may create in 24 h, deleted ones included (default 10).                                |
-| `RESEND_API_KEY`, `SHARE_NOTIFY_EMAILS`                                                  | Optional. Review email to these comma-separated addresses when a share finishes uploading, and the usage alerts. |
-| `SHARE_NOTIFY_FROM`, `SHARE_ADMIN_URL`                                                   | Optional. Sender (default `onboarding@resend.dev`) and a review link in the email.                               |
-| `SHARE_EXTRA_ORIGINS`                                                                    | Optional. Comma-separated extra CORS origins (e.g. preview deploys). localhost is not allowed by default.        |
+| Secret                                                                                   | Purpose                                                                                                                                              |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `INGEST_TOKEN` | As for `donation` (already set if `donation` is deployed in the same project). The R2 key lists and deletes objects too.                             |
+| `SHARE_INGEST_TOKEN`                                                                     | Optional. The pull job's token for this function alone (at least 32 characters). Unset: `INGEST_TOKEN` is used. Set but shorter: ingest is disabled. |
+| `SHARE_MAX_BYTES`                                                                        | Optional. Per-share limit in bytes (default 500 GiB).                                                                                                |
+| `SHARE_USER_LIMIT_BYTES`                                                                 | Optional. Storage per user: bytes of their shares not rejected or deleted (default 500 GiB).                                                         |
+| `SHARE_MAX_OPEN_PER_USER`                                                                | Optional. Shares per user that are uploading or awaiting review (default 3).                                                                         |
+| `SHARE_GLOBAL_CAP_BYTES`                                                                 | Optional. Bytes R2 may hold at once: the shares the lab server has not pulled yet (default 1 TiB).                                                   |
+| `SHARE_NEW_USER_LIMIT_BYTES`                                                             | Optional. Storage of an account before one of its shares is approved (default 25 GiB).                                                               |
+| `SHARE_NEW_USER_MAX_OPEN`                                                                | Optional. Shares such an account may have uploading or awaiting review (default 1).                                                                  |
+| `SHARE_NEW_POOL_BYTES`                                                                   | Optional. Bytes all such accounts may hold together (default 250 GiB).                                                                               |
+| `SHARE_STALE_HOURS`                                                                      | Optional. An upload without activity for this many hours is deleted, multiparts aborted (default 48).                                                |
+| `SHARE_UPLOAD_DEADLINE_HOURS`                                                            | Optional. A share still uploading this many hours after create is deleted, active or not (default 168).                                              |
+| `SHARE_EMPTY_UPLOAD_HOURS`                                                               | Optional. A share still uploading this many hours after create is deleted if R2 holds no byte of it (default 2).                                     |
+| `SHARE_PULL_GRACE_HOURS`                                                                 | Optional. Hours R2 keeps a share's objects after the lab server confirmed its pull (default 72).                                                     |
+| `SHARE_MAX_CREATES_PER_DAY`                                                              | Optional. Shares one user may create in 24 h, deleted ones included (default 10).                                                                    |
+| `RESEND_API_KEY`, `SHARE_NOTIFY_EMAILS`                                                  | Optional. Review email to these comma-separated addresses when a share finishes uploading, and the usage alerts.                                     |
+| `SHARE_NOTIFY_FROM`, `SHARE_ADMIN_URL`                                                   | Optional. Sender (default `onboarding@resend.dev`) and a review link in the email.                                                                   |
+| `SHARE_EXTRA_ORIGINS`                                                                    | Optional. Comma-separated extra CORS origins (e.g. preview deploys). localhost is not allowed by default.                                            |
 
 R2 is transfer, not storage. The lab server (solaris, `python/scripts/backup_shares.py`)
 pulls every finished share, reviewed or not, and confirms each verified copy
-with `ingest_done`; the function then deletes the share's objects from R2
-(`backed_up_at` set, `objects_purged` true; a failed delete is retried by the
-follow-up purge on `ingest_list`). From then on the lab server holds the only
-copy. Review is independent of the pull:
+with `ingest_done` (`backed_up_at` set). The share's objects stay in R2 for a
+grace period of `SHARE_PULL_GRACE_HOURS` after that; then the purge on
+`ingest_list` deletes them (`objects_purged` true; a failed delete is retried
+by the next call) and the lab server holds the only copy. Review is
+independent of the pull:
 
 - `ingest_list` answers `pull` (finished shares still in R2; `reviewed` says
   whether a share is approved already), `promote` (pulled unreviewed, approved
   since) and `remove` (deleted or rejected: the lab server removes its copy
   and confirms with `ingest_removed`).
+- `pull` comes in pages, oldest upload first, each at most 8 MiB of JSON (one
+  share alone if its file list is larger): an answer with a `next_cursor` has
+  more, and `{"action": "ingest_list", "cursor": <next_cursor>}` asks for the
+  next page. The script accepts answers up to 32 MiB. A cursor stays good while
+  shares leave the list, so the script pulls a page before it asks for the
+  next, and a share that fails run after run never keeps later ones waiting.
+  Only the first page (no cursor) carries `promote` and `remove` (1000 shares
+  each at most) and runs the stale sweep and the purge.
+- The stale sweep and the purge never keep the lists back: each stops after
+  10 s (the purge after 100 shares) and leaves the rest to the next call, a
+  failure is logged, and a share's objects are deleted with DeleteObjects,
+  1000 keys a request.
+- During the grace period nothing can be added to a share: every upload action
+  needs status `uploading`, and `ingest_done` aborts the multipart uploads S3
+  still lists. The bucket cap counts the share until the purge. Admins can
+  still download it.
+- The grace period is there for a wrong `ingest_done` (a bug on the lab
+  server, or somebody who holds the ingest token): R2 still has the files. To
+  undo one, in the SQL editor:
+  `UPDATE shares SET backed_up_at = NULL, status = CASE WHEN status = 'backed_up' THEN 'approved' ELSE status END WHERE id = '<share id>' AND NOT objects_purged;`
+  The next run pulls the share again. If the token may have leaked, set a new
+  one.
 - An unreviewed share stays `uploaded` after its pull and keeps its open slot;
   on the lab server it sits under `unreviewed/` until an admin approves it.
   `ingest_done` with `reviewed: true` takes an approved share to `backed_up`.
 - An account's storage (`SHARE_USER_LIMIT_BYTES`) and the new accounts' pool
   count every share not rejected or deleted, wherever its files are, so they
-  bound what the lab server receives. Only the bucket cap counts R2 alone.
-- Admins download from R2 until the pull; afterwards the files are on the lab
+  bound what the lab server receives. Only the bucket cap counts R2 alone: the
+  shares not pulled yet (`share_usage_total()`) plus the pulled ones in their
+  grace period, which the function adds.
+- Admins download from R2 until the purge; afterwards the files are on the lab
   server only.
 - When a share finishes uploading while others have waited more than 24 h for
   their pull, the review email says so: the pull job is not running, or the
@@ -229,8 +258,25 @@ copy. Review is independent of the pull:
 Deploying this over the earlier flow (R2 kept every approved share): apply
 `027`, deploy the function, then install the new `backup_shares.py` on the
 lab server (the earlier script stops with "no approved/deleted lists" against
-the new function and changes nothing). The next `ingest_list` then deletes
-from R2 the objects of every share already `backed_up`.
+the new function and changes nothing). The next `ingest_list` calls then
+delete from R2 the objects of every share `backed_up` longer than the grace
+period ago.
+
+The function and `backup_shares.py` are deployed apart, in either order:
+
+- A function that pages with a script that does not follow `next_cursor`: the
+  script works off the first page each run and ignores the cursor. Every
+  answer is bounded, but shares that fail every run and fill the first page
+  (8 MiB of file lists) keep the later ones waiting until the script is
+  updated.
+- A script that follows `next_cursor` with a function that does not page: the
+  answer has no `next_cursor`, so the script takes it as the whole list, and
+  never sends a cursor.
+
+To give the function its own token: add `SHARE_INGEST_TOKEN` to
+`ingest.env` on the lab server first (the script then sends it; `ingest_donations.py`
+keeps `INGEST_TOKEN`), then set the secret. Between the two steps the pull
+answers 401 and changes nothing.
 
 Allowed origins are the deployed sites only, in all three functions. For local
 work use the Storage page's fixture mode, or serve the function locally
@@ -247,6 +293,14 @@ spending limit, so the limits are what bounds the bill.
   Throwaway accounts can therefore fill the pool, not the bucket; approving a
   share moves its account out of the pool, rejecting one frees the space.
   `share_create` decides the tier in the same locked call that inserts.
+- **Empty uploads.** `create` reserves the share's declared size at once. A
+  share still `uploading` `SHARE_EMPTY_UPLOAD_HOURS` after create is deleted
+  if R2 holds no byte of it: no non-empty object, and no stored part in its
+  recorded multipart uploads (the first 64 of them). The function asks R2;
+  asking for upload URLs proves nothing. One stored part keeps a slow upload,
+  which then falls under `SHARE_STALE_HOURS` and
+  `SHARE_UPLOAD_DEADLINE_HOURS`. The sweep runs on the uploader's own calls
+  and, for everyone, on the pull job's `ingest_list`.
 - **Usage alerts.** A `create` that takes the bucket past 50 % or 80 % of
   `SHARE_GLOBAL_CAP_BYTES`, or the new accounts past those shares of their pool,
   emails `SHARE_NOTIFY_EMAILS`. A full new-account pool with few known labs in
@@ -293,8 +347,9 @@ ListMultipartUploads still finds under the share's prefix, and delete the
 objects; `ingest_list` repeats that once every URL has expired
 (`objects_purged`). Uploaders can only cancel an unfinished upload; finished
 shares are deleted and downloaded by admins only (downloads are signed as
-`attachment`, `application/octet-stream`, and end once the lab server has
-pulled the share). Bucket setup: the
+`attachment`, `application/octet-stream`, and end once the purge has emptied
+R2 of the pulled share). A file name is 1 to 200 of `[A-Za-z0-9._ -]` and
+starts with a letter or digit. Bucket setup: the
 CORS rule must also allow `PUT` from the app origins and **expose the `ETag`
 header** (the browser reads each part's ETag), and keep a lifecycle rule that
 aborts incomplete multipart uploads after a few days. Tests:

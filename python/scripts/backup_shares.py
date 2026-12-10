@@ -7,12 +7,18 @@ edge function what to do (``ingest_list``):
 - ``pull``: finished shares still in R2, reviewed or not. Every file is
   downloaded from a presigned R2 URL, checked against the size and SHA-256 the
   uploader declared, read back from disk and checked again, then stored
-  read-only. ``ingest_done`` confirms it; the edge function then deletes the
-  share from R2, so this copy is the only one.
+  read-only. ``ingest_done`` confirms it; the edge function deletes the share
+  from R2 a grace period later (``SHARE_PULL_GRACE_HOURS``), and from then on
+  this copy is the only one.
 - ``promote``: shares pulled before their review and approved since. Their
   folder moves from the unreviewed shares to the reviewed ones.
 - ``remove``: deleted and rejected shares. Every copy here is removed and the
   removal confirmed (``ingest_removed``).
+
+``pull`` comes in pages: an answer with ``next_cursor`` has more, and the next
+call sends it back as ``cursor``. Each page is worked off before the next is
+asked for, so a share that fails run after run never keeps the later ones
+waiting. An answer without ``next_cursor`` is the whole list.
 
 Per share::
 
@@ -31,14 +37,17 @@ Lab server setup
 ----------------
 - Python >= 3.11, standard library only. Outbound HTTPS only: to the Supabase
   edge function and to the presigned R2 URLs it hands out.
-- The ingest token (the same one ``ingest_donations.py`` uses) is the only
-  credential: the edge function refuses every ingest action without it. No
-  Supabase key is sent (the public anon key grants nothing here: row level
-  security hides every share from it), and no R2 key. Environment, from
-  ``~/calab-ingest/ingest.env`` (mode 0600)::
+- The ingest token is the only credential: the edge function refuses every
+  ingest action without it. ``SHARE_INGEST_TOKEN`` is sent if set, else
+  ``INGEST_TOKEN`` (the one ``ingest_donations.py`` uses): the same order the
+  ``share`` function reads its own secrets in. No Supabase key is sent (the
+  public anon key grants nothing here: row level security hides every share
+  from it), and no R2 key. Environment, from ``~/calab-ingest/ingest.env``
+  (mode 0600)::
 
       SUPABASE_URL=https://<project>.supabase.co
       INGEST_TOKEN=<secret, from the edge function's INGEST_TOKEN secret>
+      SHARE_INGEST_TOKEN=<optional: the share function's own token>
       CALAB_SHARES_DEST=/mnt/data_1/mbrosch/calab_data   # optional, the default
       CALAB_SHARES_MIN_FREE_GB=50                        # optional, the default
 
@@ -86,16 +95,23 @@ FUNCTION = "share"
 
 #: Largest JSON answer accepted from the edge function.
 MAX_API_BYTES = 32 * 1024 * 1024
+#: Pages of ``ingest_list`` followed in one run (a guard against a cursor that never ends).
+MAX_LIST_PAGES = 10_000
+#: Longest ``next_cursor`` accepted, characters.
+MAX_CURSOR_CHARS = 200
+#: The ingest token: the share function's own if set, else the shared one.
+TOKEN_ENVS = ("SHARE_INGEST_TOKEN", "INGEST_TOKEN")
 #: Files stream to disk (and through SHA-256) in blocks of this size.
 BLOCK_BYTES = 8 * 1024 * 1024
 #: Free space the dataset disk keeps after a pull, unless configured otherwise.
 DEFAULT_MIN_FREE_GB = 50.0
 MIN_FREE_ENV = "CALAB_SHARES_MIN_FREE_GB"
 
-UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-#: 1..200 chars of [A-Za-z0-9._ -], no leading dot (checked separately).
-FILE_NAME = re.compile(r"^[A-Za-z0-9._ -]{1,200}$")
-SHA256_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
+# Matched with ``fullmatch``: ``$`` would also accept a trailing newline.
+UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+#: 1..200 chars of [A-Za-z0-9._ -], the first a letter or digit.
+FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,199}")
+SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
 
 INCOMING = ".incoming"
 REJECTED = ".rejected"
@@ -143,7 +159,7 @@ def default_opener(timeout: float) -> Opener:
 
 
 class Listing(NamedTuple):
-    """The work ``ingest_list`` hands out; non-object rows are dropped."""
+    """One answer of ``ingest_list``; non-object rows are dropped."""
 
     #: Finished shares still in R2 (``reviewed`` true: approved already).
     pull: list[dict[str, Any]]
@@ -151,6 +167,8 @@ class Listing(NamedTuple):
     promote: list[dict[str, Any]]
     #: Deleted and rejected shares.
     remove: list[dict[str, Any]]
+    #: Asks for the next page of ``pull``; None: this answer is the last.
+    next_cursor: str | None = None
 
 
 @dataclass(frozen=True)
@@ -192,10 +210,11 @@ class IngestApi:
             raise ApiError(f"{action}: answer is not a JSON object")
         return data
 
-    def list_shares(self) -> Listing:
-        data = self.call("ingest_list")
+    def list_shares(self, cursor: str | None = None) -> Listing:
+        """One page of ``ingest_list``: the first, or the one ``cursor`` asks for."""
+        data = self.call("ingest_list", **({} if cursor is None else {"cursor": cursor}))
         lists: list[list[dict[str, Any]]] = []
-        for key in Listing._fields:
+        for key in ("pull", "promote", "remove"):
             rows = data.get(key)
             if not isinstance(rows, list):
                 raise ApiError(
@@ -203,7 +222,28 @@ class IngestApi:
                     "(deploy the share edge function that goes with this script)"
                 )
             lists.append([r for r in rows if isinstance(r, dict)])
-        return Listing(*lists)
+        # An edge function that does not page sends no next_cursor: one answer is all.
+        following = data.get("next_cursor")
+        if following is not None and not (
+            isinstance(following, str) and 0 < len(following) <= MAX_CURSOR_CHARS
+        ):
+            raise ApiError("ingest_list: malformed next_cursor")
+        return Listing(*lists, next_cursor=following)
+
+    def list_pages(self) -> Iterator[Listing]:
+        """Every page of ``ingest_list``, each asked for when the one before is used up."""
+        seen: set[str] = set()
+        cursor: str | None = None
+        for _ in range(MAX_LIST_PAGES):
+            page = self.list_shares(cursor)
+            yield page
+            cursor = page.next_cursor
+            if cursor is None:
+                return
+            if cursor in seen:
+                raise ApiError("ingest_list: next_cursor repeats")
+            seen.add(cursor)
+        raise ApiError(f"ingest_list: more than {MAX_LIST_PAGES} pages")
 
     def download_request(self, share_id: str, name: str) -> urllib.request.Request:
         req = self.call("ingest_download_url", share_id=share_id, name=name).get("request")
@@ -249,13 +289,13 @@ class FileEntry:
 
 
 def valid_file_name(name: object) -> bool:
-    return isinstance(name, str) and bool(FILE_NAME.match(name)) and not name.startswith(".")
+    return isinstance(name, str) and FILE_NAME.fullmatch(name) is not None
 
 
 def owner_folder(row: dict[str, Any]) -> str:
     """``<user_id>``: the uploader's folder."""
     user_id = row.get("user_id")
-    if not isinstance(user_id, str) or not UUID.match(user_id):
+    if not isinstance(user_id, str) or not UUID.fullmatch(user_id):
         raise VerificationError(f"malformed user_id {user_id!r}")
     return user_id
 
@@ -274,7 +314,7 @@ def expected_files(row: dict[str, Any]) -> list[FileEntry]:
             raise VerificationError(f"bad file name {name!r}")
         if not isinstance(size, int) or isinstance(size, bool) or size < 0:
             raise VerificationError(f"{name}: bad declared size {size!r}")
-        if not isinstance(digest, str) or not SHA256_HEX.match(digest):
+        if not isinstance(digest, str) or not SHA256_HEX.fullmatch(digest):
             raise VerificationError(f"{name}: bad sha256 {digest!r}")
         out.append(FileEntry(name, size, digest.lower()))
     names = [f.name for f in out]
@@ -401,7 +441,7 @@ class Layout:
 
 
 def is_owner_folder(name: str) -> bool:
-    return bool(UUID.match(name))
+    return UUID.fullmatch(name) is not None
 
 
 def inside(dest: Path, path: Path) -> bool:
@@ -582,7 +622,7 @@ def pull_one(
     left in R2.
     """
     share_id = str(row.get("id", ""))
-    if not UUID.match(share_id):
+    if not UUID.fullmatch(share_id):
         log.error("skipping a share with a malformed id %r", share_id)
         return FAILED
     incoming, rejected = layout.incoming(share_id), layout.rejected(share_id)
@@ -647,7 +687,7 @@ def pull_one(
 def promote_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: bool = False) -> str:
     """Move a share approved after its pull to the reviewed shares, then confirm it."""
     share_id = str(row.get("id", ""))
-    if not UUID.match(share_id):
+    if not UUID.fullmatch(share_id):
         log.error("skipping an approved share with a malformed id %r", share_id)
         return FAILED
     try:
@@ -678,7 +718,7 @@ def promote_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: bo
 def remove_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: bool = False) -> str:
     """Remove every copy of a deleted or rejected share under ``dest``, then confirm it."""
     share_id = str(row.get("id", ""))
-    if not UUID.match(share_id):
+    if not UUID.fullmatch(share_id):
         log.error("skipping a deleted share with a malformed id %r", share_id)
         return FAILED
     try:
@@ -705,30 +745,45 @@ def remove_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: boo
 def run(
     api: IngestApi, dest: Path, min_free_bytes: int = 0, dry_run: bool = False
 ) -> dict[str, str]:
-    """Remove (frees space first), promote, then pull; share id -> outcome."""
-    listing = api.list_shares()
-    log.info(
-        "%s share(s) to pull, %s to file as reviewed, %s to remove",
-        len(listing.pull),
-        len(listing.promote),
-        len(listing.remove),
-    )
+    """Page by page: remove (frees space first), promote, then pull; share id -> outcome.
+
+    A page is worked off before the next is asked for. If a later page cannot
+    be fetched, the outcomes so far stand and ``ingest_list`` counts as failed.
+    """
     layout = Layout(dest)
-    steps: list[tuple[Callable[[dict[str, Any]], str], list[dict[str, Any]]]] = [
-        (lambda row: remove_one(api, row, layout, dry_run), listing.remove),
-        (lambda row: promote_one(api, row, layout, dry_run), listing.promote),
-        (lambda row: pull_one(api, row, layout, min_free_bytes, dry_run), listing.pull),
-    ]
     outcomes: dict[str, str] = {}
-    for step, rows in steps:
-        for row in rows:
-            share_id = str(row.get("id", ""))
-            try:
-                outcomes[share_id] = step(row)
-            except (ApiError, OSError, RuntimeError) as e:
-                log.error("%s: %s", share_id, e)
-                outcomes[share_id] = FAILED
-    return outcomes
+    pages = api.list_pages()
+    listing = next(pages)  # no first page: nothing was done, the ApiError goes to the caller
+    while True:
+        log.info(
+            "%s share(s) to pull, %s to file as reviewed, %s to remove%s",
+            len(listing.pull),
+            len(listing.promote),
+            len(listing.remove),
+            "" if listing.next_cursor is None else "; more to pull follow",
+        )
+        steps: list[tuple[Callable[[dict[str, Any]], str], list[dict[str, Any]]]] = [
+            (lambda row: remove_one(api, row, layout, dry_run), listing.remove),
+            (lambda row: promote_one(api, row, layout, dry_run), listing.promote),
+            (lambda row: pull_one(api, row, layout, min_free_bytes, dry_run), listing.pull),
+        ]
+        for step, rows in steps:
+            for row in rows:
+                share_id = str(row.get("id", ""))
+                try:
+                    outcomes[share_id] = step(row)
+                except (ApiError, OSError, RuntimeError) as e:
+                    log.error("%s: %s", share_id, e)
+                    outcomes[share_id] = FAILED
+        try:
+            following = next(pages, None)
+        except ApiError as e:
+            log.error("%s", e)
+            outcomes["ingest_list"] = FAILED
+            return outcomes
+        if following is None:
+            return outcomes
+        listing = following
 
 
 def min_free_gb(text: str) -> float:
@@ -764,7 +819,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def missing_config(args: argparse.Namespace, token: str | None) -> list[str]:
     pairs = [
         ("SUPABASE_URL", args.supabase_url),
-        ("INGEST_TOKEN", token),
+        (" or ".join(TOKEN_ENVS), token),
     ]
     return [name for name, value in pairs if not value]
 
@@ -776,7 +831,7 @@ def main(argv: list[str] | None = None, opener: Opener | None = None) -> int:
         format="%(asctime)s %(levelname)s %(message)s",
         stream=sys.stderr,
     )
-    token = os.environ.get("INGEST_TOKEN")
+    token = next((v for v in map(os.environ.get, TOKEN_ENVS) if v), None)
     missing = missing_config(args, token)
     if missing:
         log.error("missing %s", ", ".join(missing))

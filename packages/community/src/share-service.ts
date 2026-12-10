@@ -290,7 +290,7 @@ export function shareFileNameError(name: string): string | null {
     return `file name is longer than ${SHARE_FILE_NAME_MAX} characters`;
   if (!FILE_NAME_CHARS.test(name))
     return 'file name may only hold letters, digits, dots, dashes, underscores and spaces';
-  if (name.startsWith('.')) return 'file name may not start with a dot';
+  if (!/^[A-Za-z0-9]/.test(name)) return 'file name must start with a letter or a digit';
   return null;
 }
 

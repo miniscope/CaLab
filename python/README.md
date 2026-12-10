@@ -301,13 +301,18 @@ For full API documentation with parameter details, see [calab.readthedocs.io](ht
 ## Lab server: share pull job (`scripts/backup_shares.py`)
 
 Pulls every finished CaLab share from R2 onto solaris, reviewed or not, and drops deleted
-and rejected ones. R2 only holds a share until this job has it: once a pull is confirmed the
-edge function deletes the share from R2, so the copy here is the only one. Standard library
-only; outbound HTTPS only; needs just the ingest token. Details in the script's docstring.
+and rejected ones. R2 only holds a share until this job has it: a grace period after a pull
+is confirmed (72 h by default) the edge function deletes the share from R2, and the copy here
+is the only one. Standard library only; outbound HTTPS only; needs just the ingest token.
+Details in the script's docstring.
 
 - **Inputs:** the `share` edge function (`ingest_list`, `ingest_download_url`), with
   `SUPABASE_URL` and `INGEST_TOKEN` from `~/calab-ingest/ingest.env` (the same file as
   `ingest_donations.py`). The ingest token is the only credential; no Supabase key is sent.
+  If `SHARE_INGEST_TOKEN` is set, it is sent instead of `INGEST_TOKEN` (the `share` function
+  can have a token of its own, see `supabase/README.md`).
+- **The pull list comes in pages** (`next_cursor`): each page is pulled before the next is
+  asked for, so the run reaches every waiting share, also behind one that fails every time.
 - **Outputs**, under `/mnt/data_1/mbrosch/calab_data` (override with `--dest` or
   `CALAB_SHARES_DEST`):
   - `unreviewed/<user_id>/<share_id>/`: a share the CaLab team has not reviewed yet. Nobody
@@ -328,7 +333,7 @@ only; outbound HTTPS only; needs just the ingest token. Details in the script's 
 - **When it stops running:** shares pile up in R2 up to the bucket cap (1 TiB), the usage
   alert emails fire at 50 % and 80 %, and the review email of the next finished share warns
   about shares that waited more than 24 h. Nothing is lost: R2 keeps a share until its pull
-  is confirmed.
+  is confirmed, and for the grace period after.
 
 Install: copy `backup_shares.py` next to `ingest_donations.py` in `~/calab-ingest`, then add
 a second `ExecStart` to the `calab-ingest` service (a `Type=oneshot` unit runs them in order).
