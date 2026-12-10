@@ -42,6 +42,7 @@ import {
   partCount,
   passedShare,
   type PresignedRequest,
+  PULL_OVERDUE_HOURS,
   PURGE_AFTER_MS,
   PUT_URL_EXPIRES_S,
   r2AccountId,
@@ -133,7 +134,7 @@ class FakeDb implements ShareDb {
     if (used + row.declared_bytes > userLimit) {
       return Promise.resolve({ reason: 'user', used, tier });
     }
-    const total = this.sum(() => true) + row.declared_bytes;
+    const total = this.sum((r) => r.backed_up_at === null) + row.declared_bytes;
     if (total > limits.globalCapBytes) return Promise.resolve({ reason: 'global' });
     let newTotal: number | null = null;
     if (fresh) {
@@ -210,8 +211,9 @@ class FakeDb implements ShareDb {
   userUsage(userId: string) {
     return Promise.resolve(this.sum((r) => r.user_id === userId));
   }
+  /** Mirrors share_usage_total (migration 027): what solaris has not pulled yet. */
   totalUsage() {
-    return Promise.resolve(this.sum(() => true));
+    return Promise.resolve(this.sum((r) => r.backed_up_at === null));
   }
   listStale(idleBefore: string, createdBefore: string, userId: string | null, limit: number) {
     return Promise.resolve(
@@ -227,26 +229,34 @@ class FakeDb implements ShareDb {
     );
   }
   listPurgePending(before: string, limit: number) {
-    const when = (r: ShareRow) => (r.status === 'deleted' ? r.deleted_at : r.reviewed_at) ?? '';
+    const when = (r: ShareRow) =>
+      (r.status === 'deleted'
+        ? r.deleted_at
+        : r.status === 'rejected'
+          ? r.reviewed_at
+          : r.backed_up_at) ?? '';
     return Promise.resolve(
       [...this.shares.values()]
-        .filter((r) => (r.status === 'deleted' || r.status === 'rejected') && !r.objects_purged)
-        .filter((r) => when(r) < before)
+        .filter((r) => !r.objects_purged && when(r) !== '' && when(r) < before)
         .sort((a, b) => when(a).localeCompare(when(b)))
         .slice(0, limit)
         .map((r) => structuredClone(r)),
     );
   }
-  listByStatus(status: ShareStatus) {
-    return Promise.resolve(
-      [...this.shares.values()].filter((r) => r.status === status).map((r) => structuredClone(r)),
+  private list(pred: (r: ShareRow) => boolean) {
+    return Promise.resolve([...this.shares.values()].filter(pred).map((r) => structuredClone(r)));
+  }
+  listPullPending() {
+    return this.list(
+      (r) => (r.status === 'uploaded' || r.status === 'approved') && r.backed_up_at === null,
     );
   }
-  listDeletedPendingRemoval() {
-    return Promise.resolve(
-      [...this.shares.values()]
-        .filter((r) => r.status === 'deleted' && !r.backup_removed)
-        .map((r) => structuredClone(r)),
+  listPromotePending() {
+    return this.list((r) => r.status === 'approved' && r.backed_up_at !== null);
+  }
+  listRemovalPending() {
+    return this.list(
+      (r) => (r.status === 'deleted' || r.status === 'rejected') && !r.backup_removed,
     );
   }
 }
@@ -1580,8 +1590,13 @@ Deno.test('download_url: admins only (no file hosting); stored statuses only', a
   await env.ok({ action: 'review', share_id: id, decision: 'approve' }, { as: 'admin' });
   assertEquals((await dl('admin')).status, 200);
   assertEquals((await dl('alice')).status, 404);
-  await env.ok({ action: 'ingest_done', share_id: id }, ingestAs());
-  assertEquals((await dl('admin')).status, 200);
+  // Once solaris holds the share, R2 has nothing to download.
+  await env.ok({ action: 'ingest_done', share_id: id, reviewed: true }, ingestAs());
+  const moved = await dl('admin');
+  assertEquals(
+    [moved.status, moved.json.error],
+    [410, 'the files of this share are on the lab server; R2 no longer holds them'],
+  );
   assertEquals((await dl('alice')).status, 404);
   await env.ok({ action: 'delete', share_id: id }, { as: 'admin' });
   assertEquals((await dl('admin')).status, 409);
@@ -1673,20 +1688,35 @@ Deno.test(
   },
 );
 
-Deno.test('delete of approved / backed-up shares asks solaris to remove its copy', async () => {
-  const env = setup();
+Deno.test('delete or reject of a finished share asks solaris to remove its copy', async () => {
+  const env = setup({ maxOpenPerUser: 10 });
+  const waiting = await uploaded(env);
   const a = await approved(env);
   const b = await approved(env);
-  await env.ok({ action: 'ingest_done', share_id: b }, ingestAs());
+  await env.ok({ action: 'ingest_done', share_id: b, reviewed: true }, ingestAs());
   const rejected = await uploaded(env);
   await env.ok({ action: 'review', share_id: rejected, decision: 'reject' }, { as: 'admin' });
-  for (const id of [a, b, rejected])
+  const confirmed = await uploaded(env);
+  await env.ok({ action: 'review', share_id: confirmed, decision: 'reject' }, { as: 'admin' });
+  await env.ok({ action: 'ingest_removed', share_id: confirmed }, ingestAs());
+  const unfinished = await createShare(env);
+
+  // A rejected share waits for solaris like a deleted one.
+  assertEquals(env.db.shares.get(rejected)!.backup_removed, false);
+  const ids = async () =>
+    ((await env.ok({ action: 'ingest_list' }, ingestAs())).remove as { id: string }[])
+      .map((d) => d.id)
+      .sort();
+  assertEquals(await ids(), [rejected]);
+
+  for (const id of [waiting, a, b, rejected, confirmed, unfinished])
     await env.ok({ action: 'delete', share_id: id }, { as: 'admin' });
-  assertEquals(env.db.shares.get(a)!.backup_removed, false);
-  assertEquals(env.db.shares.get(b)!.backup_removed, false);
-  assertEquals(env.db.shares.get(rejected)!.backup_removed, true);
-  const list = await env.ok({ action: 'ingest_list' }, ingestAs());
-  assertEquals((list.deleted as { id: string }[]).map((d) => d.id).sort(), [a, b].sort());
+  for (const id of [waiting, a, b, rejected])
+    assertEquals(env.db.shares.get(id)!.backup_removed, false, id);
+  // Never finished, or solaris confirmed already: nothing to remove.
+  for (const id of [confirmed, unfinished])
+    assertEquals(env.db.shares.get(id)!.backup_removed, true, id);
+  assertEquals(await ids(), [waiting, a, b, rejected].sort());
 });
 
 // ── review ─────────────────────────────────────────────────────────────────
@@ -1735,6 +1765,7 @@ Deno.test('review reject deletes objects; bad decision or note is 400', async ()
   const row = env.db.shares.get(id)!;
   assertEquals([row.status, row.review_note], ['rejected', 'not imaging']);
   assertEquals(env.store.keys(), []);
+  assertEquals(row.backup_removed, false); // solaris removes its copy and confirms
   assertEquals(
     (
       await env.call(
@@ -1754,7 +1785,7 @@ Deno.test('ingest actions need the right token; a user session is not enough', a
   for (const body of [
     { action: 'ingest_list' },
     { action: 'ingest_download_url', share_id: id, name: '0.avi' },
-    { action: 'ingest_done', share_id: id },
+    { action: 'ingest_done', share_id: id, reviewed: true },
     { action: 'ingest_removed', share_id: id },
   ]) {
     assertEquals((await env.call(body)).status, 401);
@@ -1775,81 +1806,218 @@ Deno.test('ingest is disabled when INGEST_TOKEN is unset or too short', async ()
 });
 
 Deno.test(
-  'ingest_list: approved shares with their uploader, deleted shares pending removal',
+  'ingest_list: finished shares to pull, approved ones to promote, gone ones to remove',
   async () => {
     const env = setup({ maxOpenPerUser: 10 });
     const alices = await approved(env);
-    const bobs = await uploaded(env, 'bob');
-    await env.ok({ action: 'review', share_id: bobs, decision: 'approve' }, { as: 'admin' });
-    await uploaded(env); // awaiting review: not listed
+    const bobs = await uploaded(env, 'bob'); // awaiting review: pulled all the same
+    await createShare(env, 'carol'); // still uploading: not listed
+    const pulled = await uploaded(env);
+    await env.ok({ action: 'ingest_done', share_id: pulled, reviewed: false }, ingestAs());
+    const promoted = await uploaded(env);
+    await env.ok({ action: 'ingest_done', share_id: promoted, reviewed: false }, ingestAs());
+    await env.ok({ action: 'review', share_id: promoted, decision: 'approve' }, { as: 'admin' });
     const gone = await approved(env);
     await env.ok({ action: 'delete', share_id: gone }, { as: 'admin' });
+    const refused = await uploaded(env, 'bob');
+    await env.ok({ action: 'review', share_id: refused, decision: 'reject' }, { as: 'admin' });
 
     const list = await env.ok({ action: 'ingest_list' }, ingestAs());
-    const rows = list.approved as Record<string, unknown>[];
+    assertEquals(Object.keys(list).sort(), ['promote', 'pull', 'remove']);
+    const rows = list.pull as Record<string, unknown>[];
     assertEquals(rows.map((r) => r.id).sort(), [alices, bobs].sort());
     const alicesRow = rows.find((r) => r.id === alices)!;
-    assertEquals(Object.keys(alicesRow).sort(), ['files', 'id', 'user_id']);
-    assertEquals(alicesRow.user_id, ALICE.id);
+    assertEquals(Object.keys(alicesRow).sort(), ['files', 'id', 'reviewed', 'user_id']);
+    assertEquals([alicesRow.user_id, alicesRow.reviewed], [ALICE.id, true]);
     assertEquals((alicesRow.files as unknown[]).length, 3);
-    assertEquals(rows.find((r) => r.id === bobs)!.user_id, BOB.id);
-    assertEquals(list.deleted, [{ id: gone, user_id: ALICE.id }]);
+    const bobsRow = rows.find((r) => r.id === bobs)!;
+    assertEquals([bobsRow.user_id, bobsRow.reviewed], [BOB.id, false]);
+    assertEquals(list.promote, [{ id: promoted, user_id: ALICE.id }]);
+    assertEquals(
+      (list.remove as { id: string }[]).sort((x, y) => x.id.localeCompare(y.id)),
+      [
+        { id: gone, user_id: ALICE.id },
+        { id: refused, user_id: BOB.id },
+      ].sort((x, y) => x.id.localeCompare(y.id)),
+    );
   },
 );
 
-Deno.test('ingest_download_url, ingest_done, ingest_removed', async () => {
+Deno.test('ingest_download_url: finished shares still in R2 only', async () => {
+  const env = setup({ maxOpenPerUser: 10 });
+  const url = (id: string, name = 'timeStamps.csv') =>
+    env.call({ action: 'ingest_download_url', share_id: id, name }, ingestAs());
+
+  assertEquals((await url(await createShare(env))).status, 409); // still uploading
+  for (const id of [await uploaded(env), await approved(env)]) {
+    const dl = await url(id);
+    assertEquals(dl.status, 200);
+    assertEquals((dl.json.request as PresignedRequest).method, 'GET');
+    assertEquals(env.store.presigned.at(-1)!.key, `shares/${id}/timeStamps.csv`);
+    assertEquals(env.store.presigned.at(-1)!.query, downloadQuery('timeStamps.csv'));
+    assertEquals((await url(id, 'x.avi')).status, 404);
+    await env.ok({ action: 'ingest_done', share_id: id, reviewed: false }, ingestAs());
+    const again = await url(id);
+    assertEquals(
+      [again.status, again.json.error],
+      [409, 'the lab server already holds this share'],
+    );
+  }
+  const refused = await uploaded(env);
+  await env.ok({ action: 'review', share_id: refused, decision: 'reject' }, { as: 'admin' });
+  assertEquals((await url(refused)).status, 409);
+});
+
+Deno.test(
+  'ingest_done: an unreviewed pull empties R2 and keeps the share awaiting review',
+  async () => {
+    const env = setup();
+    const id = await uploaded(env);
+    const done = (reviewed: unknown, share = id) =>
+      env.call({ action: 'ingest_done', share_id: share, reviewed }, ingestAs());
+    for (const bad of [undefined, 'yes', 1, null]) assertEquals((await done(bad)).status, 400);
+    // Only an approved share is filed as reviewed.
+    assertEquals((await done(true)).status, 409);
+    assertEquals(env.store.keys().length, 3);
+
+    const pulledAt = env.clock.iso();
+    assertEquals((await done(false)).json, {});
+    let row = env.db.shares.get(id)!;
+    assertEquals([row.status, row.backed_up_at, row.objects_purged], ['uploaded', pulledAt, true]);
+    assertEquals(env.store.keys(), []); // R2 only held it for the transfer
+    // Still awaiting review: it keeps its open slot, and frees the bucket.
+    const limits = await env.ok({ action: 'limits' }, { as: 'alice' });
+    assertEquals([limits.open_used, limits.global_used], [1, 0]);
+    assertEquals((limits.user as { used: number }).used, 6534);
+
+    env.clock.t += HOUR;
+    assertEquals((await done(false)).json, {}); // retry
+    assertEquals(env.db.shares.get(id)!.backed_up_at, pulledAt);
+
+    // Approved afterwards: solaris files its copy as reviewed.
+    await env.ok({ action: 'review', share_id: id, decision: 'approve' }, { as: 'admin' });
+    assertEquals((await done(false)).json, {}); // a late unreviewed confirmation changes nothing
+    assertEquals(env.db.shares.get(id)!.status, 'approved');
+    assertEquals((await done(true)).json, {});
+    row = env.db.shares.get(id)!;
+    assertEquals([row.status, row.backed_up_at], ['backed_up', pulledAt]);
+    assertEquals((await done(true)).json, {}); // retry
+    assertEquals((await done(false)).json, {});
+
+    assertEquals((await done(true, '00000000-0000-4000-8000-999999999999')).status, 404);
+    assertEquals((await done(true, 'x')).status, 400);
+    assertEquals((await done(false, await createShare(env, 'bob'))).status, 409); // uploading
+  },
+);
+
+Deno.test('ingest_done: an approved share goes straight to backed_up, R2 emptied', async () => {
   const env = setup();
   const id = await approved(env);
-  const dl = await env.ok(
-    { action: 'ingest_download_url', share_id: id, name: 'timeStamps.csv' },
-    ingestAs(),
-  );
-  assertEquals((dl.request as PresignedRequest).method, 'GET');
-  assertEquals(env.store.presigned.at(-1)!.key, `shares/${id}/timeStamps.csv`);
-  assertEquals(env.store.presigned.at(-1)!.query, downloadQuery('timeStamps.csv'));
   assertEquals(
-    (await env.call({ action: 'ingest_download_url', share_id: id, name: 'x.avi' }, ingestAs()))
-      .status,
-    404,
+    await env.ok({ action: 'ingest_done', share_id: id, reviewed: true }, ingestAs()),
+    {},
   );
-  assertEquals(
-    (await env.call({ action: 'ingest_removed', share_id: id }, ingestAs())).status,
-    409,
-  );
-
-  assertEquals(await env.ok({ action: 'ingest_done', share_id: id }, ingestAs()), {});
   const row = env.db.shares.get(id)!;
-  assertEquals([row.status, row.backed_up_at], ['backed_up', env.clock.iso()]);
-  assertEquals(env.store.keys().length, 3); // the R2 copy is kept
-  assertEquals(await env.ok({ action: 'ingest_done', share_id: id }, ingestAs()), {}); // retry
-  // Only approved shares can be downloaded by the backup job.
   assertEquals(
-    (await env.call({ action: 'ingest_download_url', share_id: id, name: '0.avi' }, ingestAs()))
-      .status,
-    409,
+    [row.status, row.backed_up_at, row.objects_purged],
+    ['backed_up', env.clock.iso(), true],
   );
+  assertEquals(env.store.keys(), []);
+  assertEquals((await env.ok({ action: 'ingest_list' }, ingestAs())).promote, []);
+});
 
-  await env.ok({ action: 'delete', share_id: id }, { as: 'admin' });
-  assertEquals(await env.ok({ action: 'ingest_removed', share_id: id }, ingestAs()), {});
-  assertEquals(env.db.shares.get(id)!.backup_removed, true);
-  assertEquals(await env.ok({ action: 'ingest_removed', share_id: id }, ingestAs()), {});
-  assertEquals((await env.ok({ action: 'ingest_list' }, ingestAs())).deleted, []);
+Deno.test('ingest_done: a failed R2 delete is retried by the follow-up purge', async () => {
+  const env = setup();
+  const id = await uploaded(env);
+  const realDelete = env.store.delete.bind(env.store);
+  env.store.delete = () => Promise.reject(new Error('R2 down'));
+  await env.ok({ action: 'ingest_done', share_id: id, reviewed: false }, ingestAs());
+  let row = env.db.shares.get(id)!;
+  assertEquals([row.backed_up_at !== null, row.objects_purged], [true, false]);
+  assertEquals(env.store.keys().length, 3);
 
-  const pending = await uploaded(env);
+  env.store.delete = realDelete;
+  await env.ok({ action: 'ingest_list' }, ingestAs()); // too early for the follow-up
+  assertEquals(env.store.keys().length, 3);
+  env.clock.t += PURGE_AFTER_MS + 1000;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  row = env.db.shares.get(id)!;
+  assertEquals([row.status, row.objects_purged], ['uploaded', true]);
+  assertEquals(env.store.keys(), []);
+});
+
+Deno.test(
+  'ingest_removed: deleted and rejected shares, once solaris removed its copy',
+  async () => {
+    const env = setup({ maxOpenPerUser: 10 });
+    const removed = (id: string) =>
+      env.call({ action: 'ingest_removed', share_id: id }, ingestAs());
+    const kept = await approved(env);
+    assertEquals((await removed(kept)).status, 409);
+
+    const gone = await uploaded(env);
+    await env.ok({ action: 'ingest_done', share_id: gone, reviewed: false }, ingestAs());
+    await env.ok({ action: 'delete', share_id: gone }, { as: 'admin' });
+    const refused = await uploaded(env);
+    await env.ok({ action: 'review', share_id: refused, decision: 'reject' }, { as: 'admin' });
+    for (const id of [gone, refused]) {
+      assertEquals(env.db.shares.get(id)!.backup_removed, false);
+      assertEquals((await removed(id)).json, {});
+      assertEquals(env.db.shares.get(id)!.backup_removed, true);
+      assertEquals((await removed(id)).json, {}); // retry
+    }
+    assertEquals((await env.ok({ action: 'ingest_list' }, ingestAs())).remove, []);
+    // A confirmation for a share rejected meanwhile is refused: solaris removes its copy next.
+    assertEquals(
+      (await env.call({ action: 'ingest_done', share_id: refused, reviewed: false }, ingestAs()))
+        .status,
+      409,
+    );
+  },
+);
+
+Deno.test('the bucket cap counts only what solaris has not pulled yet', async () => {
+  // The new accounts' pool counts pulled shares too: keep it out of the way.
+  const env = setup({ globalCapBytes: 7000, newPoolBytes: 1e9, maxOpenPerUser: 10 });
+  const first = await uploaded(env); // 6534 bytes
+  const full = await env.call(createBody(), { as: 'bob' });
   assertEquals(
-    (await env.call({ action: 'ingest_done', share_id: pending }, ingestAs())).status,
-    409,
+    [full.status, full.json.error],
+    [507, 'CaLab storage is full right now; please try again in a few days'],
   );
-  assertEquals(
-    (
-      await env.call(
-        { action: 'ingest_done', share_id: '00000000-0000-4000-8000-999999999999' },
-        ingestAs(),
-      )
-    ).status,
-    404,
+  await env.ok({ action: 'ingest_done', share_id: first, reviewed: false }, ingestAs());
+  assertEquals((await env.call(createBody(), { as: 'bob' })).status, 200);
+  // The uploader's own storage still counts the pulled share.
+  const limits = await env.ok({ action: 'limits' }, { as: 'alice' });
+  assertEquals((limits.user as { used: number }).used, 6534);
+});
+
+Deno.test('the review mail warns when finished shares wait for the pull over a day', async () => {
+  const mails: [string, number][] = [];
+  const env = setup({ maxOpenPerUser: 10 }, (row, overdue) => {
+    mails.push([row.id, overdue]);
+    return Promise.resolve();
+  });
+  const first = await uploaded(env);
+  const approvedId = await approved(env);
+  env.clock.t += (PULL_OVERDUE_HOURS + 1) * HOUR;
+  const pulled = await uploaded(env, 'bob');
+  await env.ok({ action: 'ingest_done', share_id: pulled, reviewed: false }, ingestAs());
+  const late = await uploaded(env, 'bob');
+  assertEquals(mails, [
+    [first, 0],
+    [approvedId, 0], // `first` had waited minutes only
+    [pulled, 2],
+    [late, 2], // a pulled share is not overdue
+  ]);
+
+  const row = env.db.shares.get(late)!;
+  const text = notificationText(row, null, 2).text;
+  assertStringIncludes(
+    text,
+    'Warning: 2 other share(s) finished more than 24 h ago and the lab server has not pulled them.',
   );
-  assertEquals((await env.call({ action: 'ingest_done', share_id: 'x' }, ingestAs())).status, 400);
+  assertEquals(notificationText(row, null).text.includes('Warning'), false);
 });
 
 // ── stale sweep ────────────────────────────────────────────────────────────
@@ -1954,8 +2122,8 @@ Deno.test("ingest_list deletes everyone's stale uploads, never finished ones", a
   await env.ok({ action: 'ingest_list' }, ingestAs());
   assertEquals(env.db.shares.get(a)!.status, 'deleted');
   assertEquals(env.db.shares.get(b)!.status, 'uploaded');
-  // Stale deletions never reached solaris: not in the deleted list.
-  assertEquals((await env.ok({ action: 'ingest_list' }, ingestAs())).deleted, []);
+  // Stale deletions never reached solaris: nothing for it to remove.
+  assertEquals((await env.ok({ action: 'ingest_list' }, ingestAs())).remove, []);
 });
 
 // ── follow-up purge ────────────────────────────────────────────────────────
@@ -2078,7 +2246,7 @@ Deno.test(
     assertEquals((await env.ok({ action: 'limits' }, { as: 'bob' })).new_pool_free, 250 * GiB);
 
     // Backed up still counts as approved; a rejected or deleted first share does not.
-    await env.ok({ action: 'ingest_done', share_id: first }, ingestAs());
+    await env.ok({ action: 'ingest_done', share_id: first, reviewed: true }, ingestAs());
     assertEquals((await env.ok({ action: 'limits' }, { as: 'alice' })).tier, 'approved');
     const bobs = await uploaded(env, 'bob', sized(1 * GiB));
     await env.ok({ action: 'review', share_id: bobs, decision: 'reject' }, { as: 'admin' });
@@ -2572,12 +2740,12 @@ Deno.test('timingSafeEqual', async () => {
   assertEquals(await timingSafeEqual('abc', 'abcd'), false);
 });
 
-Deno.test('readEnv: defaults per the plan, SHARE_* overrides, junk ignored', () => {
+Deno.test('readEnv: defaults, SHARE_* overrides, junk ignored', () => {
   const d = readEnv(() => undefined);
   assertEquals(d.maxBytes, 500 * 1024 ** 3);
   assertEquals(d.userLimitBytes, 500 * 1024 ** 3);
   assertEquals(d.maxOpenPerUser, 3);
-  assertEquals(d.globalCapBytes, 3 * 1024 ** 4);
+  assertEquals(d.globalCapBytes, 1024 ** 4);
   assertEquals(d.staleUploadHours, 48);
   assertEquals(d.uploadDeadlineHours, 168);
   assertEquals(d.maxCreatesPerDay, 10);
@@ -2598,7 +2766,7 @@ Deno.test('readEnv: defaults per the plan, SHARE_* overrides, junk ignored', () 
   );
   assertEquals(env.maxBytes, 1000);
   assertEquals(env.userLimitBytes, 2000);
-  assertEquals(env.globalCapBytes, 3 * 1024 ** 4);
+  assertEquals(env.globalCapBytes, 1024 ** 4);
   assertEquals(env.maxOpenPerUser, 5);
   assertEquals(env.staleUploadHours, 48);
   assertEquals(env.uploadDeadlineHours, 72);

@@ -202,7 +202,7 @@ describe('new accounts', () => {
 
   it('newAccountNote: only for a new account with less than the full storage', () => {
     expect(newAccountNote({ ...base, tier: 'new', full_user_limit: 500 * GiB }, gib)).toBe(
-      'New accounts start with 25 GiB. The full 500 GiB opens once the CaLab team has approved your first share.',
+      'New accounts start with 25 GiB, so start with a small share. The full 500 GiB opens once the CaLab team has approved your first share.',
     );
     expect(
       newAccountNote({ ...base, tier: 'approved', full_user_limit: 500 * GiB }, gib),

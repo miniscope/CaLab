@@ -9,8 +9,9 @@ this page covers cala's side.
 Who sees a share: the sharer and the CaLab team. Nothing is public. Each
 sign-in has 500 GB of storage (a new account starts with 25 GB and one share
 at a time, until the CaLab team has approved its first share); the panel shows how much is used and how many
-shares await review (at most 3 at a time). The CaLab team reviews each share,
-then backs it up to the lab server. Once uploaded, files can only be deleted,
+shares await review (at most 3 at a time). A finished share moves to the lab
+server, where the CaLab team reviews it; the upload storage only holds it on
+the way. Once uploaded, files can only be deleted,
 not downloaded, and only the CaLab team deletes a finished share (on
 request). The sharer can cancel an unfinished upload, in cala ("My shared
 recordings", **Cancel upload**) or on the Storage page.

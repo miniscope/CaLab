@@ -19,11 +19,13 @@ export function SignedOut(): JSX.Element {
             them straight from this browser.
           </li>
           <li>
-            <strong>Review.</strong> The CaLab team checks each share.
+            <strong>Transfer.</strong> Your files move to the lab server; the upload storage only
+            holds them on the way. Once uploaded, files cannot be downloaded again; the CaLab team
+            deletes a share on request.
           </li>
           <li>
-            <strong>Backup.</strong> Approved shares are copied to the lab server. Once uploaded,
-            files cannot be downloaded again; the CaLab team deletes a share on request.
+            <strong>Review.</strong> The CaLab team checks each share. A share that is not accepted
+            is deleted.
           </li>
         </ol>
         <div class="storage-signin">
@@ -41,11 +43,13 @@ export function SignedOut(): JSX.Element {
       <section class="storage-card">
         <h2 class="storage-card__title">Limits</h2>
         <ul class="storage-list">
-          <li>500 GB of storage per account; one share may use all of it.</li>
-          <li>3 shares uploading or awaiting review at a time.</li>
+          <li data-testid="first-share-limit">
+            <strong>Your first share: up to 25 GB, one share at a time.</strong> Start with
+            something small, such as one session.
+          </li>
           <li>
-            A new account starts with 25 GB and one share at a time. The full limits open once the
-            CaLab team has approved its first share.
+            Once the CaLab team has approved your first share: 500 GB of storage per account (one
+            share may use all of it) and 3 shares uploading or awaiting review at a time.
           </li>
           <li>Uploads not finished within 48 hours are removed.</li>
         </ul>

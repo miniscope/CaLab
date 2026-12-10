@@ -32,7 +32,7 @@ export interface ShareForm {
 
 /** What happens to a share after the upload; shown with the use disclaimer above the button. */
 export const REVIEW_TEXT =
-  'The CaLab team reviews each share, then backs it up to the lab server. You can delete it at any time.';
+  'Your files move to the lab server, where the CaLab team reviews each share. You can delete it at any time.';
 
 /** An empty form; `title` is the recording's name, cut to the longest title allowed. */
 export function emptyForm(fps: number | null, title = ''): ShareForm {

@@ -71,6 +71,7 @@ export interface Share {
   updated_at: string;
   uploaded_at: string | null;
   reviewed_at: string | null;
+  /** When the lab server confirmed its copy (the files then leave R2); null while they are in R2. */
   backed_up_at: string | null;
   deleted_at: string | null;
 }
@@ -367,7 +368,7 @@ export function newAccountNote(
 ): string | null {
   const full = limits.full_user_limit;
   if (limits.tier !== 'new' || full === undefined || full <= limits.user.limit) return null;
-  return `New accounts start with ${format(limits.user.limit)}. The full ${format(full)} opens once the CaLab team has approved your first share.`;
+  return `New accounts start with ${format(limits.user.limit)}, so start with a small share. The full ${format(full)} opens once the CaLab team has approved your first share.`;
 }
 
 /**

@@ -1626,4 +1626,34 @@ SELECT assert_row_count(
   'share_usage_new leaves out the approved account''s new share');
 ROLLBACK;
 
+-- ── shares: R2 only holds a share until solaris has it (027) ─────────────
+-- Seeded: alice 100 uploaded, bob 200 approved, carol 400 uploading.
+
+BEGIN;
+SET LOCAL ROLE service_role;
+UPDATE shares SET backed_up_at = now() WHERE id = '5a000000-0000-0000-0000-000000000001';
+SELECT assert_row_count(
+  $sql$SELECT public.share_usage_total()::int$sql$, 600,
+  'share_usage_total leaves out a share solaris has pulled');
+SELECT assert_row_count(
+  $sql$SELECT public.share_usage_user('11111111-1111-1111-1111-111111111111')::int$sql$, 100,
+  'share_usage_user still counts a pulled share');
+SELECT assert_row_count(
+  $sql$SELECT public.share_usage_new()::int$sql$, 500,
+  'share_usage_new still counts a pulled share awaiting review');
+SELECT assert_row_count(
+  $sql$SELECT public.share_user_approved('11111111-1111-1111-1111-111111111111')::int$sql$, 0,
+  'a pulled share does not approve its account');
+-- The bucket cap sees 600, not 700: a 100-byte share fits a cap of 700.
+CREATE TEMP TABLE carol_share AS SELECT jsonb_build_object(
+  'user_id', '55555555-5555-5555-5555-555555555555', 'app', 'cala',
+  'kinds', jsonb_build_array('results'), 'title', 'transfer',
+  'files', '[{"name":"r.zip","bytes":100,"sha256":"x","kind":"results"}]'::jsonb,
+  'declared_bytes', 100, 'rights_attested', true, 'protocol_attested', true,
+  'terms_accepted', true, 'contact_ok', false, 'terms_version', '2026-12-v2') AS p;
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM carol_share), 3, 1000, 700, 10) AS r) x WHERE r ? 'id' AND (r ->> 'total')::int = 700$sql$, 1,
+  'share_create checks the bucket cap against what R2 still holds');
+ROLLBACK;
+
 DO $$ BEGIN RAISE NOTICE 'ALL RLS ASSERTIONS PASSED'; END $$;
