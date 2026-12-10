@@ -17,7 +17,8 @@
     "pipeline": {
       "input": "Traces",
       "output": "calcium kernel and spikes, estimated automatically",
-      "step": 2
+      "step": 2,
+      "approach": "Automatic"
     },
     "status": "stable",
     "screenshot": "screenshot.png"

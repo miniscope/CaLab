@@ -7,7 +7,9 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Added
 
-- Storage: **a picture and a tab icon.** The Storage card on the CaLab landing page shows a neuron sending its calcium traces up to a cloud, and the Storage page has a cloud-upload icon in the browser tab. The card's Details say that files move to the lab server and that a first share is at most 25 GB.
+- Landing page: **apps grouped by what they do**, in three numbered sections: 1 Find cells in one-photon calcium imaging (Cala), 2 Find the underlying neural activity in cells (CaTune, tagged Manual, and CaDecon, tagged Automatic), 3 Combine neural activity with behaviour (CaBaNA). Each card shows its input → output. A green **Data sharing** panel beside the sections leads to Storage, for every step. The "How the apps fit together" panel is gone.
+
+- Storage: **a picture and a tab icon.** The Data sharing panel on the CaLab landing page shows a neuron sending its calcium traces up to a cloud, and the Storage page has a cloud-upload icon in the browser tab.
 
 - Cala: **the Visit rate is per 600 x 600 native-pixel field.** Discover's visit target (0.15 visits per frame) is multiplied by the native area its tiles cover over 600 x 600, so a cropped or small field gets the visits per frame its share of a full field gets (0.0375 on a 300 x 300 crop) and runs in a fraction of the time, with the same cells as the full field's run over that region, apart from some weak extra cells within about 30 px of the crop's edge. A full 600 x 600 field, binned 2 x 2 or not, is unchanged; a field with a masked rim has slightly fewer tiles and a slightly lower rate. The run record adds `work.visit_rate.area_factor` and `schedule_params.area_factor`; `work.per_frame.visit_rate` and `schedule_params.target` are the rate in force (the setting times the factor). Results note: `tools/cala-eval/results/2026-12-10-visit-rate-per-area.md`.
 
