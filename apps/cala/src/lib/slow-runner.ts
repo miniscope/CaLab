@@ -172,7 +172,7 @@ export interface SlowLoopLike {
   setVisitSchedule(capAtTarget: boolean): void;
   /** The schedule's parameters (`visitRateCounters`' `schedule`; empty: none). */
   visitSchedule(): Float64Array | number[];
-  /** `[rate, credit, frames, visits, cappedFrames, dueTiles, earned, target, holdFloor, auto, rung, yieldSlow, yieldFast, fedVisits, fedNew, rungChanges]` (`visitRateCounters`). */
+  /** `[rate, credit, frames, visits, cappedFrames, dueTiles, earned, target, auto, rung, yieldSlow, yieldFast, fedVisits, fedNew, rungChanges]` (`visitRateCounters`). */
   visitRateStats(): Float64Array | number[];
   /** Parallel visits (used only with visit workers). */
   takeJob(): Uint8Array | undefined;
