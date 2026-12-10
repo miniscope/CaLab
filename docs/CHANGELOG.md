@@ -7,6 +7,8 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Added
 
+- Storage: **a picture and a tab icon.** The Storage card on the CaLab landing page shows a neuron sending its calcium traces up to a cloud, and the Storage page has a cloud-upload icon in the browser tab. The card's Details say that files move to the lab server and that a first share is at most 25 GB.
+
 - Admin: **an admin of the shares project alone can review shares**. Where shares live in a Supabase project of their own, the sign-in card has a second sign-in, **Shares only**, for an admin of that project; it opens the Shares and Legacy donations tabs. Before, the dashboard needed an admin account of the community project first.
 
 - Cala: **setup page organised by stage**. Discover, Final settle and Extract are three compact cards in one row joined by arrows, each with its own settings; a **Recording** or **Live stream** badge tells the two apart on the start page, the Data card and the run bar; a live stream's stage preview shows the Final settle and Extract it runs on its factors after the last frame. The "Work per frame" card is gone, and **Speed** and **Repeatable** sit under **Advanced** (the run bar still names the speed, in a lighter face). The Results list shows a first-frame thumbnail, the plan step and the status of each dataset, and the run page's Discover shows the frames look-back re-read with a sparkline of re-reads per second (0–500).

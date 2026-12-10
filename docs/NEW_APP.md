@@ -92,7 +92,7 @@ registered.
 | `pipeline`        | Optional `{ "input": ..., "output": ..., "step": n }`: the app's line in "How the apps fit together" (released apps only). |
 | `status`          | Badge and order: `stable`, then `beta`, then `coming-soon`. Coming-soon apps are listed, unlinked, under "In development". |
 | `hidden`          | `true`: still built and deployed at its URL, but no landing card and no `apps.json` entry (so no bridge use).              |
-| `screenshot`      | Image file in the app directory for the card thumbnail, or `""`.                                                           |
+| `screenshot`      | Image file (PNG or SVG, 16:9) in the app directory for the card thumbnail, or `""`.                                        |
 
 The landing page is built only from these fields (`scripts/lib/landing.mjs`
 names no app). `pipeline` reads as `input → output`, e.g.
