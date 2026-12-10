@@ -320,11 +320,6 @@ impl PlaceCells {
     fn grid_ny(&self) -> usize {
         self.0.grid_ny
     }
-    /// Negative activity samples read as 0.
-    #[getter]
-    fn negative_samples_clipped(&self) -> u64 {
-        self.0.negative_samples_clipped
-    }
     /// Cells with a non-finite sample.
     #[getter]
     fn cells_nonfinite(&self) -> u32 {

@@ -92,8 +92,7 @@ class PlaceResult:
     bin_cm: float = 0.0
     grid_nx: int = 0
     grid_ny: int = 0
-    #: Negative activity samples read as 0, and cells with a non-finite sample.
-    negative_samples_clipped: int = 0
+    #: Cells with a non-finite sample.
     cells_nonfinite: int = 0
     #: Seconds in each bin, (grid_ny, grid_nx).
     occupancy_s: F64 = field(default_factory=lambda: np.empty(0))
@@ -123,8 +122,8 @@ def place_cells(
 
     ``activity`` is (cells, frames); position (cm, ``NaN`` when lost) and ``moving`` (1 where
     the speed mask holds) are per frame; ``arena`` is ``(x_min, x_max, y_min, y_max)`` in cm.
-    Negative activity counts as 0. A cell with a non-finite sample gets ``NaN`` statistics and
-    is never a place cell.
+    ``activity`` must be deconvolved events: a negative sample raises ``ValueError``. A cell with a
+    non-finite sample gets ``NaN`` statistics and is never a place cell.
     """
     a = np.atleast_2d(np.asarray(activity))
     n_cells = a.shape[0]
@@ -155,7 +154,6 @@ def place_cells(
         bin_cm=r.bin_cm,
         grid_nx=r.grid_nx,
         grid_ny=r.grid_ny,
-        negative_samples_clipped=int(r.negative_samples_clipped),
         cells_nonfinite=int(r.cells_nonfinite),
         occupancy_s=np.asarray(r.occupancy_s).reshape(r.grid_ny, r.grid_nx),
         rate_maps=np.asarray(r.rate_maps).reshape(n_cells, r.grid_ny, r.grid_nx),
@@ -540,8 +538,14 @@ def analyze_session(
 ) -> PlaceRun:
     """Preprocess the session's behaviour and run the place-cell analysis.
 
-    The position's clock maps to the neural clock by :func:`clock_params`.
+    The position's clock maps to the neural clock by :func:`clock_params`. Place cells need
+    deconvolved events: a session whose activity is cala's traces raises ``ValueError``.
     """
+    if session.activity_source != "cadecon":
+        raise ValueError(
+            f"session {session.session!r}: place cells need deconvolved events, and the activity "
+            f"is {session.activity_source}: run CaDecon on the stream first"
+        )
     full = resolve_params(params)
     pre = _preprocess_position(session, full)
     result = place_cells(
@@ -549,11 +553,6 @@ def analyze_session(
     )
     act = session.activity
     warnings = []
-    if result.negative_samples_clipped:
-        warnings.append(
-            f"{result.negative_samples_clipped} negative activity samples were read as 0 "
-            "(noise below a trace's baseline)."
-        )
     if result.cells_nonfinite:
         warnings.append(
             f"{result.cells_nonfinite} cells have a non-finite sample and are never called place cells."
@@ -573,7 +572,6 @@ def analyze_session(
         "bin_cm": result.bin_cm,
         "frames": int(act.shape[1]),
         "frames_moving": int(pre.moving.sum()),
-        "negative_samples_clipped": result.negative_samples_clipped,
         "place_cells": int(result.is_place.sum()),
         "preprocess": pre.info,
         "warnings": warnings,

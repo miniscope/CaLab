@@ -120,11 +120,9 @@ fn spec(a: &Args, seed: u64) -> Result<SimSpec, String> {
     };
     let activity = match a.activity.as_str() {
         "events" => ActivityKind::Events,
-        // GCaMP6f-like decay; noise of a fifth of one spike's amplitude.
-        "calcium" => ActivityKind::Calcium {
-            decay_s: 0.6,
-            noise_sd: 0.2,
-        },
+        "calcium" => {
+            return Err("place cells need deconvolved events: --activity calcium is refused".into())
+        }
         k => return Err(format!("unknown activity {k}")),
     };
     let modulated = match a.modulated.as_str() {

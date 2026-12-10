@@ -5,11 +5,11 @@
 //! Inputs are per frame: activity (cells × frames, cell-major), position
 //! (cm) and a moving mask (the preprocessing speed mask, `preprocess::speed_mask`),
 //! with a uniform frame rate. Frames that are not moving or are off the grid
-//! are in no bin. The activity is read as
-//! non-negative: a negative sample (a continuous trace's noise below its
-//! baseline) counts as 0, for the observed and every null map alike, and the
-//! number of such samples is part of the result. A cell with any non-finite
-//! sample gets `NaN` statistics and is never a place cell.
+//! are in no bin. The activity must be deconvolved events: spatial
+//! information is per event, so a fluorescence trace measures a different
+//! quantity. Events are never negative, so a negative sample refuses the run
+//! (as in the CaBaNA framework) instead of being read as 0. A cell with any
+//! non-finite sample gets `NaN` statistics and is never a place cell.
 //!
 //! Both statistics come from one shifted pass per cell and surrogate: the
 //! binned sums of the two stability halves, whose sum is the full map's.
@@ -121,18 +121,34 @@ fn check(input: &PlaceInput<'_>) -> Result<(), PlaceError> {
             input.fs_hz
         )));
     }
+    let (samples, cells) = negative_samples(input.activity, n);
+    if samples > 0 {
+        return Err(PlaceError::Input(format!(
+            "{samples} samples in {cells} cells are negative: place cells need deconvolved \
+             events, which are never negative"
+        )));
+    }
     Ok(())
 }
 
-/// The cell's activity as the analysis reads it: negative samples are 0 and
-/// are counted; `None` when a sample is not finite.
-fn read_cell(x: &[f64]) -> Option<(SparseTrace, u64)> {
-    if x.iter().any(|v| !v.is_finite()) {
-        return None;
+/// Negative samples of `activity` (cells × `n_frames`, cell-major) and the
+/// cells holding them.
+pub fn negative_samples(activity: &[f64], n_frames: usize) -> (u64, u32) {
+    let (mut samples, mut cells) = (0, 0);
+    for cell in activity.chunks_exact(n_frames.max(1)) {
+        let k = cell.iter().filter(|&&v| v < 0.0).count() as u64;
+        samples += k;
+        cells += u32::from(k > 0);
     }
-    let clipped: Vec<f64> = x.iter().map(|&v| v.max(0.0)).collect();
-    let n_negative = x.iter().filter(|&&v| v < 0.0).count() as u64;
-    Some((SparseTrace::from_dense(&clipped), n_negative))
+    (samples, cells)
+}
+
+/// The cell's activity as the analysis reads it; `None` when a sample is not
+/// finite.
+fn read_cell(x: &[f64]) -> Option<SparseTrace> {
+    x.iter()
+        .all(|v| v.is_finite())
+        .then(|| SparseTrace::from_dense(x))
 }
 
 /// The bins of every frame (not-moving frames are in no bin).
@@ -146,8 +162,6 @@ fn labels_of(input: &PlaceInput<'_>, grid: &Grid) -> Vec<i32> {
 #[derive(Clone, Debug)]
 pub struct PlaceStatistic {
     traces: Vec<Option<SparseTrace>>,
-    /// Negative samples read as 0, over the cells with only finite samples.
-    n_clipped: u64,
     /// `bin + half · n_bins` per behaviour frame, or [`NO_BIN`].
     half_labels: Vec<i32>,
     grid: Grid,
@@ -214,24 +228,15 @@ impl PlaceStatistic {
         };
         let full = map(&occ_full);
         let halves = [map(&occ2[..nb]), map(&occ2[nb..])];
-        let read: Vec<Option<(SparseTrace, u64)>> =
-            input.activity.chunks_exact(n).map(read_cell).collect();
-        let n_clipped = read.iter().flatten().map(|(_, k)| k).sum();
-        let traces = read.into_iter().map(|r| r.map(|(t, _)| t)).collect();
+        let traces = input.activity.chunks_exact(n).map(read_cell).collect();
         Ok(Self {
             traces,
-            n_clipped,
             half_labels,
             grid,
             kernel,
             full,
             halves,
         })
-    }
-
-    /// Negative samples read as 0 (cells with a non-finite sample are not read).
-    pub fn n_clipped(&self) -> u64 {
-        self.n_clipped
     }
 
     /// Cells with a non-finite sample.
@@ -336,8 +341,6 @@ pub struct PlaceResult {
     pub grid_nx: usize,
     /// See `grid_nx`.
     pub grid_ny: usize,
-    /// Negative activity samples read as 0, over the cells with only finite samples.
-    pub negative_samples_clipped: u64,
     /// Cells with a non-finite sample (their statistics are `NaN`).
     pub cells_nonfinite: u32,
     /// Seconds spent in each bin, speed-filtered frames.
@@ -464,7 +467,6 @@ pub fn analyze(
         bin_cm,
         grid_nx: stat.grid().nx,
         grid_ny: stat.grid().ny,
-        negative_samples_clipped: stat.n_clipped(),
         cells_nonfinite: stat.n_nonfinite_cells() as u32,
         occupancy_s: stat.occupancy().occupancy_s.clone(),
         rate_maps,
@@ -681,25 +683,22 @@ mod tests {
     }
 
     #[test]
-    fn negative_samples_read_as_zero() {
+    fn negative_samples_refuse_the_run() {
         let s = small(6, vec![CellGroup { n: 2, gain: 3.0 }], 120.0);
         let shifted: Vec<f64> = s
             .activity
             .iter()
             .map(|&v| if v == 0.0 { -0.5 } else { v })
             .collect();
-        let mut i = input(&s);
-        let a = go(&s, &params(19));
-        i.activity = &shifted;
-        let b = analyze(&i, &params(19), 1, &mut |_| Control::Continue).unwrap();
         let zeros = s.activity.iter().filter(|&&v| v == 0.0).count() as u64;
-        assert_eq!(a.negative_samples_clipped, 0);
-        assert_eq!(b.negative_samples_clipped, zeros);
-        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
-        assert_eq!(bits(&a.rate_maps), bits(&b.rate_maps));
-        assert_eq!(bits(&a.information), bits(&b.information));
-        assert_eq!(bits(&a.stability_p), bits(&b.stability_p));
-        assert_eq!(a.is_place, b.is_place);
-        assert_eq!(a.plan_hash, b.plan_hash);
+        let mut i = input(&s);
+        i.activity = &shifted;
+        let e = analyze(&i, &params(19), 1, &mut |_| Control::Continue).unwrap_err();
+        let PlaceError::Input(m) = e else {
+            panic!("{e}")
+        };
+        assert!(m.starts_with(&format!("{zeros} samples in ")), "{m}");
+        assert!(m.contains("deconvolved events"), "{m}");
+        assert_eq!(negative_samples(&s.activity, s.x_cm.len()).0, 0);
     }
 }

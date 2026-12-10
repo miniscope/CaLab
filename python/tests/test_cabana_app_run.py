@@ -56,7 +56,6 @@ def test_the_app_run_re_runs_headless_with_identical_results():
 
     assert record["analysis_id"] == cabana.PLACE_ANALYSIS_ID
     assert record["plan_hash"] == str(p.plan_hash)
-    assert record["negative_samples_clipped"] == p.negative_samples_clipped
     assert record["n_shuffles"] == p.n_shuffles
     assert record["rng_version"] == run.record["rng_version"]
     assert np.array_equal(app["cell_ids"], session.cell_ids)
