@@ -1,10 +1,11 @@
-// Client for data donation (apps/cala/docs/data-donation.md).
+// Client for the recordings in `cala_donations`.
 //
-// Every write goes through the `donation` edge function
-// (supabase/functions/donation), which holds the R2 keys and the service role:
-// the browser never writes `cala_donations` and only ever sees presigned URLs.
-// Reads of `cala_donations` go straight to the table; RLS returns the donor's
-// own rows, or every row for an admin (migration 020).
+// Review goes through the `donation` edge function (supabase/functions/donation),
+// which holds the R2 keys and the service role: the browser never writes
+// `cala_donations` and only ever sees presigned GET URLs. Recordings are
+// uploaded through `share` (share-service.ts), not here. Reads of
+// `cala_donations` go straight to the table; RLS returns the donor's own rows,
+// or every row for an admin (migration 020).
 
 import { getDonationSupabase } from './donation-auth.ts';
 
@@ -67,14 +68,8 @@ export interface PresignedRequest {
   expires_in: number;
 }
 
-// Caps, mirrored from the edge function so the UI can refuse early. The
-// edge function is the authority; keep these in sync with
-// supabase/functions/donation/index.ts.
+/** Largest chunk file (`frames-NNNN.calaraw.gz`) of a donation: the admin preview reads no more. */
 export const DONATION_MAX_CHUNK_BYTES = 100 * 1024 * 1024;
-export const DONATION_MAX_TIMESTAMPS_BYTES = 50 * 1024 * 1024;
-export const DONATION_MAX_META_BYTES = 1024 * 1024;
-export const DONATION_MAX_BYTES = 10 * 1024 ** 3;
-export const DONATION_CHUNK_NAME = /^frames-\d{4}\.calaraw\.gz$/;
 
 export class DonationApiError extends Error {
   readonly status: number | null;
@@ -113,53 +108,6 @@ async function call<T>(action: string, body: Record<string, unknown> = {}): Prom
     throw new DonationApiError(error.message);
   }
   return data as T;
-}
-
-// ---------------------------------------------------------------------------
-// Donor
-// ---------------------------------------------------------------------------
-
-/** Register a donation; the edge function checks the caps. Returns its id. */
-export async function createDonation(meta: DonationMeta, files: DonationFile[]): Promise<string> {
-  const r = await call<{ donation_id: string }>('create', { meta, files });
-  return r.donation_id;
-}
-
-/** A presigned PUT for one declared file of a donation that is still uploading. */
-export function donationUploadUrl(donationId: string, name: string): Promise<PresignedRequest> {
-  return call<PresignedRequest>('upload_url', { donation_id: donationId, name });
-}
-
-/**
- * PUT `bytes` to a presigned URL. `content-length` is signed into the URL but
- * is a forbidden header for `fetch`: the browser sends the body's real length
- * itself, which is what the signature checks, so it is left out here.
- */
-export async function putPresigned(req: PresignedRequest, bytes: Uint8Array): Promise<void> {
-  const headers = Object.fromEntries(
-    Object.entries(req.headers).filter(([k]) => k.toLowerCase() !== 'content-length'),
-  );
-  if (bytes.byteLength !== Number(req.headers['content-length'] ?? bytes.byteLength)) {
-    throw new DonationApiError(
-      `file is ${bytes.byteLength} bytes, the upload URL was signed for ${req.headers['content-length']}`,
-    );
-  }
-  const res = await fetch(req.url, {
-    method: 'PUT',
-    headers,
-    body: bytes as Uint8Array<ArrayBuffer>,
-  });
-  if (!res.ok) throw new DonationApiError(`upload failed (${res.status})`, res.status);
-}
-
-/** Ask the edge function to check the uploaded files; status becomes `uploaded`. */
-export async function finishDonation(donationId: string): Promise<void> {
-  await call('finish', { donation_id: donationId });
-}
-
-/** Withdraw a donation that is not yet ingested; its files are deleted. */
-export async function withdrawDonation(donationId: string): Promise<void> {
-  await call('withdraw', { donation_id: donationId });
 }
 
 /** The signed-in user's donations (RLS), newest first. Admins get every row. */
