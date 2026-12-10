@@ -6,10 +6,11 @@
 // of the R2 keys: browsers and solaris only ever see presigned URLs.
 //
 // R2 only holds a share until the lab server (solaris) has it. Solaris pulls
-// every finished share, reviewed or not; once it confirms a verified copy
-// (ingest_done) the share's objects are deleted from R2. Review is independent
-// of the pull: an unreviewed share sits apart on solaris until it is approved
-// (migration 027 has the lifecycle).
+// every finished share, reviewed or not; pullGraceHours after it confirms a
+// verified copy (ingest_done) the share's objects are deleted from R2, so a
+// wrong confirmation can be undone meanwhile (supabase/README.md). Review is
+// independent of the pull: an unreviewed share sits apart on solaris until it
+// is approved (migration 027 has the lifecycle).
 //
 // Everything a client sends is checked here; the checks in the apps only give
 // feedback. `create` validates the form, `meta` included, against a fixed
@@ -34,12 +35,18 @@
 //                                                        hosting, once uploaded a share can
 //                                                        only be deleted)
 //   solaris (x-ingest-token header, no user JWT)
-//     ingest_list                                     -> {pull, promote, remove} (also runs
-//                                                        the stale sweep and the follow-up
-//                                                        purge)
+//     ingest_list       {cursor?}                     -> {pull, promote, remove, next_cursor}:
+//                                                        one page of `pull`, oldest first,
+//                                                        at most INGEST_PAGE_BYTES of JSON;
+//                                                        `cursor` (the previous answer's
+//                                                        next_cursor) asks for the next.
+//                                                        The first page also carries
+//                                                        promote and remove, and runs the
+//                                                        stale sweep and the purge
 //     ingest_download_url {share_id, name}            -> presigned GET (a share in `pull`)
-//     ingest_done       {share_id, reviewed}          -> backed_up_at set, objects deleted;
-//                                                        reviewed: approved -> backed_up
+//     ingest_done       {share_id, reviewed}          -> backed_up_at set (the objects go
+//                                                        pullGraceHours later); reviewed:
+//                                                        approved -> backed_up
 //     ingest_removed    {share_id}                    -> backup_removed
 //
 // Objects: shares/<share_id>/<file name>; the status lives in the row. Each
@@ -52,11 +59,11 @@
 // URLs live PUT_URL_EXPIRES_S. `shares.uploads` maps a file name to its
 // unfinished upload id. upload_start claims it atomically
 // (share_upload_claim), resumes from ListParts, upload_complete releases it.
-// delete, reject and the stale sweep abort every recorded id plus whatever
-// ListMultipartUploads still finds under the share's prefix, and delete the
-// objects; the follow-up purge on ingest_list does it all again once every
-// URL has expired (`objects_purged`, migration 023). It also retries the
-// delete of a pulled share's objects.
+// delete, reject and the stale sweep abort whatever ListMultipartUploads finds
+// under the share's prefix plus every recorded id, and delete the objects; the
+// purge on ingest_list does it all again once every URL has expired
+// (`objects_purged`, migration 023). The same purge deletes a pulled share's
+// objects once its grace period is over.
 //
 // create runs as one SQL call (share_create, migration 026) that checks every
 // limit under a lock and inserts, so parallel creates cannot overshoot.
@@ -72,6 +79,7 @@
 // against in-memory fakes; the Deno.serve wiring at the bottom plugs in
 // supabase-js and an aws4fetch R2 client.
 
+import { createHash } from 'node:crypto';
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2.103.3';
 import { AwsClient } from 'npm:aws4fetch@1.0.20';
 
@@ -125,8 +133,8 @@ export interface ShareRow extends NewShare {
   /** Unfinished multipart uploads: file name -> upload id. */
   uploads: Record<string, string>;
   /**
-   * R2 holds nothing of this share: its objects were deleted after the
-   * pull, or the follow-up purge ran for this deleted / rejected share.
+   * R2 holds nothing of this share: the purge ran, after the grace period of
+   * a pulled share or for a deleted / rejected one.
    */
   objects_purged: boolean;
   created_at: string;
@@ -163,6 +171,23 @@ export interface StoredPart {
   size: number;
 }
 
+/** An object in the bucket: its key and its size in bytes. */
+export interface StoredObject {
+  key: string;
+  size: number;
+}
+
+/** A pull-pending share as ingest_list hands it out. */
+export type PullRow = Pick<ShareRow, 'id' | 'user_id' | 'status' | 'files'> & {
+  uploaded_at: string;
+};
+
+/** Where a page of the pull list ended: the `uploaded_at` and id of its last share. */
+export interface PullCursor {
+  uploadedAt: string;
+  id: string;
+}
+
 export interface CompletedPart {
   part: number;
   etag: string;
@@ -195,6 +220,10 @@ export const USAGE_ALERT_SHARES = [0.5, 0.8];
 export const SHARE_STALE_HOURS = 48;
 /** A share still `uploading` this long after create is deleted, active or not. */
 export const SHARE_UPLOAD_DEADLINE_HOURS = 168;
+/** A share `uploading` this long after create with no byte in R2 is deleted, hours. */
+export const SHARE_EMPTY_UPLOAD_HOURS = 2;
+/** R2 keeps a pulled share's objects this long after ingest_done, hours. */
+export const SHARE_PULL_GRACE_HOURS = 72;
 /** Shares one user may create in 24 h (any status, deleted ones too). */
 export const SHARE_MAX_CREATES_PER_DAY = 10;
 /**
@@ -251,18 +280,51 @@ export const PULL_OVERDUE_HOURS = 24;
 const MAX_BODY_BYTES = 4 * MiB;
 /** Parallel object-store requests in finish / delete. */
 const STORE_CONCURRENCY = 16;
-/** Stale uploads deleted per call (bounds the work of one request). */
+/** Idle or overdue uploads deleted per call (bounds the work of one request). */
 const STALE_PER_CALL = 50;
-/** Shares whose objects are deleted again per ingest_list call. */
-const PURGE_PER_CALL = 10;
+/** Shares the purge takes up per ingest_list call. */
+const PURGE_PER_CALL = 100;
+/**
+ * Time one request spends on the stale sweep, and again on the purge, ms. What
+ * is left when it runs out is taken up by a later call, so ingest_list answers
+ * well inside the edge runtime's limit however much there is to clean up.
+ */
+const CLEANUP_BUDGET_MS = 10_000;
+/** `uploading` shares the empty-upload sweep reads per query. */
+const EMPTY_SCAN_PAGE = 200;
+/**
+ * Recorded uploads of one share whose parts the empty-upload sweep looks at.
+ * The apps keep a handful unfinished at a time; a share with more is judged on
+ * these, so recording thousands of empty uploads does not keep it.
+ */
+const EMPTY_CHECK_UPLOADS = 64;
+/** Shares whose "holds bytes" verdict one instance remembers. */
+const HOLDS_BYTES_CACHE = 10_000;
+/** Keys per DeleteObjects request (the S3 maximum). */
+export const DELETE_BATCH = 1000;
+/**
+ * JSON bytes of `pull` in one ingest_list answer (a page always holds one
+ * share, so an answer stays below this plus MAX_BODY_BYTES): far below the
+ * 32 MiB the pull script accepts.
+ */
+export const INGEST_PAGE_BYTES = 8 * MiB;
+/** Pull-pending shares read per query while a page fills (each row holds its file list). */
+const PULL_FETCH = 8;
+/** Most shares in `promote` and in `remove` of one ingest_list answer. */
+const INGEST_SIDE_LIST_MAX = 1000;
+/** An R2 request is given up after this long, ms (CompleteMultipartUpload has no limit). */
+export const R2_REQUEST_TIMEOUT_MS = 30_000;
 /** Part URLs upload_start signs up front (a small file is one part: no upload_parts call). */
 export const INLINE_PART_URLS = 4;
 const HOUR_MS = 3_600_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256 = /^[0-9a-f]{64}$/i;
-/** 1..200 of [A-Za-z0-9._ -], no leading dot. */
-export const FILE_NAME = /^(?!\.)[A-Za-z0-9._ -]{1,200}$/;
+/**
+ * 1..200 of [A-Za-z0-9._ -], the first a letter or digit: a name is never
+ * hidden, never reads as a command-line option, and never starts with a space.
+ */
+export const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}$/;
 /** ETags and upload ids: printable ASCII. */
 const TOKEN = /^[\x21-\x7e]+$/;
 
@@ -387,8 +449,14 @@ export interface ShareDb {
   countOpenByUser(userId: string): Promise<number>;
   /** declared_bytes of a user's shares not rejected or deleted. */
   userUsage(userId: string): Promise<number>;
-  /** Bytes R2 holds: declared_bytes of the shares, not rejected or deleted, not pulled yet. */
+  /** declared_bytes of the shares, not rejected or deleted, that solaris has not pulled yet. */
   totalUsage(): Promise<number>;
+  /**
+   * declared_bytes of the pulled shares (PULLED_STATUSES, backed_up_at set)
+   * whose objects R2 still holds (`objects_purged` false): the grace period.
+   * With totalUsage, the bytes R2 holds.
+   */
+  graceUsage(): Promise<number>;
   /**
    * `uploading` shares last updated before `idleBefore` or created before
    * `createdBefore` (of one user, or all), at most `limit`.
@@ -398,19 +466,45 @@ export interface ShareDb {
     createdBefore: string,
     userId: string | null,
     limit: number,
-  ): Promise<ShareRow[]>;
+  ): Promise<Pick<ShareRow, 'id' | 'created_at'>[]>;
+  /**
+   * `uploading` shares created before `createdBefore` (of one user, or all),
+   * oldest first by created_at then id: at most `limit`, skipping `offset`.
+   */
+  listUploadingBefore(
+    createdBefore: string,
+    userId: string | null,
+    offset: number,
+    limit: number,
+  ): Promise<Pick<ShareRow, 'id'>[]>;
   /**
    * Shares whose objects may still be in R2 (`objects_purged` false): `deleted`
    * before `before` (deleted_at), `rejected` before `before` (reviewed_at), or
-   * pulled before `before` (backed_up_at, PULLED_STATUSES); oldest first.
+   * pulled before `pulledBefore` (backed_up_at, PULLED_STATUSES); oldest first.
    */
-  listPurgePending(before: string, limit: number): Promise<ShareRow[]>;
-  /** PULL_STATUSES shares solaris does not hold yet (backed_up_at null), oldest upload first. */
-  listPullPending(): Promise<ShareRow[]>;
-  /** `approved` shares solaris holds (backed_up_at set) and has yet to file as reviewed. */
-  listPromotePending(): Promise<ShareRow[]>;
-  /** `deleted` and `rejected` shares whose solaris copy is not confirmed removed. */
-  listRemovalPending(): Promise<ShareRow[]>;
+  listPurgePending(
+    before: string,
+    pulledBefore: string,
+    limit: number,
+  ): Promise<Pick<ShareRow, 'id'>[]>;
+  /**
+   * PULL_STATUSES shares solaris does not hold yet (backed_up_at null), oldest
+   * upload first (uploaded_at, then id), after `after` (null: from the
+   * oldest); at most `limit`.
+   */
+  listPullPending(after: PullCursor | null, limit: number): Promise<PullRow[]>;
+  /** Pull-pending shares uploaded before `before`. */
+  countPullOverdue(before: string): Promise<number>;
+  /**
+   * `approved` shares solaris holds (backed_up_at set) and has yet to file as
+   * reviewed, oldest review first; at most `limit`.
+   */
+  listPromotePending(limit: number): Promise<Pick<ShareRow, 'id' | 'user_id'>[]>;
+  /**
+   * `deleted` and `rejected` shares whose solaris copy is not confirmed
+   * removed, least recently updated first; at most `limit`.
+   */
+  listRemovalPending(limit: number): Promise<Pick<ShareRow, 'id' | 'user_id'>[]>;
 }
 
 export interface ObjectStore {
@@ -425,11 +519,18 @@ export interface ObjectStore {
   peek(key: string, bytes: number): Promise<StoredHead | null>;
   /** Idempotent: deleting a missing object is not an error. */
   delete(key: string): Promise<void>;
+  /** Delete up to DELETE_BATCH objects; idempotent like `delete`. Throws if one could not be deleted. */
+  deleteMany(keys: string[]): Promise<void>;
+  /** Every object whose key starts with `prefix`. */
+  listObjects(prefix: string): Promise<StoredObject[]>;
   /** Store an empty object (a declared 0-byte file; no URL is handed out for it). */
   putEmpty(key: string): Promise<void>;
   createMultipart(key: string): Promise<string>;
-  /** Parts stored so far, or null when the upload does not exist (any more). */
-  listParts(key: string, uploadId: string): Promise<StoredPart[] | null>;
+  /**
+   * Parts stored so far (with `max`: the first `max` at most, lowest part
+   * numbers first), or null when the upload does not exist (any more).
+   */
+  listParts(key: string, uploadId: string, max?: number): Promise<StoredPart[] | null>;
   /** Throws S3Error (e.g. NoSuchUpload, InvalidPart) when S3 refuses. */
   completeMultipart(key: string, uploadId: string, parts: CompletedPart[]): Promise<void>;
   /** Idempotent: aborting a missing upload is not an error. */
@@ -453,6 +554,10 @@ export interface ShareEnv {
   staleUploadHours: number;
   /** ... and this many hours after create, whatever its activity. */
   uploadDeadlineHours: number;
+  /** ... and this many hours after create if R2 holds no byte of it by then. */
+  emptyUploadHours: number;
+  /** Hours R2 keeps a pulled share's objects after ingest_done. */
+  pullGraceHours: number;
   /** Shares one user may create in 24 h. */
   maxCreatesPerDay: number;
 }
@@ -481,7 +586,10 @@ function positiveIntEnv(v: string | undefined, fallback: number): number {
 
 /** Read the config from environment variables (see supabase/README.md). */
 export function readEnv(get: (k: string) => string | undefined): ShareEnv {
-  const token = get('INGEST_TOKEN')?.trim() ?? '';
+  // The function's own token; INGEST_TOKEN (shared with `donation`) only when
+  // none is set. A token that is set but too short never falls back.
+  const own = get('SHARE_INGEST_TOKEN')?.trim() ?? '';
+  const token = own !== '' ? own : (get('INGEST_TOKEN')?.trim() ?? '');
   return {
     extraOrigins: (get('SHARE_EXTRA_ORIGINS') ?? '')
       .split(',')
@@ -504,6 +612,8 @@ export function readEnv(get: (k: string) => string | undefined): ShareEnv {
       get('SHARE_UPLOAD_DEADLINE_HOURS'),
       SHARE_UPLOAD_DEADLINE_HOURS,
     ),
+    emptyUploadHours: positiveIntEnv(get('SHARE_EMPTY_UPLOAD_HOURS'), SHARE_EMPTY_UPLOAD_HOURS),
+    pullGraceHours: positiveIntEnv(get('SHARE_PULL_GRACE_HOURS'), SHARE_PULL_GRACE_HOURS),
     maxCreatesPerDay: positiveIntEnv(get('SHARE_MAX_CREATES_PER_DAY'), SHARE_MAX_CREATES_PER_DAY),
   };
 }
@@ -650,7 +760,7 @@ export function fileAllowed(name: string, kind: ShareKind): boolean {
   return KIND_EXTENSIONS[kind].some((ext) => lower.length > ext.length && lower.endsWith(ext));
 }
 
-/** A file name: 1..200 of [A-Za-z0-9._ -], no leading dot. */
+/** A file name: 1..200 of [A-Za-z0-9._ -], the first a letter or digit. */
 export function validFileName(name: unknown): name is string {
   return typeof name === 'string' && FILE_NAME.test(name);
 }
@@ -695,7 +805,7 @@ export function validateFiles(
     if (!validFileName(name)) {
       return fail(
         400,
-        `file name ${JSON.stringify(name)} is not allowed: use 1-200 letters, digits, dots, dashes, underscores or spaces, not starting with a dot`,
+        `file name ${JSON.stringify(name)} is not allowed: use 1-200 letters, digits, dots, dashes, underscores or spaces, starting with a letter or digit`,
       );
     }
     // Case-insensitive, so the files stay distinct on macOS and Windows too.
@@ -1243,22 +1353,82 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
 
   // ── object cleanup ───────────────────────────────────────────────────────
 
+  const logError = (what: string, e: unknown) =>
+    console.error(`share: ${what}:`, e instanceof Error ? e.message : e);
+
   /**
-   * Abort the share's multipart uploads (recorded ones, then whatever S3 still
-   * lists under its prefix) and delete its objects. Idempotent.
+   * `fn` over `items`, `size` at a time. False if `until` (ms since the epoch)
+   * passed before every batch was started.
    */
-  async function removeObjects(row: ShareRow): Promise<void> {
-    await mapLimit(Object.entries(row.uploads ?? {}), STORE_CONCURRENCY, ([name, uploadId]) =>
-      store.abortMultipart(objectKey(row.id, name), uploadId),
-    );
-    try {
-      const listed = await store.listMultipartUploads(sharePrefix(row.id));
-      await mapLimit(listed, STORE_CONCURRENCY, (u) => store.abortMultipart(u.key, u.uploadId));
-    } catch (e) {
-      // Best effort: the bucket's lifecycle rule aborts unfinished uploads too.
-      console.error('share: listing multipart uploads failed:', e instanceof Error ? e.message : e);
+  async function inBatches<T>(
+    items: T[],
+    size: number,
+    until: number,
+    fn: (batch: T[]) => Promise<unknown>,
+  ): Promise<boolean> {
+    for (let i = 0; i < items.length; i += size) {
+      if (now() >= until) return false;
+      await fn(items.slice(i, i + size));
     }
-    await mapLimit(row.files, STORE_CONCURRENCY, (f) => store.delete(objectKey(row.id, f.name)));
+    return true;
+  }
+
+  type Upload = { key: string; uploadId: string };
+
+  /** Abort `uploads`, STORE_CONCURRENCY at a time. False if `until` passed first. */
+  const abortAll = (uploads: Upload[], until: number): Promise<boolean> =>
+    inBatches(uploads, STORE_CONCURRENCY, until, (batch) =>
+      Promise.all(batch.map((u) => store.abortMultipart(u.key, u.uploadId))),
+    );
+
+  /**
+   * The share's multipart uploads: `live` as S3 lists them under its prefix
+   * (null when the listing failed), and `recorded`, the recorded ids S3 did
+   * not list. With a listing, `recorded` holds no live upload.
+   */
+  async function uploadsOf(row: ShareRow): Promise<{ live: Upload[] | null; recorded: Upload[] }> {
+    let live: Upload[] | null = null;
+    try {
+      live = await store.listMultipartUploads(sharePrefix(row.id));
+    } catch (e) {
+      // Best effort: the recorded ids are aborted instead, and the bucket's
+      // lifecycle rule aborts unfinished uploads too.
+      logError('listing multipart uploads failed', e);
+    }
+    const listed = new Set((live ?? []).map((u) => u.uploadId));
+    const recorded = Object.entries(row.uploads ?? {})
+      .filter(([, uploadId]) => !listed.has(uploadId))
+      .map(([name, uploadId]) => ({ key: objectKey(row.id, name), uploadId }));
+    return { live, recorded };
+  }
+
+  /**
+   * Abort the share's multipart uploads; its objects stay. False if `until`
+   * (ms since the epoch) passed while live uploads may remain.
+   */
+  async function abortUploads(row: ShareRow, until: number): Promise<boolean> {
+    const { live, recorded } = await uploadsOf(row);
+    if (live === null) return await abortAll(recorded, until);
+    if (!(await abortAll(live, until))) return false;
+    await abortAll(recorded, until);
+    return true;
+  }
+
+  /**
+   * Abort the share's multipart uploads and delete its objects. Idempotent.
+   * False if `until` (ms since the epoch) passed first: a later call goes on.
+   * The live uploads go first and only they are listed again, so every call
+   * shortens the work of the next; the recorded ids S3 no longer lists come
+   * last and never hold the result back.
+   */
+  async function removeObjects(row: ShareRow, until: number): Promise<boolean> {
+    const { live, recorded } = await uploadsOf(row);
+    if (!(await abortAll(live ?? recorded, until))) return false;
+    const keys = row.files.map((f) => objectKey(row.id, f.name));
+    const deleted = await inBatches(keys, DELETE_BATCH, until, (batch) => store.deleteMany(batch));
+    if (!deleted) return false;
+    if (live !== null) await abortAll(recorded, until);
+    return true;
   }
 
   /** The row as stored after a transition (its `uploads` can no longer grow). */
@@ -1267,47 +1437,136 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
   }
 
   /**
-   * Delete uploads that saw no activity for staleUploadHours (tab closed,
-   * upload abandoned), or that are still unfinished uploadDeadlineHours after
-   * create however active (quota squatting), so they stop holding the user's
-   * open slot and the caps. Runs for the caller on every user call and for
-   * everyone on ingest_list (solaris' timer); a bounded number per call.
+   * Shares this instance has seen bytes of in R2. A share cannot lose them
+   * while it is `uploading`, so the verdict holds for the instance's life.
    */
-  async function expireStaleUploads(userId: string | null): Promise<void> {
-    const deadline = now() - env.uploadDeadlineHours * HOUR_MS;
-    const idleBefore = new Date(now() - env.staleUploadHours * HOUR_MS).toISOString();
-    const createdBefore = new Date(deadline).toISOString();
-    const stale = await db.listStale(idleBefore, createdBefore, userId, STALE_PER_CALL);
-    for (const row of stale) {
-      const ok = await db.transition(row.id, ['uploading'], {
-        status: 'deleted',
-        deleted_at: isoNow(),
-        review_note:
-          Date.parse(row.created_at) < deadline
-            ? `upload not finished within ${env.uploadDeadlineHours} h of its start`
-            : `upload not finished within ${env.staleUploadHours} h`,
-        backup_removed: true,
-        objects_purged: false,
-      });
-      if (ok) await removeObjects(await reread(row));
+  const holdsBytes = new Set<string>();
+
+  /**
+   * Whether R2 holds a byte of the share: a non-empty object, or a stored part
+   * of one of its first EMPTY_CHECK_UPLOADS recorded uploads. Read from R2
+   * alone: a client that asked for URLs, or says it sent something, proves
+   * nothing.
+   */
+  async function hasStoredBytes(row: ShareRow): Promise<boolean> {
+    const objects = await store.listObjects(sharePrefix(row.id));
+    if (objects.some((o) => o.size > 0)) return true;
+    const uploads = Object.entries(row.uploads ?? {}).slice(0, EMPTY_CHECK_UPLOADS);
+    for (let i = 0; i < uploads.length; i += STORE_CONCURRENCY) {
+      const parts = await Promise.all(
+        uploads
+          .slice(i, i + STORE_CONCURRENCY)
+          .map(([name, uploadId]) => store.listParts(objectKey(row.id, name), uploadId, 1)),
+      );
+      if (parts.some((p) => p !== null && p.some((part) => part.size > 0))) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The empty-upload rule of the stale sweep: `sweep` every `uploading` share
+   * (of one user, or all) created more than emptyUploadHours ago that holds no
+   * byte in R2. Every such share is looked at, oldest first, until `until`.
+   */
+  async function sweepEmptyUploads(
+    userId: string | null,
+    until: number,
+    sweep: (id: string, note: string) => Promise<boolean>,
+  ): Promise<void> {
+    const createdBefore = new Date(now() - env.emptyUploadHours * HOUR_MS).toISOString();
+    const note = `no data received within ${env.emptyUploadHours} h of its start`;
+    for (let offset = 0; ;) {
+      const page = await db.listUploadingBefore(createdBefore, userId, offset, EMPTY_SCAN_PAGE);
+      for (const { id } of page) {
+        // `offset` counts the shares that stay in the listing.
+        if (holdsBytes.has(id)) {
+          offset++;
+          continue;
+        }
+        if (now() >= until) return;
+        const row = await db.getShare(id);
+        if (!row || row.status !== 'uploading') continue;
+        if (await hasStoredBytes(row)) {
+          if (holdsBytes.size >= HOLDS_BYTES_CACHE) holdsBytes.clear();
+          holdsBytes.add(id);
+          offset++;
+        } else {
+          await sweep(id, note);
+        }
+      }
+      if (page.length < EMPTY_SCAN_PAGE) return;
     }
   }
 
   /**
-   * The follow-up purge: once every URL handed out for a deleted or rejected
-   * share has expired, abort and delete again (whatever a late request or a
-   * failed cleanup left), then mark the share `objects_purged`. A pulled share
-   * whose objects could not be deleted at ingest_done is retried the same way.
-   * Runs on ingest_list; a few shares per call, a failure is retried next time.
+   * Delete uploads nobody is finishing, so they stop holding the user's open
+   * slot, the caps and the new accounts' pool:
+   *   - no activity for staleUploadHours (tab closed, upload abandoned);
+   *   - still unfinished uploadDeadlineHours after create, however active;
+   *   - no byte in R2 emptyUploadHours after create: a reservation nothing is
+   *     sent for (asking for URLs keeps no share).
+   * Runs for the caller on every user call and for everyone on ingest_list
+   * (solaris' timer). The status goes first, which frees the reservation; the
+   * objects follow within CLEANUP_BUDGET_MS, and what is left is the purge's.
+   */
+  async function expireStaleUploads(userId: string | null): Promise<void> {
+    const until = now() + CLEANUP_BUDGET_MS;
+    const swept: string[] = [];
+    const sweep = async (id: string, note: string): Promise<boolean> => {
+      const ok = await db.transition(id, ['uploading'], {
+        status: 'deleted',
+        deleted_at: isoNow(),
+        review_note: note,
+        backup_removed: true,
+        objects_purged: false,
+      });
+      if (ok) swept.push(id);
+      return ok;
+    };
+    try {
+      const deadline = now() - env.uploadDeadlineHours * HOUR_MS;
+      const idleBefore = new Date(now() - env.staleUploadHours * HOUR_MS).toISOString();
+      const createdBefore = new Date(deadline).toISOString();
+      for (const row of await db.listStale(idleBefore, createdBefore, userId, STALE_PER_CALL)) {
+        await sweep(
+          row.id,
+          Date.parse(row.created_at) < deadline
+            ? `upload not finished within ${env.uploadDeadlineHours} h of its start`
+            : `upload not finished within ${env.staleUploadHours} h`,
+        );
+      }
+      await sweepEmptyUploads(userId, until, sweep);
+    } finally {
+      for (const id of swept) {
+        if (now() >= until) break;
+        const row = await db.getShare(id);
+        if (row) await removeObjects(row, until);
+      }
+    }
+  }
+
+  /**
+   * The purge: abort and delete everything of
+   *   - a deleted or rejected share once every URL handed out for it has
+   *     expired (whatever a late request or a failed cleanup left), and
+   *   - a pulled share once its grace period (pullGraceHours) is over,
+   * then mark it `objects_purged`. Runs on ingest_list, for at most
+   * PURGE_PER_CALL shares and CLEANUP_BUDGET_MS; a share that failed or did
+   * not fit is taken up again by a later call.
    */
   async function purgeExpired(): Promise<void> {
+    const until = now() + CLEANUP_BUDGET_MS;
     const before = new Date(now() - PURGE_AFTER_MS).toISOString();
-    for (const row of await db.listPurgePending(before, PURGE_PER_CALL)) {
+    const pulledBefore = new Date(now() - env.pullGraceHours * HOUR_MS).toISOString();
+    for (const { id } of await db.listPurgePending(before, pulledBefore, PURGE_PER_CALL)) {
+      if (now() >= until) return;
       try {
-        await removeObjects(row);
-        await db.transition(row.id, [row.status], { objects_purged: true });
+        const row = await db.getShare(id);
+        if (row && (await removeObjects(row, until))) {
+          await db.transition(row.id, [row.status], { objects_purged: true });
+        }
       } catch (e) {
-        console.error(`share: purge of ${row.id} failed:`, e instanceof Error ? e.message : e);
+        logError(`purge of ${id} failed`, e);
       }
     }
   }
@@ -1327,13 +1586,16 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
    * the storage of an approved account.
    */
   async function limits(user: ShareUser): Promise<Body> {
-    const [openUsed, userUsed, total, approved, newUsed] = await Promise.all([
+    const [openUsed, userUsed, waiting, grace, approved, newUsed] = await Promise.all([
       db.countOpenByUser(user.id),
       db.userUsage(user.id),
       db.totalUsage(),
+      db.graceUsage(),
       user.isAdmin ? Promise.resolve(true) : db.isApproved(user.id),
       db.newAccountsUsage(),
     ]);
+    // R2 holds the shares waiting for their pull and the pulled ones in their grace period.
+    const total = waiting + grace;
     const fresh = newAccountLimits();
     const userLimit = approved ? env.userLimitBytes : fresh.userLimitBytes;
     return {
@@ -1374,6 +1636,11 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     const email = user.email?.trim() ?? '';
     const fresh = newAccountLimits();
 
+    // share_create's bucket total leaves out a pulled share, whose objects R2
+    // keeps for the grace period: the cap it checks is lowered by those bytes.
+    // They are read before the locked call, so a pull confirmed in between
+    // is missed by this one create.
+    const grace = await db.graceUsage();
     // Every limit is checked in the same locked SQL call as the insert, so
     // parallel creates cannot overshoot. It also decides the tier.
     const outcome = await db.createShare(
@@ -1386,13 +1653,13 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       {
         maxOpen: env.maxOpenPerUser,
         userLimitBytes: env.userLimitBytes,
-        globalCapBytes: env.globalCapBytes,
+        globalCapBytes: Math.max(0, env.globalCapBytes - grace),
         maxCreatesPerDay: env.maxCreatesPerDay,
         newAccount: user.isAdmin ? null : fresh,
       },
     );
     if ('id' in outcome) {
-      await alertUsage('bucket', outcome.total, total, env.globalCapBytes);
+      await alertUsage('bucket', outcome.total + grace, total, env.globalCapBytes);
       if (outcome.newTotal !== null) {
         await alertUsage('new-accounts', outcome.newTotal, total, fresh.poolBytes);
       }
@@ -1639,10 +1906,8 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     if (deps.notify) {
       try {
         const overdueBefore = new Date(now() - PULL_OVERDUE_HOURS * HOUR_MS).toISOString();
-        const overdue = (await db.listPullPending()).filter(
-          (r) => r.id !== row.id && (r.uploaded_at ?? r.updated_at) < overdueBefore,
-        );
-        await deps.notify({ ...row, status: 'uploaded', uploaded_at: uploadedAt }, overdue.length);
+        const overdue = await db.countPullOverdue(overdueBefore);
+        await deps.notify({ ...row, status: 'uploaded', uploaded_at: uploadedAt }, overdue);
       } catch (e) {
         console.error('share notify failed:', e instanceof Error ? e.message : e);
       }
@@ -1665,7 +1930,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     const row = await load(body);
     if (!user.isAdmin) return fail(404, 'share not found');
     requireStatus(row, DOWNLOADABLE_STATUSES);
-    if (row.backed_up_at) {
+    if (row.objects_purged) {
       fail(410, 'the files of this share are on the lab server; R2 no longer holds them');
     }
     return { request: await signDownload(row, declaredFile(row, body.name)) };
@@ -1677,7 +1942,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
    */
   async function deleteShare(body: Body, user: ShareUser): Promise<Body> {
     const row = await loadVisible(body, user);
-    // Done already: the follow-up purge re-runs the cleanup if it failed.
+    // Done already: the purge re-runs the cleanup if it failed.
     if (row.status === 'deleted') return {};
     if (!user.isAdmin && row.status !== 'uploading') {
       fail(403, 'only the CaLab team can delete a finished share; ask them to delete it');
@@ -1693,7 +1958,8 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       backup_removed: backupRemoved,
       objects_purged: false,
     });
-    await removeObjects(await reread(row));
+    // What does not fit the budget is the purge's.
+    await removeObjects(await reread(row), now() + CLEANUP_BUDGET_MS);
     return {};
   }
 
@@ -1719,32 +1985,20 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       objects_purged: false,
       backup_removed: false,
     });
-    await removeObjects(await reread(row));
+    await removeObjects(await reread(row), now() + CLEANUP_BUDGET_MS);
     return {};
   }
 
   // ── solaris (ingest) ─────────────────────────────────────────────────────
 
   /**
-   * Delete a pulled share's objects and record that R2 holds none. A failure
-   * is left to the follow-up purge.
-   */
-  async function releaseObjects(row: ShareRow): Promise<void> {
-    try {
-      await removeObjects(row);
-      await db.transition(row.id, PULLED_STATUSES, { objects_purged: true });
-    } catch (e) {
-      console.error(
-        `share: deleting the pulled ${row.id} from R2 failed:`,
-        e instanceof Error ? e.message : e,
-      );
-    }
-  }
-
-  /**
    * Solaris holds a verified copy: among its reviewed shares (`reviewed`
    * true, approved shares only) or among the unreviewed ones. The first
-   * confirmation sets backed_up_at and deletes the objects from R2.
+   * confirmation sets backed_up_at. The objects stay in R2 for the grace
+   * period, so a confirmation sent in error (or by someone who holds the
+   * ingest token) loses nothing until the purge deletes them; nothing can be
+   * added meanwhile, because every upload action needs `uploading` and the
+   * unfinished multipart uploads end here.
    */
   async function ingestDone(row: ShareRow, body: Body): Promise<Body> {
     const reviewed = body.reviewed;
@@ -1761,30 +2015,108 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       // An unreviewed copy stays valid if the share is approved meanwhile.
       await transitionOrConflict(row, reviewed ? ['approved'] : PULL_STATUSES, patch);
     }
-    if (!row.objects_purged) await releaseObjects(await reread(row));
+    if (patch.backed_up_at) {
+      try {
+        await abortUploads(await reread(row), now() + CLEANUP_BUDGET_MS);
+      } catch (e) {
+        // The purge aborts them again when it deletes the objects.
+        logError(`aborting the uploads of the pulled ${row.id} failed`, e);
+      }
+    }
     return {};
   }
 
-  async function ingest(action: string, body: Body): Promise<Body> {
-    if (action === 'ingest_list') {
-      await expireStaleUploads(null);
-      await purgeExpired();
-      const [pull, promote, remove] = await Promise.all([
-        db.listPullPending(),
-        db.listPromotePending(),
-        db.listRemovalPending(),
-      ]);
-      // user_id: solaris files a share under <user_id>/<share_id>.
-      const where = (r: ShareRow) => ({ id: r.id, user_id: r.user_id });
-      return {
-        // In R2, to fetch. `reviewed`: approved already, so it is filed as reviewed.
-        pull: pull.map((r) => ({ ...where(r), files: r.files, reviewed: r.status === 'approved' })),
-        // Pulled unreviewed and approved since: to file as reviewed.
-        promote: promote.map(where),
-        // Deleted or rejected: solaris removes its copy.
-        remove: remove.map(where),
-      };
+  const CURSOR_TIME = /^[0-9T:.+Z-]{10,40}$/;
+
+  /** The `cursor` of an ingest_list request: null (first page) or a next_cursor handed out before. */
+  function pullCursor(raw: unknown): PullCursor | null {
+    if (raw === undefined || raw === null) return null;
+    const [uploadedAt, id, ...rest] = typeof raw === 'string' ? raw.split('|') : [];
+    const ok =
+      rest.length === 0 &&
+      uploadedAt !== undefined &&
+      CURSOR_TIME.test(uploadedAt) &&
+      !Number.isNaN(Date.parse(uploadedAt)) &&
+      id !== undefined &&
+      UUID.test(id);
+    if (!ok) return fail(400, 'cursor must be the next_cursor of the previous ingest_list answer');
+    return { uploadedAt, id: id.toLowerCase() };
+  }
+
+  /**
+   * One page of the pull list: the shares after `after`, oldest first, until
+   * their JSON would pass INGEST_PAGE_BYTES (the first share always fits, so a
+   * page is never empty while shares remain). `next` is the cursor of the page
+   * after it, null when this one is the last.
+   */
+  async function pullPage(
+    after: PullCursor | null,
+  ): Promise<{ pull: Body[]; next: string | null }> {
+    const pull: Body[] = [];
+    const encoder = new TextEncoder();
+    let bytes = 0;
+    let last = after;
+    for (;;) {
+      const rows = await db.listPullPending(last, PULL_FETCH);
+      for (const r of rows) {
+        const entry = {
+          // user_id: solaris files a share under <user_id>/<share_id>.
+          id: r.id,
+          user_id: r.user_id,
+          files: r.files,
+          // Approved already, so it is filed as reviewed.
+          reviewed: r.status === 'approved',
+        };
+        const size = encoder.encode(JSON.stringify(entry)).length;
+        if (last !== null && pull.length > 0 && bytes + size > INGEST_PAGE_BYTES) {
+          return { pull, next: `${last.uploadedAt}|${last.id}` };
+        }
+        pull.push(entry);
+        bytes += size;
+        last = { uploadedAt: r.uploaded_at, id: r.id };
+      }
+      if (rows.length < PULL_FETCH) return { pull, next: null };
     }
+  }
+
+  /**
+   * What solaris has to do. `pull` (in R2, to fetch) comes in pages; the first
+   * page (no cursor) also carries `promote` (pulled unreviewed and approved
+   * since: to file as reviewed) and `remove` (deleted or rejected: solaris
+   * removes its copy), and runs the stale sweep and the purge. Those two never
+   * keep the lists back: a failure is logged, and each stops at its budget.
+   */
+  async function ingestList(body: Body): Promise<Body> {
+    const after = pullCursor(body.cursor);
+    const first = after === null;
+    if (first) {
+      for (const [what, run] of [
+        ['stale sweep', () => expireStaleUploads(null)],
+        ['purge', purgeExpired],
+      ] as const) {
+        try {
+          await run();
+        } catch (e) {
+          logError(`${what} failed`, e);
+        }
+      }
+    }
+    const [page, promote, remove] = await Promise.all([
+      pullPage(after),
+      first ? db.listPromotePending(INGEST_SIDE_LIST_MAX) : [],
+      first ? db.listRemovalPending(INGEST_SIDE_LIST_MAX) : [],
+    ]);
+    const where = (r: { id: string; user_id: string }) => ({ id: r.id, user_id: r.user_id });
+    return {
+      pull: page.pull,
+      promote: promote.map(where),
+      remove: remove.map(where),
+      next_cursor: page.next,
+    };
+  }
+
+  async function ingest(action: string, body: Body): Promise<Body> {
+    if (action === 'ingest_list') return await ingestList(body);
 
     const row = await load(body);
     if (action === 'ingest_download_url') {
@@ -1837,7 +2169,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     try {
       await expireStaleUploads(user.id);
     } catch (e) {
-      console.error('share: stale sweep failed:', e instanceof Error ? e.message : e);
+      logError('stale sweep failed', e);
     }
 
     switch (action) {
@@ -1899,10 +2231,21 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
     check(await client.rpc(fn, args));
 
   /** Rows of several queries, deduplicated, sorted by `order` (ISO times), at most `limit`. */
-  const merge = (lists: ShareRow[][], order: (r: ShareRow) => string, limit: number) =>
+  const merge = <R extends { id: string }>(lists: R[][], order: (r: R) => string, limit: number) =>
     [...new Map(lists.flat().map((r) => [r.id, r])).values()]
       .sort((x, y) => Date.parse(order(x)) - Date.parse(order(y)))
       .slice(0, limit);
+
+  /** Rows asked for per request where a list is read to its end. */
+  const PAGE_ROWS = 1000;
+  // The list queries select the columns they return: a share's `files` and
+  // `uploads` can be megabytes.
+  const pullPending = () =>
+    shares()
+      .select('id,user_id,status,uploaded_at,files')
+      .in('status', PULL_STATUSES)
+      .is('backed_up_at', null)
+      .not('uploaded_at', 'is', null);
 
   return {
     async createShare(row, limits) {
@@ -1997,9 +2340,31 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
     async totalUsage() {
       return Number((await rpc('share_usage_total')) ?? 0);
     },
+    async graceUsage() {
+      let sum = 0;
+      // To an empty page: PostgREST may answer fewer rows than asked for (`max-rows`).
+      for (let from = 0; ;) {
+        const rows = check(
+          await shares()
+            .select('declared_bytes')
+            .in('status', PULLED_STATUSES)
+            .not('backed_up_at', 'is', null)
+            .eq('objects_purged', false)
+            .order('id', { ascending: true })
+            .range(from, from + PAGE_ROWS - 1),
+        ) as { declared_bytes: number }[];
+        if (rows.length === 0) return sum;
+        for (const r of rows) sum += Number(r.declared_bytes);
+        from += rows.length;
+      }
+    },
     async listStale(idleBefore, createdBefore, userId, limit) {
+      type Row = Pick<ShareRow, 'id' | 'created_at' | 'updated_at'>;
       const query = (column: 'updated_at' | 'created_at', before: string) => {
-        let q = shares().select('*').eq('status', 'uploading').lt(column, before);
+        let q = shares()
+          .select('id,created_at,updated_at')
+          .eq('status', 'uploading')
+          .lt(column, before);
         if (userId) q = q.eq('user_id', userId);
         return q.order(column, { ascending: true }).limit(limit);
       };
@@ -2007,67 +2372,98 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
         query('updated_at', idleBefore),
         query('created_at', createdBefore),
       ]);
-      return merge(
-        [check(idle) as ShareRow[], check(overdue) as ShareRow[]],
-        (r) => r.updated_at,
-        limit,
-      );
+      return merge([check(idle) as Row[], check(overdue) as Row[]], (r) => r.updated_at, limit);
     },
-    async listPurgePending(before, limit) {
+    async listUploadingBefore(createdBefore, userId, offset, limit) {
+      let q = shares().select('id').eq('status', 'uploading').lt('created_at', createdBefore);
+      if (userId) q = q.eq('user_id', userId);
+      return check(
+        await q
+          .order('created_at', { ascending: true })
+          .order('id', { ascending: true })
+          .range(offset, offset + limit - 1),
+      ) as { id: string }[];
+    },
+    async listPurgePending(before, pulledBefore, limit) {
+      type Row = Pick<
+        ShareRow,
+        'id' | 'status' | 'deleted_at' | 'reviewed_at' | 'backed_up_at' | 'updated_at'
+      >;
       const query = (
         statuses: ShareStatus[],
         column: 'deleted_at' | 'reviewed_at' | 'backed_up_at',
+        cutoff: string,
       ) =>
         shares()
-          .select('*')
+          .select('id,status,deleted_at,reviewed_at,backed_up_at,updated_at')
           .in('status', statuses)
           .eq('objects_purged', false)
-          .lt(column, before)
+          .lt(column, cutoff)
           .order(column, { ascending: true })
           .limit(limit);
       const [deleted, rejected, pulled] = await Promise.all([
-        query(['deleted'], 'deleted_at'),
-        query(['rejected'], 'reviewed_at'),
-        query(PULLED_STATUSES, 'backed_up_at'),
+        query(['deleted'], 'deleted_at', before),
+        query(['rejected'], 'reviewed_at', before),
+        query(PULLED_STATUSES, 'backed_up_at', pulledBefore),
       ]);
-      const since = (r: ShareRow) =>
+      const since = (r: Row) =>
         r.status === 'deleted'
           ? r.deleted_at
           : r.status === 'rejected'
             ? r.reviewed_at
             : r.backed_up_at;
       return merge(
-        [check(deleted) as ShareRow[], check(rejected) as ShareRow[], check(pulled) as ShareRow[]],
+        [check(deleted) as Row[], check(rejected) as Row[], check(pulled) as Row[]],
         (r) => since(r) ?? r.updated_at,
         limit,
       );
     },
-    async listPullPending() {
-      return check(
-        await shares()
-          .select('*')
-          .in('status', PULL_STATUSES)
-          .is('backed_up_at', null)
-          .order('uploaded_at', { ascending: true }),
-      ) as ShareRow[];
+    async listPullPending(after, limit) {
+      const oldestFirst = (q: ReturnType<typeof pullPending>, n: number) =>
+        q.order('uploaded_at', { ascending: true }).order('id', { ascending: true }).limit(n);
+      if (!after) return check(await oldestFirst(pullPending(), limit)) as PullRow[];
+      // (uploaded_at, id) > (after.uploadedAt, after.id), as two plain queries:
+      // the rest of the cursor's instant, then everything later.
+      const same = check(
+        await oldestFirst(
+          pullPending().eq('uploaded_at', after.uploadedAt).gt('id', after.id),
+          limit,
+        ),
+      ) as PullRow[];
+      if (same.length >= limit) return same;
+      const later = check(
+        await oldestFirst(pullPending().gt('uploaded_at', after.uploadedAt), limit - same.length),
+      ) as PullRow[];
+      return [...same, ...later];
     },
-    async listPromotePending() {
+    async countPullOverdue(before) {
+      const r = await shares()
+        .select('id', { count: 'exact', head: true })
+        .in('status', PULL_STATUSES)
+        .is('backed_up_at', null)
+        .lt('uploaded_at', before);
+      if (r.error) throw new Error(r.error.message);
+      return r.count ?? 0;
+    },
+    async listPromotePending(limit) {
       return check(
         await shares()
-          .select('*')
+          .select('id,user_id')
           .eq('status', 'approved')
           .not('backed_up_at', 'is', null)
-          .order('reviewed_at', { ascending: true }),
-      ) as ShareRow[];
+          .order('reviewed_at', { ascending: true })
+          .limit(limit),
+      ) as { id: string; user_id: string }[];
     },
-    async listRemovalPending() {
+    async listRemovalPending(limit) {
       return check(
         await shares()
-          .select('*')
+          .select('id,user_id')
           .in('status', ['deleted', 'rejected'])
           .eq('backup_removed', false)
-          .order('updated_at', { ascending: true }),
-      ) as ShareRow[];
+          .order('updated_at', { ascending: true })
+          .limit(limit),
+      ) as { id: string; user_id: string }[];
     },
   };
 }
@@ -2181,8 +2577,21 @@ export function completeXml(parts: CompletedPart[]): string {
   return `<CompleteMultipartUpload>${items}</CompleteMultipartUpload>`;
 }
 
-/** Cloudflare R2 through its S3 API, signed with aws4fetch (SigV4). */
-export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectStore {
+/** The DeleteObjects request body: quiet, so the answer lists only the keys that failed. */
+export function deleteXml(keys: string[]): string {
+  const items = keys.map((k) => `<Object><Key>${xmlEscape(k)}</Key></Object>`).join('');
+  return `<Delete><Quiet>true</Quiet>${items}</Delete>`;
+}
+
+/**
+ * Cloudflare R2 through its S3 API, signed with aws4fetch (SigV4). A request
+ * without an answer after `timeoutMs` is given up (it throws).
+ */
+export function r2Store(
+  cfg: R2Config,
+  fetchFn: typeof fetch = fetch,
+  timeoutMs: number = R2_REQUEST_TIMEOUT_MS,
+): ObjectStore {
   const aws = new AwsClient({
     accessKeyId: cfg.accessKeyId,
     secretAccessKey: cfg.secretAccessKey,
@@ -2196,8 +2605,14 @@ export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectSto
     for (const [k, v] of Object.entries(query)) u.searchParams.set(k, v);
     return u;
   };
-  const send = async (u: URL | string, init: RequestInit): Promise<Response> =>
-    await fetchFn(await aws.sign(u.toString(), init));
+  /** `timeout` false: wait for the answer however long it takes. */
+  const send = async (u: URL | string, init: RequestInit, timeout = true): Promise<Response> =>
+    await fetchFn(
+      await aws.sign(u.toString(), {
+        ...init,
+        signal: timeout ? AbortSignal.timeout(timeoutMs) : undefined,
+      }),
+    );
 
   /** Throw an S3Error from an error response (body read for its <Code>). */
   const s3Fail = async (res: Response, what: string): Promise<never> => {
@@ -2207,6 +2622,15 @@ export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectSto
   };
   const expectOk = async (res: Response, what: string): Promise<void> => {
     if (!res.ok) await s3Fail(res, what);
+  };
+  const deleteOne = async (key: string): Promise<void> => {
+    const res = await send(objectUrl(key), { method: 'DELETE' });
+    if (res.status === 404) {
+      await res.body?.cancel();
+      return;
+    }
+    await expectOk(res, `DELETE ${key}`);
+    await res.body?.cancel();
   };
 
   return {
@@ -2262,14 +2686,66 @@ export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectSto
       return { size, head: await readPrefix(res, bytes) };
     },
 
-    async delete(key) {
-      const res = await send(objectUrl(key), { method: 'DELETE' });
-      if (res.status === 404) {
-        await res.body?.cancel();
+    delete: deleteOne,
+
+    async deleteMany(keys) {
+      if (keys.length === 0) return;
+      if (keys.length > DELETE_BATCH) throw new Error(`deleteMany: more than ${DELETE_BATCH} keys`);
+      try {
+        const body = deleteXml(keys);
+        const u = new URL(base);
+        u.searchParams.set('delete', '');
+        const res = await send(u, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/xml',
+            // S3 requires an integrity header on DeleteObjects.
+            'content-md5': createHash('md5').update(body).digest('base64'),
+          },
+          body,
+        });
+        await expectOk(res, 'DeleteObjects');
+        // Quiet mode: the answer names only the keys that could not be deleted.
+        const failed = xmlAll(await res.text(), 'Error')[0];
+        if (failed !== undefined) {
+          const code = xmlText(failed, 'Code') ?? 'InternalError';
+          throw new S3Error(code, 200, `R2 DeleteObjects failed for a key (${code})`);
+        }
         return;
+      } catch (e) {
+        console.error(
+          'share: R2 DeleteObjects failed, deleting one by one:',
+          e instanceof Error ? e.message : e,
+        );
       }
-      await expectOk(res, `DELETE ${key}`);
-      await res.body?.cancel();
+      // One request per key does the same, and names the key that fails.
+      await mapLimit(keys, STORE_CONCURRENCY, deleteOne);
+    },
+
+    async listObjects(prefix) {
+      const out: StoredObject[] = [];
+      let token = '';
+      for (;;) {
+        const u = new URL(base);
+        u.searchParams.set('list-type', '2');
+        u.searchParams.set('prefix', prefix);
+        if (token) u.searchParams.set('continuation-token', token);
+        const res = await send(u, { method: 'GET' });
+        await expectOk(res, `ListObjectsV2 ${prefix}`);
+        const xml = await res.text();
+        for (const o of xmlAll(xml, 'Contents')) {
+          const key = xmlText(o, 'Key');
+          const size = Number(xmlText(o, 'Size') ?? NaN);
+          if (key === null || !key.startsWith(prefix) || !Number.isSafeInteger(size)) {
+            throw new Error(`R2 ListObjectsV2 ${prefix}: an entry without key or size`);
+          }
+          out.push({ key, size });
+        }
+        const next = xmlText(xml, 'NextContinuationToken') ?? '';
+        if (xmlText(xml, 'IsTruncated') !== 'true' || next === '' || next === token) break;
+        token = next;
+      }
+      return out;
     },
 
     async putEmpty(key) {
@@ -2286,12 +2762,13 @@ export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectSto
       return id;
     },
 
-    async listParts(key, uploadId) {
+    async listParts(key, uploadId, max) {
       const parts: StoredPart[] = [];
+      const perRequest = String(Math.min(max ?? 1000, 1000));
       let marker = '0';
       for (;;) {
         const res = await send(
-          objectUrl(key, { uploadId, 'max-parts': '1000', 'part-number-marker': marker }),
+          objectUrl(key, { uploadId, 'max-parts': perRequest, 'part-number-marker': marker }),
           { method: 'GET' },
         );
         if (res.status === 404) {
@@ -2309,18 +2786,24 @@ export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectSto
           });
         }
         const next = xmlText(xml, 'NextPartNumberMarker');
+        if (max !== undefined && parts.length >= max) break;
         if (xmlText(xml, 'IsTruncated') !== 'true' || !next || next === marker) break;
         marker = next;
       }
-      return parts;
+      return max === undefined ? parts : parts.slice(0, max);
     },
 
     async completeMultipart(key, uploadId, parts) {
-      const res = await send(objectUrl(key, { uploadId }), {
-        method: 'POST',
-        headers: { 'content-type': 'application/xml' },
-        body: completeXml(parts),
-      });
+      // No timeout: assembling a file of thousands of parts can take minutes.
+      const res = await send(
+        objectUrl(key, { uploadId }),
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/xml' },
+          body: completeXml(parts),
+        },
+        false,
+      );
       await expectOk(res, `CompleteMultipartUpload ${key}`);
       // CompleteMultipartUpload can answer 200 with an <Error> body.
       const text = await res.text();

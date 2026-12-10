@@ -84,6 +84,11 @@ class FakeBackend:
         self.calls: list[dict[str, Any]] = []
         self.fail_downloads = False
         self.fail_done = False
+        #: The x-ingest-token the function accepts.
+        self.token = "tok"
+        #: Shares per ``ingest_list`` page; None: one answer without ``next_cursor``,
+        #: as an edge function that does not page gives it.
+        self.page_size: int | None = None
 
     def add(
         self,
@@ -114,7 +119,7 @@ class FakeBackend:
         if url == ENDPOINT:
             assert req.get_method() == "POST"
             headers = {k.lower(): v for k, v in req.header_items()}
-            assert headers["x-ingest-token"] == "tok"
+            assert headers["x-ingest-token"] == self.token
             # The ingest token is the only credential: no Supabase key goes along.
             assert "apikey" not in headers
             assert "authorization" not in headers
@@ -133,7 +138,10 @@ class FakeBackend:
     def answer(self, body: dict[str, Any]) -> dict[str, Any]:
         action = body["action"]
         if action == "ingest_list":
-            return {"pull": self.pull, "promote": self.promote, "remove": self.remove}
+            if self.page_size is None:
+                assert "cursor" not in body
+                return {"pull": self.pull, "promote": self.promote, "remove": self.remove}
+            return self.page(body.get("cursor"))
         if action == "ingest_download_url":
             url = R2 + f"{body['share_id']}/{urllib.request.quote(body['name'])}"
             request = {"url": url, "method": "GET", "headers": {"X-Test": "1"}, "expires_in": 3600}
@@ -149,6 +157,28 @@ class FakeBackend:
             self.removed.append(body["share_id"])
             return {}
         raise AssertionError(action)
+
+    def page(self, cursor: str | None) -> dict[str, Any]:
+        """A page of the shares still to pull, after the share id in ``cursor``.
+
+        Like the edge function: confirmed shares leave the list, and only the
+        first page carries ``promote`` and ``remove``.
+        """
+        assert self.page_size is not None
+        pending = [r for r in self.pull if r["id"] not in self.done]
+        if cursor is not None:
+            assert cursor.startswith("after:")
+            ids = [r["id"] for r in self.pull]
+            pending = [r for r in pending if ids.index(r["id"]) > ids.index(cursor[6:])]
+        rows = pending[: self.page_size]
+        more = len(pending) > self.page_size
+        first = cursor is None
+        return {
+            "pull": rows,
+            "promote": self.promote if first else [],
+            "remove": self.remove if first else [],
+            "next_cursor": f"after:{rows[-1]['id']}" if more else None,
+        }
 
 
 @pytest.fixture
@@ -166,6 +196,7 @@ def dest(tmp_path: Path) -> Path:
 @pytest.fixture(autouse=True)
 def _token(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("INGEST_TOKEN", "tok")
+    monkeypatch.delenv("SHARE_INGEST_TOKEN", raising=False)
 
 
 @pytest.fixture(autouse=True)
@@ -288,7 +319,23 @@ def test_hash_mismatch_is_rejected(backend: FakeBackend, dest: Path) -> None:
 
 @pytest.mark.parametrize(
     "name",
-    ["../escape.txt", ".hidden", "a/b.txt", "", "x" * 201, "bad\nname", "ü.txt", "a;rm.txt"],
+    [
+        "../escape.txt",
+        ".hidden",
+        "a/b.txt",
+        "",
+        "x" * 201,
+        "bad\nname",
+        "ü.txt",
+        "a;rm.txt",
+        # The first character is a letter or digit.
+        "-rf.txt",
+        "--output=x.txt",
+        " lead.txt",
+        "_under.txt",
+        # `$` would let a trailing newline through.
+        "trailing.txt\n",
+    ],
 )
 def test_bad_file_name_is_rejected_before_download(
     backend: FakeBackend, dest: Path, name: str
@@ -317,6 +364,7 @@ def test_duplicate_names_are_rejected(backend: FakeBackend, dest: Path) -> None:
     ("field", "value", "why"),
     [
         ("user_id", "../../etc", "user_id"),
+        ("user_id", USER + "\n", "user_id"),
         ("user_id", 5, "user_id"),
         ("user_id", None, "user_id"),
         ("files", [], "no files"),
@@ -335,7 +383,9 @@ def test_bad_row_fields_are_rejected(
     assert backend.done == []
 
 
-@pytest.mark.parametrize("bad", ["../x", "not-a-uuid", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", 42])
+@pytest.mark.parametrize(
+    "bad", ["../x", "not-a-uuid", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", 42, ID_A + "\n"]
+)
 def test_malformed_share_id_is_skipped(backend: FakeBackend, dest: Path, bad: Any) -> None:
     backend.add(bad, {"a.txt": b"1"})
     backend.remove.append({"id": bad, "user_id": USER})
@@ -347,9 +397,10 @@ def test_malformed_share_id_is_skipped(backend: FakeBackend, dest: Path, bad: An
     assert sorted(p.name for p in dest.iterdir()) == [".backup.lock"]
 
 
-def test_bad_declared_sha_is_rejected(backend: FakeBackend, dest: Path) -> None:
+@pytest.mark.parametrize("bad", ["abc", "ab" * 32 + "\n"])
+def test_bad_declared_sha_is_rejected(backend: FakeBackend, dest: Path, bad: str) -> None:
     row = backend.add(ID_A, {"a.txt": b"1"})
-    row["files"][0]["sha256"] = "abc"
+    row["files"][0]["sha256"] = bad
 
     assert run_main(backend, dest) == 1
 
@@ -599,6 +650,131 @@ def test_an_older_edge_function_is_a_failed_run_not_a_crash(
 
 
 # ---------------------------------------------------------------------------
+# The pull list in pages
+# ---------------------------------------------------------------------------
+
+ID_C = "66666666-6666-4666-8666-666666666666"
+
+
+def list_calls(backend: FakeBackend) -> list[str | None]:
+    """The ``cursor`` of every ``ingest_list`` call, in order."""
+    return [c.get("cursor") for c in backend.calls if c["action"] == "ingest_list"]
+
+
+def test_follows_the_cursor_until_the_list_ends(backend: FakeBackend, dest: Path) -> None:
+    backend.page_size = 1
+    for share_id, name in ((ID_A, "a.bin"), (ID_B, "b.bin"), (ID_C, "c.bin")):
+        backend.add(share_id, {name: name.encode()})
+    gone = "55555555-5555-4555-8555-555555555555"
+    (dest / USER / gone).mkdir(parents=True)
+    backend.remove = [{"id": gone, "user_id": USER}]
+
+    assert run_main(backend, dest) == 0
+
+    assert backend.done == [ID_A, ID_B, ID_C]
+    assert backend.removed == [gone]
+    assert list_calls(backend) == [None, f"after:{ID_A}", f"after:{ID_B}"]
+    # A page is worked off before the next is asked for.
+    assert [c["action"] for c in backend.calls][:6] == [
+        "ingest_list",
+        "ingest_removed",
+        "ingest_download_url",
+        "ingest_done",
+        "ingest_list",
+        "ingest_download_url",
+    ]
+
+
+def test_a_share_stuck_on_the_first_page_does_not_keep_the_later_pages_waiting(
+    backend: FakeBackend, dest: Path
+) -> None:
+    backend.page_size = 1
+    backend.add(ID_A, {"a.bin": b"abc"})
+    backend.objects[(ID_A, "a.bin")] = b"abX"  # never verifies
+    backend.add(ID_B, {"b.bin": b"def"})
+    backend.add(ID_C, {"c.bin": b"ghi"})
+
+    assert run_main(backend, dest) == 1
+    assert_rejected(backend, dest, ID_A)
+    assert backend.done == [ID_B, ID_C]
+
+    # The next run meets the stuck share again and still reaches the end.
+    backend.add("77777777-7777-4777-8777-777777777777", {"d.bin": b"jkl"})
+    assert run_main(backend, dest) == 0
+    assert backend.done[-1] == "77777777-7777-4777-8777-777777777777"
+
+
+def test_an_answer_without_next_cursor_is_the_whole_list(backend: FakeBackend, dest: Path) -> None:
+    """An edge function that does not page: one call, and no cursor is ever sent."""
+    backend.add(ID_A, {"a.bin": b"abc"})
+    backend.add(ID_B, {"b.bin": b"def"})
+
+    assert run_main(backend, dest) == 0
+
+    assert backend.done == [ID_A, ID_B]
+    assert list_calls(backend) == [None]
+    assert "cursor" not in backend.calls[0]
+
+
+def test_a_later_page_that_fails_keeps_what_was_pulled(
+    backend: FakeBackend, dest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.page_size = 1
+    backend.add(ID_A, {"a.bin": b"abc"})
+    backend.add(ID_B, {"b.bin": b"def"})
+    page = backend.page
+
+    def second_page_down(cursor: str | None) -> dict[str, Any]:
+        if cursor is not None:
+            raise urllib.error.HTTPError(ENDPOINT, 500, "down", {}, io.BytesIO(b"{}"))
+        return page(cursor)
+
+    monkeypatch.setattr(backend, "page", second_page_down)
+
+    assert run_main(backend, dest) == 1
+
+    assert backend.done == [ID_A]
+    assert (dest / USER / ID_A / "a.bin").exists()
+    assert not (dest / USER / ID_B).exists()
+
+
+@pytest.mark.parametrize("cursor", [5, "", "x" * 201, ["a"]])
+def test_a_malformed_next_cursor_fails_the_run(
+    backend: FakeBackend, dest: Path, monkeypatch: pytest.MonkeyPatch, cursor: Any
+) -> None:
+    backend.add(ID_A, {"a.bin": b"abc"})
+    monkeypatch.setattr(
+        backend,
+        "page",
+        lambda _cursor: {"pull": backend.pull, "promote": [], "remove": [], "next_cursor": cursor},
+    )
+    backend.page_size = 1
+
+    assert run_main(backend, dest) == 1
+
+    assert backend.downloads == []
+    assert list_calls(backend) == [None]
+
+
+def test_a_cursor_that_repeats_ends_the_run(
+    backend: FakeBackend, dest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.add(ID_A, {"a.bin": b"abc"})
+    monkeypatch.setattr(
+        backend,
+        "page",
+        lambda _cursor: {"pull": backend.pull, "promote": [], "remove": [], "next_cursor": "same"},
+    )
+    backend.page_size = 1
+
+    assert run_main(backend, dest) == 1
+
+    assert list_calls(backend) == [None, "same"]
+    # Listed twice, downloaded once: the second time it is found on disk.
+    assert backend.downloads == [(ID_A, "a.bin")]
+
+
+# ---------------------------------------------------------------------------
 # Deleted and rejected shares
 # ---------------------------------------------------------------------------
 
@@ -742,6 +918,21 @@ def test_missing_token_exits_2(
     monkeypatch.delenv("INGEST_TOKEN")
     assert run_main(backend, dest) == 2
     assert backend.calls == []
+
+
+def test_the_share_token_is_sent_when_set_else_the_shared_one(
+    backend: FakeBackend, dest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.add(ID_A, {"a.bin": b"abc"})
+    assert run_main(backend, dest, "--dry-run") == 0  # INGEST_TOKEN alone
+
+    monkeypatch.setenv("SHARE_INGEST_TOKEN", "share-tok")
+    backend.token = "share-tok"
+    assert run_main(backend, dest, "--dry-run") == 0
+
+    monkeypatch.delenv("INGEST_TOKEN")
+    assert run_main(backend, dest) == 0
+    assert backend.done == [ID_A]
 
 
 def test_dest_from_env(monkeypatch: pytest.MonkeyPatch, dest: Path) -> None:

@@ -26,9 +26,11 @@ import {
   type CreateLimits,
   type CreateOutcome,
   createHandler,
+  deleteXml,
   downloadQuery,
   fileAllowed,
   GET_URL_EXPIRES_S,
+  INGEST_PAGE_BYTES,
   INLINE_PART_URLS,
   KIND_EXTENSIONS,
   KINDS,
@@ -42,6 +44,8 @@ import {
   partCount,
   passedShare,
   type PresignedRequest,
+  type PullCursor,
+  type PullRow,
   PULL_OVERDUE_HOURS,
   PURGE_AFTER_MS,
   PUT_URL_EXPIRES_S,
@@ -66,6 +70,7 @@ import {
   singleLine,
   SNIFF_BYTES,
   type StoredHead,
+  type StoredObject,
   type StoredPart,
   STORED_UPLOAD_ID,
   supabaseResolveUser,
@@ -215,6 +220,9 @@ class FakeDb implements ShareDb {
   totalUsage() {
     return Promise.resolve(this.sum((r) => r.backed_up_at === null));
   }
+  graceUsage() {
+    return Promise.resolve(this.sum((r) => r.backed_up_at !== null && !r.objects_purged));
+  }
   listStale(idleBefore: string, createdBefore: string, userId: string | null, limit: number) {
     return Promise.resolve(
       [...this.shares.values()]
@@ -228,7 +236,21 @@ class FakeDb implements ShareDb {
         .map((r) => structuredClone(r)),
     );
   }
-  listPurgePending(before: string, limit: number) {
+  listUploadingBefore(createdBefore: string, userId: string | null, offset: number, limit: number) {
+    return Promise.resolve(
+      [...this.shares.values()]
+        .filter((r) => r.status === 'uploading' && r.created_at < createdBefore)
+        .filter((r) => userId === null || r.user_id === userId)
+        .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+        .slice(offset, offset + limit)
+        .map((r) => ({ id: r.id })),
+    );
+  }
+  /** Calls of listPurgePending: one per purge run. */
+  purgeQueries = 0;
+  listPurgePending(before: string, pulledBefore: string, limit: number) {
+    this.purgeQueries++;
+    const gone = (r: ShareRow) => r.status === 'deleted' || r.status === 'rejected';
     const when = (r: ShareRow) =>
       (r.status === 'deleted'
         ? r.deleted_at
@@ -237,26 +259,56 @@ class FakeDb implements ShareDb {
           : r.backed_up_at) ?? '';
     return Promise.resolve(
       [...this.shares.values()]
-        .filter((r) => !r.objects_purged && when(r) !== '' && when(r) < before)
+        .filter((r) => !r.objects_purged && when(r) !== '')
+        .filter((r) => when(r) < (gone(r) ? before : pulledBefore))
         .sort((a, b) => when(a).localeCompare(when(b)))
         .slice(0, limit)
-        .map((r) => structuredClone(r)),
+        .map((r) => ({ id: r.id })),
     );
   }
-  private list(pred: (r: ShareRow) => boolean) {
-    return Promise.resolve([...this.shares.values()].filter(pred).map((r) => structuredClone(r)));
+  private pullPending() {
+    return [...this.shares.values()]
+      .filter((r) => (r.status === 'uploaded' || r.status === 'approved') && !r.backed_up_at)
+      .sort((a, b) => a.uploaded_at!.localeCompare(b.uploaded_at!) || a.id.localeCompare(b.id));
   }
-  listPullPending() {
-    return this.list(
-      (r) => (r.status === 'uploaded' || r.status === 'approved') && r.backed_up_at === null,
+  listPullPending(after: PullCursor | null, limit: number): Promise<PullRow[]> {
+    const later = (r: ShareRow) =>
+      after === null ||
+      r.uploaded_at! > after.uploadedAt ||
+      (r.uploaded_at === after.uploadedAt && r.id > after.id);
+    return Promise.resolve(
+      this.pullPending()
+        .filter(later)
+        .slice(0, limit)
+        .map((r) =>
+          structuredClone({
+            id: r.id,
+            user_id: r.user_id,
+            status: r.status,
+            files: r.files,
+            uploaded_at: r.uploaded_at!,
+          }),
+        ),
     );
   }
-  listPromotePending() {
-    return this.list((r) => r.status === 'approved' && r.backed_up_at !== null);
+  countPullOverdue(before: string) {
+    return Promise.resolve(this.pullPending().filter((r) => r.uploaded_at! < before).length);
   }
-  listRemovalPending() {
+  private list(pred: (r: ShareRow) => boolean, limit: number) {
+    return Promise.resolve(
+      [...this.shares.values()]
+        .filter(pred)
+        .slice(0, limit)
+        .map((r) => ({ id: r.id, user_id: r.user_id })),
+    );
+  }
+  listPromotePending(limit: number) {
+    return this.list((r) => r.status === 'approved' && r.backed_up_at !== null, limit);
+  }
+  listRemovalPending(limit: number) {
     return this.list(
       (r) => (r.status === 'deleted' || r.status === 'rejected') && !r.backup_removed,
+      limit,
     );
   }
 }
@@ -340,6 +392,23 @@ class FakeStore implements ObjectStore {
     this.objects.delete(key);
     return Promise.resolve();
   }
+  /** Keys of each bulk delete. */
+  bulkDeletes: string[][] = [];
+  /** Through `delete`, so a test that breaks `delete` breaks this too. */
+  async deleteMany(keys: string[]) {
+    this.bulkDeletes.push(keys);
+    await Promise.all(keys.map((k) => this.delete(k)));
+  }
+  /** Prefixes listed. */
+  listed: string[] = [];
+  listObjects(prefix: string): Promise<StoredObject[]> {
+    this.listed.push(prefix);
+    return Promise.resolve(
+      [...this.objects.entries()]
+        .filter(([key]) => key.startsWith(prefix))
+        .map(([key, size]) => ({ key, size })),
+    );
+  }
   putEmpty(key: string) {
     this.objects.set(key, 0);
     return Promise.resolve();
@@ -349,11 +418,14 @@ class FakeStore implements ObjectStore {
     this.uploads.set(id, { key, parts: new Map() });
     return Promise.resolve(id);
   }
-  listParts(key: string, uploadId: string): Promise<StoredPart[] | null> {
+  listParts(key: string, uploadId: string, max?: number): Promise<StoredPart[] | null> {
     const u = this.uploads.get(uploadId);
     if (!u || u.key !== key) return Promise.resolve(null);
     return Promise.resolve(
-      [...u.parts.entries()].map(([part, p]) => ({ part, etag: p.etag, size: p.size })),
+      [...u.parts.entries()]
+        .map(([part, p]) => ({ part, etag: p.etag, size: p.size }))
+        .sort((a, b) => a.part - b.part)
+        .slice(0, max),
     );
   }
   completeMultipart(key: string, uploadId: string, parts: CompletedPart[]) {
@@ -432,7 +504,7 @@ const SHA = 'ab'.repeat(32);
  */
 function setup(
   envOverrides: Partial<ShareEnv> = {},
-  notify?: (row: ShareRow) => Promise<void>,
+  notify?: (row: ShareRow, pullOverdue: number) => Promise<void>,
   alert?: (alert: UsageAlert) => Promise<void>,
 ) {
   const clock = new Clock();
@@ -1590,8 +1662,12 @@ Deno.test('download_url: admins only (no file hosting); stored statuses only', a
   await env.ok({ action: 'review', share_id: id, decision: 'approve' }, { as: 'admin' });
   assertEquals((await dl('admin')).status, 200);
   assertEquals((await dl('alice')).status, 404);
-  // Once solaris holds the share, R2 has nothing to download.
+  // Pulled: R2 keeps the files for the grace period, then has nothing to download.
   await env.ok({ action: 'ingest_done', share_id: id, reviewed: true }, ingestAs());
+  assertEquals((await dl('admin')).status, 200);
+  assertEquals((await dl('alice')).status, 404);
+  env.clock.t += env.env.pullGraceHours * HOUR + 1000;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
   const moved = await dl('admin');
   assertEquals(
     [moved.status, moved.json.error],
@@ -1823,7 +1899,8 @@ Deno.test(
     await env.ok({ action: 'review', share_id: refused, decision: 'reject' }, { as: 'admin' });
 
     const list = await env.ok({ action: 'ingest_list' }, ingestAs());
-    assertEquals(Object.keys(list).sort(), ['promote', 'pull', 'remove']);
+    assertEquals(Object.keys(list).sort(), ['next_cursor', 'promote', 'pull', 'remove']);
+    assertEquals(list.next_cursor, null);
     const rows = list.pull as Record<string, unknown>[];
     assertEquals(rows.map((r) => r.id).sort(), [alices, bobs].sort());
     const alicesRow = rows.find((r) => r.id === alices)!;
@@ -1869,7 +1946,7 @@ Deno.test('ingest_download_url: finished shares still in R2 only', async () => {
 });
 
 Deno.test(
-  'ingest_done: an unreviewed pull empties R2 and keeps the share awaiting review',
+  'ingest_done: an unreviewed pull keeps the share awaiting review, its objects for the grace period',
   async () => {
     const env = setup();
     const id = await uploaded(env);
@@ -1883,11 +1960,12 @@ Deno.test(
     const pulledAt = env.clock.iso();
     assertEquals((await done(false)).json, {});
     let row = env.db.shares.get(id)!;
-    assertEquals([row.status, row.backed_up_at, row.objects_purged], ['uploaded', pulledAt, true]);
-    assertEquals(env.store.keys(), []); // R2 only held it for the transfer
-    // Still awaiting review: it keeps its open slot, and frees the bucket.
+    assertEquals([row.status, row.backed_up_at, row.objects_purged], ['uploaded', pulledAt, false]);
+    assertEquals(env.store.keys().length, 3);
+    assertEquals(env.store.deleted, []);
+    // Still awaiting review: it keeps its open slot. R2 still holds its bytes.
     const limits = await env.ok({ action: 'limits' }, { as: 'alice' });
-    assertEquals([limits.open_used, limits.global_used], [1, 0]);
+    assertEquals([limits.open_used, limits.global_used], [1, 6534]);
     assertEquals((limits.user as { used: number }).used, 6534);
 
     env.clock.t += HOUR;
@@ -1910,7 +1988,7 @@ Deno.test(
   },
 );
 
-Deno.test('ingest_done: an approved share goes straight to backed_up, R2 emptied', async () => {
+Deno.test('ingest_done: an approved share goes straight to backed_up', async () => {
   const env = setup();
   const id = await approved(env);
   assertEquals(
@@ -1920,30 +1998,10 @@ Deno.test('ingest_done: an approved share goes straight to backed_up, R2 emptied
   const row = env.db.shares.get(id)!;
   assertEquals(
     [row.status, row.backed_up_at, row.objects_purged],
-    ['backed_up', env.clock.iso(), true],
+    ['backed_up', env.clock.iso(), false],
   );
-  assertEquals(env.store.keys(), []);
+  assertEquals(env.store.keys().length, 3);
   assertEquals((await env.ok({ action: 'ingest_list' }, ingestAs())).promote, []);
-});
-
-Deno.test('ingest_done: a failed R2 delete is retried by the follow-up purge', async () => {
-  const env = setup();
-  const id = await uploaded(env);
-  const realDelete = env.store.delete.bind(env.store);
-  env.store.delete = () => Promise.reject(new Error('R2 down'));
-  await env.ok({ action: 'ingest_done', share_id: id, reviewed: false }, ingestAs());
-  let row = env.db.shares.get(id)!;
-  assertEquals([row.backed_up_at !== null, row.objects_purged], [true, false]);
-  assertEquals(env.store.keys().length, 3);
-
-  env.store.delete = realDelete;
-  await env.ok({ action: 'ingest_list' }, ingestAs()); // too early for the follow-up
-  assertEquals(env.store.keys().length, 3);
-  env.clock.t += PURGE_AFTER_MS + 1000;
-  await env.ok({ action: 'ingest_list' }, ingestAs());
-  row = env.db.shares.get(id)!;
-  assertEquals([row.status, row.objects_purged], ['uploaded', true]);
-  assertEquals(env.store.keys(), []);
 });
 
 Deno.test(
@@ -1975,22 +2033,6 @@ Deno.test(
     );
   },
 );
-
-Deno.test('the bucket cap counts only what solaris has not pulled yet', async () => {
-  // The new accounts' pool counts pulled shares too: keep it out of the way.
-  const env = setup({ globalCapBytes: 7000, newPoolBytes: 1e9, maxOpenPerUser: 10 });
-  const first = await uploaded(env); // 6534 bytes
-  const full = await env.call(createBody(), { as: 'bob' });
-  assertEquals(
-    [full.status, full.json.error],
-    [507, 'CaLab storage is full right now; please try again in a few days'],
-  );
-  await env.ok({ action: 'ingest_done', share_id: first, reviewed: false }, ingestAs());
-  assertEquals((await env.call(createBody(), { as: 'bob' })).status, 200);
-  // The uploader's own storage still counts the pulled share.
-  const limits = await env.ok({ action: 'limits' }, { as: 'alice' });
-  assertEquals((limits.user as { used: number }).used, 6534);
-});
 
 Deno.test('the review mail warns when finished shares wait for the pull over a day', async () => {
   const mails: [string, number][] = [];
@@ -2056,6 +2098,7 @@ Deno.test('upload activity keeps a long upload alive', async () => {
   const uploadId = (
     await env.ok({ action: 'upload_start', share_id: id, name: 'big movie.avi' }, { as: 'alice' })
   ).upload_id as string;
+  env.store.putPart(uploadId, 1, PART_SIZE);
   for (let day = 0; day < 4; day++) {
     env.clock.t += 40 * HOUR;
     await env.ok(
@@ -2078,6 +2121,7 @@ Deno.test('an upload still unfinished 7 days after create is deleted, however ac
   const uploadId = (
     await env.ok({ action: 'upload_start', share_id: id, name: 'big movie.avi' }, { as: 'alice' })
   ).upload_id as string;
+  env.store.putPart(uploadId, 1, PART_SIZE);
   const keepAlive = () =>
     env.call(
       {
@@ -2107,11 +2151,14 @@ Deno.test('an upload still unfinished 7 days after create is deleted, however ac
 Deno.test('SHARE_UPLOAD_DEADLINE_HOURS sets the deadline; ingest_list sweeps it too', async () => {
   const env = setup({ uploadDeadlineHours: 10 });
   const id = await createShare(env);
+  env.store.objects.set(`shares/${id}/timeStamps.csv`, 300);
   env.clock.t += 9 * HOUR;
   await env.ok({ action: 'upload_start', share_id: id, name: '0.avi' }, { as: 'alice' });
   env.clock.t += 2 * HOUR;
   await env.ok({ action: 'ingest_list' }, ingestAs());
-  assertEquals(env.db.shares.get(id)!.status, 'deleted');
+  const row = env.db.shares.get(id)!;
+  assertEquals(row.status, 'deleted');
+  assertStringIncludes(row.review_note ?? '', 'within 10 h of its start');
 });
 
 Deno.test("ingest_list deletes everyone's stale uploads, never finished ones", async () => {
@@ -2175,10 +2222,10 @@ Deno.test('ingest_list purges deleted / rejected shares again once every URL exp
   assertEquals(env.store.deleted.length, deletes);
 });
 
-Deno.test('the follow-up purge is bounded per call and survives a failing share', async () => {
-  const env = setup({ maxOpenPerUser: 100, maxCreatesPerDay: 100 });
+Deno.test('the purge takes 100 shares per call and survives a failing share', async () => {
+  const env = setup({ maxOpenPerUser: 200, maxCreatesPerDay: 200 });
   const ids: string[] = [];
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < 102; i++) {
     const id = await createShare(env);
     await env.ok({ action: 'delete', share_id: id }, { as: 'alice' });
     ids.push(id);
@@ -2189,11 +2236,11 @@ Deno.test('the follow-up purge is bounded per call and survives a failing share'
     key.startsWith(`shares/${ids[0]}/`) ? Promise.reject(new Error('R2 down')) : realDelete(key);
   await env.ok({ action: 'ingest_list' }, ingestAs());
   const purged = () => ids.filter((id) => env.db.shares.get(id)!.objects_purged).length;
-  assertEquals(purged(), 9); // 10 per call, the failing one stays pending
+  assertEquals(purged(), 99); // 100 per call, the failing one stays pending
   assertEquals(env.db.shares.get(ids[0])!.objects_purged, false);
   env.store.delete = realDelete;
   await env.ok({ action: 'ingest_list' }, ingestAs());
-  assertEquals(purged(), 12);
+  assertEquals(purged(), 102);
 });
 
 // ── new accounts ───────────────────────────────────────────────────────────
@@ -2283,6 +2330,557 @@ Deno.test(
     await createShare(approvedEnv, 'alice', sized(300 * GiB, 'big.zip'));
   },
 );
+
+// ── empty uploads ──────────────────────────────────────────────────────────
+
+Deno.test(
+  'a share without a byte in R2 two hours after create is swept, its reservation freed',
+  async () => {
+    const env = setup(newTier());
+    const id = await createShare(env, 'alice', sized(20 * GiB));
+    const poolFree = async () => (await env.ok({ action: 'limits' }, { as: 'bob' })).new_pool_free;
+    assertEquals(await poolFree(), 230 * GiB);
+
+    env.clock.t += 2 * HOUR - 1000;
+    await env.ok({ action: 'ingest_list' }, ingestAs());
+    assertEquals(env.db.shares.get(id)!.status, 'uploading');
+
+    env.clock.t += 2000;
+    await env.ok({ action: 'ingest_list' }, ingestAs());
+    const row = env.db.shares.get(id)!;
+    assertEquals(
+      [row.status, row.backup_removed, row.review_note],
+      ['deleted', true, 'no data received within 2 h of its start'],
+    );
+    assertEquals(await poolFree(), 250 * GiB);
+    // The open slot is free again, and solaris has nothing to remove.
+    await createShare(env, 'alice', sized(1 * GiB));
+    assertEquals((await env.ok({ action: 'ingest_list' }, ingestAs())).remove, []);
+  },
+);
+
+Deno.test('asking for URLs is no upload: without a stored part the share is swept', async () => {
+  const env = setup();
+  const id = await bigShare(env);
+  const parts = (uploadId: string) =>
+    env.call(
+      {
+        action: 'upload_parts',
+        share_id: id,
+        name: 'big movie.avi',
+        upload_id: uploadId,
+        parts: [1, 2, 3],
+      },
+      { as: 'alice' },
+    );
+  const uploadId = (
+    await env.ok({ action: 'upload_start', share_id: id, name: 'big movie.avi' }, { as: 'alice' })
+  ).upload_id as string;
+  env.clock.t += 90 * 60_000;
+  assertEquals((await parts(uploadId)).status, 200);
+  assertEquals(env.db.shares.get(id)!.updated_at, env.clock.iso()); // activity, but no bytes
+
+  // The uploader's own next call sweeps it.
+  env.clock.t += 31 * 60_000;
+  assertEquals((await parts(uploadId)).status, 409);
+  const row = env.db.shares.get(id)!;
+  assertEquals(
+    [row.status, row.review_note],
+    ['deleted', 'no data received within 2 h of its start'],
+  );
+  assertEquals(env.store.aborted, [uploadId]);
+});
+
+Deno.test('one stored part, or one finished file, keeps a slow upload', async () => {
+  const env = setup();
+  const withPart = await bigShare(env);
+  const uploadId = (
+    await env.ok(
+      { action: 'upload_start', share_id: withPart, name: 'big movie.avi' },
+      { as: 'alice' },
+    )
+  ).upload_id as string;
+  env.store.putPart(uploadId, 2, PART_SIZE);
+  const withFile = await createShare(env, 'bob');
+  env.store.objects.set(`shares/${withFile}/timeStamps.csv`, 300);
+  // An empty file is written by the function itself: no byte arrived.
+  const emptyFileOnly = await createShare(env, 'carol', {
+    files: [file('0.avi', 5000), file('notes.csv', 0, 'behavior')],
+  });
+  await env.ok(
+    { action: 'upload_start', share_id: emptyFileOnly, name: 'notes.csv' },
+    { as: 'carol' },
+  );
+  assertEquals(env.store.objects.get(`shares/${emptyFileOnly}/notes.csv`), 0);
+
+  env.clock.t += 3 * HOUR;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  assertEquals(
+    [withPart, withFile, emptyFileOnly].map((id) => env.db.shares.get(id)!.status),
+    ['uploading', 'uploading', 'deleted'],
+  );
+
+  // A share seen with bytes is not looked up in R2 again.
+  const looks = env.store.listed.length;
+  env.clock.t += HOUR;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  await env.ok({ action: 'limits' }, { as: 'alice' });
+  assertEquals(env.store.listed.length, looks);
+  assertEquals(env.db.shares.get(withPart)!.status, 'uploading');
+});
+
+Deno.test('SHARE_EMPTY_UPLOAD_HOURS sets the window for the first byte', async () => {
+  assertEquals(readEnv(() => undefined).emptyUploadHours, 2);
+  const env = setup({
+    emptyUploadHours: readEnv((k) => (k === 'SHARE_EMPTY_UPLOAD_HOURS' ? '5' : undefined))
+      .emptyUploadHours,
+  });
+  const id = await createShare(env);
+  env.clock.t += 4 * HOUR;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  assertEquals(env.db.shares.get(id)!.status, 'uploading');
+  env.clock.t += HOUR + 1000;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  assertEquals(env.db.shares.get(id)!.review_note, 'no data received within 5 h of its start');
+});
+
+Deno.test(
+  'the empty-upload sweep reaches every empty share among any number with bytes',
+  async () => {
+    const env = setup({ maxOpenPerUser: 500, maxCreatesPerDay: 500 });
+    const empty: string[] = [];
+    const kept: string[] = [];
+    for (let i = 0; i < 250; i++) {
+      const id = await createShare(env);
+      if (i % 5 === 0) empty.push(id);
+      else {
+        env.store.objects.set(`shares/${id}/timeStamps.csv`, 300);
+        kept.push(id);
+      }
+    }
+    env.clock.t += 2 * HOUR + 1000;
+    await env.ok({ action: 'ingest_list' }, ingestAs());
+    const statuses = (ids: string[]) => [
+      ...new Set(ids.map((id) => env.db.shares.get(id)!.status)),
+    ];
+    assertEquals([statuses(empty), statuses(kept)], [['deleted'], ['uploading']]);
+  },
+);
+
+Deno.test(
+  'a share that hides its uploads behind many empty ones is judged on the first 64',
+  async () => {
+    const env = setup();
+    const files = Array.from({ length: 100 }, (_, i) =>
+      file(`m${String(i).padStart(3, '0')}.avi`, 5000),
+    );
+    const id = await createShare(env, 'alice', { files });
+    for (const f of files) {
+      await env.ok({ action: 'upload_start', share_id: id, name: f.name }, { as: 'alice' });
+    }
+    const looked: string[] = [];
+    const listParts = env.store.listParts.bind(env.store);
+    env.store.listParts = (key, uploadId, max) => {
+      looked.push(uploadId);
+      return listParts(key, uploadId, max);
+    };
+    env.clock.t += 2 * HOUR + 1000;
+    await env.ok({ action: 'ingest_list' }, ingestAs());
+    assertEquals(looked.length, 64);
+    assertEquals(env.db.shares.get(id)!.status, 'deleted');
+    assertEquals(env.store.uploads.size, 0);
+  },
+);
+
+// ── cleanup never keeps the lists back ─────────────────────────────────────
+
+Deno.test('ingest_list answers its lists when the stale sweep and the purge fail', async () => {
+  const env = setup({ maxOpenPerUser: 10 });
+  const waiting = await uploaded(env);
+  const gone = await uploaded(env);
+  await env.ok({ action: 'delete', share_id: gone }, { as: 'admin' });
+  const pullIds = async () =>
+    ((await env.ok({ action: 'ingest_list' }, ingestAs())).pull as { id: string }[]).map(
+      (r) => r.id,
+    );
+
+  // The database refuses both listings.
+  const { listStale, listPurgePending } = env.db;
+  env.db.listStale = () => Promise.reject(new Error('db down'));
+  env.db.listPurgePending = () => Promise.reject(new Error('db down'));
+  assertEquals(await pullIds(), [waiting]);
+  env.db.listStale = listStale;
+  env.db.listPurgePending = listPurgePending;
+
+  // R2 is down: no look at an old upload, no purge.
+  const old = await createShare(env, 'bob');
+  env.clock.t += PURGE_AFTER_MS + 2 * HOUR;
+  env.store.listObjects = () => Promise.reject(new Error('R2 down'));
+  env.store.deleteMany = () => Promise.reject(new Error('R2 down'));
+  const list = await env.ok({ action: 'ingest_list' }, ingestAs());
+  assertEquals(
+    (list.pull as { id: string }[]).map((r) => r.id),
+    [waiting],
+  );
+  assertEquals(list.remove, [{ id: gone, user_id: ALICE.id }]);
+  // Without evidence nothing is swept, and nothing counts as purged.
+  assertEquals(env.db.shares.get(old)!.status, 'uploading');
+  assertEquals(env.db.shares.get(gone)!.objects_purged, false);
+});
+
+Deno.test('cleanup stops at its time budget and the next call goes on', async () => {
+  const env = setup({ maxOpenPerUser: 10 });
+  const files = Array.from({ length: 40 }, (_, i) => file(`m${i}.avi`, 5000));
+  const id = await createShare(env, 'alice', { files });
+  for (const f of files) {
+    await env.ok({ action: 'upload_start', share_id: id, name: f.name }, { as: 'alice' });
+  }
+  env.store.objects.set(`shares/${id}/m0.avi`, 5000);
+  const waiting = await uploaded(env, 'bob');
+
+  // Every abort takes a second.
+  const abort = env.store.abortMultipart.bind(env.store);
+  env.store.abortMultipart = (key, uploadId) => {
+    env.clock.t += 1000;
+    return abort(key, uploadId);
+  };
+  // 16 at a time against 10 s: the delete answers after its first batch.
+  await env.ok({ action: 'delete', share_id: id }, { as: 'alice' });
+  assertEquals([env.db.shares.get(id)!.status, env.store.uploads.size], ['deleted', 24]);
+  assert(env.store.objects.has(`shares/${id}/m0.avi`));
+
+  env.clock.t += PURGE_AFTER_MS + 1000;
+  for (const [left, purged] of [
+    [8, false],
+    [0, true],
+  ] as const) {
+    const list = await env.ok({ action: 'ingest_list' }, ingestAs());
+    assertEquals(
+      (list.pull as { id: string }[]).map((r) => r.id),
+      [waiting],
+    );
+    assertEquals([env.store.uploads.size, env.db.shares.get(id)!.objects_purged], [left, purged]);
+  }
+  assert(!env.store.objects.has(`shares/${id}/m0.avi`));
+});
+
+Deno.test('the objects of a share are deleted in bulk, 1000 keys a request', async () => {
+  const env = setup();
+  const files = Array.from({ length: 2500 }, (_, i) => file(`f${i}.avi`, 10));
+  const id = await uploaded(env, 'alice', { files });
+  await env.ok({ action: 'delete', share_id: id }, { as: 'admin' });
+  assertEquals(
+    env.store.bulkDeletes.map((keys) => keys.length),
+    [1000, 1000, 500],
+  );
+  assertEquals(env.store.bulkDeletes[0][0], `shares/${id}/f0.avi`);
+  assertEquals(env.store.keys(), []);
+});
+
+// ── the pull list comes in pages ───────────────────────────────────────────
+
+/** 10000 files with names of the full length: about 3 MB of JSON in the pull list. */
+const hugeFileList = () =>
+  Array.from({ length: 10000 }, (_, i) =>
+    file(`${'a'.repeat(191)}${String(i).padStart(5, '0')}.avi`, 1),
+  );
+
+interface ListPage {
+  pull: { id: string }[];
+  promote: unknown[];
+  remove: unknown[];
+  next_cursor: string | null;
+}
+
+/** One ingest_list answer, and its size in bytes as sent. */
+async function listPage(env: Env, cursor?: string | null) {
+  const res = await env.handler(request({ action: 'ingest_list', cursor }, ingestAs()));
+  assertEquals(res.status, 200);
+  const text = await res.text();
+  return { page: JSON.parse(text) as ListPage, bytes: new TextEncoder().encode(text).length };
+}
+
+/** Every page from the first on: the ids of each, and the largest answer. */
+async function allPages(env: Env) {
+  const pages: string[][] = [];
+  let largest = 0;
+  for (let cursor: string | null | undefined = undefined; cursor !== null;) {
+    const { page, bytes }: Awaited<ReturnType<typeof listPage>> = await listPage(env, cursor);
+    pages.push(page.pull.map((r) => r.id));
+    largest = Math.max(largest, bytes);
+    cursor = page.next_cursor;
+  }
+  return { pages, largest };
+}
+
+Deno.test(
+  'ingest_list: file lists of any size come in pages far below what the pull script accepts',
+  async () => {
+    const env = setup({ maxOpenPerUser: 20 });
+    const ids: string[] = [];
+    // All finished in the same instant: the order within it is by id.
+    for (let i = 0; i < 5; i++) ids.push(await uploaded(env, 'alice', { files: hugeFileList() }));
+    env.clock.t += HOUR;
+    const small = await uploaded(env, 'bob');
+    const gone = await uploaded(env, 'bob');
+    await env.ok({ action: 'delete', share_id: gone }, { as: 'admin' });
+
+    const first = await listPage(env);
+    assert(first.bytes > 6 * 1024 * 1024, 'two huge shares fill a page');
+    assert(first.bytes <= INGEST_PAGE_BYTES, String(first.bytes));
+    assertEquals(first.page.remove.length, 1);
+    assertMatch(first.page.next_cursor ?? '', /^[0-9T:.Z-]+\|[0-9a-f-]{36}$/);
+
+    const { pages, largest } = await allPages(env);
+    // Oldest first, each share once, every page under the budget.
+    assertEquals(pages, [ids.slice(0, 2), ids.slice(2, 4), [ids[4], small]]);
+    assert(largest <= INGEST_PAGE_BYTES, String(largest));
+    assert(INGEST_PAGE_BYTES * 3 < 32 * 1024 * 1024);
+
+    // The pages after the first carry the pull list only, and run no cleanup.
+    const purges = env.db.purgeQueries;
+    const second = await listPage(env, first.page.next_cursor);
+    assertEquals([second.page.promote, second.page.remove], [[], []]);
+    assertEquals(env.db.purgeQueries, purges);
+  },
+);
+
+Deno.test('ingest_list: one share larger than a page still comes, alone', async () => {
+  const env = setup({ maxOpenPerUser: 20 });
+  const ids = [await uploaded(env), await uploaded(env)];
+  // File lists as an older function could have stored them: three times the page.
+  const row = env.db.shares.get(ids[0])!;
+  row.files = Array.from({ length: 3 }, (_, n) =>
+    hugeFileList().map((f) => ({ ...f, bytes: 1, name: `${n}${f.name.slice(1)}` })),
+  ).flat() as ShareRow['files'];
+  const first = await listPage(env);
+  assertEquals(
+    first.page.pull.map((r) => r.id),
+    [ids[0]],
+  );
+  assert(first.bytes > INGEST_PAGE_BYTES && first.bytes < 16 * 1024 * 1024, String(first.bytes));
+  const second = await listPage(env, first.page.next_cursor);
+  assertEquals([second.page.pull.map((r) => r.id), second.page.next_cursor], [[ids[1]], null]);
+});
+
+Deno.test('ingest_list: shares stuck at the head never hide the later ones', async () => {
+  const env = setup({ maxOpenPerUser: 20 });
+  const ids: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    ids.push(await uploaded(env, 'alice', { files: hugeFileList() }));
+    env.clock.t += 60_000;
+  }
+  const done = (id: string) =>
+    env.ok({ action: 'ingest_done', share_id: id, reviewed: false }, ingestAs());
+
+  // The two oldest fail on the lab server run after run; the cursor passes them.
+  assertEquals((await allPages(env)).pages, [ids.slice(0, 2), ids.slice(2, 4), [ids[4]]]);
+  const first = await listPage(env);
+  const second = await listPage(env, first.page.next_cursor);
+  await done(second.page.pull[0].id);
+  // A cursor stays good when shares before and after it leave the list.
+  await done(ids[0]);
+  const third = await listPage(env, second.page.next_cursor);
+  assertEquals([third.page.pull.map((r) => r.id), third.page.next_cursor], [[ids[4]], null]);
+  // The next run starts at the oldest again.
+  assertEquals((await allPages(env)).pages, [[ids[1], ids[3]], [ids[4]]]);
+});
+
+Deno.test('ingest_list: a cursor is a next_cursor handed out before, or 400', async () => {
+  const env = setup();
+  const id = await uploaded(env);
+  for (const cursor of ['', 'x', 5, {}, `2026-01-01T00:00:00Z|${id}|x`, `yesterday|${id}`, '|']) {
+    const r = await env.call({ action: 'ingest_list', cursor }, ingestAs());
+    assertEquals(
+      [r.status, r.json.error],
+      [400, 'cursor must be the next_cursor of the previous ingest_list answer'],
+      JSON.stringify(cursor),
+    );
+  }
+  // null is the first page, as no cursor is.
+  assertEquals((await listPage(env, null)).page.pull.length, 1);
+  // Past the end: an empty last page.
+  const end = await listPage(env, `${env.db.shares.get(id)!.uploaded_at}|${id}`);
+  assertEquals([end.page.pull, end.page.next_cursor], [[], null]);
+});
+
+// ── the grace period after a pull ──────────────────────────────────────────
+
+Deno.test(
+  'a pulled share stays in R2 for the grace period, counted against the bucket, then is purged',
+  async () => {
+    // The new accounts' pool counts pulled shares too: keep it out of the way.
+    const env = setup({ globalCapBytes: 7000, newPoolBytes: 1e9, maxOpenPerUser: 10 });
+    assertEquals(readEnv(() => undefined).pullGraceHours, 72);
+    const first = await uploaded(env); // 6534 bytes
+    const full = () => env.call(createBody(), { as: 'bob' });
+    const storageFull = [507, 'CaLab storage is full right now; please try again in a few days'];
+    assertEquals([(await full()).status, (await full()).json.error], storageFull);
+
+    await env.ok({ action: 'ingest_done', share_id: first, reviewed: false }, ingestAs());
+    // The objects are still there, so the bucket is as full as before.
+    assertEquals(env.store.keys().length, 3);
+    assertEquals(env.db.createCalls.at(-1)!.globalCapBytes, 7000);
+    const during = await full();
+    assertEquals([during.status, during.json.error], storageFull);
+    assertEquals(env.db.createCalls.at(-1)!.globalCapBytes, 7000 - 6534);
+    let limits = await env.ok({ action: 'limits' }, { as: 'bob' });
+    assertEquals([limits.global_used, limits.global_free], [6534, 466]);
+
+    // Not a second before the grace period is over.
+    env.clock.t += 72 * HOUR - 1000;
+    await env.ok({ action: 'ingest_list' }, ingestAs());
+    assertEquals([env.store.keys().length, env.db.shares.get(first)!.objects_purged], [3, false]);
+    assertEquals((await full()).status, 507);
+
+    env.clock.t += 2000;
+    await env.ok({ action: 'ingest_list' }, ingestAs());
+    const row = env.db.shares.get(first)!;
+    assertEquals([row.status, row.objects_purged, env.store.keys()], ['uploaded', true, []]);
+    limits = await env.ok({ action: 'limits' }, { as: 'bob' });
+    assertEquals([limits.global_used, limits.global_free], [0, 7000]);
+    assertEquals((await full()).status, 200);
+    // The uploader's own storage counts the share wherever its files are.
+    limits = await env.ok({ action: 'limits' }, { as: 'alice' });
+    assertEquals((limits.user as { used: number }).used, 6534);
+  },
+);
+
+Deno.test('SHARE_PULL_GRACE_HOURS sets the grace period; a failed purge is retried', async () => {
+  const env = setup({
+    pullGraceHours: readEnv((k) => (k === 'SHARE_PULL_GRACE_HOURS' ? '6' : undefined))
+      .pullGraceHours,
+  });
+  const id = await approved(env);
+  await env.ok({ action: 'ingest_done', share_id: id, reviewed: true }, ingestAs());
+  env.clock.t += 6 * HOUR + 1000;
+  const realDelete = env.store.delete.bind(env.store);
+  env.store.delete = () => Promise.reject(new Error('R2 down'));
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  assertEquals([env.store.keys().length, env.db.shares.get(id)!.objects_purged], [3, false]);
+  env.store.delete = realDelete;
+  await env.ok({ action: 'ingest_list' }, ingestAs());
+  const row = env.db.shares.get(id)!;
+  assertEquals([row.status, row.objects_purged, env.store.keys()], ['backed_up', true, []]);
+});
+
+Deno.test(
+  'a share in its grace period takes no upload, and old part URLs store nothing',
+  async () => {
+    const env = setup();
+    const id = await bigShare(env);
+    const name = 'big movie.avi';
+    const start = await env.ok({ action: 'upload_start', share_id: id, name }, { as: 'alice' });
+    const uploadId = start.upload_id as string;
+    // An upload S3 still has, with a part: what a lost abort or a late PUT leaves.
+    const stray = await env.store.createMultipart(`shares/${id}/${name}`);
+    env.store.putPart(stray, 1, PART_SIZE);
+    const parts = putAllParts(env, uploadId, BIG);
+    await env.ok(
+      { action: 'upload_complete', share_id: id, name, upload_id: uploadId, parts },
+      { as: 'alice' },
+    );
+    env.store.objects.set(`shares/${id}/timeStamps.csv`, 300);
+    await env.ok({ action: 'finish', share_id: id }, { as: 'alice' });
+
+    await env.ok({ action: 'ingest_done', share_id: id, reviewed: false }, ingestAs());
+    // The objects stay; the upload a part URL could still write to is gone.
+    assertEquals(env.store.keys().length, 2);
+    assertEquals([env.store.aborted, env.store.uploads.size], [[stray], 0]);
+    for (const body of [
+      { action: 'upload_start', share_id: id, name },
+      { action: 'upload_parts', share_id: id, name, upload_id: stray, parts: [1] },
+      { action: 'upload_complete', share_id: id, name, upload_id: stray, parts },
+    ]) {
+      const r = await env.call(body, { as: 'alice' });
+      assertEquals(
+        [r.status, r.json.error],
+        [409, 'share is uploaded; this needs uploading'],
+        body.action,
+      );
+    }
+    assertEquals(env.store.presigned.filter((p) => p.method === 'PUT').length, 3);
+    // The pull job gets no second URL either.
+    const again = await env.call({ action: 'ingest_download_url', share_id: id, name }, ingestAs());
+    assertEquals(again.status, 409);
+  },
+);
+
+Deno.test(
+  'within the grace period a wrong ingest_done is undone by clearing backed_up_at',
+  async () => {
+    const env = setup();
+    const id = await uploaded(env);
+    await env.ok({ action: 'ingest_done', share_id: id, reviewed: false }, ingestAs());
+    assertEquals((await env.ok({ action: 'ingest_list' }, ingestAs())).pull, []);
+
+    // What the operator's SQL does (supabase/README.md).
+    env.db.shares.get(id)!.backed_up_at = null;
+    env.clock.t += 100 * HOUR; // past the grace period: nothing is purged without backed_up_at
+    const list = await env.ok({ action: 'ingest_list' }, ingestAs());
+    assertEquals(
+      (list.pull as { id: string }[]).map((r) => r.id),
+      [id],
+    );
+    assertEquals(env.store.keys().length, 3);
+    const url = await env.call(
+      { action: 'ingest_download_url', share_id: id, name: '0.avi' },
+      ingestAs(),
+    );
+    assertEquals(url.status, 200);
+  },
+);
+
+Deno.test('deleting or rejecting a share in its grace period empties R2 at once', async () => {
+  const env = setup({ maxOpenPerUser: 10 });
+  const deleted = await uploaded(env);
+  const rejected = await uploaded(env);
+  for (const id of [deleted, rejected]) {
+    await env.ok({ action: 'ingest_done', share_id: id, reviewed: false }, ingestAs());
+  }
+  assertEquals(env.store.keys().length, 6);
+  await env.ok({ action: 'delete', share_id: deleted }, { as: 'admin' });
+  await env.ok({ action: 'review', share_id: rejected, decision: 'reject' }, { as: 'admin' });
+  assertEquals(env.store.keys(), []);
+  const limits = await env.ok({ action: 'limits' }, { as: 'bob' });
+  assertEquals(limits.global_used, 0);
+});
+
+Deno.test('the bucket alert counts the shares in their grace period', async () => {
+  const alerts: UsageAlert[] = [];
+  const env = setup({ globalCapBytes: 20000, maxOpenPerUser: 10 }, undefined, (a) => {
+    alerts.push(a);
+    return Promise.resolve();
+  });
+  const pulled = await uploaded(env); // 6534 of 20000
+  await env.ok({ action: 'ingest_done', share_id: pulled, reviewed: false }, ingestAs());
+  alerts.length = 0;
+  // 6534 held in grace + 6534: past 50 % of the bucket.
+  await createShare(env, 'bob');
+  assertEquals(
+    alerts.filter((a) => a.scope === 'bucket'),
+    [{ scope: 'bucket', share: 0.5, used: 13068, cap: 20000 }],
+  );
+});
+
+// ── the ingest token ───────────────────────────────────────────────────────
+
+Deno.test('SHARE_INGEST_TOKEN is the token; INGEST_TOKEN only when it is unset', async () => {
+  const own = 's'.repeat(40);
+  const token = (vars: Record<string, string>) => readEnv((k) => vars[k]).ingestToken;
+  assertEquals(token({ SHARE_INGEST_TOKEN: own, INGEST_TOKEN }), own);
+  assertEquals(token({ SHARE_INGEST_TOKEN: ` ${own} ` }), own);
+  assertEquals(token({ INGEST_TOKEN }), INGEST_TOKEN);
+  assertEquals(token({ SHARE_INGEST_TOKEN: '  ', INGEST_TOKEN }), INGEST_TOKEN);
+  // Set but too short: ingest is off, the shared token does not step in.
+  assertEquals(token({ SHARE_INGEST_TOKEN: 'too-short', INGEST_TOKEN }), null);
+
+  const env = setup({ ingestToken: token({ SHARE_INGEST_TOKEN: own, INGEST_TOKEN }) });
+  assertEquals((await env.call({ action: 'ingest_list' }, ingestAs(own))).status, 200);
+  assertEquals((await env.call({ action: 'ingest_list' }, ingestAs(INGEST_TOKEN))).status, 401);
+  const off = setup({ ingestToken: token({ SHARE_INGEST_TOKEN: 'too-short', INGEST_TOKEN }) });
+  assertEquals((await off.call({ action: 'ingest_list' }, ingestAs(INGEST_TOKEN))).status, 503);
+});
 
 // ── usage alerts ───────────────────────────────────────────────────────────
 
@@ -2703,6 +3301,11 @@ Deno.test('file names and extensions', () => {
   for (const bad of ['', '.avi', 'a/b', 'a\\b', 'a:b', 'ä.avi', 'a'.repeat(201), 5, null]) {
     assert(!validFileName(bad), String(bad));
   }
+  // The first character is a letter or digit: no option, no leading space, nothing hidden.
+  for (const bad of ['-rf.avi', '--help.csv', ' a.avi', '_a.avi', '.', '..', '-', ' ']) {
+    assert(!validFileName(bad), JSON.stringify(bad));
+  }
+  for (const ok of ['a-b.avi', 'a .avi', '0-_. x.avi', 'a']) assert(validFileName(ok), ok);
   assert(fileAllowed('TimeStamps.CSV', 'raw-imaging'));
   assert(fileAllowed('frames-0003.CALARAW.GZ', 'raw-imaging'));
   assert(!fileAllowed('x.gz', 'raw-imaging'));
@@ -3210,4 +3813,136 @@ Deno.test('r2AccountId takes the bare ID or the pasted S3 API URL', () => {
   assertEquals(r2AccountId(`https://${id}.r2.cloudflarestorage.com/calab-shared-datasets`), id);
   assertThrows(() => r2AccountId('not-an-id'));
   assertThrows(() => r2AccountId(`${id}0`));
+});
+
+Deno.test('r2Store.deleteMany: one signed DeleteObjects request, quiet, with its MD5', async () => {
+  const { seen, store } = fakeR2(() => xml('<DeleteResult></DeleteResult>'));
+  const keys = ['shares/x/a b.avi', 'shares/x/c&d.csv'];
+  await store.deleteMany(keys);
+  await store.deleteMany([]);
+  assertEquals(seen.length, 1);
+  const u = new URL(seen[0].url);
+  assertEquals(
+    [seen[0].method, u.pathname, u.searchParams.has('delete')],
+    ['POST', '/shares-bucket', true],
+  );
+  const body = await seen[0].text();
+  assertEquals(body, deleteXml(keys));
+  assertEquals(
+    body,
+    '<Delete><Quiet>true</Quiet><Object><Key>shares/x/a b.avi</Key></Object>' +
+      '<Object><Key>shares/x/c&amp;d.csv</Key></Object></Delete>',
+  );
+  // Base64 of the body's MD5, as `openssl md5 -binary | base64` gives it.
+  assertEquals(seen[0].headers.get('content-md5'), 'coHsYdOsShsYZPzkxZonnw==');
+  assert(seen[0].headers.get('authorization')?.includes('content-md5'), 'the MD5 is signed');
+  await assertRejects(() => store.deleteMany(Array.from({ length: 1001 }, (_, i) => `k${i}`)));
+});
+
+Deno.test(
+  'r2Store.deleteMany: a refused or partly failed bulk delete goes key by key',
+  async () => {
+    const silent = console.error;
+    console.error = () => {};
+    try {
+      // The bulk request is refused outright.
+      const refused = fakeR2((req) =>
+        req.method === 'POST'
+          ? xml('<Error><Code>NotImplemented</Code></Error>', 501)
+          : new Response(null, { status: 204 }),
+      );
+      await refused.store.deleteMany(['shares/x/a', 'shares/x/b']);
+      assertEquals(
+        refused.seen.map((r) => [r.method, new URL(r.url).pathname]),
+        [
+          ['POST', '/shares-bucket'],
+          ['DELETE', '/shares-bucket/shares/x/a'],
+          ['DELETE', '/shares-bucket/shares/x/b'],
+        ],
+      );
+      // 200 with a key it could not delete, and that key keeps failing: the error surfaces.
+      const partly = fakeR2((req) =>
+        req.method === 'POST'
+          ? xml(
+              '<DeleteResult><Error><Key>shares/x/b</Key><Code>InternalError</Code></Error></DeleteResult>',
+            )
+          : req.url.endsWith('/b')
+            ? xml('<Error><Code>InternalError</Code></Error>', 500)
+            : new Response(null, { status: 204 }),
+      );
+      const e = await assertRejects(
+        () => partly.store.deleteMany(['shares/x/a', 'shares/x/b']),
+        S3Error,
+      );
+      assertEquals(e.code, 'InternalError');
+    } finally {
+      console.error = silent;
+    }
+  },
+);
+
+Deno.test('r2Store.listObjects: keys and sizes under a prefix, paged', async () => {
+  const { seen, store } = fakeR2((_req, u) =>
+    u.searchParams.get('continuation-token')
+      ? xml(
+          '<ListBucketResult><IsTruncated>false</IsTruncated>' +
+            '<Contents><Key>shares/x/b &amp; c.csv</Key><Size>0</Size></Contents></ListBucketResult>',
+        )
+      : xml(
+          '<ListBucketResult><IsTruncated>true</IsTruncated>' +
+            '<NextContinuationToken>tok/1=</NextContinuationToken>' +
+            '<Contents><Key>shares/x/a.avi</Key><Size>5000</Size><ETag>"e"</ETag></Contents></ListBucketResult>',
+        ),
+  );
+  assertEquals(await store.listObjects('shares/x/'), [
+    { key: 'shares/x/a.avi', size: 5000 },
+    { key: 'shares/x/b & c.csv', size: 0 },
+  ]);
+  const first = new URL(seen[0].url);
+  assertEquals(
+    [seen[0].method, first.pathname, first.searchParams.get('list-type')],
+    ['GET', '/shares-bucket', '2'],
+  );
+  assertEquals(first.searchParams.get('prefix'), 'shares/x/');
+  assertEquals(new URL(seen[1].url).searchParams.get('continuation-token'), 'tok/1=');
+  const empty = fakeR2(() => xml('<ListBucketResult><KeyCount>0</KeyCount></ListBucketResult>'));
+  assertEquals(await empty.store.listObjects('shares/y/'), []);
+});
+
+Deno.test('r2Store.listParts: with a maximum it asks for that many and stops', async () => {
+  const { seen, store } = fakeR2(() =>
+    xml(
+      '<ListPartsResult><IsTruncated>true</IsTruncated><NextPartNumberMarker>1</NextPartNumberMarker>' +
+        '<Part><PartNumber>1</PartNumber><ETag>"e1"</ETag><Size>67108864</Size></Part></ListPartsResult>',
+    ),
+  );
+  assertEquals(await store.listParts('shares/x/big.avi', 'up~1', 1), [
+    { part: 1, etag: '"e1"', size: 67108864 },
+  ]);
+  assertEquals(seen.length, 1);
+  assertEquals(new URL(seen[0].url).searchParams.get('max-parts'), '1');
+});
+
+Deno.test('r2Store: a request R2 does not answer is given up, a complete is not', async () => {
+  const waited: string[] = [];
+  // Answers only when the request's signal fires; a complete gets its answer after 50 ms.
+  const hanging = ((input: RequestInfo | URL) => {
+    const req = input as Request;
+    return new Promise<Response>((resolve, reject) => {
+      const answer = setTimeout(() => {
+        waited.push(req.method);
+        resolve(xml('<CompleteMultipartUploadResult></CompleteMultipartUploadResult>'));
+      }, 50);
+      req.signal.addEventListener('abort', () => {
+        clearTimeout(answer);
+        reject(req.signal.reason);
+      });
+    });
+  }) as typeof fetch;
+  const store = r2Store(R2, hanging, 10);
+  const e = await assertRejects(() => store.head('shares/x/a.avi'));
+  assertEquals((e as Error).name, 'TimeoutError');
+  await assertRejects(() => store.deleteMany(['shares/x/a.avi']));
+  await store.completeMultipart('shares/x/a.avi', 'up', [{ part: 1, etag: '"e"' }]);
+  assertEquals(waited, ['POST']);
 });
