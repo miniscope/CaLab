@@ -3,9 +3,12 @@
 //! `scripts/export_calab_fixture.py` (repo, branch and commit in its `source`).
 //! It holds the framework defaults the port mirrors (place, auROC, PETH, the minimum-shift rule,
 //! the corrections) and seeded cases with the framework's outputs: split-half stability (rate maps
-//! and correlations), autocorrelation times, and the max-statistic correction.
+//! and correlations), autocorrelation times, the max-statistic correction and smoothed rate
+//! maps.
 
 use calab_cabana::kernels::grid::Arena;
+use calab_cabana::kernels::ratemap::OccupancyMap;
+use calab_cabana::kernels::smooth::Kernel;
 use calab_cabana::nullplan::timescale::{autocorrelation_time, neural_time, state_time};
 use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
 use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_STABILITY};
@@ -41,9 +44,11 @@ fn assert_close(what: &str, got: &[f64], want: &[f64]) {
 }
 
 /// Framework defaults the port does not have yet, with where they are due.
-const PENDING: [&str; 1] = [
+const PENDING: [&str; 2] = [
     // Minimum spacing of PETH bouts: the event selection of gap 13, a later PR.
     "peth.min_gap_s",
+    // The place-field test: a later commit.
+    "place.field_min_occupancy_s",
 ];
 
 #[test]
@@ -219,6 +224,52 @@ fn max_stat_reproduces_the_framework() {
                 &format!("{tail:?} tail, cell {c}"),
                 &got,
                 &floats(&case["p_adj"][c]),
+            );
+        }
+    }
+}
+
+fn ints(v: &Value) -> Vec<i64> {
+    v.as_array()
+        .expect("an array")
+        .iter()
+        .map(|x| x.as_i64().unwrap())
+        .collect()
+}
+
+/// Smoothing spreads the sums and occupancy of every bin, below the minimum
+/// occupancy too, before the division.
+#[test]
+fn smoothed_rate_maps_reproduce_the_framework() {
+    let f = fixture();
+    let c = &f["rate_maps"];
+    let (nx, ny) = (
+        c["nx"].as_u64().unwrap() as usize,
+        c["ny"].as_u64().unwrap() as usize,
+    );
+    let occ: Vec<u32> = ints(&c["occupancy_frames"])
+        .iter()
+        .map(|&v| v as u32)
+        .collect();
+    let fs = c["fs_hz"].as_f64().unwrap();
+    for m in c["maps"].as_array().unwrap() {
+        let sigma = m["sigma_bins"].as_f64().unwrap();
+        let k = Kernel::gaussian(sigma);
+        let map = OccupancyMap::new(
+            &occ,
+            1.0 / fs,
+            c["min_occupancy_s"].as_f64().unwrap(),
+            k.as_ref(),
+            nx,
+            ny,
+        );
+        for (cell, sums) in c["sums"].as_array().unwrap().iter().enumerate() {
+            let (mut tmp, mut out) = (vec![0.0; nx * ny], vec![0.0; nx * ny]);
+            map.rate_map(&floats(sums), k.as_ref(), &mut tmp, &mut out);
+            assert_close(
+                &format!("sigma {sigma} bins, cell {cell}"),
+                &out,
+                &floats(&m["rate"][cell]),
             );
         }
     }

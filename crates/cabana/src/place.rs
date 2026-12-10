@@ -162,7 +162,6 @@ pub struct PlaceStatistic {
 pub struct PlaceScratch {
     sums: Vec<f64>,
     full: Vec<f64>,
-    masked: Vec<f64>,
     tmp: Vec<f64>,
     rate: Vec<f64>,
     rate_a: Vec<f64>,
@@ -286,10 +285,9 @@ impl PlaceStatistic {
             s.full[b] = s.sums[b] + s.sums[nb + b];
         }
         let k = self.kernel.as_ref();
-        self.full
-            .rate_map(&s.full, k, &mut s.masked, &mut s.tmp, &mut s.rate);
-        self.halves[0].rate_map(&s.sums[..nb], k, &mut s.masked, &mut s.tmp, &mut s.rate_a);
-        self.halves[1].rate_map(&s.sums[nb..], k, &mut s.masked, &mut s.tmp, &mut s.rate_b);
+        self.full.rate_map(&s.full, k, &mut s.tmp, &mut s.rate);
+        self.halves[0].rate_map(&s.sums[..nb], k, &mut s.tmp, &mut s.rate_a);
+        self.halves[1].rate_map(&s.sums[nb..], k, &mut s.tmp, &mut s.rate_b);
         true
     }
 }
@@ -310,7 +308,6 @@ impl ShiftStatistic for PlaceStatistic {
         PlaceScratch {
             sums: vec![0.0; 2 * nb],
             full: vec![0.0; nb],
-            masked: vec![0.0; nb],
             tmp: vec![0.0; nb],
             rate: vec![f64::NAN; nb],
             rate_a: vec![0.0; nb],
