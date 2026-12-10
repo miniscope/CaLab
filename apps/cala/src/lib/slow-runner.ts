@@ -22,7 +22,8 @@
  * request outstanding, hands the frames the scheduler wants re-read
  * (`lookbackTake`) to the look-back worker, which re-reads, preprocesses and
  * solves them; its answer goes into the footprint statistics only
- * (`observeLookback`). The fast loop never waits for any of it. After the
+ * (`observeLookback`). The fast loop never waits for it directly (on the frame-indexed schedule
+ * it waits for its forward buffers, which come back after each batch's barrier). After the
  * last frame the run settles instead of ending at once, as part of Discover,
  * with the cell set frozen (`refine` scope): the settle pass (`settle.ts`,
  * qc_eval's `--settle-frames N --settle-batch 16`) has the look-back worker

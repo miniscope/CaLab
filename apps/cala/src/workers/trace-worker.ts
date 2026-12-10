@@ -3,8 +3,9 @@
  * noise map), the fast loop (library swaps, trace solve, QC) and the feed to
  * the slow worker. It answers the main thread with the `pipeline-step`
  * response of each request, so it owns the slow-worker port and discovery
- * switch in a pipelined run. It never waits for the slow worker (see
- * `FastLoop`). A recording on the GPU route (the default) waits before a batch while the GPU
+ * switch in a pipelined run. On the frame-indexed schedule (a recording) it waits before a batch
+ * for a free forward buffer (`FastLoop.forwardRoom`); a live stream never waits for the slow
+ * worker. A recording on the GPU route (the default) also waits before a batch while the GPU
  * compressor's ring is full (`CompressFeed.room`); holding the job holds its
  * pooled buffer, so the stages before this one wait too. See
  * `lib/pipeline-stages.ts`.

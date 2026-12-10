@@ -66,11 +66,11 @@ while visits find new cells and moves it down a ladder of steps of 1/√2 (0.15,
 `?debug&visitrate=fixed` (the default) keeps the target at 0.15. The cap
 and the floor follow the target in force (the values below are the fixed rate's):
 
-| Bound  | Visits per frame (top) | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| ------ | ---------------------: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| cap    |    0.2 (4/3 of target) | in the slow loop (`crates/cala/src/discover/visitrate.rs`): ordinary visits are handed out against a credit that grows by the cap per observed Discover frame (banked at most 16 frames' worth, not banked while nothing is due). It covers every ordinary visit, whatever made its tile due (live frames, look-back frames, edits nearby); settle visits, the Final settle and Refine-scope visits are not held. Recordings and live streams.                                   |
-| target |                   0.15 | the governor (`VisitRateGovernor`): every second of run time (longer while a window would hold fewer than 8 visits at the target) it compares the visits per frame **read** with the target; when they fall behind while tiles are due and the cap is not what limits them, it holds the frame loop to the speed at which the measured visit throughput meets the target (down at once, up by at most 25 % per window, released once the hold no longer binds). Recordings only. |
-| floor  |    0.1 (2/3 of target) | below it the hold is cut a further 25 % so the run catches up. Recordings only: a live stream cannot slow down, so it keeps the cap only (which follows the same schedule).                                                                                                                                                                                                                                                                                                      |
+| Bound  |                                        Visits per frame (top) | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------ | ------------------------------------------------------------: | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| cap    | 0.2 (4/3 of target; the target on the frame-indexed schedule) | in the slow loop (`crates/cala/src/discover/visitrate.rs`): ordinary visits are handed out against a credit that grows by the cap per observed Discover frame (banked at most 16 frames' worth, not banked while nothing is due). It covers every ordinary visit, whatever made its tile due (live frames, look-back frames, edits nearby); settle visits, the Final settle and Refine-scope visits are not held. Recordings and live streams.                                   |
+| target |                                                          0.15 | the governor (`VisitRateGovernor`): every second of run time (longer while a window would hold fewer than 8 visits at the target) it compares the visits per frame **read** with the target; when they fall behind while tiles are due and the cap is not what limits them, it holds the frame loop to the speed at which the measured visit throughput meets the target (down at once, up by at most 25 % per window, released once the hold no longer binds). Recordings only. |
+| floor  |                                           0.1 (2/3 of target) | below it the hold is cut a further 25 % so the run catches up. Recordings only: a live stream cannot slow down, so it keeps the cap only (which follows the same schedule).                                                                                                                                                                                                                                                                                                      |
 
 The hold combines with the Speed setting: the frame loop gets the lower of the two
 (Max, Fixed, Curve and Auto keep their own target; the hold only lowers it). The Speed
@@ -116,44 +116,63 @@ it only waits for the visits out. `qc_eval` makes its visits in place, so it nev
 out at Discover's end. How many visits a short recording gets before its end still depends
 on how fast the visit workers answer, as do the batches the fast loop drops.
 
-## Repeatable runs
+## The frame-indexed schedule
 
-With **Repeatable** on (`compute.repeatable`, off by default; the setup page's field under
-Speed, a config file or a project layer), a recording's Discover at a target speed is
-repeatable in its timing (`RunCells.repeatable`; never for a live stream;
-`?debug&repeatable=0|1` overrides the params for measurement). The slow
-worker hands out tile visits and need-driven look-back requests
-only at batch ends, and applies what comes back two batches (16 frames) later, in the order
-it went out (`ApplyBarrier`, `src/lib/apply-barrier.ts`); it waits there for anything late.
-Libraries are published at batch ends only and stamped with that batch's last frame; the
-fast loop adopts each one forward-buffer-count + 1 batches after it (`FastLoop.adoptFrame`),
-which is before the slow worker can have freed the buffer for that batch, so it is never
-late while no batch is dropped. At Discover's end the visits out are applied in order and
-look-back answers not yet applied are dropped. Each visit slot has one visit out at a time,
-so it makes at most one visit per two batches. Each look-back worker gets a request at every
-batch end (so two are out on it at once), as many as it would read answering on arrival; a
-request names the library version it is solved with, so one waiting behind another is not
-solved with a newer library that came meanwhile. At Max (no target) results apply as
-they arrive, and so they do from the first batch the fast loop drops (a target the machine
-cannot hold: the run is no longer repeatable, and waiting would only drop more; lockstep at
-the source is the planned answer). The slow worker's status reports the batch ends that waited and the libraries
-the fast loop adopted late (`SlowStatus.repeatable`). The run record says whether a run that
-started repeatable kept its guarantee (`settings.repeatable_result`): a Max stretch, Auto, a lost
-barrier, late libraries, a look-back or settle request given up after its timeout or answered
-with an error (`SlowStatus.repeatable.drops`), or a lost flat-field schedule (`FrontStage.flatLostAt`,
-reported once by the frame worker as `repeatable-lost`) each make it `false`, with the frame.
+Every recording runs on the frame-indexed schedule (`RunCells.repeatable`, at any speed, Max
+included); a live stream never does (`?debug&repeatable=0` runs a recording without it, for
+measurement only). Each Discover frame gets a fixed amount of work, handed out in a fixed
+order, and the run takes as long as the machine needs to do it: two runs of a recording with
+the same settings give identical results however fast the machine is, and a slow machine
+takes longer instead of doing less. The fixed amounts are recorded in `work.per_frame` of the
+run record ([run-record.md](run-record.md)).
 
-The Final settle of a repeatable run whose Discover kept its barrier to the end is
-repeatable too (`FinalSettleDriver`). Its answers are observed in request order: a
+- **No dropped batches.** The fast loop waits before each batch until one of its forward
+  buffers is free (`ForwardPool.room`), so the slow loop observes every frame. The frame loop
+  runs at the pace of its slowest consumer; the Speed control still caps it from above.
+- **Visits per frame.** The visit cap is the target (`visit_cap_ratio` 1, 0.15 visits per
+  frame): each observed frame earns exactly its share, so a held or a fast run makes the same
+  visits. Visits go out on 4 fixed logical slots (`VISIT_SLOTS`), whatever the machine's
+  visit-worker count; slot `i` runs on worker `i % workers`, and a machine with fewer workers
+  queues the rest (each worker answers in order).
+- **Look-back per frame.** At a non-Off Look-back level every Discover frame earns the level's
+  rate in look-back frames, handed out on one look-back worker; none is dropped, so a run
+  delivers its rate exactly (`work.realised.lookback_delivered`).
+- **Fixed apply points.** The slow worker hands out tile visits and look-back requests only at
+  batch ends and applies what comes back two batches (16 frames) later, in the order it went
+  out (`ApplyBarrier`, `src/lib/apply-barrier.ts`); it waits there for anything late, with no
+  timeout. Libraries are published at batch ends only and stamped with that batch's last
+  frame; the fast loop adopts each one forward-buffer-count + 1 batches after it
+  (`FastLoop.adoptFrame`). The fast loop cannot start that batch before the ack of the batch
+  that published the library, which the slow worker sends after the library on the same
+  port, so a library is never late. At Discover's end the visits and look-back requests out
+  are waited for and applied in order.
+- **Requests name their inputs.** Each look-back worker gets a request at every batch end (so
+  two are out on it at once); a request names the library version it is solved with, so one
+  waiting behind another is not solved with a newer library that came meanwhile.
+
+A wait is never turned into a drop. What can still end the guarantee is a failure, recorded
+with the frame it applies from in `settings.repeatable_result`: a worker that crashes or
+answers with an error (`worker-failed`; look-back, or that settle worker, is off for the rest
+of the run), a lost flat-field schedule (`flat-field`: the estimator failed), or, if one ever
+happens, a dropped batch (`barrier`) or a late library (`late-libraries`). The slow worker's
+status reports the batch ends that waited and their time (`SlowStatus.repeatable`); the run
+record has them, with the fast loop's waits for a forward buffer, in `work.realised.waits`.
+Choosing a route still has timeouts (factors that are not ready, a stalled GPU compressor):
+each picks a route recorded in the run record, and both routes are deterministic.
+
+The Final settle of a frame-indexed run whose Discover kept its barrier to the end is
+repeatable too (`FinalSettleDriver`). Its look-back reads run on worker 0 only: the settle pool
+is not started for it. Its answers are observed in request order: a
 look-back worker's trace solve warm-starts from the frame it solved last, so with answers
 in arrival order the next request went to whichever worker answered first, and the same
-request came back with different traces. In request order every request goes to a fixed
-worker. Its visits go out between pieces of 4 settle frames and are applied in hand-out
-order a fixed number of settle frames later, waiting there for a late one. Each visit worker
-has `SETTLE_VISIT_DEPTH` (2) visit slots: its second visit waits in its queue, so it starts
-work as soon as the first is done instead of when the first is applied. The lag
-(`settleVisitLag`) is whole pieces, as many as let the slots make 1.25 x the settle's visit
-rate (16 frames with 4 visit workers, 8 slots). When too many visits are owed, the oldest out
+request came back with different traces; on one worker in request order, each request
+follows the same one. Its visits go out between pieces of 4 settle frames and are applied in
+hand-out order a fixed number of settle frames later, waiting there for a late one. Each of
+the 4 logical visit slots has `SETTLE_VISIT_DEPTH` (2) settle slots, 8 in all whatever the
+visit-worker count: a slot's second visit waits in its worker's queue, so it starts work as
+soon as the first is done instead of when the first is applied. The lag (`settleVisitLag`) is
+whole pieces, as many as let the slots make 1.25 x the settle's visit rate (16 frames, 8
+slots). When too many visits are owed, the oldest out
 is applied before the next piece instead of the first back. The pay-at-end, the last round
 and a Stop apply a round once all of it is back. The waits are counted in the settle's
 `visits.holds` / `heldMs`.
@@ -161,8 +180,8 @@ and a Stop apply a round once all of it is back. The waits are counted in the se
 The live inputs of look-back are pinned too. Stage A feeds every batch to the flat-field
 estimator (no batch is dropped for a full queue) and puts each map in force at a frame set by
 the batch whose push made it, `FLAT_APPLY_LAG` (128) frames after that batch's end, waiting
-there for the estimator if it is late (after 30 s without an answer maps apply as they
-arrive). Stage C stamps each batch with the map in force and the newest back-state snapshot,
+there for the estimator if it is late, with no timeout. An estimator that fails ends the
+schedule (`flat-field` in `repeatable_result`; maps apply as they arrive from then on). Stage C stamps each batch with the map in force and the newest back-state snapshot,
 and the look-back requests issued at that batch end name both (`LookbackPins`): the look-back
 worker preprocesses them with exactly that snapshot and map, waiting for them, whatever newer
 one came meanwhile.

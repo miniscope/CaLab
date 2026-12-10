@@ -121,8 +121,9 @@ class PortFrontHelper implements FrontHelper {
   }
 }
 
-// Online flat field: raw batches + shifts go to the flat-field worker over `flatPort`
-// (never waited for: see `PortSink`), its maps come back and are applied by stage A.
+// Online flat field: raw batches + shifts go to the flat-field worker over `flatPort` (the post is
+// never waited for: see `PortSink`), its maps come back and are applied by stage A, on the
+// frame-indexed schedule at a fixed frame (`FrontStage.flatSchedule`).
 let flatPort: MessagePort | null = null;
 let flatSink: PortSink | null = null;
 let flatSession = 0;
