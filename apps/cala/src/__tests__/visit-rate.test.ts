@@ -27,7 +27,7 @@ function feed(
       target: o.target,
       yieldSlow: o.target / 1.5,
       newCells: 0,
-      scheduleParams: [1, 0.15, 4, 0.2, 64, 24, 2, 4 / 3, 0.0375, 2 / 3],
+      scheduleParams: [1, 0.15, 4, 0.2, 64, 24, 2, 4 / 3, 0.0375],
     });
   }
 }
@@ -83,6 +83,48 @@ describe('VisitRateTracker', () => {
     expect(s.frames_read).toBe(3000);
     expect(s.achieved_visits_per_frame).toBeCloseTo(0.1667, 3);
     expect(s.achieved_visits_per_observed_frame).toBeCloseTo(0.1667, 3);
+  });
+
+  it("reports the engine's area factor and a full field's factor of 1", () => {
+    const sample = (scheduleParams: number[]) => {
+      const t = new VisitRateTracker('on');
+      t.update({
+        now: 1000,
+        framesRead: 100,
+        observed: 100,
+        visits: 4,
+        cappedFrames: 0,
+        target: scheduleParams[1],
+        scheduleParams,
+      });
+      return t.summary();
+    };
+    // A 300 x 300 native-px field: the engine scaled 0.15 to 0.0375.
+    const crop = sample([0, 0.0375, 4, 0.2, 64, 24, 2, 1, 0.0375, 0.25]);
+    expect(crop.area_factor).toBe(0.25);
+    expect(crop.schedule_params?.target).toBe(0.0375);
+    expect(crop.schedule_params?.floor).toBe(0.0375);
+    // A schedule vector without the factor (9 entries) reads as a full field.
+    expect(sample([0, 0.15, 4, 0.2, 64, 24, 2, 1, 0.15]).area_factor).toBe(1);
+    expect(new VisitRateTracker('on').summary().area_factor).toBeNull();
+  });
+
+  it('says Auto is at its top against the area-scaled target, not the unscaled 0.15', () => {
+    const t = new VisitRateTracker('on', 'auto');
+    expect(t.top).toBeNull();
+    t.update({
+      now: 1000,
+      framesRead: 100,
+      observed: 100,
+      visits: 4,
+      cappedFrames: 0,
+      target: 0.0375,
+      scheduleParams: [1, 0.0375, 4, 0.2, 64, 24, 2, 4 / 3, 0.0094, 0.25],
+    });
+    expect(t.top).toBe(0.0375);
+    // A 300 x 300 field at its top: 0.0375 is the top, not "fewer new cells lately".
+    expect(visitRateText('on', 'auto', 0.0375, 0.4, t.top!)).toContain('still turning up');
+    expect(visitRateText('on', 'auto', 0.0265, 0.01, t.top!)).toContain('fewer new cells');
   });
 
   it('has no schedule with the visit rate off', () => {

@@ -3319,7 +3319,7 @@ fn lookback_2_3000() -> super::LookbackConfig {
     }
 }
 
-/// The app's Look-back level Off (`lookback.enabled` with rate 0): cells are
+/// The app's Look-back level Off (`lookback.rate` 0): cells are
 /// born and wait for frames, but Discover hands out no look-back frame.
 #[cfg(feature = "jsbindings")]
 #[test]
@@ -4560,4 +4560,66 @@ fn js_set_keep_finds_frames_by_the_cropped_version() {
             None
         )
         .unwrap());
+}
+
+/// A slow loop on a `side` x `side` processed frame whose FOV mask is the top-left `lit` x `lit`
+/// pixels, at spatial binning `binning`, with the visit target per 600 x 600 native px.
+fn area_loop(side: usize, lit: usize, binning: usize) -> SlowLoop {
+    let d = Dims::new(side, side).unwrap();
+    let cfg = FlattenConfig {
+        cell_diameter_px: 10.0,
+        ..FlattenConfig::default()
+    };
+    let flat = GlowFlattener::new(&FovMask::full(d), &cfg).unwrap();
+    let fov: Vec<u8> = (0..side * side)
+        .map(|i| u8::from(i / side < lit && i % side < lit))
+        .collect();
+    SlowLoop::new(
+        d,
+        fov,
+        vec![1.0; side * side],
+        flat,
+        SlowLoopConfig {
+            binning,
+            visit_reference_px: VISIT_REFERENCE_FIELD_PX,
+            ..SlowLoopConfig::default()
+        },
+    )
+    .unwrap()
+}
+
+/// The visit schedule's target in force after `set_visit_schedule` of the fixed schedule.
+fn scheduled_target(slow: &mut SlowLoop) -> f64 {
+    slow.set_visit_schedule(VisitSchedule::fixed());
+    slow.visit_schedule().expect("a schedule").target
+}
+
+/// The visit target is per 600 x 600 native px: a full field earns it as set, a crop or a masked
+/// field its share of the tiled native area, and spatial binning does not change the area.
+#[test]
+fn visit_target_follows_tiled_native_area() {
+    let base = VisitSchedule::fixed().target;
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+    let mut full = area_loop(600, 600, 1);
+    assert!(close(full.visit_area_factor(), 1.0));
+    assert!(close(scheduled_target(&mut full), base));
+    let mut crop = area_loop(600, 300, 1);
+    assert!(close(crop.visit_area_factor(), 0.25));
+    assert!(close(scheduled_target(&mut crop), base * 0.25));
+    let frame300 = area_loop(300, 300, 1);
+    assert!(close(frame300.visit_area_factor(), 0.25));
+    // 600 native px binned 2 x 2: the same field, the same factor.
+    let mut binned = area_loop(300, 300, 2);
+    assert!(close(binned.visit_area_factor(), 1.0));
+    assert!(close(scheduled_target(&mut binned), base));
+    let binned_crop = area_loop(300, 150, 2);
+    assert!(close(binned_crop.visit_area_factor(), 0.25));
+}
+
+/// Without a reference field (a hand-built config) the target is not scaled.
+#[test]
+fn visit_target_unscaled_without_a_reference_field() {
+    let mut slow = new_loop(&config());
+    assert!((slow.visit_area_factor() - 1.0).abs() < 1e-12);
+    assert!((scheduled_target(&mut slow) - VisitSchedule::fixed().target).abs() < 1e-12);
 }

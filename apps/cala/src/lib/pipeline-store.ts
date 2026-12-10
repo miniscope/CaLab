@@ -64,7 +64,6 @@ import {
   lookbackLevel,
   lookbackLevelDefault,
   lookbackLevelOf,
-  lookbackRateUsed,
   lookbackLevelParams,
   type LookbackLevelOrCustom,
 } from './lookback-level.ts';
@@ -210,13 +209,10 @@ export function createPipelineStore(
   const [discoverProjection, setDiscoverProjection] = createSignal<FovProjections | null>(null);
   const [residual, setResidualSignal] = createSignal(false);
   /**
-   * `lookback.enabled` for the next Discover start (the setting), and whether the current run has
-   * look-back (its workers and the Final settle). Off, Discover's look-back runs at rate 0
-   * (`lookbackRateUsed`); the run still has look-back and its Final settle. A live stream has
-   * look-back on the factor route only; a source that cannot be re-read has none
-   * (`lookbackBlocked`). With `lookbackRate` it makes the Look-back level (`lookbackLevelOf`).
+   * Whether the current run has look-back (its workers and the Final settle), at any
+   * `lookback.rate`, 0 included. A live stream has look-back on the factor route only; a source
+   * that cannot be re-read has none (`lookbackBlocked`).
    */
-  const [lookback, setLookbackSig] = createSignal(true);
   const [lookbackRun, setLookbackRun] = createSignal(false);
   /**
    * Look-back frames per Discover frame set for the next Discover start (`lookback.rate`; null:
@@ -236,16 +232,14 @@ export function createPipelineStore(
     const id = flat.identity?.();
     return LOOKBACK_LEVELS[lookbackLevelDefault(id ? id.live === true : streamOpened())].rate;
   };
-  /** The rate of the next Discover start: the one set, else the source kind's default. */
-  const lookbackRate = (): number => lookbackRateSet() ?? lookbackRateDefault();
   /**
    * Why the Look-back level is Off whatever the setting says (`?lookback=0`; null: nothing forces
-   * it). While set, `lookback.enabled` stays off.
+   * it). While set, the rate of the next start is 0.
    */
   const [lookbackForcedOff, setLookbackForcedOff] = createSignal<string | null>(null);
-  const setLookback = (on: boolean): void => {
-    setLookbackSig(on && lookbackForcedOff() === null);
-  };
+  /** The rate of the next Discover start: 0 when forced off, else the one set, else the source kind's default. */
+  const lookbackRate = (): number =>
+    lookbackForcedOff() !== null ? 0 : (lookbackRateSet() ?? lookbackRateDefault());
   /** Set a rate the schema allows (`lookback.rate`, in [0, 64]); anything else unsets it. */
   const setLookbackRate = (v: unknown): void => {
     setLookbackRateSig(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 64 ? v : null);
@@ -295,7 +289,6 @@ export function createPipelineStore(
    * setting of their own here write through to it.
    */
   const params = createParamLayers({
-    '/lookback/enabled': { get: () => lookback(), set: (v) => setLookback(v === true) },
     '/lookback/rate': {
       get: () => lookbackRate(),
       set: setLookbackRate,
@@ -835,7 +828,7 @@ export function createPipelineStore(
         : null;
       setRunPool(pool);
       // Look-back (its workers and the Final settle): from this start on, if the source allows it,
-      // whatever the Look-back level (`lookback.enabled` off is rate 0). An Apply run changes no
+      // whatever the Look-back level (`lookback.rate` 0 is the level Off). An Apply run changes no
       // cell, so it has none. A live stream re-reads only the factors it compresses, so it has
       // look-back on the factor route only (`?factors=0`: none).
       const streamFactors = runPlan.factorSettle && runPlan.compress !== null;
@@ -845,13 +838,12 @@ export function createPipelineStore(
         (!live || streamFactors) &&
         lookbackFeed?.begin(session, spatial) === true;
       runLevel = lb || runPlan.factorSettle ? finalSettleLevelSig() : FINAL_SETTLE_LEVEL_DEFAULT;
-      const rate = lookbackRateUsed(lookback(), lookbackRate());
-      runLookback = { level: lookbackLevelOf(lookback(), lookbackRate()), rate };
+      const rate = lookbackRate();
+      runLookback = { level: lookbackLevelOf(rate), rate };
       // The run's params: the settings of this start over the caller's layer. The frame worker
       // resolves them against the recording; every worker is built from the result.
       const paramsLayer = runParamsLayer({
         lookback: lb,
-        lookbackEnabled: lookback(),
         lookbackRate: lookbackRate(),
         factorSettle: runPlan.factorSettle,
         visitMode: untrack(pace.visitRateSetting) === 'auto' ? 'auto' : 'fixed',
@@ -1086,9 +1078,6 @@ export function createPipelineStore(
     },
     /** The residual preview is being produced (the residual view is shown). */
     residual,
-    /** `lookback.enabled` for the next Discover start (off: the Look-back level Off). */
-    lookback,
-    setLookback,
     /** Look-back frames per Discover frame for the next Discover start (`lookback.rate`). */
     lookbackRate,
     /** Set the look-back rate for the next Discover start (out of range: none set). */
@@ -1101,28 +1090,25 @@ export function createPipelineStore(
       setStreamOpened(stream);
     },
     /** The Look-back level of the setting (`custom`: on at a rate no level has). */
-    lookbackLevel: (): LookbackLevelOrCustom => lookbackLevelOf(lookback(), lookbackRate()),
+    lookbackLevel: (): LookbackLevelOrCustom => lookbackLevelOf(lookbackRate()),
     /**
-     * Set the Look-back level for the next Discover start (look-back on at its rate); an unknown
-     * value sets none, so the source kind's default applies.
+     * Set the Look-back level for the next Discover start (its rate); an unknown value sets none,
+     * so the source kind's default applies.
      */
     setLookbackLevel(level: unknown): void {
       const l = lookbackLevel(level);
-      setLookback(true);
       setLookbackRateSig(l === null ? null : lookbackLevelParams(l).rate);
     },
     /** The level the current run started with (the setting before any run); what the run record names. */
     runLookbackLevel: (): LookbackLevelOrCustom =>
-      runLookback?.level ?? lookbackLevelOf(lookback(), lookbackRate()),
+      runLookback?.level ?? lookbackLevelOf(lookbackRate()),
     /** The rate Discover's look-back ran at in the current run (the setting's before any run). */
-    runLookbackRate: (): number =>
-      runLookback?.rate ?? lookbackRateUsed(lookback(), lookbackRate()),
+    runLookbackRate: (): number => runLookback?.rate ?? lookbackRate(),
     /** Why the Look-back level is Off whatever the setting says (null: nothing forces it). */
     lookbackForcedOff,
     /** Hold the Look-back level at Off for every start (`?lookback=0`), `why` shown beside the setting. */
     forceLookbackOff(why: string): void {
       setLookbackForcedOff(why);
-      setLookbackSig(false);
     },
     setFactors,
     /**
@@ -1235,6 +1221,7 @@ export function createPipelineStore(
     /** The schedule's target in force, visits per frame (null: not reported yet), and new cells per visit. */
     visitTarget: pace.visitTarget,
     visitYield: pace.visitYield,
+    visitTop: pace.visitTop,
     /** Called with the visit-rate summary as it changes and when Discover ends (the run record). */
     onVisitRate: pace.onVisitRate,
     /** The gate's target as a signal (0: full speed). */

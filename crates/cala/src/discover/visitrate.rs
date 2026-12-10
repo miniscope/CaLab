@@ -39,12 +39,17 @@
 //!   lowest rung at or above what the slow window asks for, up when the
 //!   larger of the two windows asks for at least one rung more.
 //! * The cap is the target times `cap_ratio` (the app: 4/3, as the fixed
-//!   0.15 / 0.2 pair; `qc_eval`, which has no frame-loop hold: 1).
+//!   0.15 / 0.2 pair; `qc_eval`: 1).
 //!
 //! The schedule is fed where a visit's result lands ([`SlowLoop::step`] for
 //! a visit made in place, [`SlowLoop::apply_job`] for a job), so a run with
 //! visit workers and one without see the same curve; a `VisitRunner` does
 //! not feed it.
+//!
+//! The schedule's target is per field of [`super::SlowLoopConfig::visit_reference_px`]
+//! native pixels: [`SlowLoop::set_visit_schedule`] multiplies it by the native
+//! area the tiles cover over that, so a crop or a masked field earns the visits
+//! per frame that its share of a full field earns.
 //!
 //! The cap applies to ordinary visits only (`step`, `step_via`,
 //! `take_job`), however their tiles came due (live frames, edits nearby).
@@ -59,9 +64,9 @@ use super::{EditScope, SlowLoop};
 /// much at once, no more.
 pub const VISIT_BANK_FRAMES: f64 = 16.0;
 
-/// The frame-loop hold's floor as a share of the target (the app's
-/// governor: 0.1 against 0.15).
-pub const VISIT_HOLD_FLOOR_RATIO: f64 = 2.0 / 3.0;
+/// Native pixels of the field a params-resolved visit target is per: 600 x 600.
+/// A slow-loop tile is 64 native pixels on a side whatever the optics.
+pub const VISIT_REFERENCE_FIELD_PX: f64 = 600.0 * 600.0;
 
 /// The Discover visit rate's schedule ([`SlowLoop::set_visit_schedule`]).
 /// See the module docs; the constants are in [`VisitSchedule::auto`].
@@ -171,10 +176,8 @@ pub struct VisitRateStats {
     pub due_tiles: u64,
     /// Credit earned so far, visits (the sum of `rate` over observed frames).
     pub earned: f64,
-    /// The target in force, visits per frame (0: off), and the frame-loop
-    /// hold's floor under it.
+    /// The target in force, visits per frame (0: off).
     pub target: f64,
-    pub hold_floor: f64,
     /// Auto (1) or fixed (0).
     pub auto: bool,
     /// The rung in force (0: the target).
@@ -282,10 +285,32 @@ impl SlowLoop {
         self.vrate.sched = None;
     }
 
-    /// Run the visit cap from `s` (see the module docs): the cap starts at
-    /// the target times `cap_ratio` with full windows. An invalid schedule
-    /// turns the cap off.
+    /// The factor the visit schedule's target is scaled by: the native
+    /// pixels of the box the tiles cover over
+    /// [`SlowLoopConfig::visit_reference_px`](super::SlowLoopConfig::visit_reference_px)
+    /// (1 when that is 0 or no tile exists). Tiles are a fixed number of
+    /// native pixels on a side and visits cannot overlap, so the visits a
+    /// field holds follow its native area, not its tissue area or its
+    /// binning. If tiles ever span a tissue size instead, this follows the
+    /// tiles.
+    pub fn visit_area_factor(&self) -> f64 {
+        let k = self.cfg.binning.max(1) as f64;
+        if self.cfg.visit_reference_px > 0.0 && self.tiled_px > 0 {
+            self.tiled_px as f64 * k * k / self.cfg.visit_reference_px
+        } else {
+            1.0
+        }
+    }
+
+    /// Run the visit cap from `s` (see the module docs), its target scaled
+    /// by [`SlowLoop::visit_area_factor`]: the cap starts at the scaled
+    /// target times `cap_ratio` with full windows. An invalid schedule turns
+    /// the cap off.
     pub fn set_visit_schedule(&mut self, s: VisitSchedule) {
+        let s = VisitSchedule {
+            target: s.target * self.visit_area_factor(),
+            ..s
+        };
         if !s.is_valid() {
             self.set_visit_rate(0.0);
             return;
@@ -319,7 +344,6 @@ impl SlowLoop {
             due_tiles,
             earned: v.earned,
             target,
-            hold_floor: target * VISIT_HOLD_FLOOR_RATIO,
             auto: v.sched.is_some_and(|s| s.auto),
             rung: v.rung,
             yield_slow: ratio(v.slow),

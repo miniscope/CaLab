@@ -22,6 +22,8 @@ For deconvolution, CaLab provides two approaches:
 - **[Cala](https://calab.miniscope.org/Cala/)** (beta) — streaming cell finding. Reads a raw 1-photon Miniscope AVI folder in place and finds somatic footprints and extracts traces frame by frame, with quality-control indicators. See the **[user guide](apps/cala/USER_GUIDE.md)**.
 - **[CaBaNA](https://calab.miniscope.org/CaBaNA/)** (beta) — behavioural and neural analysis. Opens an animal project made by Cala and CaDecon, imports the behaviour, and finds place cells, behaviour-state selectivity (auROC) and peri-event responses (PETH), each tested against time shifts of the cell's own activity. **Try example data** runs it on a simulated animal. See its **[README](apps/cabana/README.md)**.
 
+- **[Storage](https://calab.miniscope.org/Storage/)** (beta) — data sharing. Upload recordings, behaviour, traces and results privately to the CaLab team (sign-in required); nothing is public.
+
 A companion **[Python package](https://calab.readthedocs.io)** (`calab`) provides the same solver as a native Python extension, plus utilities for loading data from CaImAn and Minian, synthetic trace simulation, and batch processing from scripts.
 
 An optional **community sharing** feature (powered by Supabase) lets users share and browse deconvolution parameters across datasets and indicators.
@@ -86,6 +88,7 @@ See the **[Python documentation](https://calab.readthedocs.io)** for the full AP
 | [CaDecon](https://calab.miniscope.org/CaDecon/) | Automated deconvolution with kernel estimation                                     | Stable |
 | [Cala](https://calab.miniscope.org/Cala/)       | Streaming cell finding from raw Miniscope video ([guide](apps/cala/USER_GUIDE.md)) | Beta   |
 | [CaBaNA](https://calab.miniscope.org/CaBaNA/)   | Place cells, auROC and PETH from calcium activity and behaviour                    | Beta   |
+| [Storage](https://calab.miniscope.org/Storage/) | Share imaging and behaviour data privately with the CaLab team                     | Beta   |
 
 ## Python Package
 
@@ -115,6 +118,7 @@ pip install calab[headless]      # + headless browser for CaDecon
 │   ├── cadecon/                 # SolidJS SPA — automated deconvolution
 │   ├── cala/                    # SolidJS SPA — streaming cell finding (WASM + WebGPU)
 │   ├── cabana/                  # SolidJS SPA — behavioral & neural analysis
+│   ├── storage/                 # SolidJS SPA — share data privately with the CaLab team
 │   ├── admin/                   # SolidJS SPA — usage analytics and moderation (unlisted)
 │   └── _template/               # Scaffold for a new app (docs/NEW_APP.md)
 ├── packages/

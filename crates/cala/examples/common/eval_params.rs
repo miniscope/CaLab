@@ -82,7 +82,7 @@ pub const PARAM_FLAGS: &[(&str, &[&str])] = &[
     ("--ff-refine", &["/flat_field/refine_every_s"]),
     ("--motion", &["/motion/nonrigid/enabled"]),
     ("--false-peak-chance", &["/motion/false_peak_chance"]),
-    ("--lookback", &["/lookback/enabled", "/lookback/rate"]),
+    ("--lookback", &["/lookback/rate"]),
     ("--lookback-frames", &["/lookback/horizon_s"]),
     ("--seed-from", &["/seed/from"]),
     ("--seed-apply", &["/seed/apply"]),
@@ -381,12 +381,7 @@ fn apply_flag(v: &mut Value, base: &CalaParams, fps: f64, flag: &str, raw: &str)
             _ => panic!("--motion {raw}: rigid | nonrigid (or no value)"),
         },
         "--lookback" => {
-            let r = f64_value(flag, raw);
-            let on = r.as_f64().unwrap() > 0.0;
-            set(v, "/lookback/enabled", json!(on));
-            if on {
-                set(v, "/lookback/rate", r);
-            }
+            set(v, "/lookback/rate", f64_value(flag, raw));
         }
         "--lookback-frames" => set(v, "/lookback/horizon_s", secs(int_value(flag, raw))),
         _ => unreachable!("{flag} is in PARAM_FLAGS"),
@@ -493,9 +488,9 @@ mod tests {
     #[test]
     fn look_back_zero_is_off() {
         let p = eval_params(&args("q --lookback 0"), 20.0);
-        assert!(!p.lookback.enabled);
+        assert_eq!(p.lookback.rate, 0.0);
         let p = eval_params(&args("q --lookback 2"), 20.0);
-        assert!(p.lookback.enabled && p.lookback.rate == 2.0);
+        assert_eq!(p.lookback.rate, 2.0);
     }
 
     #[test]
@@ -567,6 +562,6 @@ mod tests {
             calab_cala::params::ClusterUpdate::Off
         );
         assert_eq!(p.discover.merge.guard_min_sep_d, None);
-        assert!(!p.lookback.enabled);
+        assert_eq!(p.lookback.rate, 0.0);
     }
 }

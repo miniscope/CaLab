@@ -2,7 +2,7 @@
  * cala as the shared project layer sees it (`@calab/project` `registerApp`): its params, the
  * plan-step kinds it runs and the artifact its runs write. Importing this module registers cala.
  */
-import type { ParamSchema } from '@calab/core';
+import { getAt, setAt, type ParamSchema } from '@calab/core';
 import { addSteps, registerApp, type Plan } from '@calab/project';
 import { CALA_PARAMS_SCHEMA, CALA_PARAMS_VERSION } from '../params/schema.ts';
 
@@ -52,6 +52,14 @@ export function addCalaSteps(
   );
 }
 
+/**
+ * Params of version 10 or 11 with `lookback.enabled` false read as look-back Off: `lookback.rate`
+ * 0. Params without it are returned as they are.
+ */
+function lookbackEnabledToRate(params: Record<string, unknown>): Record<string, unknown> {
+  return getAt(params, '/lookback/enabled') === false ? setAt(params, '/lookback/rate', 0) : params;
+}
+
 /** cala's registration. */
 export const CALA_SPEC = registerApp({
   app: CALA_APP,
@@ -60,8 +68,13 @@ export const CALA_SPEC = registerApp({
     schemaName: CALA_PARAMS_SCHEMA_NAME,
     schema: CALA_PARAMS_SCHEMA as unknown as ParamSchema,
     // Version 10's Speed block and Repeatable switch: a recording runs on the frame-indexed
-    // schedule at any pace, so neither changes results and both read as absent.
-    dropped: { 10: ['/compute/repeatable', '/compute/speed'] },
+    // schedule at any pace, so neither changes results and both read as absent. Versions 10 and
+    // 11's `lookback.enabled` switch: the Look-back level is `lookback.rate`, whose 0 is Off.
+    migrate: { 10: lookbackEnabledToRate, 11: lookbackEnabledToRate },
+    dropped: {
+      10: ['/compute/repeatable', '/compute/speed', '/lookback/enabled'],
+      11: ['/lookback/enabled'],
+    },
   },
   stepKinds: CALA_STEP_KINDS,
   artifacts: [{ name: CALA_EXPORT, file: CALA_EXPORT_FILE, scope: 'stream' }],

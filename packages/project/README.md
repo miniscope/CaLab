@@ -124,7 +124,8 @@ registerApp({
 - `params`: the app's params schema (the only place its defaults are written),
   and its layout version. `dropped` lists, per older version the app still
   reads, the fields that version had and this one does not (JSON pointers):
-  such params are read without them (`paramsAtVersion`). Params of any other
+  such params are read without them (`paramsAtVersion`), after the version's optional `migrate`
+  rewrite. Params of any other
   version are refused, never migrated.
 - `stepKinds`: the plan-step kinds the app runs. `unknownStepKinds(plan)` names a
   step whose kind its app does not register; a step of an app this bundle did not

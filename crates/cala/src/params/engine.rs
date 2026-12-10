@@ -25,7 +25,7 @@ use super::{
 };
 use crate::discover::{
     JointSign, JointUpdate, LookbackConfig, MergeRule as EMergeRule, RefineGate as ERefineGate,
-    SlowLoopConfig, VisitSchedule,
+    SlowLoopConfig, VisitSchedule, VISIT_REFERENCE_FIELD_PX,
 };
 use crate::motion::{MotionConfig, NonRigidConfig, SessionAlignConfig};
 use crate::preprocess::flatfield::OnlineFlatFieldConfig;
@@ -53,8 +53,8 @@ pub struct Engine {
     pub slow_loop: SlowLoopConfig,
     pub visit: VisitSchedule,
     /// Look-back, always present so the slow loop keeps the record its
-    /// settle needs: `lookback.enabled` off is rate 0 (Discover's
-    /// look-back hands out no frame).
+    /// settle needs: at `lookback.rate` 0 Discover's look-back
+    /// hands out no frame.
     pub lookback: LookbackConfig,
     pub solver: SolverConfig,
     /// The QC at the recording's frame rate.
@@ -98,11 +98,7 @@ impl Engine {
             slow_loop: slow_loop(&view, &fingerprint),
             visit: visit(&view),
             lookback: LookbackConfig {
-                rate: if view.lookback.enabled {
-                    view.lookback.rate
-                } else {
-                    0.0
-                },
+                rate: view.lookback.rate,
                 max_frames: view.lookback.max_frames as usize,
                 ..LookbackConfig::default()
             },
@@ -223,6 +219,8 @@ fn slow_loop(v: &EngineView, fp: &[u8; 32]) -> SlowLoopConfig {
         psf_sigma_px: s.psf_sigma_px as f32,
         smooth_sigma_px: s.smooth_sigma_px as f32,
         tile_px: s.tile_px as usize,
+        binning: s.binning as usize,
+        visit_reference_px: VISIT_REFERENCE_FIELD_PX,
         margin_px: s.margin_px as usize,
         frames_per_tile: s.frames_per_tile as usize,
         reservoir_max_bytes: s.reservoir_max_bytes as usize,

@@ -517,7 +517,6 @@ describe('pipeline store: the settle pool', () => {
         const store = make(feed, client);
         const started: [number, number, boolean][] = [];
         store.onPoolStart((workers, frame, forFinal) => started.push([workers, frame, forFinal]));
-        store.setLookback(true);
         store.setPoolAtMax(atMax);
         client.startPipeline.mockImplementation(async () => makePlan(100, runAtPlayback('1x')));
         await store.start();
@@ -559,7 +558,6 @@ describe('pipeline store: the settle pool', () => {
         : client;
       await createRoot(async (dispose) => {
         const store = make(feed, c as typeof client);
-        store.setLookback(true);
         await store.start();
         const session = (
           client.startPipeline.mock.calls[0] as unknown as [unknown, { session: number }]
@@ -679,11 +677,10 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     }
   });
 
-  it('a fresh store has look-back and the Thorough Final settle on', () => {
+  it('a fresh store has the Thorough Final settle on', () => {
     const { client } = manualClient();
     createRoot((dispose) => {
       const store = make(feed(), client);
-      expect(store.lookback()).toBe(true);
       expect(store.finalSettleLevel()).toBe('thorough');
       expect(FINAL_SETTLE_LEVEL_DEFAULT).toBe('thorough');
       dispose();
@@ -735,7 +732,7 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
   const layerOf = (client: ReturnType<typeof manualClient>['client'], i = 0) =>
     (
       client.startPipeline.mock.calls[i] as unknown as [
-        { paramsLayer: { lookback?: { enabled?: boolean; rate?: number } } },
+        { paramsLayer: { lookback?: { rate?: number } } },
       ]
     )[0].paramsLayer;
 
@@ -746,14 +743,14 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       expect(store.lookbackLevel()).toBe('off');
       store.setLookbackLevel('thorough');
       await store.start();
-      expect(layerOf(client, 0).lookback).toEqual({ enabled: true, rate: 2 });
+      expect(layerOf(client, 0).lookback).toEqual({ rate: 2 });
       expect(store.runLookbackLevel()).toBe('thorough');
       expect(store.runLookbackRate()).toBe(2);
       // A change during the run applies from the next start.
       store.setLookbackLevel('light');
       expect(store.runLookbackLevel()).toBe('thorough');
       await store.start();
-      expect(layerOf(client, 1).lookback).toEqual({ enabled: true, rate: 0.5 });
+      expect(layerOf(client, 1).lookback).toEqual({ rate: 0.5 });
       expect(store.runLookbackLevel()).toBe('light');
       dispose();
     });
@@ -769,7 +766,7 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
         expect(store.params.source('/lookback/rate')).toBe('default');
         await store.start();
         // The level resolved at the start reaches the params and the run record's getters.
-        expect(layerOf(client).lookback).toEqual({ enabled: true, rate: live ? 1 : 0 });
+        expect(layerOf(client).lookback).toEqual({ rate: live ? 1 : 0 });
         expect(store.runLookbackLevel()).toBe(live ? 'standard' : 'off');
         expect(store.runLookbackRate()).toBe(live ? 1 : 0);
         // The look-back worker begins either way: a recording's for its Final settle only.
@@ -829,7 +826,6 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
           expect(store.lookbackLevel(), way).toBe(level);
           await store.start();
           expect(layerOf(client).lookback, way).toEqual({
-            enabled: true,
             rate: level === 'off' ? 0 : 1,
           });
           expect(store.runLookbackLevel(), way).toBe(level);
@@ -902,12 +898,11 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     await createRoot(async (dispose) => {
       const store = make({ ...feed(), begin: () => (begun++, true) }, client);
       store.setLookbackLevel('off');
-      expect(store.lookback()).toBe(true);
       expect(store.finalSettleLevel()).toBe('thorough');
       await store.start();
       // Look-back on in the params (the slow loop's options and the Final settle as at every
       // level), with no Discover look-back reads: rate 0 (the engine hands out no frame then).
-      expect(layerOf(client).lookback).toEqual({ enabled: true, rate: 0 });
+      expect(layerOf(client).lookback).toEqual({ rate: 0 });
       expect(layerOf(client)).toMatchObject({ settle: { final: { level: 'thorough' } } });
       expect((layerOf(client) as { discover?: object }).discover).not.toHaveProperty('cluster');
       expect(cellsOf(client).lookback).toBe(true);
@@ -926,7 +921,7 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       store.params.setBase([{ tag: 'project', layer: { lookback: { rate: 2 } } }]);
       expect(store.lookbackLevel()).toBe('thorough');
       await store.start();
-      expect(layerOf(client).lookback).toEqual({ enabled: false, rate: 2 });
+      expect(layerOf(client).lookback).toEqual({ rate: 0 });
       // Recorded as set (with `lookbackRun` false), so a replay keeps the level.
       expect(store.runLookbackLevel()).toBe('thorough');
       expect(store.lookbackRun()).toBe(false);
@@ -947,10 +942,9 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       );
       expect(store.lookbackLevel()).toBe('custom');
       await store.start();
-      expect(layerOf(client).lookback).toEqual({ enabled: true, rate: 3 });
+      expect(layerOf(client).lookback).toEqual({ rate: 3 });
       expect(store.runLookbackLevel()).toBe('custom');
-      // The picker writes a level as the two fields, so Save config carries it.
-      store.params.set('/lookback/enabled', true);
+      // The picker writes a level as its rate, so Save config carries it.
       store.params.set('/lookback/rate', 0.5);
       expect(store.lookbackLevel()).toBe('light');
       expect(JSON.parse(store.params.saveText()).params.lookback).toMatchObject({ rate: 0.5 });
@@ -958,24 +952,19 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
     });
   });
 
-  it('lookback.enabled off from a file is Off: look-back at rate 0 with its Final settle', async () => {
+  it('lookback.rate 0 from a file is Off: look-back at rate 0 with its Final settle', async () => {
     const { client } = manualClient();
     let begun = 0;
     await createRoot(async (dispose) => {
       const store = make({ ...feed(), begin: () => (begun++, true) }, client);
       store.params.load(
-        readConfig(
-          JSON.stringify({ params: { lookback: { enabled: false, rate: 2 } } }),
-          'a.json',
-        ) as LoadedConfig,
+        readConfig(JSON.stringify({ params: { lookback: { rate: 0 } } }), 'a.json') as LoadedConfig,
       );
-      expect(store.lookback()).toBe(false);
       expect(store.lookbackLevel()).toBe('off');
       await store.start();
-      // Sent as asked (the engine runs it at rate 0), and the run has look-back: its worker,
+      // Sent as asked, and the run has look-back: its worker,
       // its Final settle and the slow loop's options of every level.
-      expect(layerOf(client, 0).lookback).toEqual({ enabled: false, rate: 2 });
-      expect(store.runRequest()!.overridden).not.toHaveProperty('/lookback/enabled');
+      expect(layerOf(client, 0).lookback).toEqual({ rate: 0 });
       expect(cellsOf(client, 0).lookback).toBe(true);
       expect(begun).toBe(1);
       expect(store.lookbackRun()).toBe(true);
@@ -985,32 +974,26 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       store.params.clear();
       store.setLookbackLevel('off');
       await store.start();
-      expect(layerOf(client, 1).lookback).toEqual({ enabled: true, rate: 0 });
-      const { lookback: _a, ...disabled } = layerOf(client, 0) as Record<string, unknown>;
-      const { lookback: _b, ...off } = layerOf(client, 1) as Record<string, unknown>;
-      expect(disabled).toEqual(off);
+      expect(layerOf(client, 1)).toEqual(layerOf(client, 0));
       expect({ ...cellsOf(client, 1), session: 0 }).toEqual({ ...cellsOf(client, 0), session: 0 });
       dispose();
     });
   });
 
-  it('lookback.enabled off is Off over either default: a recording and a live stream run at rate 0', async () => {
+  it('lookback.rate 0 from a file is Off over either default: a recording and a live stream run at rate 0', async () => {
     for (const live of [false, true]) {
       const { client } = manualClient();
       await createRoot(async (dispose) => {
         const store = make(feed(), client, live);
         store.params.load(
           readConfig(
-            JSON.stringify({ params: { lookback: { enabled: false } } }),
+            JSON.stringify({ params: { lookback: { rate: 0 } } }),
             'a.json',
           ) as LoadedConfig,
         );
         expect(store.lookbackLevel(), String(live)).toBe('off');
         await store.start();
-        expect(layerOf(client).lookback, String(live)).toEqual({
-          enabled: false,
-          rate: live ? 1 : 0,
-        });
+        expect(layerOf(client).lookback, String(live)).toEqual({ rate: 0 });
         expect(store.lookbackRun(), String(live)).toBe(true);
         expect(store.runLookbackLevel(), String(live)).toBe('off');
         expect(store.runLookbackRate(), String(live)).toBe(0);
@@ -1025,12 +1008,11 @@ describe('pipeline store: look-back and Final settle are the default (no Refine 
       const store = make(feed(), client);
       store.forceLookbackOff('Set by the page address.');
       store.setLookbackLevel('thorough');
-      store.params.set('/lookback/enabled', true);
-      expect(store.lookback()).toBe(false);
+      store.params.set('/lookback/rate', 2);
       expect(store.lookbackLevel()).toBe('off');
       expect(store.lookbackForcedOff()).toBe('Set by the page address.');
       await store.start();
-      expect(layerOf(client).lookback?.enabled).toBe(false);
+      expect(layerOf(client).lookback?.rate).toBe(0);
       expect(cellsOf(client).lookback).toBe(true);
       expect(store.lookbackRun()).toBe(true);
       expect(store.runLookbackLevel()).toBe('off');
@@ -1290,7 +1272,6 @@ describe('pipeline store: the Discover visit-rate readout', () => {
               dueTiles: 5,
               earned: read * 0.05,
               target: 0.0375,
-              holdFloor: 0.025,
               yieldSlow: 0.01,
             },
           };

@@ -430,7 +430,7 @@ export function motionChoiceRecord(
 
 /**
  * The fixed work per Discover frame of a frame-indexed run (`work.per_frame`): every observed frame
- * earns `visit_rate` ordinary visits (the cap is the target, `visit_cap_ratio` 1) and `lookback_rate`
+ * earns `visit_rate` ordinary visits (the params' target times the field's area factor) (the cap is the target, `visit_cap_ratio` 1) and `lookback_rate`
  * look-back frames, handed out at batch ends on `visit_slots` slots and `lookback_lanes` look-back
  * workers; a visit applies `visit_apply_lag_frames` and a look-back answer
  * `lookback_apply_lag_frames` after its hand-out; a flat-field map is in force `flat_apply_lag_frames`
@@ -773,9 +773,8 @@ export interface RunRecordSources {
     flatEnabled(): boolean;
     discover(): boolean;
     residual(): boolean;
-    lookback(): boolean;
-    /** Look-back actually ran in the current run (a blocked source or an Apply run has none). */
-    lookbackRun?(): boolean;
+    /** Look-back (its workers and the Final settle) ran in the current run, at any level: a blocked source or an Apply run has none. */
+    lookbackRun(): boolean;
     /** The current run is repeatable (`RunCells.repeatable`). */
     repeatableRun?(): boolean;
     /** Where the current repeatable run lost its guarantee in the frame worker. */
@@ -783,7 +782,7 @@ export interface RunRecordSources {
     finalSettleLevel(): string;
     /** The Look-back level the run started with, as set (`LookbackLevelOrCustom`; `lookbackRun` says whether it ran). */
     lookbackLevel(): string;
-    /** The rate Discover's look-back ran at (`lookback.rate`; 0 with `lookback.enabled` off). */
+    /** The rate Discover's look-back ran at (`lookback.rate`; 0: none). */
     lookbackRate(): number;
     paceFps(): number;
     smoothPlayback(): boolean;
@@ -983,13 +982,11 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       flat_field: p.flatEnabled(),
       discovery: p.discover(),
       residual_preview: p.residual(),
-      lookback: p.lookback(),
       // Whether the run had look-back (its workers and the Final settle) at all, at any level:
       // not an Apply run, a live stream without factors or a source that cannot be re-read.
-      lookback_ran: p.lookbackRun ? p.lookbackRun() : p.lookback(),
-      // The level the run started with, like `lookback` (`lookback_ran` says whether it ran): the
-      // one set, else the source kind's default level (`lookback` off reads as Off); the rate is
-      // the one Discover's look-back ran at (0 with `lookback` off).
+      lookback_ran: p.lookbackRun(),
+      // The level the run started with (`lookback_ran` says whether it ran): the one set, else the
+      // source kind's default level; the rate is the one Discover's look-back ran at (0: none).
       lookback_level: p.lookbackLevel(),
       lookback_rate: p.lookbackRate(),
       // How Discover's work was scheduled: `frame-indexed` (a recording: fixed work per frame in a
@@ -1098,7 +1095,12 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       pool: 1 + (pool?.workers ?? 0),
       visit_workers: src.visitWorkers(),
       per_frame: p.repeatableRun?.()
-        ? perFrameWork(runParamsNow?.params.discover.visit.target ?? null, p.lookbackRate())
+        ? perFrameWork(
+            src.trace.visitRate()?.schedule_params?.target ??
+              runParamsNow?.params.discover.visit.target ??
+              null,
+            p.lookbackRate(),
+          )
         : null,
     },
     visitRate: src.trace.visitRate(),
@@ -1141,8 +1143,7 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
 export interface AppliedSettings {
   flatField?: boolean;
   discover?: boolean;
-  lookback?: boolean;
-  /** The Look-back level (a known level only; a `custom` record gives `lookback` and `lookbackRate`). */
+  /** The Look-back level (a known level only; a `custom` record gives `lookbackRate`). */
   lookbackLevel?: LookbackLevel;
   /** A `custom` level's rate, look-back frames per Discover frame. */
   lookbackRate?: number;
@@ -1156,7 +1157,7 @@ export interface AppliedSettings {
   lookbackPoolPlanned?: number;
   /**
    * The record says Refine ran (`settings.refine_runs` above 0, or a `refine` stage run). The replay
-   * has no Refine run: look-back and the Final settle cover it, so `lookback` is forced on.
+   * has no Refine run: look-back and the Final settle cover it.
    */
   refineUsed?: boolean;
 }
@@ -1185,7 +1186,6 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
   };
   bool('flat_field', 'flatField');
   bool('discovery', 'discover');
-  bool('lookback', 'lookback');
   // Keys of settings the app does not have are ignored: Background settle's
   // (`settle_during_discover`, `settle_ceiling_per_live_frame`, `background_settle`, `settle_cap`,
   // `settle_yield_frames`, `need_first`) and the Speed block's (`repeatable`, `speed_mode`,
@@ -1196,15 +1196,17 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
     if (pool && typeof pool === 'object' && finite(pool.planned_S))
       out.lookbackPoolPlanned = pool.planned_S;
   }
-  // A known level is restored as itself; a custom one as look-back on at its rate.
+  // A known level is restored as itself; a custom one at its rate.
   if (
     typeof o.lookback_level === 'string' &&
     Object.prototype.hasOwnProperty.call(LOOKBACK_LEVELS, o.lookback_level)
   )
     out.lookbackLevel = o.lookback_level as LookbackLevel;
   else if (o.lookback_level === 'custom' && finite(o.lookback_rate)) {
-    out.lookback = true;
     out.lookbackRate = o.lookback_rate;
+  } else if (o.lookback_level === undefined && o.lookback === false) {
+    // A record with no level and `settings.lookback` false (its look-back switch) ran at rate 0.
+    out.lookbackLevel = 'off';
   } else if (o.lookback_level === undefined && o.lookback === true && finite(resolvedRate)) {
     // A record with no level ran look-back at its params' rate: restored as set, so the source
     // kind's default does not replace it.
@@ -1223,8 +1225,6 @@ export function settingsFromRecord(rec: unknown): AppliedSettings | null {
     stages.some((x) => (x as Record<string, unknown> | null)?.stage === 'refine')
   )
     out.refineUsed = true;
-  // Look-back with its Final settle covers what a Refine run did: keep it on for such a record.
-  if (out.refineUsed) out.lookback = true;
   return out;
 }
 

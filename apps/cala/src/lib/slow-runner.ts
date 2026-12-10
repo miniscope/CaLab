@@ -172,7 +172,7 @@ export interface SlowLoopLike {
   setVisitSchedule(capAtTarget: boolean): void;
   /** The schedule's parameters (`visitRateCounters`' `schedule`; empty: none). */
   visitSchedule(): Float64Array | number[];
-  /** `[rate, credit, frames, visits, cappedFrames, dueTiles, earned, target, holdFloor, auto, rung, yieldSlow, yieldFast, fedVisits, fedNew, rungChanges]` (`visitRateCounters`). */
+  /** `[rate, credit, frames, visits, cappedFrames, dueTiles, earned, target, auto, rung, yieldSlow, yieldFast, fedVisits, fedNew, rungChanges]` (`visitRateCounters`). */
   visitRateStats(): Float64Array | number[];
   /** Parallel visits (used only with visit workers). */
   takeJob(): Uint8Array | undefined;
@@ -478,7 +478,7 @@ export class SlowRunner {
   private lbOn = false;
   /** Stream frames the slow loop has seen in Discover (a look-back request on factors carries it). */
   private lbAt = 0;
-  /** Discover's look-back rate, re-read frames per observed frame (0 with `lookback.enabled` off). */
+  /** Discover's look-back rate, re-read frames per observed frame (0: none). */
   private lbRate = 0;
   /** Look-back frames Discover's observed frames earned at `lbRate` (`LookbackStatus.earned`). */
   private lbEarned = 0;
@@ -1001,8 +1001,7 @@ export class SlowRunner {
         this.settleRate = run.settleVisitRate ?? 0;
         this.run = 1;
         this.lbOn = lookback;
-        const lbParams = lookback ? runParams(params).params.lookback : null;
-        this.lbRate = lbParams?.enabled ? lbParams.rate : 0;
+        this.lbRate = lookback ? runParams(params).params.lookback.rate : 0;
         this.factorOn = this.init.factorSettle === true;
         this.factorFile = run.factorFile === true && this.lbOn;
         if (this.lbOn && !this.lbPort) this.lbError = 'The look-back worker is not connected.';
@@ -1281,7 +1280,7 @@ export class SlowRunner {
           const traces = msg.traces.subarray(i * msg.cells, (i + 1) * msg.cells);
           const background = bg?.subarray(i * nb, (i + 1) * nb);
           // The stream index records the frame's held-out decision for look-back (the loop
-          // always has look-back in its params, at rate 0 with `lookback.enabled` off).
+          // always has look-back in its params, at rate 0 for the level Off).
           const stream = msg.start + i;
           const t0 = this.dt ? this.now() : 0;
           const ok = loop.observe(frame, msg.version, traces, background, stream);

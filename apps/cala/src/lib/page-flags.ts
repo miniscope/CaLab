@@ -42,7 +42,7 @@ export interface PageFlags {
   /** `?noqc`: no online quality control. */
   noqc: boolean;
   /**
-   * `?lookback=0`: `lookback.enabled` held off for every start (`forceLookbackOff`): the Look-back
+   * `?lookback=0`: `lookback.rate` held at 0 for every start (`forceLookbackOff`): the Look-back
    * level Off, so Discover's look-back reads nothing; the Final settle runs.
    */
   lookbackOff: boolean;
