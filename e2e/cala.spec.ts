@@ -403,6 +403,8 @@ test('Cala: long-session cell overview stays compact and navigates beyond retain
         discovering: false,
         forwardedFrames: 0,
         droppedFrames: 0,
+        forwardWaits: 0,
+        forwardWaitMs: 0,
         slowFrame: 0,
         qcOn: false,
       },
