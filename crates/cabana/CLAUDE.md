@@ -37,6 +37,9 @@ Bindings: `js.rs` and `js_preprocess.rs` (WASM, `jsbindings`, default) and `py_a
 `tests/auroc_parity.rs`, `tests/wasm-auroc-parity.mjs` and `python/tests/test_cabana_auroc.py`, rewritten by
 `cargo run --example auroc_fixture`), and the PETH: `tests/fixtures/peth.json`, `tests/peth_parity.rs`,
 `tests/wasm-peth-parity.mjs` and `python/tests/test_cabana_peth.py`, rewritten by `cargo run --example peth_fixture`.
+The CaBaNA framework is the reference for methods: `tests/fixtures/framework.json` is written by the framework
+(`scripts/export_calab_fixture.py` on its `backend-framework` branch; the commit is in the file) and `tests/framework_parity.rs`
+checks the port's defaults and split-half stability against it. Never edit it by hand: change the framework, then regenerate it.
 The auROC bindings are `js_auroc.rs` and `py_auroc.rs`; the PETH bindings are `js_peth.rs` and `py_peth.rs`.
 The WASM `placeCells`, `aurocCells` and `peth` take an optional last `onProgress(done, total)` (see `js_util::progress_hook`); it never changes a result, and the app cancels by terminating its worker.
 
