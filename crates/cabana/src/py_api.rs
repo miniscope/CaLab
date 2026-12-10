@@ -372,6 +372,11 @@ impl PlaceCells {
     fn sigma_cm(&self) -> f64 {
         self.0.sigma_cm
     }
+    /// How the smoothing width was set.
+    #[getter]
+    fn smooth_note(&self) -> String {
+        self.0.smooth_note.clone()
+    }
     /// Smallest shift of the null plan, s, as the rule chose it.
     #[getter]
     fn min_shift_s(&self) -> f64 {

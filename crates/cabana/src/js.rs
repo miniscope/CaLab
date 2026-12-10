@@ -195,6 +195,11 @@ impl PlaceCells {
     pub fn sigma_cm(&self) -> f64 {
         self.0.sigma_cm
     }
+    /// How the smoothing width was set.
+    #[wasm_bindgen(getter, js_name = smoothNote)]
+    pub fn smooth_note(&self) -> String {
+        self.0.smooth_note.clone()
+    }
     /// Shuffles run.
     #[wasm_bindgen(getter, js_name = nShuffles)]
     pub fn n_shuffles(&self) -> u32 {

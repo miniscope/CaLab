@@ -31,9 +31,10 @@ use crate::metrics::fields::{place_fields, PlaceField};
 use crate::metrics::{map_correlation, skaggs_information};
 use crate::nullplan::timescale::{min_shift, neural_time, state_time, MinShift};
 use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
-use crate::params::{CabanaParams, Correction, Place, PlaceRule, StabilitySplit};
+use crate::params::{CabanaParams, Correction, Place, PlaceRule, SmoothRule, StabilitySplit};
 use crate::rng::{stream, StreamKind};
 use crate::shuffle::{run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic};
+use crate::smoothing::{heldout_scores, CANDIDATES_BINS, N_FOLDS};
 use crate::stats::Tail;
 
 /// The analysis id that keys the place-cell null plan. The browser app, Python
@@ -333,6 +334,8 @@ pub struct PlaceResult {
     pub analysis: u32,
     /// Smoothing width used, cm.
     pub sigma_cm: f64,
+    /// How the smoothing width was set.
+    pub smooth_note: String,
     /// Bin size of the grid, cm (`preprocess.grid.bin_cm`).
     pub bin_cm: f64,
     /// Bins of the grid along x and along y; a map is `ny` rows of `nx`.
@@ -380,6 +383,47 @@ pub struct PlaceResult {
     pub fields: Vec<Vec<PlaceField>>,
 }
 
+/// The smoothing width of the place maps, cm, and a line on how it was set.
+fn place_smoothing(
+    input: &PlaceInput<'_>,
+    place: &Place,
+    bin_cm: f64,
+) -> Result<(f64, String), PlaceError> {
+    let fixed = place.smooth_sigma_cm;
+    if place.smooth_rule == SmoothRule::Fixed {
+        return Ok((fixed, format!("{fixed} cm, fixed")));
+    }
+    let grid = Grid::new(input.arena, bin_cm).map_err(PlaceError::Grid)?;
+    let labels = frame_labels(&grid, input.x_cm, input.y_cm, input.moving);
+    match heldout_scores(
+        input.activity,
+        input.n_cells,
+        &labels,
+        &grid,
+        input.fs_hz,
+        place.min_occupancy_s,
+        &CANDIDATES_BINS,
+    ) {
+        Ok(h) => {
+            let pick = h.one_se();
+            let best = h.best();
+            let sigma = CANDIDATES_BINS[pick] * grid.bin_cm;
+            Ok((
+                sigma,
+                format!(
+                    "{sigma} cm ({} bins): the smallest of 0 to 4 bins within one standard \
+                     error of the best held-out score ({} bins), {N_FOLDS} blocks",
+                    CANDIDATES_BINS[pick], CANDIDATES_BINS[best]
+                ),
+            ))
+        }
+        Err(why) => Ok((
+            fixed,
+            format!("{fixed} cm, fixed: no held-out score ({why})"),
+        )),
+    }
+}
+
 /// The smallest shift of the place-cell null. The autocorrelation rule reads
 /// the frames that count (moving, inside the grid), the neural signal of every
 /// cell and the indicator of every bin, as the CaBaNA framework's place-cell
@@ -408,8 +452,8 @@ pub fn analyze(
 ) -> Result<PlaceResult, PlaceError> {
     check(input)?;
     let place = &params.place;
-    let sigma_cm = place.smooth_sigma_cm;
     let bin_cm = params.preprocess.grid.bin_cm;
+    let (sigma_cm, smooth_note) = place_smoothing(input, place, bin_cm)?;
     let stat = PlaceStatistic::new(input, place, bin_cm, sigma_cm)?;
     if place.correction == Correction::MaxStat {
         return Err(PlaceError::Input(
@@ -484,6 +528,7 @@ pub fn analyze(
     Ok(PlaceResult {
         analysis,
         sigma_cm,
+        smooth_note,
         bin_cm,
         grid_nx: stat.grid().nx,
         grid_ny: stat.grid().ny,

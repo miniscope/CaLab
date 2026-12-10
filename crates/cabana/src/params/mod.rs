@@ -265,10 +265,17 @@ pub struct Place {
         extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub min_occupancy_s: f64,
-    /// Standard deviation of the Gaussian that smooths every rate map, in
+    /// How the width of the Gaussian that smooths every rate map is set.
+    #[schemars(
+        title = "Smoothing rule",
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
+    )]
+    pub smooth_rule: SmoothRule,
+    /// Standard deviation of the Gaussian that smooths every rate map under
+    /// the fixed rule, and under the held-out rule when it cannot score, in
     /// cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
     #[schemars(
-        title = "Smoothing width",
+        title = "Fixed smoothing width",
         range(min = 0.0),
         extend("x-unit" = "cm", "x-level" = "main", "x-changes-test" = true)
     )]
@@ -322,6 +329,7 @@ impl Default for Place {
     fn default() -> Self {
         Self {
             min_occupancy_s: 0.05,
+            smooth_rule: SmoothRule::HeldOut,
             smooth_sigma_cm: 3.0,
             stability_split: StabilitySplit::FirstSecondHalf,
             stability_block_s: 30.0,
@@ -331,6 +339,20 @@ impl Default for Place {
             min_field_area_cm2: 12.5,
         }
     }
+}
+
+/// How the width of the place maps' smoothing is set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SmoothRule {
+    /// From held-out data, as the CaBaNA framework does: of 0 to 4 bins, the
+    /// smallest width whose held-out score is within one standard error of
+    /// the best. The results report the chosen width.
+    #[schemars(title = "From held-out data")]
+    HeldOut,
+    /// `smooth_sigma_cm` for every session.
+    #[schemars(title = "Fixed")]
+    Fixed,
 }
 
 /// How the session is cut into two halves for the stability test.

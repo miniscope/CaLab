@@ -3,16 +3,17 @@
 //! `scripts/export_calab_fixture.py` (repo, branch and commit in its `source`).
 //! It holds the framework defaults the port mirrors (place, auROC, PETH, the minimum-shift rule,
 //! the corrections) and seeded cases with the framework's outputs: split-half stability (rate maps
-//! and correlations), autocorrelation times, the max-statistic correction and smoothed rate
-//! maps.
+//! and correlations), autocorrelation times, the max-statistic correction, smoothed rate maps and
+//! held-out smoothing scores.
 
-use calab_cabana::kernels::grid::Arena;
+use calab_cabana::kernels::grid::{Arena, Grid};
 use calab_cabana::kernels::ratemap::OccupancyMap;
 use calab_cabana::kernels::smooth::Kernel;
 use calab_cabana::nullplan::timescale::{autocorrelation_time, neural_time, state_time};
 use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
 use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_STABILITY};
 use calab_cabana::shuffle::ShiftStatistic;
+use calab_cabana::smoothing::{heldout_scores, CANDIDATES_BINS};
 use calab_cabana::stats::{max_stat_p, Tail};
 use serde_json::Value;
 
@@ -273,4 +274,81 @@ fn smoothed_rate_maps_reproduce_the_framework() {
             );
         }
     }
+}
+
+/// The `place_session` case: a walk on a grid of 1 cm bins, with its moving
+/// mask and cells.
+struct PlaceSession {
+    nx: usize,
+    ny: usize,
+    fs: f64,
+    labels: Vec<i64>,
+    moving: Vec<u8>,
+    rows: Vec<Vec<f64>>,
+}
+
+impl PlaceSession {
+    fn read(c: &Value) -> Self {
+        Self {
+            nx: c["nx"].as_u64().unwrap() as usize,
+            ny: c["ny"].as_u64().unwrap() as usize,
+            fs: c["fs_hz"].as_f64().unwrap(),
+            labels: ints(&c["labels"]),
+            moving: ints(&c["moving"]).iter().map(|&v| v as u8).collect(),
+            rows: c["activity"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(floats)
+                .collect(),
+        }
+    }
+
+    fn arena(&self) -> Arena {
+        Arena {
+            x_min_cm: 0.0,
+            x_max_cm: self.nx as f64,
+            y_min_cm: 0.0,
+            y_max_cm: self.ny as f64,
+        }
+    }
+}
+
+/// The scores add thousands of terms in another order, so they agree to
+/// 1e-9; the chosen width agrees exactly.
+#[test]
+fn heldout_smoothing_reproduces_the_framework() {
+    let f = fixture();
+    let c = &f["place_session"];
+    let p = PlaceSession::read(c);
+    assert_eq!(floats(&c["candidates_bins"]), CANDIDATES_BINS.to_vec());
+    let grid = Grid::new(p.arena(), 1.0).unwrap();
+    let counted: Vec<i32> = p
+        .labels
+        .iter()
+        .zip(&p.moving)
+        .map(|(&l, &m)| if m == 1 { l as i32 } else { -1 })
+        .collect();
+    let h = heldout_scores(
+        &p.rows.concat(),
+        p.rows.len(),
+        &counted,
+        &grid,
+        p.fs,
+        0.05,
+        &CANDIDATES_BINS,
+    )
+    .unwrap();
+    for (what, got, want) in [
+        ("mean", &h.mean, floats(&c["heldout_mean"])),
+        ("se", &h.se, floats(&c["heldout_se"])),
+    ] {
+        for (j, (g, w)) in got.iter().zip(&want).enumerate() {
+            assert!(
+                (g - w).abs() <= 1e-9 * w.abs(),
+                "{what}[{j}]: port {g}, framework {w}"
+            );
+        }
+    }
+    assert_eq!(h.one_se() as u64, c["pick"].as_u64().unwrap());
 }
