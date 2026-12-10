@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+## [2.26.0] - 2026-12-10
+
+Data sharing and a reorganised landing page. **Storage** (beta) shares recordings, behaviour, traces and results privately with the CaLab team: sign-in with a CAPTCHA, the server checks every share, new accounts start at 25 GB until the team approves their first share, and shares move to the lab server by themselves; Cala's Donate becomes **Share data** and the public DANDI route is gone. The landing page groups the apps by stage of analysis, with a Data sharing panel beside them, and every app header has **Back to CaLab**. Cala runs a recording on a frame-indexed schedule, so its results are the same at any speed and on any machine; **Playback speed** replaces the Speed control, a **Look-back level** sets how much Discover re-reads, every stage reads only the region always in view, Background settle is gone, and the setup page is organised by stage, with Spatial binning, a Miniscope Zero preset and a factors inspector (**Show factors**). CaDecon loads the sessions of a Cala Joint run together and fits its kernel only on each subset's valid window, with 8 subsets on every machine. **Results change:** Cala and CaDecon give different results from v2.25.0 on the same data. Cala's params are version 11; config files, project defaults and run files of version 10 still load. The database needs migrations `022`–`027` and the `share` edge function, applied by hand: the release does not apply them.
+
 ### Added
 
 - Landing page: **apps grouped by what they do**, in three numbered sections: 1 Find cells in one-photon calcium imaging (Cala), 2 Find the underlying neural activity in cells (CaTune, tagged Manual, and CaDecon, tagged Automatic), 3 Combine neural activity with behaviour (CaBaNA). Each card shows its input → output. A green **Data sharing** panel beside the sections leads to Storage, for every step. The "How the apps fit together" panel is gone.
