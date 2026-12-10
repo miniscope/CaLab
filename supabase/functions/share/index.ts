@@ -3,8 +3,13 @@
 // Backend for CaLab shares (docs/superpowers/specs/2026-12-08-calab-data-storage-design.md,
 // contract in docs/superpowers/plans/2026-12-08-calab-shares.md). The only
 // writer of `shares` (migration 022, via the service role) and the only holder
-// of the R2 keys: browsers and solaris only ever see presigned URLs. Files are
-// generic: nothing is decoded on the server.
+// of the R2 keys: browsers and solaris only ever see presigned URLs.
+//
+// Everything a client sends is checked here; the checks in the apps only give
+// feedback. `create` validates the form, `meta` included, against a fixed
+// schema. `finish` reads the size and the first bytes of every stored file and
+// refuses a file whose content does not match its extension (CONTENT_RULES).
+// Beyond those first bytes no file is decoded, and none is ever executed.
 //
 // POST JSON {action, ...}. Actions (client: packages/community/src/share-*.ts):
 //
@@ -44,8 +49,15 @@
 // objects; the follow-up purge on ingest_list does it all again once every
 // URL has expired (`objects_purged`, migration 023).
 //
-// create runs as one SQL call (share_create, migration 023) that checks every
+// create runs as one SQL call (share_create, migration 026) that checks every
 // limit under a lock and inserts, so parallel creates cannot overshoot.
+//
+// Anyone can sign in, so limits come in two tiers. An account is `approved`
+// once the CaLab team has approved one of its shares (admins always are);
+// until then it is `new`: a small storage and one open share, and all accounts
+// without an approved share together hold at most SHARE_NEW_POOL_BYTES. A create that takes
+// the bucket, or the new accounts' pool, past a share of its cap
+// (USAGE_ALERT_SHARES) mails the team.
 //
 // The handler is built from injected deps (createHandler) so tests run it
 // against in-memory fakes; the Deno.serve wiring at the bottom plugs in
@@ -142,6 +154,12 @@ export interface CompletedPart {
   etag: string;
 }
 
+/** A stored object's size in bytes and its first bytes. */
+export interface StoredHead {
+  size: number;
+  head: Uint8Array;
+}
+
 const KiB = 1024;
 const MiB = 1024 * KiB;
 const GiB = 1024 * MiB;
@@ -151,6 +169,14 @@ export const SHARE_MAX_BYTES = 500 * GiB;
 export const SHARE_USER_LIMIT_BYTES = 500 * GiB;
 export const SHARE_MAX_OPEN_PER_USER = 3;
 export const SHARE_GLOBAL_CAP_BYTES = 3 * TiB;
+/** Storage of an account before the team approved one of its shares. */
+export const SHARE_NEW_USER_LIMIT_BYTES = 25 * GiB;
+/** Open shares of such an account. */
+export const SHARE_NEW_USER_MAX_OPEN = 1;
+/** Bytes all such accounts may hold together. */
+export const SHARE_NEW_POOL_BYTES = 250 * GiB;
+/** Shares of a cap, in (0, 1]: a create that takes usage past one mails the team. */
+export const USAGE_ALERT_SHARES = [0.5, 0.8];
 export const SHARE_STALE_HOURS = 48;
 /** A share still `uploading` this long after create is deleted, active or not. */
 export const SHARE_UPLOAD_DEADLINE_HOURS = 168;
@@ -170,6 +196,12 @@ export const MAX_FILE_BYTES = PART_SIZE * MAX_PARTS;
 export const MAX_PARTS_PER_CALL = 100;
 export const MAX_FILES = 10000;
 export const MAX_META_BYTES = 16 * KiB;
+/** Longest short answer in `meta` (a name, a label), characters. */
+export const META_TEXT_MAX = 200;
+/** Longest long answer in `meta` (task details, analysis settings), characters. */
+export const META_LONG_TEXT_MAX = 4000;
+/** Bytes read from the start of a stored file to check its content (CONTENT_RULES). */
+export const SNIFF_BYTES = 4096;
 /** Lifetime of a part PUT URL (the client re-signs before expiry). */
 export const PUT_URL_EXPIRES_S = 15 * 60;
 /** Lifetime of a download (GET) URL. */
@@ -256,29 +288,62 @@ export interface ShareUser {
   isAdmin: boolean;
 }
 
+/** `new` until the CaLab team has approved one of the account's shares. */
+export type ShareTier = 'new' | 'approved';
+
+/** The limits of an account that is not approved yet. */
+export interface NewAccountLimits {
+  maxOpen: number;
+  userLimitBytes: number;
+  /** Bytes all new accounts may hold together. */
+  poolBytes: number;
+}
+
 /** The limits `createShare` checks, from the function's env. */
 export interface CreateLimits {
   maxOpen: number;
   userLimitBytes: number;
   globalCapBytes: number;
   maxCreatesPerDay: number;
+  /** Applied while the account is new; null: the full limits whatever the account (admins). */
+  newAccount: NewAccountLimits | null;
 }
 
-/** A created share's id, or the limit that refused it. */
+/**
+ * A created share's id with the bytes held after it (`total`: every share;
+ * `newTotal`: the new accounts' shares, null for an approved account), or the
+ * limit that refused it.
+ */
 export type CreateOutcome =
-  | { id: string }
-  | { reason: 'open'; open: number }
+  | { id: string; tier: ShareTier; total: number; newTotal: number | null }
+  | { reason: 'open'; open: number; tier: ShareTier }
   | { reason: 'daily'; count: number }
-  | { reason: 'user'; used: number }
+  | { reason: 'user'; used: number; tier: ShareTier }
+  | { reason: 'pool' }
   | { reason: 'global' };
+
+/** Usage that passed `share` of `cap`: the whole bucket, or the new accounts' pool. */
+export interface UsageAlert {
+  scope: 'bucket' | 'new-accounts';
+  /** The share of the cap that was passed, in (0, 1]. */
+  share: number;
+  used: number;
+  cap: number;
+}
 
 export interface ShareDb {
   /**
    * Check every limit and insert, atomically (one lock for all creates):
    * open shares < maxOpen, shares created in the last 24 h < maxCreatesPerDay,
    * user usage + declared <= userLimitBytes, total + declared <= globalCapBytes.
+   * For an account that is not approved, `newAccount` gives maxOpen and
+   * userLimitBytes, and the new accounts' usage + declared <= poolBytes.
    */
   createShare(row: NewShare, limits: CreateLimits): Promise<CreateOutcome>;
+  /** True once one of the user's shares is approved or backed up. */
+  isApproved(userId: string): Promise<boolean>;
+  /** declared_bytes of the shares, not rejected or deleted, of accounts that are not approved. */
+  newAccountsUsage(): Promise<number>;
   getShare(id: string): Promise<ShareRow | null>;
   /**
    * Update a share only while its status is one of `from`. Returns false
@@ -328,6 +393,8 @@ export interface ObjectStore {
   ): Promise<PresignedRequest>;
   /** Size in bytes, or null when the object does not exist. */
   head(key: string): Promise<number | null>;
+  /** Size and the first `bytes` bytes (fewer for a shorter object), or null when it does not exist. */
+  peek(key: string, bytes: number): Promise<StoredHead | null>;
   /** Idempotent: deleting a missing object is not an error. */
   delete(key: string): Promise<void>;
   /** Store an empty object (a declared 0-byte file; no URL is handed out for it). */
@@ -349,6 +416,11 @@ export interface ShareEnv {
   userLimitBytes: number;
   maxOpenPerUser: number;
   globalCapBytes: number;
+  /** Storage and open shares of an account that is not approved yet. */
+  newUserLimitBytes: number;
+  newMaxOpenPerUser: number;
+  /** Bytes all accounts that are not approved may hold together. */
+  newPoolBytes: number;
   /** An upload still `uploading` this many hours after its last activity is deleted. */
   staleUploadHours: number;
   /** ... and this many hours after create, whatever its activity. */
@@ -366,6 +438,8 @@ export interface ShareDeps {
   now?: () => number;
   /** Tell the CaLab team a share is ready for review (absent: no notification). */
   notify?: (row: ShareRow) => Promise<void>;
+  /** Tell the CaLab team that usage passed an alert threshold (absent: no alert). */
+  alert?: (alert: UsageAlert) => Promise<void>;
 }
 
 function positiveIntEnv(v: string | undefined, fallback: number): number {
@@ -388,6 +462,12 @@ export function readEnv(get: (k: string) => string | undefined): ShareEnv {
     userLimitBytes: positiveIntEnv(get('SHARE_USER_LIMIT_BYTES'), SHARE_USER_LIMIT_BYTES),
     maxOpenPerUser: positiveIntEnv(get('SHARE_MAX_OPEN_PER_USER'), SHARE_MAX_OPEN_PER_USER),
     globalCapBytes: positiveIntEnv(get('SHARE_GLOBAL_CAP_BYTES'), SHARE_GLOBAL_CAP_BYTES),
+    newUserLimitBytes: positiveIntEnv(
+      get('SHARE_NEW_USER_LIMIT_BYTES'),
+      SHARE_NEW_USER_LIMIT_BYTES,
+    ),
+    newMaxOpenPerUser: positiveIntEnv(get('SHARE_NEW_USER_MAX_OPEN'), SHARE_NEW_USER_MAX_OPEN),
+    newPoolBytes: positiveIntEnv(get('SHARE_NEW_POOL_BYTES'), SHARE_NEW_POOL_BYTES),
     staleUploadHours: positiveIntEnv(get('SHARE_STALE_HOURS'), SHARE_STALE_HOURS),
     uploadDeadlineHours: positiveIntEnv(
       get('SHARE_UPLOAD_DEADLINE_HOURS'),
@@ -401,12 +481,15 @@ export function readEnv(get: (k: string) => string | undefined): ShareEnv {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
+/**
+ * Origins allowed to call this function: the deployed sites only. Other
+ * origins (a preview deploy, or localhost for a function served locally)
+ * come from `SHARE_EXTRA_ORIGINS`.
+ */
 const DEFAULT_ALLOWED_ORIGINS = [
   'https://miniscope.github.io',
   'https://calab.miniscope.org',
   'https://dev.calab.miniscope.org',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
 ];
 
 export function allowedOrigins(env: ShareEnv): Set<string> {
@@ -519,6 +602,15 @@ export const formatBytes = (n: number): string =>
           ? `${(n / KiB).toFixed(1)} KiB`
           : `${n} B`;
 
+/**
+ * The largest of USAGE_ALERT_SHARES that usage passed going from `before` to
+ * `after` bytes of `cap` (below it before, at or above it after), or null.
+ */
+export function passedShare(before: number, after: number, cap: number): number | null {
+  const passed = USAGE_ALERT_SHARES.filter((t) => before < t * cap && after >= t * cap);
+  return passed.length > 0 ? Math.max(...passed) : null;
+}
+
 /** Whether `name` is an accepted file of `kind` (extension or whole-name allow-list). */
 export function fileAllowed(name: string, kind: ShareKind): boolean {
   const lower = name.toLowerCase();
@@ -549,7 +641,8 @@ const FILE_KEYS = new Set(['name', 'bytes', 'sha256', 'kind']);
 
 /**
  * Validate the declared files: names, sizes, hashes, kinds (each one of the
- * share's kinds) and the extension allow-list. Returns them and their total.
+ * share's kinds, each of those with at least one file) and the extension
+ * allow-list. Returns them and their total.
  */
 export function validateFiles(
   raw: unknown,
@@ -608,6 +701,9 @@ export function validateFiles(
     total += bytes as number;
   }
   if (total === 0) fail(400, 'the share is empty: every file has 0 bytes');
+  for (const k of kinds) {
+    if (!files.some((f) => f.kind === k)) fail(400, `kind ${k} is listed but no file has it`);
+  }
   if (total > maxBytes) {
     fail(
       413,
@@ -615,6 +711,142 @@ export function validateFiles(
     );
   }
   return { files, total };
+}
+
+/** The sections of the Storage form (`meta.data_types`). */
+export const DATA_TYPES = ['raw', 'behavior', 'analyzed'];
+/** What was extracted from the behavior video (`meta.behavior_measures`); as in `@calab/community`. */
+export const BEHAVIOR_MEASURES = [
+  'position',
+  'speed',
+  'head direction',
+  'pose keypoints',
+  'behavior labels',
+  'behavioral syllables',
+  'trial events',
+  'video only',
+];
+
+type MetaRule =
+  | { type: 'text'; max: number; clean: (s: string) => string }
+  /** A finite number in [min, max]; `open`: min itself is excluded. */
+  | { type: 'number'; min: number; max: number; open?: boolean; integer?: boolean }
+  | { type: 'bool' }
+  | { type: 'choices'; of: readonly string[] };
+
+const shortText = (max = META_TEXT_MAX): MetaRule => ({ type: 'text', max, clean: singleLine });
+const longText: MetaRule = { type: 'text', max: META_LONG_TEXT_MAX, clean: multiLine };
+const yesNo: MetaRule = { type: 'bool' };
+const int = (min: number, max: number): MetaRule => ({ type: 'number', min, max, integer: true });
+
+/**
+ * Every field `meta` may hold: the Storage form's sections and cala's in-app
+ * share (the recording's facts). Any other key is refused.
+ */
+export const META_RULES: Record<string, MetaRule> = {
+  data_types: { type: 'choices', of: DATA_TYPES },
+  // Raw imaging
+  indicator: shortText(),
+  species: shortText(),
+  brain_region: shortText(),
+  scope: shortText(),
+  fps: { type: 'number', min: 0, max: 1000, open: true },
+  pixel_size_um: { type: 'number', min: 0, max: 100, open: true },
+  depth_um: { type: 'number', min: 0, max: 10000 },
+  preparation: shortText(),
+  expression: shortText(),
+  led_power: shortText(),
+  gain: shortText(),
+  animal_id: shortText(),
+  session_label: shortText(),
+  ephys_simultaneous: yesNo,
+  // Behavior
+  behavior: shortText(),
+  behavior_measures: { type: 'choices', of: BEHAVIOR_MEASURES },
+  task: shortText(),
+  annotation_tool: shortText(),
+  task_details: longText,
+  timestamps_synced: yesNo,
+  // Analyzed data
+  analysis_tool: shortText(),
+  analysis_settings: longText,
+  deconvolved: yesNo,
+  deconvolution_method: shortText(),
+  curated: yesNo,
+  // cala's in-app share: the recording's facts
+  width: int(1, 16384),
+  height: int(1, 16384),
+  n_frames: int(1, 2147483647),
+  bytes_per_pixel: int(1, 2),
+  cala_version: shortText(64),
+  dataset_hash: shortText(128),
+};
+
+/** What a raw-imaging share must say about the recording. */
+export const RAW_REQUIRED = ['indicator', 'species', 'brain_region', 'scope', 'fps'];
+
+function metaValue(key: string, rule: MetaRule, v: unknown): unknown {
+  switch (rule.type) {
+    case 'text': {
+      if (typeof v !== 'string') return fail(400, `meta.${key} must be text`);
+      const t = rule.clean(v).trim();
+      if (t.length > rule.max) fail(400, `meta.${key} is longer than ${rule.max} characters`);
+      return t.length === 0 ? undefined : t;
+    }
+    case 'number': {
+      const ok =
+        typeof v === 'number' &&
+        Number.isFinite(v) &&
+        (rule.open ? v > rule.min : v >= rule.min) &&
+        v <= rule.max &&
+        (!rule.integer || Number.isInteger(v));
+      if (!ok) {
+        const range = `${rule.open ? '(' : '['}${rule.min}, ${rule.max}]`;
+        fail(400, `meta.${key} must be ${rule.integer ? 'an integer' : 'a number'} in ${range}`);
+      }
+      return v;
+    }
+    case 'bool':
+      if (typeof v !== 'boolean') fail(400, `meta.${key} must be true or false`);
+      return v;
+    case 'choices': {
+      const ok =
+        Array.isArray(v) &&
+        v.every((t) => typeof t === 'string' && rule.of.includes(t)) &&
+        new Set(v).size === v.length;
+      if (!ok) fail(400, `meta.${key} must list each of ${rule.of.join(', ')} at most once`);
+      return v;
+    }
+  }
+}
+
+/**
+ * Validate `meta` against META_RULES: known keys only, each of its type and
+ * range. Text is cleaned and trimmed; null and empty answers are dropped. A
+ * share with raw imaging (a `raw-imaging` file, or `raw` in `data_types`)
+ * must give RAW_REQUIRED. Returns the meta to store.
+ */
+export function validateMeta(raw: unknown, kinds: ShareKind[]): Record<string, unknown> {
+  if (raw === undefined || raw === null) raw = {};
+  if (!isObject(raw)) return fail(400, 'meta must be an object');
+  if (new TextEncoder().encode(JSON.stringify(raw)).length > MAX_META_BYTES) {
+    fail(413, `meta is larger than ${MAX_META_BYTES / KiB} kB`);
+  }
+  const meta: Record<string, unknown> = {};
+  for (const [key, v] of Object.entries(raw)) {
+    const rule = Object.hasOwn(META_RULES, key) ? META_RULES[key] : undefined;
+    if (!rule) return fail(400, `meta.${key} is not a known field`);
+    if (v === undefined || v === null) continue;
+    const value = metaValue(key, rule, v);
+    if (value !== undefined) meta[key] = value;
+  }
+  const dataTypes = (meta.data_types as string[] | undefined) ?? [];
+  if (kinds.includes('raw-imaging') || dataTypes.includes('raw')) {
+    for (const key of RAW_REQUIRED) {
+      if (meta[key] === undefined) fail(400, `meta.${key} is required for raw imaging`);
+    }
+  }
+  return meta;
 }
 
 const CREATE_KEYS = new Set([
@@ -647,24 +879,7 @@ export function validateCreate(
     fail(400, `app must be one of ${APPS.join(', ')}`);
   }
   const kinds = validateKinds(body.kinds);
-
-  let meta: Record<string, unknown> = {};
-  if (body.meta !== undefined && body.meta !== null) {
-    if (!isObject(body.meta)) fail(400, 'meta must be an object');
-    meta = body.meta as Record<string, unknown>;
-    if (new TextEncoder().encode(JSON.stringify(meta)).length > MAX_META_BYTES) {
-      fail(413, `meta is larger than ${MAX_META_BYTES / KiB} kB`);
-    }
-    // The frame rate (required by the forms for raw imaging) must be usable.
-    const fps = meta.fps;
-    if (
-      fps !== undefined &&
-      fps !== null &&
-      !(typeof fps === 'number' && Number.isFinite(fps) && fps > 0)
-    ) {
-      fail(400, 'meta.fps must be a positive number (frames per second)');
-    }
-  }
+  const meta = validateMeta(body.meta, kinds);
   if (body.rights_attested !== true) fail(400, 'rights_attested must be true');
   if (body.protocol_attested !== true) fail(400, 'protocol_attested must be true');
   if (body.terms_accepted !== true)
@@ -700,6 +915,110 @@ function reviewNote(body: Body): string | null {
     return fail(400, 'note must be text of at most 1000 characters');
   }
   return note;
+}
+
+// ---------------------------------------------------------------------------
+// File content
+// ---------------------------------------------------------------------------
+
+/** True if `b` holds `sig` (text as its char codes) at `offset`. */
+function hasBytes(b: Uint8Array, offset: number, sig: string | number[]): boolean {
+  const want = typeof sig === 'string' ? Array.from(sig, (c) => c.charCodeAt(0)) : sig;
+  return b.length >= offset + want.length && want.every((v, i) => b[offset + i] === v);
+}
+
+const HDF5_SIGNATURE = [0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a];
+/** HDF5 puts its signature at 0 or, after a user block, at 512, 1024, 2048, ... */
+const isHdf5 = (b: Uint8Array): boolean =>
+  [0, 512, 1024, 2048].some((offset) => hasBytes(b, offset, HDF5_SIGNATURE));
+
+/** Text: no NUL byte, or UTF-16 with a byte order mark. */
+const isText = (b: Uint8Array): boolean =>
+  hasBytes(b, 0, [0xff, 0xfe]) || hasBytes(b, 0, [0xfe, 0xff]) || !b.includes(0);
+
+/** Text whose first character (after a UTF-8 BOM and whitespace) opens an object or array. */
+function isJson(b: Uint8Array): boolean {
+  if (b.includes(0)) return false;
+  let i = hasBytes(b, 0, [0xef, 0xbb, 0xbf]) ? 3 : 0;
+  while (i < b.length && [0x20, 0x09, 0x0a, 0x0d].includes(b[i])) i++;
+  return b[i] === 0x7b || b[i] === 0x5b;
+}
+
+/** ISO base media boxes an MP4 can start with. */
+const MP4_FIRST_BOXES = ['ftyp', 'styp', 'moov', 'mdat', 'free', 'skip', 'wide'];
+/** Atoms a QuickTime movie can start with: those of MP4 and the preview atom. */
+const MOV_FIRST_BOXES = [...MP4_FIRST_BOXES, 'pnot'];
+
+/** Why the first bytes are not a zip archive the team can open, or null. */
+function zipProblem(b: Uint8Array): string | null {
+  // An archive without entries starts with its end record.
+  if (hasBytes(b, 0, 'PK\x05\x06')) return null;
+  if (!hasBytes(b, 0, 'PK\x03\x04')) return 'is not a zip archive';
+  // General purpose flag bit 0 of the first entry: encrypted.
+  if (b.length > 6 && (b[6] & 1) === 1) return 'is password protected; share it without a password';
+  return null;
+}
+
+const expect =
+  (what: string, ok: (b: Uint8Array) => boolean) =>
+  (b: Uint8Array): string | null =>
+    ok(b) ? null : `is not ${what}`;
+
+/**
+ * What the first SNIFF_BYTES of a stored file must look like, by file name
+ * ending (lower case): each rule returns why the content is refused, or null.
+ * An accepted extension without a rule (`.rhd`, `.smr`) is taken on its name
+ * and size alone. A matching start does not make a file safe to open: it
+ * keeps out content that is plainly something else than its name says.
+ */
+export const CONTENT_RULES: [ending: string, problem: (head: Uint8Array) => string | null][] = [
+  ['.calaraw.gz', expect('a gzip file', (b) => hasBytes(b, 0, [0x1f, 0x8b]))],
+  ['.avi', expect('an AVI video', (b) => hasBytes(b, 0, 'RIFF') && hasBytes(b, 8, 'AVI '))],
+  ['.tif', expect('a TIFF image', isTiff)],
+  ['.tiff', expect('a TIFF image', isTiff)],
+  ['.mkv', expect('a Matroska video', (b) => hasBytes(b, 0, [0x1a, 0x45, 0xdf, 0xa3]))],
+  ['.mp4', expect('an MP4 video', (b) => MP4_FIRST_BOXES.some((box) => hasBytes(b, 4, box)))],
+  ['.npy', expect('a NumPy array', (b) => hasBytes(b, 0, '\x93NUMPY'))],
+  ['.npz', zipProblem],
+  ['.zip', zipProblem],
+  ['.mov', expect('a QuickTime video', (b) => MOV_FIRST_BOXES.some((box) => hasBytes(b, 4, box)))],
+  ['.h5', expect('an HDF5 file', isHdf5)],
+  ['.nwb', expect('an HDF5 file', isHdf5)],
+  ['.slp', expect('a SLEAP file (HDF5)', isHdf5)],
+  // MAT-file level 5 and 7.3 both open with a text header; 7.3 is HDF5 from byte 512.
+  ['.mat', expect('a MAT-file (version 5 or 7.3)', (b) => hasBytes(b, 0, 'MATLAB ') || isHdf5(b))],
+  ['.pdf', expect('a PDF', isPdf)],
+  ['.abf', expect('an ABF recording', (b) => hasBytes(b, 0, 'ABF ') || hasBytes(b, 0, 'ABF2'))],
+  ['.json', expect('a JSON file', isJson)],
+  ['.boris', expect('a BORIS project (JSON)', isJson)],
+  ['.csv', expect('a text file', isText)],
+  ['.tsv', expect('a text file', isText)],
+  ['.txt', expect('a text file', isText)],
+  ['.md', expect('a text file', isText)],
+  ['.yaml', expect('a text file', isText)],
+];
+
+/** Classic TIFF (42) or BigTIFF (43), little or big endian. */
+function isTiff(b: Uint8Array): boolean {
+  return ['II*\0', 'MM\0*', 'II+\0', 'MM\0+'].some((sig) => hasBytes(b, 0, sig));
+}
+
+/** `%PDF-` within the first 1024 bytes (readers accept leading bytes). */
+function isPdf(b: Uint8Array): boolean {
+  const limit = Math.min(b.length, 1024) - 5;
+  for (let i = 0; i <= limit; i++) if (hasBytes(b, i, '%PDF-')) return true;
+  return false;
+}
+
+/**
+ * Why a stored file is refused for its content, or null: `head` is its first
+ * SNIFF_BYTES (all of a shorter file).
+ */
+export function contentProblem(name: string, head: Uint8Array): string | null {
+  const lower = name.toLowerCase();
+  const rule = CONTENT_RULES.find(([ending]) => lower.endsWith(ending));
+  const problem = rule ? rule[1](head) : null;
+  return problem === null ? null : `${name} ${problem}`;
 }
 
 // ---------------------------------------------------------------------------
@@ -774,6 +1093,22 @@ export function downloadQuery(name: string): Record<string, string> {
     'response-content-disposition': `attachment; filename="${name}"`,
     'response-content-type': 'application/octet-stream',
   };
+}
+
+/** The first `max` bytes of a response body (all of a shorter one); the rest is not read. */
+export async function readPrefix(res: Response, max: number): Promise<Uint8Array> {
+  const out = new Uint8Array(max);
+  let size = 0;
+  const reader = res.body?.getReader();
+  while (reader && size < max) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const take = value.subarray(0, max - size);
+    out.set(take, size);
+    size += take.byteLength;
+  }
+  await reader?.cancel().catch(() => {});
+  return out.subarray(0, size);
 }
 
 /** Read a request body as text, refusing more than `max` bytes without reading them all. */
@@ -947,17 +1282,36 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
 
   // ── limits ───────────────────────────────────────────────────────────────
 
+  /** The limits of a new account: never above the full ones. */
+  const newAccountLimits = (): NewAccountLimits => ({
+    maxOpen: Math.min(env.newMaxOpenPerUser, env.maxOpenPerUser),
+    userLimitBytes: Math.min(env.newUserLimitBytes, env.userLimitBytes),
+    poolBytes: env.newPoolBytes,
+  });
+
+  /**
+   * What applies to the caller: `new_pool_free` is what all new accounts
+   * together may still add (null for an approved account), `full_user_limit`
+   * the storage of an approved account.
+   */
   async function limits(user: ShareUser): Promise<Body> {
-    const [openUsed, userUsed, total] = await Promise.all([
+    const [openUsed, userUsed, total, approved, newUsed] = await Promise.all([
       db.countOpenByUser(user.id),
       db.userUsage(user.id),
       db.totalUsage(),
+      user.isAdmin ? Promise.resolve(true) : db.isApproved(user.id),
+      db.newAccountsUsage(),
     ]);
+    const fresh = newAccountLimits();
+    const userLimit = approved ? env.userLimitBytes : fresh.userLimitBytes;
     return {
-      max_share_bytes: env.maxBytes,
-      open_max: env.maxOpenPerUser,
+      tier: approved ? 'approved' : 'new',
+      max_share_bytes: Math.min(env.maxBytes, userLimit),
+      open_max: approved ? env.maxOpenPerUser : fresh.maxOpen,
       open_used: openUsed,
-      user: { limit: env.userLimitBytes, used: userUsed },
+      user: { limit: userLimit, used: userUsed },
+      full_user_limit: env.userLimitBytes,
+      new_pool_free: approved ? null : Math.max(0, fresh.poolBytes - newUsed),
       global_free: Math.max(0, env.globalCapBytes - total),
       global_cap: env.globalCapBytes,
       global_used: total,
@@ -966,13 +1320,30 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
 
   // ── create ───────────────────────────────────────────────────────────────
 
+  /** Mail the team for each cap whose alert threshold this create passed. Never throws. */
+  async function alertUsage(
+    scope: UsageAlert['scope'],
+    used: number,
+    added: number,
+    cap: number,
+  ): Promise<void> {
+    const share = passedShare(used - added, used, cap);
+    if (share === null || !deps.alert) return;
+    try {
+      await deps.alert({ scope, share, used, cap });
+    } catch (e) {
+      console.error('share usage alert failed:', e instanceof Error ? e.message : e);
+    }
+  }
+
   async function create(body: Body, user: ShareUser): Promise<Body> {
     const share = validateCreate(body, env.maxBytes);
     const total = share.declared_bytes;
     const email = user.email?.trim() ?? '';
+    const fresh = newAccountLimits();
 
     // Every limit is checked in the same locked SQL call as the insert, so
-    // parallel creates cannot overshoot.
+    // parallel creates cannot overshoot. It also decides the tier.
     const outcome = await db.createShare(
       {
         ...share,
@@ -985,14 +1356,24 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
         userLimitBytes: env.userLimitBytes,
         globalCapBytes: env.globalCapBytes,
         maxCreatesPerDay: env.maxCreatesPerDay,
+        newAccount: user.isAdmin ? null : fresh,
       },
     );
-    if ('id' in outcome) return { share_id: outcome.id };
+    if ('id' in outcome) {
+      await alertUsage('bucket', outcome.total, total, env.globalCapBytes);
+      if (outcome.newTotal !== null) {
+        await alertUsage('new-accounts', outcome.newTotal, total, fresh.poolBytes);
+      }
+      return { share_id: outcome.id };
+    }
+    const later = `the full ${formatBytes(env.userLimitBytes)} and ${env.maxOpenPerUser} shares at a time open once the CaLab team has approved your first share`;
     switch (outcome.reason) {
       case 'open':
         return fail(
           429,
-          `you already have ${outcome.open} share(s) uploading or awaiting review; at most ${env.maxOpenPerUser} at a time`,
+          outcome.tier === 'new' && fresh.maxOpen < env.maxOpenPerUser
+            ? `you already have ${outcome.open} share(s) uploading or awaiting review; a new account has ${fresh.maxOpen} at a time (${later})`
+            : `you already have ${outcome.open} share(s) uploading or awaiting review; at most ${env.maxOpenPerUser} at a time`,
         );
       case 'daily':
         return fail(
@@ -1002,7 +1383,14 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       case 'user':
         return fail(
           507,
-          `this share (${formatBytes(total)}) does not fit your storage: ${formatBytes(outcome.used)} of ${formatBytes(env.userLimitBytes)} used`,
+          outcome.tier === 'new' && fresh.userLimitBytes < env.userLimitBytes
+            ? `this share (${formatBytes(total)}) does not fit a new account's storage: ${formatBytes(outcome.used)} of ${formatBytes(fresh.userLimitBytes)} used (${later})`
+            : `this share (${formatBytes(total)}) does not fit your storage: ${formatBytes(outcome.used)} of ${formatBytes(env.userLimitBytes)} used`,
+        );
+      case 'pool':
+        return fail(
+          507,
+          'CaLab is reviewing many first shares right now, so new accounts cannot add more; please try again in a few days',
         );
       default:
         return fail(507, 'CaLab storage is full right now; please try again in a few days');
@@ -1149,6 +1537,26 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     return parts;
   }
 
+  /**
+   * The stored file as declared: its size, and its first bytes matching its
+   * extension (CONTENT_RULES). 422 when missing or of another size, 415 when
+   * the content is something else.
+   */
+  async function checkStored(row: ShareRow, file: ShareFile): Promise<void> {
+    const stored = await store.peek(objectKey(row.id, file.name), SNIFF_BYTES);
+    if (stored === null) return fail(422, `${file.name} has not been uploaded`);
+    if (stored.size !== file.bytes) {
+      fail(422, `${file.name} is ${stored.size} bytes, declared ${file.bytes}`);
+    }
+    const problem = contentProblem(file.name, stored.head);
+    if (problem !== null) {
+      fail(
+        415,
+        `${problem}; delete this share and send the file under its real type, or leave it out`,
+      );
+    }
+  }
+
   async function uploadComplete(body: Body, user: ShareUser): Promise<Body> {
     const { row, file } = await loadUploading(body, user);
     const uploadId = uploadIdField(body);
@@ -1178,9 +1586,8 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       );
     }
     await db.releaseUpload(row.id, file.name, uploadId);
-    const size = await store.head(key);
-    if (size !== file.bytes)
-      fail(422, `${file.name} is ${size ?? 0} bytes, declared ${file.bytes}`);
+    // Early word on a wrong file; `finish` checks every file again.
+    await checkStored(row, file);
     return {};
   }
 
@@ -1188,14 +1595,11 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     const row = await loadOwned(body, user);
     if (row.status === 'uploaded') return { status: 'uploaded' }; // idempotent retry
     requireStatus(row, ['uploading']);
-    // In batches, stopping at the first batch with a missing or wrong file.
+    // Every stored file, whatever upload_complete saw: in batches, stopping
+    // at the first batch with a missing or wrong file.
     for (let i = 0; i < row.files.length; i += STORE_CONCURRENCY) {
       const batch = row.files.slice(i, i + STORE_CONCURRENCY);
-      const sizes = await Promise.all(batch.map((f) => store.head(objectKey(row.id, f.name))));
-      batch.forEach((f, j) => {
-        if (sizes[j] === null) fail(422, `${f.name} has not been uploaded`);
-        if (sizes[j] !== f.bytes) fail(422, `${f.name} is ${sizes[j]} bytes, declared ${f.bytes}`);
-      });
+      await Promise.all(batch.map((f) => checkStored(row, f)));
     }
     const uploadedAt = isoNow();
     await transitionOrConflict(row, ['uploading'], { status: 'uploaded', uploaded_at: uploadedAt });
@@ -1425,15 +1829,32 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
         p_user_limit: limits.userLimitBytes,
         p_global_cap: limits.globalCapBytes,
         p_max_per_day: limits.maxCreatesPerDay,
+        p_new_max_open: limits.newAccount?.maxOpen ?? null,
+        p_new_user_limit: limits.newAccount?.userLimitBytes ?? null,
+        p_new_pool: limits.newAccount?.poolBytes ?? null,
       })) as Record<string, unknown> | null;
-      if (typeof v?.id === 'string') return { id: v.id };
+      const tier: ShareTier = v?.tier === 'new' ? 'new' : 'approved';
+      if (typeof v?.id === 'string') {
+        const total = Number(v.total);
+        if (!Number.isFinite(total)) {
+          throw new Error(`share_create: no total in ${JSON.stringify(v)} (apply migration 025)`);
+        }
+        return {
+          id: v.id,
+          tier,
+          total,
+          newTotal: typeof v.new_total === 'number' ? v.new_total : null,
+        };
+      }
       switch (v?.reason) {
         case 'open':
-          return { reason: 'open', open: Number(v.open ?? 0) };
+          return { reason: 'open', open: Number(v.open ?? 0), tier };
         case 'daily':
           return { reason: 'daily', count: Number(v.count ?? 0) };
         case 'user':
-          return { reason: 'user', used: Number(v.used ?? 0) };
+          return { reason: 'user', used: Number(v.used ?? 0), tier };
+        case 'pool':
+          return { reason: 'pool' };
         case 'global':
           return { reason: 'global' };
         default:
@@ -1483,6 +1904,12 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
     },
     async userUsage(userId) {
       return Number((await rpc('share_usage_user', { p_user_id: userId })) ?? 0);
+    },
+    async isApproved(userId) {
+      return (await rpc('share_user_approved', { p_user_id: userId })) === true;
+    },
+    async newAccountsUsage() {
+      return Number((await rpc('share_usage_new')) ?? 0);
     },
     async totalUsage() {
       return Number((await rpc('share_usage_total')) ?? 0);
@@ -1551,7 +1978,8 @@ export function supabaseResolveUser(client: SupabaseClient) {
       return {
         id: data.user.id,
         email: data.user.email ?? null,
-        isAnonymous: data.user.is_anonymous ?? false,
+        // Fail closed: only an explicit `false` counts as a real sign-in.
+        isAnonymous: data.user.is_anonymous !== false,
         isAdmin: data.user.app_metadata?.role === 'admin',
       };
     } catch {
@@ -1700,6 +2128,34 @@ export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectSto
       const len = res.headers.get('content-length');
       if (len === null) throw new Error(`R2 HEAD ${key}: no content-length`);
       return Number(len);
+    },
+
+    async peek(key, bytes) {
+      const res = await send(objectUrl(key), {
+        method: 'GET',
+        headers: { range: `bytes=0-${bytes - 1}` },
+      });
+      if (res.status === 404) {
+        await res.body?.cancel();
+        return null;
+      }
+      // No byte of an empty object can be served: 416 with `bytes */0`.
+      if (res.status === 416 && res.headers.get('content-range')?.trim() === 'bytes */0') {
+        await res.body?.cancel();
+        return { size: 0, head: new Uint8Array(0) };
+      }
+      if (!res.ok) throw new S3Error(`HTTP${res.status}`, res.status, `R2 GET ${key} failed`);
+      // 206: `bytes 0-<last>/<size>`. 200: the server ignored Range and sends everything.
+      const total =
+        res.status === 206
+          ? res.headers.get('content-range')?.match(/\/(\d+)\s*$/)?.[1]
+          : res.headers.get('content-length');
+      const size = Number(total ?? NaN);
+      if (!Number.isSafeInteger(size) || size < 0) {
+        await res.body?.cancel();
+        throw new Error(`R2 GET ${key}: no object size in the answer`);
+      }
+      return { size, head: await readPrefix(res, bytes) };
     },
 
     async delete(key) {
@@ -1893,22 +2349,57 @@ export function notificationText(row: ShareRow, adminUrl: string | null) {
   return { subject, text: lines.join('\n') };
 }
 
-/** Send the notification through the Resend API. */
+/** The email's subject and text for usage that passed an alert threshold. */
+export function alertText(alert: UsageAlert, adminUrl: string | null) {
+  const percent = Math.round(alert.share * 100);
+  const usage = `${formatBytes(alert.used)} of ${formatBytes(alert.cap)}`;
+  const bucket = alert.scope === 'bucket';
+  const subject = bucket
+    ? `CaLab storage passed ${percent}%: ${usage}`
+    : `CaLab new-account storage passed ${percent}%: ${usage}`;
+  const lines = bucket
+    ? [
+        `The shares in CaLab storage now hold ${usage} (declared sizes; rejected and deleted shares do not count).`,
+        'At the cap nobody can start a share. Back up and delete reviewed shares, or raise SHARE_GLOBAL_CAP_BYTES.',
+      ]
+    : [
+        `Accounts without an approved share now hold ${usage} together.`,
+        'At the cap no new account can start a share. Many first shares at once can mean abuse: review the waiting shares; approving one moves its account out of this pool, rejecting frees the space.',
+      ];
+  if (adminUrl) lines.push('', `Review: ${adminUrl}`);
+  return { subject, text: lines.join('\n') };
+}
+
+/** Send one email through the Resend API. */
+async function sendMail(
+  cfg: NotifyConfig,
+  fetchFn: typeof fetch,
+  mail: { subject: string; text: string },
+): Promise<void> {
+  const res = await fetchFn('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ from: cfg.from, to: cfg.to, ...mail }),
+    signal: AbortSignal.timeout(5000),
+  });
+  if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
+  await res.body?.cancel().catch(() => {});
+}
+
+/** Send the review notification through the Resend API. */
 export function resendNotifier(
   cfg: NotifyConfig,
   fetchFn: typeof fetch = fetch,
 ): (row: ShareRow) => Promise<void> {
-  return async (row) => {
-    const { subject, text } = notificationText(row, cfg.adminUrl);
-    const res = await fetchFn('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: { authorization: `Bearer ${cfg.apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: cfg.from, to: cfg.to, subject, text }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!res.ok) throw new Error(`Resend ${res.status}: ${(await res.text()).slice(0, 200)}`);
-    await res.body?.cancel().catch(() => {});
-  };
+  return (row) => sendMail(cfg, fetchFn, notificationText(row, cfg.adminUrl));
+}
+
+/** Send the usage alert through the Resend API, to the same people. */
+export function resendAlerter(
+  cfg: NotifyConfig,
+  fetchFn: typeof fetch = fetch,
+): (alert: UsageAlert) => Promise<void> {
+  return (alert) => sendMail(cfg, fetchFn, alertText(alert, cfg.adminUrl));
 }
 
 // ---------------------------------------------------------------------------
@@ -1923,6 +2414,7 @@ if (import.meta.main) {
       auth: { persistSession: false, autoRefreshToken: false },
     },
   );
+  const notifyConfig = readNotifyConfig((k) => Deno.env.get(k));
   const handler = createHandler({
     db: supabaseDb(supabase),
     store: r2Store({
@@ -1933,10 +2425,8 @@ if (import.meta.main) {
     }),
     env: readEnv((k) => Deno.env.get(k)),
     resolveUser: supabaseResolveUser(supabase),
-    notify: (() => {
-      const cfg = readNotifyConfig((k) => Deno.env.get(k));
-      return cfg ? resendNotifier(cfg) : undefined;
-    })(),
+    notify: notifyConfig ? resendNotifier(notifyConfig) : undefined,
+    alert: notifyConfig ? resendAlerter(notifyConfig) : undefined,
   });
   Deno.serve(handler);
 }

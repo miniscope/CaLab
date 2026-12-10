@@ -104,14 +104,23 @@ export interface UsageLimit {
   used: number;
 }
 
+/** `new` until the CaLab team has approved one of the account's shares. */
+export type ShareTier = 'new' | 'approved';
+
 /** The `limits` action: every limit that applies to the signed-in user, in bytes. */
 export interface ShareLimits {
+  /** The account's tier (a backend without tiers sends none: treat as approved). */
+  tier?: ShareTier;
   max_share_bytes: number;
   /** Shares `uploading` or `uploaded` allowed at once, and how many are open now. */
   open_max: number;
   open_used: number;
   /** The signed-in user's storage (every share not rejected or deleted). */
   user: UsageLimit;
+  /** The storage of an approved account: what a new one has after its first approval. */
+  full_user_limit?: number;
+  /** What all new accounts together may still add; null or absent for an approved account. */
+  new_pool_free?: number | null;
   global_free: number;
   /** The whole bucket: its cap and the bytes held by every share not rejected or deleted. */
   global_cap: number;
@@ -345,6 +354,30 @@ export function shareFilesError(files: readonly ShareFile[]): string | null {
   }
   if (total === 0) return 'the share is empty: every file has 0 bytes';
   return null;
+}
+
+/**
+ * For a new account with less than the full storage: what it starts with and
+ * when the rest opens. Null for an approved account. `format` writes a byte
+ * count the way the app does.
+ */
+export function newAccountNote(
+  limits: ShareLimits,
+  format: (bytes: number) => string,
+): string | null {
+  const full = limits.full_user_limit;
+  if (limits.tier !== 'new' || full === undefined || full <= limits.user.limit) return null;
+  return `New accounts start with ${format(limits.user.limit)}. The full ${format(full)} opens once the CaLab team has approved your first share.`;
+}
+
+/**
+ * Why a new account cannot add `bytes` now although its own storage has room
+ * (all new accounts together are at their limit), or null.
+ */
+export function newPoolError(limits: ShareLimits, bytes: number): string | null {
+  const free = limits.new_pool_free;
+  if (free === undefined || free === null || bytes <= free) return null;
+  return 'CaLab is reviewing many first shares right now, so new accounts cannot add more. Please try again in a few days.';
 }
 
 // ---------------------------------------------------------------------------

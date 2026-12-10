@@ -114,6 +114,16 @@ describe('stagedProblems', () => {
     ]);
   });
 
+  it('tells a new account when all new accounts together are at their limit', () => {
+    const { staged } = stageFiles([], [inc('0.avi', 10 * GiB)]);
+    const fresh = { ...withUsed(0), tier: 'new' as const, new_pool_free: 5 * GiB };
+    expect(stagedProblems(staged, fresh)).toEqual([
+      'CaLab is reviewing many first shares right now, so new accounts cannot add more. Please try again in a few days.',
+    ]);
+    expect(stagedProblems(staged, { ...fresh, new_pool_free: 10 * GiB })).toEqual([]);
+    expect(stagedProblems(staged, { ...fresh, new_pool_free: null })).toEqual([]);
+  });
+
   it('refuses empty shares', () => {
     const { staged } = stageFiles([], [inc('0.avi', 0)]);
     expect(stagedProblems(staged, null)).toEqual(['the share is empty: every file has 0 bytes']);

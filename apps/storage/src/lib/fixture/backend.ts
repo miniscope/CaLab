@@ -255,12 +255,15 @@ function used(filter: (s: Share) => boolean): number {
 function limits(): ShareLimits {
   const total = used(() => true) + OTHERS_USED;
   return {
+    tier: 'approved',
     max_share_bytes: LIMIT,
     open_max: OPEN_MAX,
     open_used: state.shares.filter(
       (s) => s.user_id === ME.id && (s.status === 'uploading' || s.status === 'uploaded'),
     ).length,
     user: { limit: LIMIT, used: used((s) => s.user_id === ME.id) },
+    full_user_limit: LIMIT,
+    new_pool_free: null,
     global_free: Math.max(0, GLOBAL_CAP - total),
     global_cap: GLOBAL_CAP,
     global_used: total,

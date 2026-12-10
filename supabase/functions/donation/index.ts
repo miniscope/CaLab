@@ -221,12 +221,12 @@ export function readEnv(get: (k: string) => string | undefined): DonationEnv {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-const DEFAULT_ALLOWED_ORIGINS = [
-  'https://miniscope.github.io',
-  'https://calab.miniscope.org',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-];
+/**
+ * Origins allowed to call this function: the deployed sites only. Other
+ * origins (a preview deploy, or localhost for a function served locally)
+ * come from `DONATION_EXTRA_ORIGINS`.
+ */
+const DEFAULT_ALLOWED_ORIGINS = ['https://miniscope.github.io', 'https://calab.miniscope.org'];
 
 export function allowedOrigins(env: DonationEnv): Set<string> {
   return new Set([...DEFAULT_ALLOWED_ORIGINS, ...env.extraOrigins]);
@@ -1124,7 +1124,8 @@ export function supabaseResolveUser(client: SupabaseClient) {
       if (error || !data.user) return null;
       return {
         id: data.user.id,
-        isAnonymous: data.user.is_anonymous ?? false,
+        // Fail closed: only an explicit `false` counts as a real sign-in.
+        isAnonymous: data.user.is_anonymous !== false,
         isAdmin: data.user.app_metadata?.role === 'admin',
       };
     } catch {

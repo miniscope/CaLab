@@ -10,7 +10,9 @@
 --   - field_options                            (INSERT as anon — denied)
 --   - cala_donations                           (SELECT, INSERT, UPDATE, DELETE)
 --   - shares                                   (SELECT, INSERT, UPDATE, DELETE;
---                                                share_create and objects_purged, 023)
+--                                                share_create and objects_purged, 023;
+--                                                no anon privilege, 024;
+--                                                new-account tier, 025)
 --
 -- Failures RAISE EXCEPTION; a clean run ends with the final NOTICE. The
 -- scripts/test-rls.sh runner grep's stderr for EXCEPTION to set exit code.
@@ -1285,10 +1287,13 @@ SET LOCAL "request.jwt.claims" = '{"sub":"33333333-3333-3333-3333-333333333333",
 SELECT assert_row_count($sql$SELECT COUNT(*)::int FROM shares$sql$, 5, 'shares admin sees every share');
 ROLLBACK;
 
--- anon: nothing, and no writes.
+-- anon: no privilege at all (025), so reads are refused, not just empty.
 BEGIN;
 SET LOCAL ROLE anon;
-SELECT assert_row_count($sql$SELECT COUNT(*)::int FROM shares$sql$, 0, 'shares anon sees nothing');
+SELECT assert_denied($sql$SELECT COUNT(*) FROM shares$sql$, 'shares anon SELECT denied');
+SELECT assert_denied(
+  $sql$UPDATE shares SET status = 'approved'$sql$,
+  'shares anon UPDATE denied');
 SELECT assert_denied(
   $sql$INSERT INTO shares (user_id, app, kinds, title, files, declared_bytes, rights_attested,
     protocol_attested, contact_ok, terms_version) VALUES ('11111111-1111-1111-1111-111111111111',
@@ -1526,6 +1531,99 @@ SELECT assert_allowed(
 SELECT assert_denied(
   $sql$UPDATE shares SET terms_version = '2099-01-v9', terms_accepted = true WHERE id = '5a000000-0000-0000-0000-000000000001'$sql$,
   'shares unrecorded terms_version denied', '23503');
+ROLLBACK;
+
+-- ── shares: new-account tier (026) ───────────────────────────────────────
+-- An account is approved once it owns an approved or backed-up share; until
+-- then share_create applies the p_new_* limits. Service role only.
+-- Fixture state: bob owns an approved share (s2, 200 B); alice (s1 uploaded,
+-- 100 B) and carol (s3 uploading, 400 B) do not, so the new accounts hold
+-- 500 B of the 700 B total.
+
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+SELECT assert_denied(
+  $sql$SELECT public.share_user_approved('11111111-1111-1111-1111-111111111111')$sql$,
+  'share_user_approved() not callable by authenticated');
+SELECT assert_denied(
+  $sql$SELECT public.share_usage_new()$sql$,
+  'share_usage_new() not callable by authenticated');
+SELECT assert_denied(
+  $sql$SELECT public.share_create(jsonb_build_object('user_id', '11111111-1111-1111-1111-111111111111', 'declared_bytes', 1), 3, 1000, 1000, 10, 3, 1000, 1000)$sql$,
+  'share_create() with new-account limits not callable by authenticated');
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE anon;
+SELECT assert_denied(
+  $sql$SELECT public.share_usage_new()$sql$,
+  'share_usage_new() not callable by anon');
+ROLLBACK;
+
+BEGIN;
+SET LOCAL ROLE service_role;
+SELECT assert_row_count(
+  $sql$SELECT public.share_user_approved('22222222-2222-2222-2222-222222222222')::int$sql$, 1,
+  'share_user_approved: an approved share approves the account');
+SELECT assert_row_count(
+  $sql$SELECT public.share_user_approved('11111111-1111-1111-1111-111111111111')::int$sql$, 0,
+  'share_user_approved: uploaded and rejected shares do not');
+SELECT assert_row_count(
+  $sql$SELECT public.share_usage_new()::int$sql$, 500,
+  'share_usage_new sums the shares of accounts without an approved share');
+
+CREATE TEMP TABLE new_share (p JSONB) ON COMMIT DROP;
+INSERT INTO new_share VALUES (jsonb_build_object(
+  'user_id', '11111111-1111-1111-1111-111111111111',
+  'app', 'general',
+  'kinds', jsonb_build_array('other'),
+  'title', 'tier',
+  'files', jsonb_build_array(jsonb_build_object('name', 'n.txt', 'bytes', 10, 'sha256', 'x', 'kind', 'other')),
+  'declared_bytes', 10,
+  'rights_attested', true,
+  'protocol_attested', true,
+  'contact_ok', false,
+  'terms_version', '2026-12-v1'));
+CREATE TEMP TABLE bob_share ON COMMIT DROP AS
+  SELECT p || jsonb_build_object('user_id', '22222222-2222-2222-2222-222222222222') AS p FROM new_share;
+
+-- alice is new: the p_new_* limits apply (max open, storage, pool).
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 10, 1, 1000, 1000) AS r) x WHERE r ->> 'reason' = 'open' AND r ->> 'tier' = 'new'$sql$, 1,
+  'share_create refuses a new account at the new-account open limit');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 10, 3, 105, 1000) AS r) x WHERE r ->> 'reason' = 'user' AND r ->> 'tier' = 'new' AND (r ->> 'used')::int = 100$sql$, 1,
+  'share_create refuses a new account above the new-account storage');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 105, 1000, 10, 3, 1000, 1000) AS r) x WHERE r ->> 'reason' = 'user'$sql$, 1,
+  'share_create never gives a new account more than the full storage');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 10, 3, 1000, 505) AS r) x WHERE r ->> 'reason' = 'pool' AND (r ->> 'used')::int = 500$sql$, 1,
+  'share_create refuses above the new accounts'' pool');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 705, 10, 3, 1000, 505) AS r) x WHERE r ->> 'reason' = 'global'$sql$, 1,
+  'share_create names the global cap before the pool');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM shares WHERE title = 'tier'$sql$, 0,
+  'share_create inserts nothing when a new-account limit refuses');
+
+-- Without p_new_user_limit every account has the full limits.
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 1, 1000, 1000, 10) AS r) x WHERE r ->> 'reason' = 'open' AND r ->> 'tier' = 'approved'$sql$, 1,
+  'share_create without new-account limits treats every account as approved');
+
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM new_share), 3, 1000, 1000, 10, 3, 200, 510) AS r) x WHERE r ? 'id' AND r ->> 'tier' = 'new' AND (r ->> 'total')::int = 710 AND (r ->> 'new_total')::int = 510$sql$, 1,
+  'share_create inserts for a new account within its limits and reports the usage after');
+
+-- bob is approved: the new-account limits and the pool do not hold him back.
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM bob_share), 3, 1000, 1000, 10, 1, 1, 1) AS r) x WHERE r ? 'id' AND r ->> 'tier' = 'approved' AND (r ->> 'total')::int = 720 AND r ->> 'new_total' IS NULL$sql$, 1,
+  'share_create gives an approved account the full limits');
+SELECT assert_row_count(
+  $sql$SELECT public.share_usage_new()::int$sql$, 510,
+  'share_usage_new leaves out the approved account''s new share');
 ROLLBACK;
 
 DO $$ BEGIN RAISE NOTICE 'ALL RLS ASSERTIONS PASSED'; END $$;

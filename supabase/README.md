@@ -8,28 +8,31 @@ usage analytics, and admin moderation.
 Each CaLab app has its own submissions table (e.g., `catune_submissions`).
 All tables share a common set of base columns defined in `000_base_template.sql`.
 
-| Migration                                  | Purpose                                                                                                                                                                          |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `000_base_template.sql`                    | **Template only** (not executed). Copy and extend for new apps.                                                                                                                  |
-| `001_catune_submissions.sql`               | CaTune submissions table with deconvolution-specific columns.                                                                                                                    |
-| `002_field_options.sql`                    | Shared canonical field options lookup table.                                                                                                                                     |
-| `003_analytics.sql`                        | Analytics tables (`analytics_sessions`, `analytics_events`) for usage tracking.                                                                                                  |
-| `004_admin_role.sql`                       | `is_admin()` helper function and admin moderation policies.                                                                                                                      |
-| `005`–`009`                                | CaDecon table, bridge data source, analytics hardening, and tighter constraints.                                                                                                 |
-| `010_restrict_submission_pii.sql`          | Locks submission reads to owner+admin; adds PII-free `*_public` browsing views.                                                                                                  |
-| `011_revoke_public_view_writes.sql`        | Makes the `*_public` views SELECT-only for `anon`/`authenticated` (no writes through the views).                                                                                 |
-| `012_block_anonymous_submissions.sql`      | Submission INSERT requires a real (non-anonymous) sign-in.                                                                                                                       |
-| `013_lock_analytics_writes.sql`            | Sessions created only by the edge function; clients may update only `ended_at`/`duration_seconds`; per-session event cap.                                                        |
-| `014_validate_submission_payloads.sql`     | Length/range/finite CHECKs on every submission column (added `NOT VALID`; validate after cleanup).                                                                               |
-| `015_app_name_slug_check.sql`              | Validates `analytics_sessions.app_name` by slug shape instead of a fixed app list.                                                                                               |
-| `016_cadecon_max_firing_rate.sql`          | CaDecon `max_firing_rate` NOT NULL (0 < x <= 10000, finite) replaces the dropped `upsample_factor`; public view recreated.                                                       |
-| `017_analytics_event_name_shape.sql`       | Validates `analytics_events.event_name` by shape (`^[a-z][a-z0-9_]{1,47}$`) instead of a fixed list.                                                                             |
-| `018_analytics_admin_read_performance.sql` | **Optional.** Indexes and a cheaper admin RLS expression for the Admin app's keyset reads.                                                                                       |
-| `019_schema_fingerprint.sql`               | **Optional.** `schema_fingerprint()`: read-only, admin-only jsonb of booleans for the Admin "Schema status" panel.                                                               |
-| `020_cala_donations.sql`                   | `cala_donations` for raw data donations: owner/admin read, writes only via the `donation` Edge Function.                                                                         |
-| `021_cala_donations_public.sql`            | **Donation project only.** Columns of the removed DANDI route (sharing, subject fields, `published` status, view `cala_donations_public`); unused, every donation is CaLab only. |
-| `022_calab_shares.sql`                     | **Donation project only.** `shares`: uploader / admin read, writes via the `share` Edge Function.                                                                                |
-| `023_share_hardening.sql`                  | **Donation project only.** `shares.objects_purged` (follow-up purge) and `share_create()`: every create limit checked and the row inserted under one lock (service role only).   |
+| Migration                                  | Purpose                                                                                                                                                                                                                                              |
+| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `000_base_template.sql`                    | **Template only** (not executed). Copy and extend for new apps.                                                                                                                                                                                      |
+| `001_catune_submissions.sql`               | CaTune submissions table with deconvolution-specific columns.                                                                                                                                                                                        |
+| `002_field_options.sql`                    | Shared canonical field options lookup table.                                                                                                                                                                                                         |
+| `003_analytics.sql`                        | Analytics tables (`analytics_sessions`, `analytics_events`) for usage tracking.                                                                                                                                                                      |
+| `004_admin_role.sql`                       | `is_admin()` helper function and admin moderation policies.                                                                                                                                                                                          |
+| `005`–`009`                                | CaDecon table, bridge data source, analytics hardening, and tighter constraints.                                                                                                                                                                     |
+| `010_restrict_submission_pii.sql`          | Locks submission reads to owner+admin; adds PII-free `*_public` browsing views.                                                                                                                                                                      |
+| `011_revoke_public_view_writes.sql`        | Makes the `*_public` views SELECT-only for `anon`/`authenticated` (no writes through the views).                                                                                                                                                     |
+| `012_block_anonymous_submissions.sql`      | Submission INSERT requires a real (non-anonymous) sign-in.                                                                                                                                                                                           |
+| `013_lock_analytics_writes.sql`            | Sessions created only by the edge function; clients may update only `ended_at`/`duration_seconds`; per-session event cap.                                                                                                                            |
+| `014_validate_submission_payloads.sql`     | Length/range/finite CHECKs on every submission column (added `NOT VALID`; validate after cleanup).                                                                                                                                                   |
+| `015_app_name_slug_check.sql`              | Validates `analytics_sessions.app_name` by slug shape instead of a fixed app list.                                                                                                                                                                   |
+| `016_cadecon_max_firing_rate.sql`          | CaDecon `max_firing_rate` NOT NULL (0 < x <= 10000, finite) replaces the dropped `upsample_factor`; public view recreated.                                                                                                                           |
+| `017_analytics_event_name_shape.sql`       | Validates `analytics_events.event_name` by shape (`^[a-z][a-z0-9_]{1,47}$`) instead of a fixed list.                                                                                                                                                 |
+| `018_analytics_admin_read_performance.sql` | **Optional.** Indexes and a cheaper admin RLS expression for the Admin app's keyset reads.                                                                                                                                                           |
+| `019_schema_fingerprint.sql`               | **Optional.** `schema_fingerprint()`: read-only, admin-only jsonb of booleans for the Admin "Schema status" panel.                                                                                                                                   |
+| `020_cala_donations.sql`                   | `cala_donations` for raw data donations: owner/admin read, writes only via the `donation` Edge Function.                                                                                                                                             |
+| `021_cala_donations_public.sql`            | **Donation project only.** Columns of the removed DANDI route (sharing, subject fields, `published` status, view `cala_donations_public`); unused, every donation is CaLab only.                                                                     |
+| `022_calab_shares.sql`                     | **Donation project only.** `shares`: uploader / admin read, writes via the `share` Edge Function.                                                                                                                                                    |
+| `023_share_hardening.sql`                  | **Donation project only.** `shares.objects_purged` (follow-up purge) and `share_create()`: every create limit checked and the row inserted under one lock (service role only).                                                                       |
+| `024_share_terms_v2.sql`                   | **Donation project only.** `share_terms` holds the text of every version of the sharing terms (anyone reads, nobody writes); `shares.terms_accepted` is required from v2 on; `shares.terms_version` references `share_terms`.                        |
+| `025_shares_revoke_anon.sql`               | **Donation project only.** `anon` holds no privilege on `shares`: a read with the public anon key is refused outright, whatever the policies.                                                                                                        |
+| `026_share_new_account_tier.sql`           | **Donation project only.** `share_create` takes new-account limits: an account without an approved share gets a small storage, one open share, and a pool shared by all such accounts. Apply before deploying the `share` function that passes them. |
 
 ## Applying migrations
 
@@ -156,7 +159,7 @@ supabase secrets set --project-ref <your-project-ref> \
 | `DONATION_STALE_HOURS`                                                   | Optional. An upload unfinished after this many hours is withdrawn and its files deleted (default 48).                                              |
 | `RESEND_API_KEY`, `DONATION_NOTIFY_EMAILS`                               | Optional. Email (via Resend) to these comma-separated addresses when a donation finishes uploading. Both needed; failures never fail the donation. |
 | `DONATION_NOTIFY_FROM`, `DONATION_ADMIN_URL`                             | Optional. Sender (default `onboarding@resend.dev`, which only delivers to the Resend account's own address) and a review link in the email.        |
-| `DONATION_EXTRA_ORIGINS`                                                 | Optional. Comma-separated extra CORS origins (e.g. preview deploys).                                                                               |
+| `DONATION_EXTRA_ORIGINS`                                                 | Optional. Comma-separated extra CORS origins (e.g. preview deploys). localhost is not allowed by default.                                          |
 
 Bucket setup: a CORS rule allowing `PUT` and `GET` from the app origins (the
 browser uploads straight to R2), and a lifecycle rule that expires objects
@@ -168,7 +171,7 @@ under `pending/` after a few weeks (abandoned uploads). Tests:
 Backend for CaLab shares
 (`docs/superpowers/specs/2026-12-08-calab-data-storage-design.md`; actions and
 shapes in `docs/superpowers/plans/2026-12-08-calab-shares.md`). The only writer
-of `shares` (apply migrations `022` and `023` in the donation project first) and the only
+of `shares` (apply migrations `022` to `026` in the donation project first) and the only
 holder of the R2 keys. Each login has its own storage limit; a share is seen
 by its uploader and admins only. `create` records the sharing terms version
 (`SHARE_TERMS_VERSION` in the function and in `@calab/community`; bump both
@@ -182,19 +185,74 @@ supabase functions deploy share --no-verify-jwt --project-ref <your-project-ref>
 supabase secrets set --project-ref <your-project-ref> SHARE_NOTIFY_EMAILS=... SHARE_ADMIN_URL=...
 ```
 
-| Secret                                                                                   | Purpose                                                                                                 |
-| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `INGEST_TOKEN` | As for `donation` (already set if `donation` is deployed in the same project).                          |
-| `SHARE_MAX_BYTES`                                                                        | Optional. Per-share limit in bytes (default 500 GiB).                                                   |
-| `SHARE_USER_LIMIT_BYTES`                                                                 | Optional. Storage per user: bytes of their shares not rejected or deleted (default 500 GiB).            |
-| `SHARE_MAX_OPEN_PER_USER`                                                                | Optional. Shares per user that are uploading or awaiting review (default 3).                            |
-| `SHARE_GLOBAL_CAP_BYTES`                                                                 | Optional. Bytes of all shares not rejected or deleted (default 3 TiB).                                  |
-| `SHARE_STALE_HOURS`                                                                      | Optional. An upload without activity for this many hours is deleted, multiparts aborted (default 48).   |
-| `SHARE_UPLOAD_DEADLINE_HOURS`                                                            | Optional. A share still uploading this many hours after create is deleted, active or not (default 168). |
-| `SHARE_MAX_CREATES_PER_DAY`                                                              | Optional. Shares one user may create in 24 h, deleted ones included (default 10).                       |
-| `RESEND_API_KEY`, `SHARE_NOTIFY_EMAILS`                                                  | Optional. Review email to these comma-separated addresses when a share finishes uploading.              |
-| `SHARE_NOTIFY_FROM`, `SHARE_ADMIN_URL`                                                   | Optional. Sender (default `onboarding@resend.dev`) and a review link in the email.                      |
-| `SHARE_EXTRA_ORIGINS`                                                                    | Optional. Comma-separated extra CORS origins (e.g. preview deploys).                                    |
+| Secret                                                                                   | Purpose                                                                                                          |
+| ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `INGEST_TOKEN` | As for `donation` (already set if `donation` is deployed in the same project).                                   |
+| `SHARE_MAX_BYTES`                                                                        | Optional. Per-share limit in bytes (default 500 GiB).                                                            |
+| `SHARE_USER_LIMIT_BYTES`                                                                 | Optional. Storage per user: bytes of their shares not rejected or deleted (default 500 GiB).                     |
+| `SHARE_MAX_OPEN_PER_USER`                                                                | Optional. Shares per user that are uploading or awaiting review (default 3).                                     |
+| `SHARE_GLOBAL_CAP_BYTES`                                                                 | Optional. Bytes of all shares not rejected or deleted (default 3 TiB).                                           |
+| `SHARE_NEW_USER_LIMIT_BYTES`                                                             | Optional. Storage of an account before one of its shares is approved (default 25 GiB).                           |
+| `SHARE_NEW_USER_MAX_OPEN`                                                                | Optional. Shares such an account may have uploading or awaiting review (default 1).                              |
+| `SHARE_NEW_POOL_BYTES`                                                                   | Optional. Bytes all such accounts may hold together (default 250 GiB).                                           |
+| `SHARE_STALE_HOURS`                                                                      | Optional. An upload without activity for this many hours is deleted, multiparts aborted (default 48).            |
+| `SHARE_UPLOAD_DEADLINE_HOURS`                                                            | Optional. A share still uploading this many hours after create is deleted, active or not (default 168).          |
+| `SHARE_MAX_CREATES_PER_DAY`                                                              | Optional. Shares one user may create in 24 h, deleted ones included (default 10).                                |
+| `RESEND_API_KEY`, `SHARE_NOTIFY_EMAILS`                                                  | Optional. Review email to these comma-separated addresses when a share finishes uploading, and the usage alerts. |
+| `SHARE_NOTIFY_FROM`, `SHARE_ADMIN_URL`                                                   | Optional. Sender (default `onboarding@resend.dev`) and a review link in the email.                               |
+| `SHARE_EXTRA_ORIGINS`                                                                    | Optional. Comma-separated extra CORS origins (e.g. preview deploys). localhost is not allowed by default.        |
+
+Allowed origins are the deployed sites only, in all three functions. For local
+work use the Storage page's fixture mode, or serve the function locally
+(`supabase functions serve`) with `http://localhost:5173` in its
+`*_EXTRA_ORIGINS`; do not add localhost to the deployed function's secrets.
+
+Abuse protection: anyone with an email address can sign in, and R2 has no
+spending limit, so the limits are what bounds the bill.
+
+- **Tiers.** An account is `approved` once the CaLab team has approved one of
+  its shares (admins always are). Until then it is `new`:
+  `SHARE_NEW_USER_LIMIT_BYTES` of storage and `SHARE_NEW_USER_MAX_OPEN` open
+  shares, and all new accounts together hold at most `SHARE_NEW_POOL_BYTES`.
+  Throwaway accounts can therefore fill the pool, not the bucket; approving a
+  share moves its account out of the pool, rejecting one frees the space.
+  `share_create` decides the tier in the same locked call that inserts.
+- **Usage alerts.** A `create` that takes the bucket past 50 % or 80 % of
+  `SHARE_GLOBAL_CAP_BYTES`, or the new accounts past those shares of their pool,
+  emails `SHARE_NOTIFY_EMAILS`. A full new-account pool with few known labs in
+  the review queue is the sign of abuse.
+- **CAPTCHA on sign-in.** Cloudflare Turnstile through Supabase Auth, so a
+  script cannot mint accounts. Setup, in this order: (1) create a Turnstile
+  widget in the CaLab Cloudflare account for `calab.miniscope.org`,
+  `dev.calab.miniscope.org` and `miniscope.github.io` (add `localhost` for
+  local sign-in); (2) set the repository variable `DONATION_TURNSTILE_SITE_KEY`
+  to its site key and deploy the apps (`VITE_DONATION_TURNSTILE_SITE_KEY` in
+  `.env` locally); (3) in the donation project, Authentication → Attack
+  Protection, turn on CAPTCHA protection with provider Turnstile and the
+  widget's secret key. From step 3 on, a sign-in without a token is refused,
+  so every app that signs in to this project (Storage, Cala, Admin) must be
+  deployed with the site key first. To turn it off, reverse the order.
+- There is no per-IP limit: a campus shares few addresses, so a cap would lock
+  out labs. Supabase Auth's own per-IP rate limits on sign-in emails stay on.
+
+Access: user actions verify the caller's session with Supabase Auth and need a
+real sign-in (`is_anonymous` exactly `false`; anything else is refused). The
+ingest actions need `x-ingest-token` and nothing else: the public anon key
+grants nothing (RLS hides every share from it, and `025` revokes the table
+privilege), so the backup job does not send it.
+
+Validation is done by the function; the checks in the apps only give feedback.
+`create` refuses unknown fields, validates `meta` against a fixed schema
+(`META_RULES`: known keys, types, ranges, lengths; raw imaging needs indicator,
+species, brain region, scope and frame rate) and the file list (names, sizes,
+kinds, extensions). `finish` reads the size and the first 4 KiB of every stored
+file and refuses, with 415, a file whose content does not match its extension
+(`CONTENT_RULES`: e.g. an `.avi` that is not RIFF/AVI, a `.zip` or `.npz` that
+is not a zip or is password protected, a `.csv` with binary content);
+`upload_complete` runs the same check on its file so a wrong file is reported
+early. `.rhd` and `.smr` have no content rule. The check keeps out content that
+is plainly something else than its name says; it does not make a file safe to
+open, and what is inside an archive is not inspected.
 
 Every file uploads as S3 multipart (64 MiB parts; a small file is one part,
 an empty one is written by the function), with part URLs valid 15 minutes, so

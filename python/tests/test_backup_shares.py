@@ -104,8 +104,9 @@ class FakeBackend:
             assert req.get_method() == "POST"
             headers = {k.lower(): v for k, v in req.header_items()}
             assert headers["x-ingest-token"] == "tok"
-            assert headers["apikey"] == "anon"
-            assert headers["authorization"] == "Bearer anon"
+            # The ingest token is the only credential: no Supabase key goes along.
+            assert "apikey" not in headers
+            assert "authorization" not in headers
             body = json.loads(req.data)
             self.calls.append(body)
             return FakeResponse(json.dumps(self.answer(body)).encode())
@@ -165,8 +166,7 @@ def _writable_cleanup(tmp_path: Path) -> Any:
 
 def run_main(backend: FakeBackend, dest: Path, *extra: str) -> int:
     return bs.main(
-        ["--dest", str(dest), "--supabase-url", "https://proj.supabase.test", "--anon-key", "anon"]
-        + list(extra),
+        ["--dest", str(dest), "--supabase-url", "https://proj.supabase.test"] + list(extra),
         opener=backend,
     )
 
