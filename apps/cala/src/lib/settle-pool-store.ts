@@ -19,7 +19,7 @@ export interface SettlePoolDeps {
 /** The settle pool. */
 export function createSettlePoolControl(deps: SettlePoolDeps) {
   const { lookbackFeed, status, processed } = deps;
-  // `?debug&lbpoolmax`: the settle pool starts with Discover (measurement: the pooled Final settle at Max).
+  // `?debug&lbpoolmax`: the settle pool starts with Discover (measurement: the pool's cost during Discover).
   let poolAtMax = false;
   /** Told when a run's settle pool starts (its workers, the frame reached); the run record's log. */
   const poolListeners: ((workers: number, frame: number, forFinal: boolean) => void)[] = [];

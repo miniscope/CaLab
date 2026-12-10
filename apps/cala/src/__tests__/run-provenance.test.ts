@@ -186,7 +186,7 @@ describe('buildRunRecord', () => {
     expect(r.machine).toHaveProperty('hardware_concurrency');
   });
 
-  it('has no slots block (the Speed block it held is gone)', () => {
+  it('has no slots block', () => {
     expect(buildRunRecord(input()) as Rec).not.toHaveProperty('slots');
   });
 

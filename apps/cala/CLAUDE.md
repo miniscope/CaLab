@@ -24,7 +24,7 @@ The engine is `crates/cala` (its own `CLAUDE.md`); the only WASM import point is
 | **spatial binning** | K × K raw pixels averaged into one as frames are read, before every stage (`input.spatial_binning`)                                                                                                                     | binning (that is `optics.binning`, at acquisition)     |
 | **run record**      | the reproducibility block folded into `calab-run.json` (`src/lib/run-provenance.ts`, `apps/cala/docs/run-record.md`)                                                                                                    | provenance blob                                        |
 | **session**         | one recording (a stream) of a project; a plan step runs **Joint** (one run, one library) or **Separate** (one run each); a single recording or a live stream is a project of one session (`apps/cala/docs/projects.md`) |                                                        |
-| **playback speed**  | a recording's pace to watch it, 1×/2×/4× its fps (`compute.playback`); **Off** = full speed, the default; never changes results                                                                                         | Speed, target, Max                                     |
+| **playback speed**  | a recording's pace to watch it, 1×/2×/4× its fps (`compute.playback`); **Off** = full speed, the default; never changes results                                                                                         | Speed control, Max                                     |
 
 ## Workers (`src/workers`, one owner per job)
 

@@ -304,7 +304,7 @@ describe('look-back client', () => {
     t.client.begin(1);
     t.client.startPool?.(1);
     t.client.reset(1);
-    // At Max: one worker only, nothing for the pool.
+    // No pool started: one worker only, nothing for the pool.
     t.client.begin(2);
     const dy = Float32Array.of(1);
     t.client.rows(2, 0, dy, dy, [0], dy, dy);
@@ -343,7 +343,7 @@ describe('look-back client', () => {
     expect(t.pools).toEqual([]);
   });
 
-  it('the Final settle on factors at Max: the pool opens the factors and joins at once, once', () => {
+  it('the Final settle on factors: the pool opens the factors and joins at once, once', () => {
     const factors = { folder: 'run-a', windows: [], width: 4, height: 3 };
     const t = setup(null, 1);
     t.client.begin(1);

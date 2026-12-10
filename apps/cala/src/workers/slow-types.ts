@@ -183,7 +183,7 @@ export interface VisitRateCounters {
   dueTiles: number;
   /** Credit earned so far, visits (absent with a short counter array, as test fakes send). */
   earned?: number;
-  /** The schedule's target in force and the hold's floor under it, visits per frame (0: no schedule). */
+  /** The schedule's target in force and the engine's hold floor under it (unread by the app), visits per frame (0: no schedule). */
   target?: number;
   holdFloor?: number;
   /** Auto (true) or fixed. */

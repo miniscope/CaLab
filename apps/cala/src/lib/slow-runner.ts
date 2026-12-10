@@ -571,7 +571,7 @@ export class SlowRunner {
   private lateLibraries = 0;
   /**
    * A repeatable run that lost a batch (the fast loop dropped it): the stream frame where the
-   * gap was seen. From there results apply as they arrive, as at Max (the run is not repeatable
+   * gap was seen. From there results apply as they arrive, as on the arrival path (the run is not repeatable
    * any more, and waiting at the barrier would only drop more).
    */
   private barrierLostAt: number | null = null;

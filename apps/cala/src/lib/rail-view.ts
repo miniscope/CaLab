@@ -10,7 +10,7 @@ import { clock } from './soul.ts';
 import { STEP_LABEL, type StepKey, type StepView } from './step-view.ts';
 
 /**
- * Expected cost of one frame of each stage, in Discover frames at Max. They size the track's
+ * Expected cost of one frame of each stage, in Discover frames at full speed. They size the track's
  * segments and turn the current stage's rate into a whole-run time left; they never change a
  * result. Final settle reads each frame again with look-back visits; Extract only solves
  * traces against frozen footprints, usually on the compressed factors.
