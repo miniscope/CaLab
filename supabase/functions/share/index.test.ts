@@ -283,8 +283,6 @@ function sampleHead(name: string): Uint8Array {
   if (ends('.h5', '.nwb', '.slp'))
     return Uint8Array.of(0x89, 0x48, 0x44, 0x46, 0x0d, 0x0a, 0x1a, 0x0a);
   if (ends('.mat')) return bytesOf('MATLAB 5.0 MAT-file, Platform: MACI64');
-  if (ends('.pdf')) return bytesOf('%PDF-1.7\n');
-  if (ends('.abf')) return bytesOf('ABF2\x00\x00');
   if (ends('.json', '.boris')) return bytesOf('{"a": 1}');
   return bytesOf('a,b\n1,2\n');
 }
@@ -911,8 +909,6 @@ Deno.test('create: accepted extensions per kind, case-insensitive', async () => 
     ['results', 'results.zip'],
     ['results', 'summary.json'],
     ['other', 'README.md'],
-    ['other', 'protocol.pdf'],
-    ['other', 'config.yaml'],
     ['other', 'notes.txt'],
   ];
   for (const [kind, name] of accepted) {
@@ -2517,10 +2513,6 @@ Deno.test('contentProblem: the first bytes must match the extension', () => {
     ['a.h5', after(2048, hdf5)],
     ['a.mat', bytesOf('MATLAB 5.0 MAT-file, Platform: PCWIN64')],
     ['v73.mat', bytesOf('MATLAB 7.3 MAT-file')],
-    ['paper.pdf', bytesOf('%PDF-1.7')],
-    ['paper.pdf', after(100, bytesOf('%PDF-1.4'))],
-    ['cell.abf', bytesOf('ABF2')],
-    ['cell.abf', bytesOf('ABF ')],
     ['meta.json', bytesOf('\xef\xbb\xbf \n{"a": 1}')],
     ['list.json', bytesOf('[1, 2]')],
     ['project.boris', bytesOf('{"project_name": "x"}')],
@@ -2530,10 +2522,6 @@ Deno.test('contentProblem: the first bytes must match the extension', () => {
     ['empty.csv', new Uint8Array(0)],
     ['notes.txt', bytesOf('hello')],
     ['readme.md', bytesOf('# title')],
-    ['cfg.yaml', bytesOf('a: 1')],
-    // No rule: taken on name and size.
-    ['amp.rhd', exe],
-    ['spike2.smr', exe],
   ];
   for (const [name, head] of fine) assertEquals(contentProblem(name, head), null, name);
 
@@ -2557,9 +2545,6 @@ Deno.test('contentProblem: the first bytes must match the extension', () => {
     ['a.h5', after(100, hdf5), 'not an HDF5 file'],
     ['a.nwb', bytesOf('PK\x03\x04'), 'not an HDF5 file'],
     ['a.mat', exe, 'not a MAT-file'],
-    ['paper.pdf', exe, 'not a PDF'],
-    ['paper.pdf', after(1024, bytesOf('%PDF-1.4')), 'not a PDF'],
-    ['cell.abf', exe, 'not an ABF recording'],
     ['meta.json', bytesOf('<html>'), 'not a JSON file'],
     ['meta.json', new Uint8Array(0), 'not a JSON file'],
     ['meta.json', bytesOf('{"a":\x00}'), 'not a JSON file'],
@@ -2568,19 +2553,18 @@ Deno.test('contentProblem: the first bytes must match the extension', () => {
     ['M1__day3__timeStamps.csv', bytesOf('PK\x03\x04\x00\x00'), 'not a text file'],
     ['notes.txt', exe, 'not a text file'],
     ['readme.md', exe, 'not a text file'],
-    ['cfg.yaml', exe, 'not a text file'],
     ['data.tsv', exe, 'not a text file'],
   ];
   for (const [name, head, needle] of refused) {
     assertStringIncludes(contentProblem(name, head) ?? '', needle, name);
   }
 
-  // Every accepted extension is either checked or one of the two taken on its name.
+  // Every accepted extension has a content rule.
   const checked = new Set(CONTENT_RULES.map(([ending]) => ending));
   const unchecked = Object.values(KIND_EXTENSIONS)
     .flat()
     .filter((ext) => !checked.has(ext));
-  assertEquals([...new Set(unchecked)].sort(), ['.rhd', '.smr']);
+  assertEquals([...new Set(unchecked)].sort(), []);
 });
 
 Deno.test('finish refuses a file whose content does not match its extension', async () => {
