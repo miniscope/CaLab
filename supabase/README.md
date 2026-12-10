@@ -34,6 +34,7 @@ All tables share a common set of base columns defined in `000_base_template.sql`
 | `025_shares_revoke_anon.sql`               | **Donation project only.** `anon` holds no privilege on `shares`: a read with the public anon key is refused outright, whatever the policies.                                                                                                        |
 | `026_share_new_account_tier.sql`           | **Donation project only.** `share_create` takes new-account limits: an account without an approved share gets a small storage, one open share, and a pool shared by all such accounts. Apply before deploying the `share` function that passes them. |
 | `027_share_transfer.sql`                   | **Donation project only.** R2 only holds a share until the lab server has it: `share_usage_total()` (the bucket cap) counts the shares not pulled yet. Apply before deploying the `share` function that pulls uploaded shares.                       |
+| `028_insert_limits.sql`                    | **Community project.** Insert limits (see below): `analytics_sessions` shape CHECKs (`NOT VALID`), sessions per user per day, submissions per user, server-set `created_at` / `id`, exact event cap. Run `019` again afterwards.                     |
 
 ## Applying migrations
 
@@ -54,8 +55,9 @@ Production migrations are applied **by hand** in the SQL editor and there is no
 (008 and 015 were once skipped, which broke Admin and rejected `cala` sessions).
 
 The Admin app's Overview tab has a read-only **Schema status** panel. It calls
-`public.schema_fingerprint()` (migration `019`, **the project owner must apply it by hand**, once;
-until then the panel shows "unknown" and the rest of the dashboard is unaffected). The function is
+`public.schema_fingerprint()` (migration `019`, **the project owner must apply it by hand**, and
+again after a migration that adds a key to it, such as `028`; until then the panel shows "unknown"
+for what it does not report and the rest of the dashboard is unaffected). The function is
 admin-only (`app_metadata.role = 'admin'`), `SECURITY DEFINER`, modifies nothing and returns only
 booleans. Expected result on a fully migrated database: **every key below is `true`**. The same
 keys are listed in `apps/admin/src/lib/fingerprint.ts`; keep the migration, that file and this
@@ -83,6 +85,7 @@ table in sync when a migration adds objects.
 | 016       | `016_cadecon_max_firing_rate`       | `max_firing_rate` present, `upsample_factor` gone                   |
 | 017       | `017_event_name_shape_check`        | constraint `analytics_events_event_name_shape_check`                |
 | 018       | `018_admin_read_indexes`            | `idx_sessions_created_at_id`, `idx_events_created_at_id` (optional) |
+| 028       | `028_insert_limits`                 | the session shape CHECKs and the cap and `created_at` triggers      |
 
 Without 019, run the same checks by hand in the SQL editor (read-only), for example for the
 two that were skipped:
@@ -97,6 +100,29 @@ select
 
 The Admin app itself reads analytics tables with `select('*')` and never names a column an older
 schema may lack, so a missing column degrades a metric to "n/a" instead of failing the page.
+
+## Insert limits
+
+Anyone can get an anonymous-auth token with the public anon key, and anyone with an email address
+can sign in, so the database bounds what one identity can add (migrations `008`, `013`, `014`,
+`028`). The caps are constants in the trigger functions of `028`; to change one, edit it and run
+that function's `CREATE OR REPLACE` again.
+
+| Table                                       | Limit                                                                                                                               |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `analytics_sessions`                        | 200 sessions per `user_id` in 24 hours (a browser profile or an account; one page load is one session); every role is bound.        |
+| `analytics_sessions`                        | Text columns by shape, at most 64 characters (`referrer_domain` 253, `user_agent_family` 32); screen size 0 to 65535.               |
+| `analytics_events`                          | 500 events per session, exact under parallel and multi-row inserts; `event_data` at most 4096 characters.                           |
+| `catune_submissions`, `cadecon_submissions` | 500 rows per `user_id` per table, 50 of them created in the last 24 hours; every role is bound, admins too; a delete frees a place. |
+| submissions, `analytics_events`             | `created_at` (and the submission `id`) set by the server for `anon` / `authenticated`; roles that bypass RLS keep what they give.   |
+
+A refused submission reaches the user as "Submit failed: Daily submission limit reached: ..." or
+"Submit failed: Submission limit reached: ...". A session over its cap is not recorded (the
+`geo-session` function answers 429 and the app carries on without analytics).
+
+The caps are per identity. Anonymous identities are free to make (Supabase Auth rate-limits
+anonymous sign-ins per IP address), so the caps slow a flood down and bound a single account;
+they are not a size limit on the tables.
 
 ## Edge Functions
 
@@ -133,6 +159,14 @@ supabase functions deploy geo-session --no-verify-jwt --project-ref <your-projec
 Your project ref is the subdomain in your Supabase URL (e.g., `abcdefghijk` from `https://abcdefghijk.supabase.co`).
 
 The Edge Function uses `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` which Supabase auto-injects — no extra configuration needed.
+
+`geo-session` reads at most 4 KiB of request body (413 beyond), refuses a field of the wrong
+type, length or shape with 400 (the shapes of the `analytics_sessions` CHECKs of migration `028`;
+nothing is truncated), verifies the caller with Supabase Auth before it looks up the IP's
+country, and stores a `cf-ipcountry` / `cf-region` header only when well formed. A database error
+is written to the function log; the caller gets a fixed message (429 for the sessions-per-day
+cap, otherwise 500). Tests:
+`cd supabase/functions/geo-session && deno test --allow-env --allow-net index.test.ts`.
 
 ### `donation` Edge Function
 

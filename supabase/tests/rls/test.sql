@@ -13,6 +13,10 @@
 --                                                share_create and objects_purged, 023;
 --                                                no anon privilege, 024;
 --                                                new-account tier, 025)
+--   - insert limits (028)                      (session column shapes, sessions
+--                                                per user per day, submissions per
+--                                                user, server-set created_at / id,
+--                                                events per session in one statement)
 --
 -- Failures RAISE EXCEPTION; a clean run ends with the final NOTICE. The
 -- scripts/test-rls.sh runner grep's stderr for EXCEPTION to set exit code.
@@ -1654,6 +1658,377 @@ CREATE TEMP TABLE carol_share AS SELECT jsonb_build_object(
 SELECT assert_row_count(
   $sql$SELECT COUNT(*)::int FROM (SELECT public.share_create((SELECT p FROM carol_share), 3, 1000, 700, 10) AS r) x WHERE r ? 'id' AND (r ->> 'total')::int = 700$sql$, 1,
   'share_create checks the bucket cap against what R2 still holds');
+ROLLBACK;
+
+-- ── insert limits (028) ──────────────────────────────────────────────────
+
+BEGIN;
+
+-- Like assert_denied, and the error message must also match `message_like`
+-- (a LIKE pattern): tells apart two refusals that share a SQLSTATE.
+CREATE OR REPLACE FUNCTION assert_denied_like(
+  sql TEXT,
+  label TEXT,
+  expected_state TEXT,
+  message_like TEXT
+)
+RETURNS VOID LANGUAGE plpgsql AS $$
+BEGIN
+  BEGIN
+    EXECUTE sql;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLSTATE = expected_state AND SQLERRM LIKE message_like THEN
+      RETURN;
+    END IF;
+    RAISE EXCEPTION 'WRONG ERROR (%): expected % like %, got % (%)',
+      label, expected_state, message_like, SQLSTATE, SQLERRM;
+  END;
+  RAISE EXCEPTION 'EXPECTED DENY BUT PASSED: %', label;
+END
+$$;
+
+-- An INSERT of one analytics_sessions row for the anonymous-auth user, as the
+-- geo-session function writes it, with the columns in `override` replaced.
+CREATE OR REPLACE FUNCTION session_insert_sql(override JSONB DEFAULT '{}')
+RETURNS TEXT LANGUAGE sql AS $$
+  SELECT format(
+    $f$
+    INSERT INTO analytics_sessions (
+      anonymous_id, user_id, is_anonymous, app_name, app_version, country_code,
+      region, screen_width, screen_height, user_agent_family, referrer_domain
+    )
+    SELECT anonymous_id, user_id, is_anonymous, app_name, app_version, country_code,
+      region, screen_width, screen_height, user_agent_family, referrer_domain
+    FROM jsonb_populate_record(NULL::analytics_sessions, %L::jsonb)
+    $f$,
+    jsonb_build_object(
+      'anonymous_id', '3f2b8c1e-9a4d-4e6f-8b7a-1c2d3e4f5a6b',
+      'user_id', '44444444-4444-4444-4444-444444444444',
+      'is_anonymous', true, 'app_name', 'catune', 'app_version', 'v2.26.0',
+      'country_code', 'US', 'region', 'California',
+      'screen_width', 1920, 'screen_height', 1080,
+      'user_agent_family', 'Chrome', 'referrer_domain', 'www.google.com'
+    ) || override
+  )
+$$;
+
+-- An INSERT of `n` catune_submissions rows for `uid` (dataset_hash `tag`-1 ..
+-- `tag`-n). `extra_cols` / `extra_vals` add columns to every row, e.g.
+-- 'created_at, ' and $$now() - interval '2 days', $$.
+CREATE OR REPLACE FUNCTION catune_insert_sql(
+  uid TEXT, n INTEGER, tag TEXT, extra_cols TEXT DEFAULT '', extra_vals TEXT DEFAULT ''
+)
+RETURNS TEXT LANGUAGE sql AS $$
+  SELECT format(
+    $f$
+    INSERT INTO catune_submissions (
+      %s user_id, tau_rise, tau_decay, t_peak, fwhm, lambda, sampling_rate,
+      ar2_g1, ar2_g2, indicator, species, brain_region, dataset_hash, app_version
+    )
+    SELECT %s %L::uuid, 0.05, 0.4, 0.1, 0.3, 0.01, 30,
+      0.9, -0.1, 'GCaMP6f', 'mouse', 'V1', %L || '-' || g, 'test'
+    FROM generate_series(1, %s) g
+    $f$,
+    extra_cols, extra_vals, uid, tag, n
+  )
+$$;
+
+-- The same for cadecon_submissions.
+CREATE OR REPLACE FUNCTION cadecon_insert_sql(
+  uid TEXT, n INTEGER, tag TEXT, extra_cols TEXT DEFAULT '', extra_vals TEXT DEFAULT ''
+)
+RETURNS TEXT LANGUAGE sql AS $$
+  SELECT format(
+    $f$
+    INSERT INTO cadecon_submissions (
+      %s user_id, tau_rise, tau_decay, t_peak, fwhm, ar2_g1, ar2_g2,
+      max_firing_rate, sampling_rate, num_subsets, target_coverage,
+      max_iterations, convergence_tol, num_iterations, converged,
+      indicator, species, brain_region, dataset_hash, app_version
+    )
+    SELECT %s %L::uuid, 0.05, 0.4, 0.1, 0.3, 0.9, -0.1,
+      300, 30, 4, 0.25, 20, 0.01, 10, true,
+      'GCaMP6f', 'mouse', 'V1', %L || '-' || g, 'test'
+    FROM generate_series(1, %s) g
+    $f$,
+    extra_cols, extra_vals, uid, tag, n
+  )
+$$;
+
+COMMIT;
+
+-- analytics_sessions column shapes. Rows as the client sends them pass.
+BEGIN;
+SET LOCAL ROLE service_role;
+SELECT assert_allowed(session_insert_sql(), 'session with every field set');
+SELECT assert_allowed(
+  session_insert_sql('{"app_version":null,"country_code":null,"region":null,"screen_width":null,
+    "screen_height":null,"user_agent_family":null,"referrer_domain":null}'),
+  'session with every optional field null'
+);
+SELECT assert_allowed(
+  session_insert_sql('{"app_version":"fix/some-branch_1.2+3","referrer_domain":"[2001:db8::1]",
+    "user_agent_family":"Samsung Internet","screen_width":0,"screen_height":65535}'),
+  'session with a branch version, an IP-literal referrer and the screen bounds'
+);
+-- Each field alone, too long or of the wrong shape, is refused.
+SELECT assert_denied(session_insert_sql(jsonb_build_object(k, v)), 'session ' || k || ' = ' || left(v #>> '{}', 24), '23514')
+FROM (VALUES
+  ('anonymous_id', to_jsonb(repeat('a', 65))),
+  ('anonymous_id', to_jsonb(''::text)),
+  ('anonymous_id', to_jsonb('<script>'::text)),
+  ('app_version', to_jsonb(repeat('1', 65))),
+  ('app_version', to_jsonb('v1 beta'::text)),
+  ('country_code', to_jsonb('usa'::text)),
+  ('country_code', to_jsonb('USA'::text)),
+  ('region', to_jsonb(repeat('r', 65))),
+  ('region', to_jsonb(''::text)),
+  ('user_agent_family', to_jsonb(repeat('C', 33))),
+  ('user_agent_family', to_jsonb('Mozilla/5.0 (X11)'::text)),
+  ('referrer_domain', to_jsonb(repeat('d', 254))),
+  ('referrer_domain', to_jsonb('example.com/path?q=1'::text)),
+  ('screen_width', to_jsonb(65536)),
+  ('screen_width', to_jsonb(-1)),
+  ('screen_height', to_jsonb(1000000)),
+  ('screen_height', to_jsonb(-1))
+) AS bad(k, v);
+ROLLBACK;
+
+-- A megabyte in any text column is refused: the row is never stored.
+BEGIN;
+SET LOCAL ROLE service_role;
+SELECT assert_denied(
+  session_insert_sql(jsonb_build_object(k, repeat('x', 1000000))),
+  'session with 1 MB in ' || k, '23514')
+FROM unnest(ARRAY['anonymous_id', 'app_version', 'country_code', 'region',
+                  'user_agent_family', 'referrer_domain']) AS k;
+ROLLBACK;
+
+-- Sessions per user per day: 200, whatever role inserts (the edge function
+-- uses the service role).
+BEGIN;
+SET LOCAL ROLE service_role;
+INSERT INTO analytics_sessions (anonymous_id, user_id, is_anonymous, app_name)
+SELECT 'day-' || g, '44444444-4444-4444-4444-444444444444', true, 'catune'
+FROM generate_series(1, 199) g;
+SELECT assert_allowed(session_insert_sql(), '200th session of a user in a day');
+SELECT assert_denied_like(session_insert_sql(), '201st session of a user in a day', '54000',
+  '%exceeded 200 analytics sessions in 24 hours');
+-- The cap is per user.
+SELECT assert_allowed(
+  session_insert_sql('{"user_id":"22222222-2222-2222-2222-222222222222"}'),
+  'another user''s session while the first is at the cap');
+ROLLBACK;
+
+-- One statement that passes the cap stores nothing.
+BEGIN;
+SET LOCAL ROLE service_role;
+SELECT assert_denied(
+  $sql$
+  INSERT INTO analytics_sessions (anonymous_id, user_id, is_anonymous, app_name)
+  SELECT 'bulk-' || g, '44444444-4444-4444-4444-444444444444', true, 'catune'
+  FROM generate_series(1, 201) g
+  $sql$,
+  '201 sessions of one user in one statement', '54000');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM analytics_sessions
+      WHERE user_id = '44444444-4444-4444-4444-444444444444'$sql$,
+  0, 'a refused bulk session insert stores nothing');
+ROLLBACK;
+
+-- Sessions older than 24 hours are not counted.
+BEGIN;
+SET LOCAL ROLE service_role;
+INSERT INTO analytics_sessions (created_at, anonymous_id, user_id, is_anonymous, app_name)
+SELECT now() - interval '25 hours', 'old-' || g, '44444444-4444-4444-4444-444444444444', true, 'catune'
+FROM generate_series(1, 200) g;
+SELECT assert_allowed(session_insert_sql(), 'a session after 200 older than a day');
+ROLLBACK;
+
+-- Events per session in one statement: 500 rows fit, 501 do not.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+SELECT assert_denied(
+  $sql$
+  INSERT INTO analytics_events (session_id, event_name, event_data)
+  SELECT 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'file_imported', '{}'
+  FROM generate_series(1, 501)
+  $sql$,
+  '501 events of one session in one statement', '54000');
+SELECT assert_allowed(
+  $sql$
+  INSERT INTO analytics_events (session_id, event_name, event_data)
+  SELECT 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'file_imported', '{}'
+  FROM generate_series(1, 500)
+  $sql$,
+  '500 events of one session in one statement');
+SELECT assert_denied(
+  $sql$
+  INSERT INTO analytics_events (session_id, event_name, event_data)
+  VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'file_imported', '{}')
+  $sql$,
+  'an event after a bulk insert filled the session', '54000');
+ROLLBACK;
+
+-- analytics_events.created_at is the server's for a client, whatever it sends;
+-- the id cannot be given at all.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated"}';
+INSERT INTO analytics_events (session_id, event_name, event_data, created_at) VALUES
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'file_imported', '{}', '2099-01-01'),
+  ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'file_imported', '{}', '2001-01-01');
+SELECT assert_denied(
+  $sql$
+  INSERT INTO analytics_events (id, session_id, event_name, event_data)
+  VALUES (1, 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'file_imported', '{}')
+  $sql$,
+  'analytics_events client-supplied id', '428C9');
+RESET ROLE;
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM analytics_events
+      WHERE session_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' AND created_at = now()$sql$,
+  2, 'analytics_events created_at from a client is replaced by now()');
+-- A role that bypasses row level security keeps the created_at it gives.
+SET LOCAL ROLE service_role;
+INSERT INTO analytics_events (session_id, event_name, event_data, created_at)
+VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'file_imported', '{}', '2001-01-01');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM analytics_events
+      WHERE session_id = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa' AND created_at = '2001-01-01'$sql$,
+  1, 'analytics_events created_at from the service role is kept');
+ROLLBACK;
+
+-- Submission id and created_at are the server's for a client.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated","is_anonymous":false}';
+SELECT assert_allowed(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-forced',
+    'id, created_at, ', $v$'99999999-9999-9999-9999-999999999999', '2099-01-01', $v$),
+  'catune INSERT naming id and created_at');
+SELECT assert_allowed(
+  cadecon_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-forced',
+    'id, created_at, ', $v$'99999999-9999-9999-9999-999999999999', '2001-01-01', $v$),
+  'cadecon INSERT naming id and created_at');
+RESET ROLE;
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM catune_submissions
+      WHERE dataset_hash = 'hash-forced-1' AND created_at = now()
+        AND id <> '99999999-9999-9999-9999-999999999999'$sql$,
+  1, 'catune id and created_at from a client are replaced');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM cadecon_submissions
+      WHERE dataset_hash = 'hash-forced-1' AND created_at = now()
+        AND id <> '99999999-9999-9999-9999-999999999999'$sql$,
+  1, 'cadecon id and created_at from a client are replaced');
+-- A role that bypasses row level security keeps both.
+SET LOCAL ROLE service_role;
+SELECT assert_allowed(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-kept',
+    'id, created_at, ', $v$'99999999-9999-9999-9999-999999999999', '2020-01-01', $v$),
+  'catune service-role INSERT naming id and created_at');
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM catune_submissions
+      WHERE id = '99999999-9999-9999-9999-999999999999' AND created_at = '2020-01-01'$sql$,
+  1, 'catune id and created_at from the service role are kept');
+ROLLBACK;
+
+-- Submissions per user per day: 50 per table. Alice holds one row from today
+-- in each table (fixtures).
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated","is_anonymous":false}';
+SELECT assert_allowed(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 49, 'hash-day'),
+  'catune: 49 more rows fill the day');
+SELECT assert_denied_like(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-day-over'),
+  'catune: 51st row of a day', '54000',
+  'Daily submission limit reached: an account can add at most 50 submissions in 24 hours.%');
+-- The cap is per table and per user.
+SELECT assert_allowed(
+  cadecon_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-day'),
+  'cadecon is not bound by the catune count');
+SET LOCAL "request.jwt.claims" = '{"sub":"22222222-2222-2222-2222-222222222222","role":"authenticated","is_anonymous":false}';
+SELECT assert_allowed(
+  catune_insert_sql('22222222-2222-2222-2222-222222222222', 1, 'hash-day-bob'),
+  'catune: another user while the first is at the daily cap');
+ROLLBACK;
+
+-- One statement that passes the daily cap stores nothing (PostgREST accepts an
+-- array of rows as one INSERT).
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated","is_anonymous":false}';
+SELECT assert_denied_like(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 50, 'hash-bulk'),
+  'catune: 50 rows in one statement on top of one', '54000', 'Daily submission limit reached%');
+SELECT assert_denied_like(
+  cadecon_insert_sql('11111111-1111-1111-1111-111111111111', 50, 'hash-bulk'),
+  'cadecon: 50 rows in one statement on top of one', '54000', 'Daily submission limit reached%');
+RESET ROLE;
+SELECT assert_row_count(
+  $sql$SELECT (SELECT COUNT(*) FROM catune_submissions WHERE dataset_hash LIKE 'hash-bulk%')::int
+            + (SELECT COUNT(*) FROM cadecon_submissions WHERE dataset_hash LIKE 'hash-bulk%')::int$sql$,
+  0, 'a refused bulk submission insert stores nothing');
+ROLLBACK;
+
+-- Admins are bound like everyone.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"33333333-3333-3333-3333-333333333333","role":"authenticated","is_anonymous":false,"app_metadata":{"role":"admin"}}';
+SELECT assert_denied(
+  catune_insert_sql('33333333-3333-3333-3333-333333333333', 51, 'hash-admin'),
+  'catune: 51 rows in one statement by an admin', '54000');
+ROLLBACK;
+
+-- Submissions per user in total: 500 per table. 498 rows older than a day are
+-- seeded by the privileged test owner (it keeps the created_at it gives), so
+-- alice holds 499 and the daily cap is out of the way.
+BEGIN;
+SELECT assert_allowed(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 498, 'hash-old',
+    'created_at, ', $v$now() - interval '2 days', $v$),
+  'catune: seed 498 old rows');
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"11111111-1111-1111-1111-111111111111","role":"authenticated","is_anonymous":false}';
+-- Two rows in one statement would make 501.
+SELECT assert_denied_like(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 2, 'hash-total-bulk'),
+  'catune: two rows in one statement on top of 499', '54000',
+  'Submission limit reached: an account can hold at most 500 submissions here.%');
+SELECT assert_allowed(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-total'),
+  'catune: 500th row of a user');
+SELECT assert_denied_like(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-total-over'),
+  'catune: 501st row of a user', '54000', 'Submission limit reached%');
+-- The total is per table.
+SELECT assert_allowed(
+  cadecon_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-total'),
+  'cadecon is not bound by the catune total');
+-- Deleting a submission frees its place.
+DELETE FROM catune_submissions WHERE dataset_hash = 'hash-old-1';
+SELECT assert_allowed(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-total-freed'),
+  'catune: a row after deleting one at the cap');
+-- The service role is bound as well.
+SET LOCAL ROLE service_role;
+SELECT assert_denied_like(
+  catune_insert_sql('11111111-1111-1111-1111-111111111111', 1, 'hash-total-service'),
+  'catune: 501st row of a user by the service role', '54000', 'Submission limit reached%');
+ROLLBACK;
+
+-- The schema fingerprint (019) reports 028 to an admin.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SET LOCAL "request.jwt.claims" = '{"sub":"33333333-3333-3333-3333-333333333333","role":"authenticated","app_metadata":{"role":"admin"}}';
+SELECT assert_row_count(
+  $sql$SELECT COUNT(*)::int FROM (SELECT public.schema_fingerprint() AS f) x
+      WHERE (f ->> '028_insert_limits')::boolean$sql$,
+  1, 'schema_fingerprint reports 028_insert_limits');
 ROLLBACK;
 
 DO $$ BEGIN RAISE NOTICE 'ALL RLS ASSERTIONS PASSED'; END $$;
