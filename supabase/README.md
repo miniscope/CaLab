@@ -312,6 +312,11 @@ To grant admin access via the Supabase Dashboard:
 4. Click **Save**.
 5. The user must **sign out and sign back in** for the JWT to include the new role.
 
+The role belongs to one Supabase project. Where shares live in a project of their own
+(`VITE_DONATION_SUPABASE_*`), an admin of the community project sees every tab and signs in to
+the shares project inside the Shares tab; an admin of the shares project alone signs in under
+"Shares only" on the dashboard's sign-in card and sees the Shares and Legacy donations tabs.
+
 ## Adding a new app
 
 1. Copy `000_base_template.sql` and replace `<app>` with your app name.
