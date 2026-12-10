@@ -181,3 +181,110 @@ export function createOpfsRunCopyStore(
     },
   };
 }
+
+/** An export file kept in browser storage, by project key and its path in the project folder. */
+interface SavedExport {
+  /** `<project key>|<path>`. */
+  id: string;
+  saved: number;
+  size: number;
+  blob: Blob;
+}
+
+/**
+ * The export files of runs that went into zips. The zip downloads, but the folder the page reads
+ * never holds it, so View results finds the export here (`<project key>` + its `export_path`).
+ * The newest exports are kept up to `budget` bytes (always the newest one); older ones go.
+ */
+export interface ExportStore {
+  save(key: string, path: string, blob: Blob): Promise<void>;
+  get(key: string, path: string): Promise<Blob | null>;
+}
+
+/** Bytes of exports kept in browser storage, over every project. */
+export const EXPORT_BUDGET = 2 * 1024 ** 3;
+
+const exportId = (key: string, path: string) => `${key}|${path}`;
+
+/** The ids to drop so the newest records fit in `budget` (the newest is always kept). */
+export function exportsOverBudget(
+  records: readonly { id: string; saved: number; size: number }[],
+  budget: number,
+): string[] {
+  const newest = [...records].sort((a, b) => b.saved - a.saved);
+  const drop: string[] = [];
+  let total = 0;
+  newest.forEach((r, i) => {
+    total += r.size;
+    if (i > 0 && total > budget) drop.push(r.id);
+  });
+  return drop;
+}
+
+/** An export store in memory (tests). */
+export function createMemoryExportStore(budget = EXPORT_BUDGET): ExportStore {
+  const map = new Map<string, SavedExport>();
+  let tick = 0;
+  return {
+    async save(key, path, blob) {
+      const id = exportId(key, path);
+      map.set(id, { id, saved: ++tick, size: blob.size, blob });
+      for (const d of exportsOverBudget([...map.values()], budget)) map.delete(d);
+    },
+    async get(key, path) {
+      return map.get(exportId(key, path))?.blob ?? null;
+    },
+  };
+}
+
+/** The export store in IndexedDB (`calab-exports`); inert where IndexedDB cannot be opened. */
+export function createIdbExportStore(
+  factory: IDBFactory | undefined = globalThis.indexedDB,
+  budget = EXPORT_BUDGET,
+): ExportStore {
+  const db = lazyIdb(factory, 'calab-exports', 'exports', 'id');
+  const store = async (mode: IDBTransactionMode): Promise<IDBObjectStore | null> => {
+    const d = await db();
+    return d ? d.transaction('exports', mode).objectStore('exports') : null;
+  };
+  const evict = async (): Promise<void> => {
+    const s = await store('readonly');
+    if (!s) return;
+    const all = ((await idbRequest(s.getAll())) as SavedExport[]) ?? [];
+    const drop = exportsOverBudget(all, budget);
+    if (drop.length === 0) return;
+    const w = await store('readwrite');
+    await Promise.all(drop.map((id) => idbRequest(w!.delete(id))));
+  };
+  return {
+    async save(key, path, blob) {
+      const id = exportId(key, path);
+      const rec: SavedExport = { id, saved: Date.now(), size: blob.size, blob };
+      try {
+        const s = await store('readwrite');
+        if (!s) return;
+        await idbRequest(s.put(rec));
+      } catch {
+        // Over quota: make room from the older exports, then try once more.
+        try {
+          await evict();
+          const s = await store('readwrite');
+          if (s) await idbRequest(s.put(rec));
+        } catch {
+          return; // Best effort: the zip still holds the export.
+        }
+      }
+      await evict().catch(() => {});
+    },
+    async get(key, path) {
+      try {
+        const s = await store('readonly');
+        if (!s) return null;
+        const r = (await idbRequest(s.get(exportId(key, path)))) as SavedExport | undefined;
+        return r?.blob ?? null;
+      } catch {
+        return null;
+      }
+    },
+  };
+}

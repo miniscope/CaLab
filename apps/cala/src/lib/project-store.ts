@@ -63,6 +63,7 @@ import {
   type ProjectStream,
   type ProjectTextFile,
   type ReadDirLike,
+  type ResultsSink,
   type ScannedStream,
   type WritableDirLike,
 } from '@calab/project';
@@ -70,7 +71,13 @@ import { CALA_PARAMS_VERSION } from '../params/schema.ts';
 import { PARAMS_SCHEMA } from './config-file.ts';
 import type { BaseLayer } from './param-layers.ts';
 import type { ParamsLayer } from './run-params.ts';
-import { projectKey, type DraftStore, type RunCopyStore, type SavedRun } from './browser-store.ts';
+import {
+  projectKey,
+  type DraftStore,
+  type ExportStore,
+  type RunCopyStore,
+  type SavedRun,
+} from './browser-store.ts';
 import type { FolderEntry, SessionInput } from './frame-source.ts';
 import type { ProbeProgress, SessionProbeResult } from '../workers/frame-types.ts';
 import type { MultiRun, OpenedRun, PlannedSession, RunProgress } from './multi-run.ts';
@@ -90,13 +97,41 @@ import {
   type SessionCandidate,
 } from './sessions.ts';
 import { rememberProject, type RecentStore } from './recent-projects.ts';
-import { addCalaSteps, CALA_APP, CALA_SPEC, isCalaStepKind } from './cala-app.ts';
+import { addCalaSteps, CALA_APP, CALA_EXPORT_FILE, CALA_SPEC, isCalaStepKind } from './cala-app.ts';
 import { errMsg } from './errors.ts';
 import { downloadBlob } from './export.ts';
 
 /** The picked entries that are local files; a hosted recording (`UrlFile`s) has no project files. */
 function localEntries(entries: readonly FolderEntry[]): PickedFile[] {
   return entries.filter((e): e is FolderEntry & PickedFile => e.file instanceof File);
+}
+
+/**
+ * A zip run's sink that also hands each export file (`cala-export.npz`) to `keep`, by its path in
+ * the project folder (`<folder>/<path>`, a result's `export_path`): the zip downloads, but View
+ * results reads the export from browser storage. A failed copy never fails the run.
+ */
+export function keepingExports(
+  sink: ResultsSink,
+  folder: string,
+  keep: (path: string, blob: Blob) => Promise<void>,
+): ResultsSink {
+  return {
+    ...sink,
+    async writeFile(path, write) {
+      if (path.split('/').pop() !== CALA_EXPORT_FILE) return sink.writeFile(path, write);
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      await sink.writeFile(path, (s) =>
+        write({
+          write(chunk) {
+            chunks.push(new Uint8Array(chunk));
+            return s.write(chunk);
+          },
+        }),
+      );
+      await keep(`${folder}/${path}`, new Blob(chunks)).catch(() => {});
+    },
+  };
 }
 
 /**
@@ -165,6 +200,8 @@ export interface ProjectDeps {
   drafts?: DraftStore;
   /** Copies of the run files that go into zips (OPFS; absent: none kept). */
   runCopies?: RunCopyStore;
+  /** The export files of runs that go into zips, for View results (IndexedDB; absent: none). */
+  exports?: ExportStore;
   /** The settings layers of the run that starts next (`ParamLayers.setBase`). */
   setBase?: (layers: BaseLayer[]) => void;
   version: string;
@@ -290,6 +327,8 @@ export class ProjectWriter {
       runCopy?: (id: string, text: string | null) => Promise<void>;
       /** A run file that went into a zip, as written now (the folder never holds it). */
       zipRun?: (run: FoundRun) => void;
+      /** An export file of a run that went into a zip, by its path in the project folder. */
+      keepExport?: (path: string, blob: Blob) => Promise<void>;
     },
   ) {}
 
@@ -315,10 +354,14 @@ export class ProjectWriter {
 
   /** The folder of a new run, named `id` (a suffix is added when taken). */
   async openRun(id: string): Promise<OpenedRun> {
-    const opened = this.o.dir
-      ? await projectRunSink(await this.o.dir(), id, this.o.label)
-      : projectZipSink(id, downloadBlob);
-    return { ...opened, project: this.project.project.id };
+    if (this.o.dir) {
+      const opened = await projectRunSink(await this.o.dir(), id, this.o.label);
+      return { ...opened, project: this.project.project.id };
+    }
+    const opened = projectZipSink(id, downloadBlob);
+    const keep = this.o.keepExport;
+    const sink = keep ? keepingExports(opened.sink, opened.folder, keep) : opened.sink;
+    return { ...opened, sink, project: this.project.project.id };
   }
 
   /**
@@ -582,7 +625,15 @@ export function createProjectStore(deps: ProjectDeps) {
       if (!dir) throw new Error('The project folder is gone.');
       return fileAt(dir, r.export_path);
     }
-    return fileInEntries(localEntries(o.entries), o.rootName, r.export_path);
+    try {
+      return fileInEntries(localEntries(o.entries), o.rootName, r.export_path);
+    } catch (err) {
+      // A run of this browser that went into a zip: its export is kept in browser storage.
+      const key = storeKey();
+      const blob = key && deps.exports ? await deps.exports.get(key, r.export_path) : null;
+      if (!blob) throw err;
+      return new File([blob], CALA_EXPORT_FILE);
+    }
   }
 
   function scanned(): ScannedStream[] {
@@ -619,6 +670,10 @@ export function createProjectStore(deps: ProjectDeps) {
         if (!key || !deps.runCopies) return;
         if (text !== null) await deps.runCopies.save(key, id, text);
         else await deps.runCopies.remove(key, id);
+      },
+      keepExport: async (path, blob) => {
+        const key = storeKey();
+        if (key && deps.exports) await deps.exports.save(key, path, blob);
       },
     });
   }
