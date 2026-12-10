@@ -52,16 +52,40 @@ export interface Null {
    */
   n_shuffles: number;
   /**
-   * The smallest circular shift of the activity against the behaviour. It must exceed the slowest autocorrelation worth preserving.
+   * How the smallest circular shift of the neural signal against the behaviour is set. It must exceed the slowest autocorrelation in either, or shifted copies overlap the real alignment.
+   */
+  min_shift_rule: MinShiftRule;
+  /**
+   * The smallest shift under the fixed rule, and under the autocorrelation rule when neither the neural signal nor the behaviour has an autocorrelation time.
    * Unit: s.
    */
   min_shift_s: number;
+  /**
+   * Autocorrelation rule: the smallest shift is this many times the longer autocorrelation time of the neural signal and the behaviour.
+   * Unit: ratio.
+   */
+  min_shift_multiple: number;
+  /**
+   * Autocorrelation rule: the smallest shift is at least this long.
+   * Unit: s.
+   */
+  min_shift_floor_s: number;
+  /**
+   * Autocorrelation rule: the smallest shift is at most this fraction of the session, so enough shifts remain.
+   * Unit: ratio.
+   */
+  min_shift_max_fraction: number;
   /**
    * Shuffles of a quick look: a run the app shows but never saves, to check the inputs and settings before the full run. Its p-values are coarser than a full run's (the smallest is `1 / (shuffles + 1)`).
    * Unit: count.
    */
   quick_look_shuffles: number;
 }
+
+/**
+ * How the smallest circular shift is set.
+ */
+export type MinShiftRule = 'autocorrelation' | 'fixed';
 
 /**
  * How p-values are read.
@@ -73,20 +97,11 @@ export interface Inference {
    */
   alpha: number;
   /**
-   * The correction across cells applied to each statistic's p-values before a cell is classified.
-   */
-  correction: Correction;
-  /**
    * The auROC and PETH workspaces warn when the session is shorter than this: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned. A display setting: no statistic reads it. See `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md`.
    * Unit: s.
    */
   short_session_s: number;
 }
-
-/**
- * A correction of p-values across the cells of a session.
- */
-export type Correction = 'none' | 'bonferroni' | 'benjamini_hochberg';
 
 /**
  * All behaviour preprocessing parameters.
@@ -296,6 +311,10 @@ export interface Place {
    */
   rule: PlaceRule;
   /**
+   * The correction of the information and stability p-values. The CaBaNA framework uses none, the usual practice for place cells.
+   */
+  correction: Correction;
+  /**
    * A place field is a connected set of bins at or above this fraction of the map's peak rate.
    * Unit: ratio.
    */
@@ -316,6 +335,11 @@ export type StabilitySplit = 'interleaved' | 'first_second_half';
  * Which tests a place cell must pass, each on its corrected p-value.
  */
 export type PlaceRule = 'information_and_stability' | 'information';
+
+/**
+ * A correction of p-values for the many tests of a session.
+ */
+export type Correction = 'none' | 'max_stat' | 'bonferroni' | 'benjamini_hochberg';
 
 /**
  * The auROC analysis: how well each cell's activity separates a behaviour state from the rest, or from another state.
@@ -370,6 +394,10 @@ export interface Auroc {
    * Unit: s.
    */
   label_max_gap_s: number;
+  /**
+   * The correction of the p-values. The CaBaNA framework uses the max-statistic across the behaviours within each cell.
+   */
+  correction: Correction;
 }
 
 /**
@@ -449,6 +477,10 @@ export interface Peth {
    * Unit: s.
    */
   min_epoch_s: number;
+  /**
+   * The correction of the response p-values across cells. A PETH run tests one behaviour, so there is no family within a cell; the CaBaNA framework uses none.
+   */
+  correction: Correction;
 }
 
 /**

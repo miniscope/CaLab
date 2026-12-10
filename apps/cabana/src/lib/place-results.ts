@@ -29,6 +29,9 @@ export interface PlaceResults {
   gridNx: number;
   gridNy: number;
   minShiftFrames: number;
+  /** The smallest shift the run used, s, and why. */
+  minShiftS: number;
+  minShiftNote: string;
   nShuffles: number;
   /** Hash of the null plan, as the decimal string the run record keeps. */
   planHash: string;
@@ -179,6 +182,9 @@ export interface PlaceRecordFields {
   plan_hash: string;
   n_shuffles: number;
   min_shift_frames: number;
+  /** Absent in records written before the shift rule existed. */
+  min_shift_s?: number;
+  min_shift_note?: string;
   sigma_cm: number;
   negative_samples_clipped: number;
   cells_nonfinite: number;
@@ -212,6 +218,8 @@ export function readResultsNpz(
       gridNx: grid[0],
       gridNy: grid[1],
       minShiftFrames: record.min_shift_frames,
+      minShiftS: record.min_shift_s ?? Number.NaN,
+      minShiftNote: record.min_shift_note ?? '',
       nShuffles: record.n_shuffles,
       planHash: record.plan_hash,
       negativeSamplesClipped: record.negative_samples_clipped,

@@ -109,9 +109,12 @@ the auROC. The run is `cabana-peth.npz` plus a run file; `calab.cabana.analyze_p
 How far to trust the p-values of short sessions is in `crates/cabana/src/peth.rs`.
 
 **How far to trust the p-values of short sessions.** The auROC and PETH tests rank each cell against circular shifts of its own activity
-that are at least `null.min_shift_s` (20 s) away from the observed alignment. Leaving the near shifts out makes the raw p-value run low in
-short sessions, and in short sessions where every cell may be untuned the BH call can find cells that are not there; calcium traces are
-worse than spike events. The auROC and PETH cards therefore warn for a session shorter than `inference.short_session_s` (600 s, a setting).
+that are at least a minimum shift away from the observed alignment. By default (`null.min_shift_rule` "autocorrelation") the shift is chosen
+per session from the data, and the run record keeps it (`min_shift_s`) with a one-line reason (`min_shift_note`); "fixed" uses `null.min_shift_s`.
+Leaving the near shifts out makes the raw p-value run low in short sessions, so the shift test calls slightly more untuned cells
+significant than the significance level; calcium traces are worse than spike events. The auROC and PETH cards therefore warn for a session
+shorter than `inference.short_session_s` (600 s, a setting). Each analysis has its own `correction`: auROC uses the max-statistic across
+behaviors within each cell by default; place cells and PETH use none.
 Measured false-positive rates by session length and activity: `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md` and
 `2026-12-01-calibrated-p.md`; the PETH test's own calibration: `tools/cabana-eval/results/2026-12-01-peth.md`. Strictly periodic events
 lose the corrected call in Markov-burst data (shifts near multiples of the period realign events with responses): add jitter to the events

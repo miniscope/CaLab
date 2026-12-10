@@ -26,6 +26,9 @@ export interface PethResults {
   eventFrames: Uint32Array;
   enoughEvents: boolean;
   minShiftFrames: number;
+  /** The smallest shift the run used, s, and why. */
+  minShiftS: number;
+  minShiftNote: string;
   nShuffles: number;
   planHash: string;
   /** Strict period of the events, s; NaN when they are not periodic. */
@@ -82,6 +85,9 @@ export interface PethRecordFields {
   n_short: number;
   enough_events: boolean;
   min_shift_frames: number;
+  /** Absent in records written before the shift rule existed. */
+  min_shift_s?: number;
+  min_shift_note?: string;
   n_shuffles: number;
   plan_hash: string;
   period_s: number | null;
@@ -191,6 +197,8 @@ export function readPethNpz(
       eventFrames: Uint32Array.from(get('event_frames')),
       enoughEvents: record.enough_events,
       minShiftFrames: record.min_shift_frames,
+      minShiftS: record.min_shift_s ?? Number.NaN,
+      minShiftNote: record.min_shift_note ?? '',
       nShuffles: record.n_shuffles,
       planHash: record.plan_hash,
       periodS: record.period_s ?? Number.NaN,

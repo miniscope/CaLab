@@ -116,3 +116,37 @@ export function activitySourceOf(kind: ActivityKind): string {
 /** The seconds a session spans, from its frame count and rate. */
 export const sessionSeconds = (frames: number, fsHz: number): number =>
   fsHz > 0 ? frames / fsHz : 0;
+
+const CORRECTION_TEXT: Record<string, string> = {
+  none: 'None',
+  max_stat: 'Max-statistic across behaviors, within each cell',
+  bonferroni: 'Bonferroni across cells',
+  benjamini_hochberg: 'Benjamini-Hochberg across cells',
+};
+
+/** The multiple-comparison correction of a run, in words. */
+export const correctionText = (correction: string): string =>
+  CORRECTION_TEXT[correction] ?? correction;
+
+/** The shift fields a record written before they existed lacks: the params' setting, else NaN. */
+export function withShiftFields<T extends { min_shift_s?: number; min_shift_note?: string }>(
+  record: T,
+  params: Record<string, unknown>,
+): T & { min_shift_s: number; min_shift_note: string } {
+  const fromParams = (params.null as { min_shift_s?: number } | undefined)?.min_shift_s;
+  return {
+    ...record,
+    min_shift_s: record.min_shift_s ?? fromParams ?? Number.NaN,
+    min_shift_note: record.min_shift_note ?? '',
+  };
+}
+
+/** The 'Smallest shift' and 'Shift rule' detail rows. */
+export function shiftRows(
+  record: { min_shift_s: number; min_shift_note: string },
+  unitCount: string,
+): [string, string][] {
+  const rows: [string, string][] = [['Smallest shift', `${record.min_shift_s} s (${unitCount})`]];
+  if (record.min_shift_note) rows.push(['Shift rule', record.min_shift_note]);
+  return rows;
+}

@@ -72,8 +72,10 @@ class PlaceResult:
 
     #: Smoothing width used, cm.
     sigma_cm: float
-    #: Smallest shift of the null plan, frames.
+    #: Smallest shift of the null plan, frames, and in seconds with the reason it was chosen.
     min_shift_frames: int
+    min_shift_s: float
+    min_shift_note: str
     n_shuffles: int
     #: Hash of the null plan (what a run record keeps).
     plan_hash: int
@@ -142,6 +144,8 @@ def place_cells(
     return PlaceResult(
         sigma_cm=r.sigma_cm,
         min_shift_frames=r.min_shift_frames,
+        min_shift_s=r.min_shift_s,
+        min_shift_note=r.min_shift_note,
         n_shuffles=r.n_shuffles,
         plan_hash=r.plan_hash,
         information=r.information,
@@ -201,6 +205,9 @@ class PethResult:
     #: baseline ends first, else 0: a slow drift can look like a response across the gap.
     baseline_gap_s: float
     min_shift_frames: int
+    #: The shift in seconds and the reason it was chosen.
+    min_shift_s: float
+    min_shift_note: str
     n_shuffles: int
     plan_hash: int
     #: Mean over events of (response-window mean − baseline-window mean), activity units.
@@ -298,6 +305,8 @@ def peth(
         period_s=float(r.period_s),
         baseline_gap_s=float(r.baseline_gap_s),
         min_shift_frames=r.min_shift_frames,
+        min_shift_s=r.min_shift_s,
+        min_shift_note=r.min_shift_note,
         n_shuffles=r.n_shuffles,
         plan_hash=r.plan_hash,
         response=r.response,
@@ -566,6 +575,8 @@ def analyze_session(
         "plan_hash": str(result.plan_hash),
         "n_shuffles": result.n_shuffles,
         "min_shift_frames": result.min_shift_frames,
+        "min_shift_s": result.min_shift_s,
+        "min_shift_note": result.min_shift_note,
         "sigma_cm": result.sigma_cm,
         "activity_source": session.activity_source,
         "cells": int(act.shape[0]),
@@ -736,8 +747,8 @@ def _short_session_warning(session: SessionData, full: dict[str, Any]) -> list[s
     if dur >= limit:
         return []
     return [
-        f"The session is {dur:.0f} s, shorter than {limit:.0f} s: Benjamini-Hochberg discoveries "
-        "are unreliable in short sessions where every cell may be untuned "
+        f"The session is {dur:.0f} s, shorter than {limit:.0f} s: in short sessions the shift test "
+        "calls slightly more untuned cells significant than the significance level "
         "(see tools/cabana-eval/results/2026-12-01-shift-null-bursts.md)."
     ]
 
@@ -821,6 +832,8 @@ def analyze_auroc_session(
         "core_version": _cabana.cabana_version(),
         "analysis_id": analysis,
         "plan_hash": str(res.comparisons[0].plan_hash) if res.comparisons else "0",
+        "min_shift_s": res.min_shift_s,
+        "min_shift_note": res.min_shift_note,
         "comparisons": [
             {
                 "name": c.name,
@@ -929,6 +942,8 @@ def analyze_peth_session(
         "core_version": _cabana.cabana_version(),
         "analysis_id": analysis,
         "plan_hash": str(res.plan_hash),
+        "min_shift_s": res.min_shift_s,
+        "min_shift_note": res.min_shift_note,
         "n_shuffles": full["null"]["n_shuffles"],
         "activity_source": session.activity_source,
         "cells": int(act.shape[0]),

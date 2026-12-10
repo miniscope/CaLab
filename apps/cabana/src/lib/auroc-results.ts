@@ -40,6 +40,9 @@ export interface AurocResults {
   nMixedDropped: number;
   /** Smallest shift of the null plans, in samples. */
   minShiftSamples: number;
+  /** The smallest shift the run used, s, and why. */
+  minShiftS: number;
+  minShiftNote: string;
   comparisons: AurocComparisonResult[];
   /** State names, in state order. */
   stateNames: string[];
@@ -76,6 +79,9 @@ export interface AurocRecordFields {
   n_samples: number;
   n_mixed_dropped: number;
   min_shift_samples: number;
+  /** Absent in records written before the shift rule existed. */
+  min_shift_s?: number;
+  min_shift_note?: string;
   comparisons: AurocComparisonRecord[];
   states: { values: string[] };
 }
@@ -170,6 +176,8 @@ export function readAurocNpz(
       nSamples: record.n_samples,
       nMixedDropped: record.n_mixed_dropped,
       minShiftSamples: record.min_shift_samples,
+      minShiftS: record.min_shift_s ?? Number.NaN,
+      minShiftNote: record.min_shift_note ?? '',
       stateNames: record.states.values,
       nFrames: Array.from(get('scored')).length,
       member: Uint8Array.from(get('state_member')),

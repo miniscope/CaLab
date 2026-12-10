@@ -20,7 +20,7 @@ import { params } from './settings-store.ts';
 import { load, prepared, session, type SessionLoad } from './project-store.ts';
 import type { PreparedBehavior } from './prepare-behavior.ts';
 import { readResultsNpz, type PlaceRecordFields, type PlaceResults } from './place-results.ts';
-import { activitySourceOf, inputLinks } from './run-file.ts';
+import { activitySourceOf, inputLinks, withShiftFields } from './run-file.ts';
 import { placeRecord, type PlaceRecord, type PlaceRunInputs } from './place-run.ts';
 
 /** One finished (or read back) place run of the selected session. */
@@ -150,7 +150,10 @@ export async function openSavedRun(runId: string): Promise<void> {
   try {
     const read = await slot.readSaved(runId);
     if (!read) return;
-    const record = read.run.record as unknown as PlaceRecord & PlaceRecordFields;
+    const record = withShiftFields(
+      read.run.record as unknown as PlaceRecord & PlaceRecordFields,
+      read.run.config.resolved,
+    );
     const { results, cellIds } = readResultsNpz(read.results, record);
     slot.setRun({
       results,

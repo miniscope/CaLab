@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js';
+import { correctionText, shiftRows } from '../lib/run-file.ts';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile, SegmentedControl } from '@calab/ui';
@@ -464,8 +465,8 @@ export const PethDetails: Component<{ run: PethRunView }> = (props) => {
   const rec = () => props.run.record;
   const prm = () =>
     props.run.params as {
-      null: { min_shift_s: number };
       peth: {
+        correction: string;
         pre_s: number;
         post_s: number;
         baseline_start_s: number;
@@ -483,7 +484,8 @@ export const PethDetails: Component<{ run: PethRunView }> = (props) => {
     ['Shuffles', String(rec().n_shuffles)],
     ['Null plan hash', rec().plan_hash],
     ['Analysis id', String(rec().analysis_id)],
-    ['Smallest shift', `${prm().null.min_shift_s} s (${rec().min_shift_frames} frames)`],
+    ...shiftRows(rec(), `${rec().min_shift_frames} frames`),
+    ['Correction', correctionText(prm().peth.correction)],
     [
       'Events',
       `${ev().source.replace('_', ' ')} of ${ev().set}${ev().value === null ? '' : `: ${ev().value}`}`,

@@ -3,6 +3,7 @@ import { For, Show, createSignal } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile } from '@calab/ui';
 import { OKABE_ITO } from '@calab/ui/palette';
+import { correctionText, shiftRows } from '../lib/run-file.ts';
 import { aurocCsv, aurocNpz, type AurocResults } from '../lib/auroc-results.ts';
 import {
   addPair,
@@ -427,15 +428,20 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
   const rec = () => props.run.record;
   const prm = () =>
     props.run.params as {
-      null: { min_shift_s: number };
-      auroc: { time_bin_s: number; speed_strata: boolean; speed_stratum_cm_s: number };
+      auroc: {
+        correction: string;
+        time_bin_s: number;
+        speed_strata: boolean;
+        speed_stratum_cm_s: number;
+      };
     };
   const rows = (): [string, string][] => [
     ['Seed', String(rec().seed)],
     ['Shuffles', String(rec().n_shuffles)],
     ['Null plan hash', rec().plan_hash],
     ['Analysis id', String(rec().analysis_id)],
-    ['Smallest shift', `${prm().null.min_shift_s} s (${rec().min_shift_samples} samples)`],
+    ...shiftRows(rec(), `${rec().min_shift_samples} samples`),
+    ['Correction', correctionText(prm().auroc.correction)],
     ['States', statesText(rec().states)],
     [
       'Time bin',

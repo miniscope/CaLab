@@ -55,13 +55,13 @@ function analysisPart(text: string): unknown {
     config: { resolved: Record<string, Record<string, unknown>> };
   };
   const p = doc.config.resolved;
-  const inference = p.inference as { alpha: number; correction: string };
+  const inference = p.inference as { alpha: number };
   return {
     record: doc.record,
     params: {
       null: p.null,
       preprocess: p.preprocess,
-      inference: { alpha: inference.alpha, correction: inference.correction },
+      inference: { alpha: inference.alpha },
       [doc.record.analysis]: p[doc.record.analysis],
     },
   };
@@ -159,6 +159,8 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         plan_hash: auroc.comparisons[0].planHash,
         n_shuffles: i.params.null.n_shuffles,
         min_shift_samples: auroc.minShiftSamples,
+        min_shift_s: auroc.minShiftS,
+        min_shift_note: auroc.minShiftNote,
         frames_per_bin: auroc.framesPerBin,
         n_samples: auroc.nSamples,
         n_mixed_dropped: auroc.nMixedDropped,
@@ -208,6 +210,8 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         n_shuffles: i.params.null.n_shuffles,
         fs_hz: peth.fsHz,
         min_shift_frames: peth.minShiftFrames,
+        min_shift_s: peth.minShiftS,
+        min_shift_note: peth.minShiftNote,
         activity_source: activitySourceOf(a.kind),
         cells: inputs.cells,
         frames: inputs.frames,

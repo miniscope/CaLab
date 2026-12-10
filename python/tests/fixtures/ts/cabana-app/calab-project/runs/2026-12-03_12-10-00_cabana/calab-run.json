@@ -44,12 +44,15 @@
       "null": {
         "seed": 0,
         "n_shuffles": 199,
+        "min_shift_rule": "autocorrelation",
         "min_shift_s": 10,
+        "min_shift_multiple": 3,
+        "min_shift_floor_s": 5,
+        "min_shift_max_fraction": 0.25,
         "quick_look_shuffles": 50
       },
       "inference": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg",
         "short_session_s": 600
       },
       "preprocess": {
@@ -95,6 +98,7 @@
         "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
+        "correction": "none",
         "field_threshold": 0.5,
         "min_field_area_cm2": 12.5
       },
@@ -109,7 +113,8 @@
         "speed_confound_ks": 0.1,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
-        "label_max_gap_s": 0.5
+        "label_max_gap_s": 0.5,
+        "correction": "max_stat"
       },
       "peth": {
         "pre_s": 4,
@@ -123,7 +128,8 @@
         "min_events": 3,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 1.5
+        "min_epoch_s": 1.5,
+        "correction": "none"
       }
     },
     "sources": {},
@@ -132,12 +138,15 @@
       "null": {
         "seed": 0,
         "n_shuffles": 199,
+        "min_shift_rule": "autocorrelation",
         "min_shift_s": 10,
+        "min_shift_multiple": 3,
+        "min_shift_floor_s": 5,
+        "min_shift_max_fraction": 0.25,
         "quick_look_shuffles": 50
       },
       "inference": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg",
         "short_session_s": 600
       },
       "preprocess": {
@@ -183,6 +192,7 @@
         "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
+        "correction": "none",
         "field_threshold": 0.5,
         "min_field_area_cm2": 12.5
       },
@@ -197,7 +207,8 @@
         "speed_confound_ks": 0.1,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
-        "label_max_gap_s": 0.5
+        "label_max_gap_s": 0.5,
+        "correction": "max_stat"
       },
       "peth": {
         "pre_s": 4,
@@ -211,7 +222,8 @@
         "min_events": 3,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 1.5
+        "min_epoch_s": 1.5,
+        "correction": "none"
       }
     },
     "fingerprint": null
@@ -239,9 +251,11 @@
     "rng_version": 1,
     "core_version": "0.1.0",
     "analysis_id": 2,
-    "plan_hash": "4712366383085527079",
+    "plan_hash": "15855102964367709387",
     "n_shuffles": 199,
-    "min_shift_samples": 300,
+    "min_shift_samples": 254,
+    "min_shift_s": 8.464,
+    "min_shift_note": "8.464 s: 3 × the longer autocorrelation time (neural 0.033 s, behaviour 2.821 s)",
     "frames_per_bin": 1,
     "n_samples": 3600,
     "n_mixed_dropped": 0,
@@ -259,7 +273,7 @@
     "comparisons": [
       {
         "name": "center vs rest",
-        "plan_hash": "4712366383085527079",
+        "plan_hash": "15855102964367709387",
         "n_pos": 1085,
         "n_neg": 2515,
         "n_pairs": 2728775,
@@ -270,7 +284,7 @@
       },
       {
         "name": "periphery vs rest",
-        "plan_hash": "4712366383085527079",
+        "plan_hash": "15855102964367709387",
         "n_pos": 2421,
         "n_neg": 1179,
         "n_pairs": 2854359,
@@ -282,7 +296,7 @@
     ],
     "selective_cells": 0,
     "warnings": [
-      "The session is 120 s, shorter than 600 s: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned (see tools/cabana-eval/results/2026-12-01-shift-null-bursts.md)."
+      "The session is 120 s, shorter than 600 s: in short sessions the shift test calls slightly more untuned cells significant than the significance level (see tools/cabana-eval/results/2026-12-01-shift-null-bursts.md)."
     ]
   }
 }

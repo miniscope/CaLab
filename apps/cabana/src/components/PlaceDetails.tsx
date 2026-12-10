@@ -1,17 +1,19 @@
 import type { Component } from 'solid-js';
 import type { PlaceRunView } from '../lib/place-store.ts';
+import { correctionText, shiftRows } from '../lib/run-file.ts';
 import { RunDetails } from './RunWorkspace.tsx';
 
 /** The run record: what the run read, the numbers that make it reproducible, and warnings. */
 export const PlaceDetails: Component<{ run: PlaceRunView }> = (props) => {
   const rec = () => props.run.record;
-  const shiftS = () => (props.run.params as { null: { min_shift_s: number } }).null.min_shift_s;
+  const correction = () => (props.run.params as { place: { correction: string } }).place.correction;
   const rows = (): [string, string][] => [
     ['Seed', String(rec().seed)],
     ['Shuffles', String(rec().n_shuffles)],
     ['Null plan hash', rec().plan_hash],
     ['Analysis id', String(rec().analysis_id)],
-    ['Smallest shift', `${shiftS()} s (${rec().min_shift_frames} frames)`],
+    ...shiftRows(rec(), `${rec().min_shift_frames} frames`),
+    ['Correction', correctionText(correction())],
     ['Smoothing width', `${rec().sigma_cm} cm`],
     ['Bin size', `${rec().bin_cm} cm`],
     ['Activity', rec().activity_source],

@@ -35,6 +35,8 @@ export interface PlaceRecord {
   plan_hash: string;
   n_shuffles: number;
   min_shift_frames: number;
+  min_shift_s: number;
+  min_shift_note: string;
   sigma_cm: number;
   bin_cm: number;
   activity_source: string;
@@ -67,6 +69,8 @@ export function placeRecord(r: PlaceResults, input: RecordInput): PlaceRecord {
     plan_hash: r.planHash,
     n_shuffles: r.nShuffles,
     min_shift_frames: r.minShiftFrames,
+    min_shift_s: r.minShiftS,
+    min_shift_note: r.minShiftNote,
     sigma_cm: r.sigmaCm,
     bin_cm: r.binCm,
     activity_source: input.inputs.activitySource,

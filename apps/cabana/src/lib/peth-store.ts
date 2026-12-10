@@ -17,7 +17,7 @@ import {
 } from './run-slot.ts';
 import { params } from './settings-store.ts';
 import { load, prepared, session } from './project-store.ts';
-import { activitySourceOf, inputLinks, sessionSeconds } from './run-file.ts';
+import { activitySourceOf, inputLinks, sessionSeconds, withShiftFields } from './run-file.ts';
 import {
   epochSets,
   eventsInput,
@@ -36,6 +36,8 @@ import { baselineGapWarning, pethWarnings, shortSessionWarning } from './run-war
 export interface PethRecord extends PethRecordFields {
   analysis: 'peth';
   seed: number;
+  min_shift_s: number;
+  min_shift_note: string;
   activity_source: string;
   cells: number;
   frames: number;
@@ -210,6 +212,8 @@ export async function startPethRun(opts: RunOptions = {}): Promise<void> {
         n_shuffles: prm.null.n_shuffles,
         fs_hz: results.fsHz,
         min_shift_frames: results.minShiftFrames,
+        min_shift_s: results.minShiftS,
+        min_shift_note: results.minShiftNote,
         activity_source: inputs.activitySource,
         cells: inputs.cells,
         frames: inputs.frames,
@@ -246,7 +250,10 @@ export async function openSavedPethRun(runId: string): Promise<void> {
   try {
     const read = await slot.readSaved(runId);
     if (!read) return;
-    const record = read.run.record as unknown as PethRecord;
+    const record = withShiftFields(
+      read.run.record as unknown as PethRecord,
+      read.run.config.resolved,
+    );
     const { results, cellIds } = readPethNpz(read.results, record);
     slot.setRun({
       results,

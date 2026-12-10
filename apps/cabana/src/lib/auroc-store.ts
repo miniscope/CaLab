@@ -17,7 +17,7 @@ import {
 } from './run-slot.ts';
 import { params, setParam } from './settings-store.ts';
 import { load, prepared, session } from './project-store.ts';
-import { activitySourceOf, inputLinks, sessionSeconds } from './run-file.ts';
+import { activitySourceOf, inputLinks, sessionSeconds, withShiftFields } from './run-file.ts';
 import {
   epochSets,
   labelColumns,
@@ -39,6 +39,8 @@ import { CALCIUM_BANDS_NOTE, aurocWarnings, shortSessionWarning } from './run-wa
 export interface AurocRecord extends AurocRecordFields {
   analysis: 'auroc';
   seed: number;
+  min_shift_s: number;
+  min_shift_note: string;
   plan_hash: string;
   n_shuffles: number;
   activity_source: string;
@@ -239,6 +241,8 @@ export async function startAurocRun(opts: RunOptions = {}): Promise<void> {
         plan_hash: results.comparisons[0]?.planHash ?? '0',
         n_shuffles: prm.null.n_shuffles,
         min_shift_samples: results.minShiftSamples,
+        min_shift_s: results.minShiftS,
+        min_shift_note: results.minShiftNote,
         frames_per_bin: results.framesPerBin,
         n_samples: results.nSamples,
         n_mixed_dropped: results.nMixedDropped,
@@ -277,7 +281,10 @@ export async function openSavedAurocRun(runId: string): Promise<void> {
   try {
     const read = await slot.readSaved(runId);
     if (!read) return;
-    const record = read.run.record as unknown as AurocRecord;
+    const record = withShiftFields(
+      read.run.record as unknown as AurocRecord,
+      read.run.config.resolved,
+    );
     const { results, cellIds } = readAurocNpz(read.results, record);
     slot.setRun({
       results,
