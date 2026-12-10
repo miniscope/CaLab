@@ -9,6 +9,8 @@ export { AuthMenuWrapper, CommunityAuthMenu } from './AuthMenuWrapper.tsx';
 export type { AuthMenuWrapperProps } from './AuthMenuWrapper.tsx';
 export { AuthGate } from './AuthGate.tsx';
 export type { AuthGateProps } from './AuthGate.tsx';
+export { TurnstileWidget } from './TurnstileWidget.tsx';
+export type { TurnstileApi, TurnstileWidgetProps } from './TurnstileWidget.tsx';
 export { isAuthCallback } from './auth-utils.ts';
 
 // Data sharing

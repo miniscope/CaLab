@@ -206,9 +206,11 @@ fields it sets (the last action wins). The run file's `config.sources` names
 the layer of each requested value (`detected:<id>`, `project`, `step`, `stream`,
 `preset:<id>`, `file:<name>`, `ui`). With no optics from any layer, a Miniscope V4
 is assumed (1.6 µm per pixel). Project files store params at their `params_version`;
-params of any other version than this build's are never migrated: such
-defaults are named in the project's warnings and not used, and such a config
-file is refused. On the
+params of the version before this build's are read without the fields that version dropped
+(`dropped` in `src/lib/cala-app.ts`: version 10's `compute.speed` and `compute.repeatable`);
+params of any other version are never migrated: such defaults are named in the project's
+warnings and not used, and such a config file is refused. Step params and stream overrides
+carry no version: an old Speed field there is named as not a cala setting and not used. On the
 setup page, **Save as project defaults** merges the edits, the preset's and a
 loaded file's values into
 `defaults` (and, in a one-session project, drops those keys from its session's

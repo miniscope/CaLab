@@ -6,6 +6,7 @@ import {
   lookbackLevelLabel,
   lookbackLevelOf,
   lookbackLevelParams,
+  lookbackRateUsed,
 } from '../lib/lookback-level.ts';
 import { schemaDefaults } from '../params/schema.ts';
 import { runParamsLayer } from '../lib/run-params.ts';
@@ -30,11 +31,14 @@ describe('Look-back levels', () => {
       const p = lookbackLevelParams(k);
       expect(lookbackLevelOf(p.enabled, p.rate)).toBe(k);
     }
-    // Look-back disabled (no Final settle either) is no level, nor is a rate no level has.
-    expect(lookbackLevelOf(false, 0)).toBe('custom');
+    // `lookback.enabled` off is rate 0 whatever the rate says: the level Off.
+    expect(lookbackRateUsed(false, 2)).toBe(0);
+    expect(lookbackRateUsed(true, 2)).toBe(2);
+    expect(lookbackLevelOf(false, 0)).toBe('off');
+    expect(lookbackLevelOf(false, 3)).toBe('off');
+    // A rate no level has is custom.
     expect(lookbackLevelOf(true, 3)).toBe('custom');
     expect(lookbackLevelLabel('custom', 3)).toBe('Custom (3×)');
-    expect(lookbackLevelLabel('custom', 1, false)).toBe('Disabled (no Final settle)');
     expect(lookbackLevelLabel('light', 0.5)).toBe('Light');
   });
 

@@ -2,7 +2,7 @@
  * cala as the shared project layer sees it (`@calab/project` `registerApp`): its params, the
  * plan-step kinds it runs and the artifact its runs write. Importing this module registers cala.
  */
-import { getAt, setAt, type ParamSchema } from '@calab/core';
+import type { ParamSchema } from '@calab/core';
 import { addSteps, registerApp, type Plan } from '@calab/project';
 import { CALA_PARAMS_SCHEMA, CALA_PARAMS_VERSION } from '../params/schema.ts';
 
@@ -52,38 +52,6 @@ export function addCalaSteps(
   );
 }
 
-/** The Speed block's pointer. */
-const SPEED = '/compute/speed';
-
-/** The field each Speed mode reads (Max reads none). */
-const SPEED_MODE_FIELD: Record<string, string | undefined> = {
-  fixed: 'fps',
-  curve: 'curve',
-  auto: 'auto_budget',
-};
-
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-
-/**
- * A run file's request as a config: with the Speed block the run ran at (its mode and the one
- * field that mode reads). A run at Max asked for nothing there, and the target speed changes
- * results.
- */
-function requestOfRun(
-  run: Record<string, unknown>,
-  requested: Record<string, unknown>,
-): Record<string, unknown> {
-  const config = isObject(run.config) ? run.config : {};
-  const speed = isObject(config.resolved) ? getAt(config.resolved, SPEED) : undefined;
-  if (!isObject(speed)) return requested;
-  const field = typeof speed.mode === 'string' ? SPEED_MODE_FIELD[speed.mode] : undefined;
-  return setAt(requested, SPEED, {
-    ...(speed.mode !== undefined ? { mode: speed.mode } : {}),
-    ...(field !== undefined && speed[field] !== undefined ? { [field]: speed[field] } : {}),
-  });
-}
-
 /** cala's registration. */
 export const CALA_SPEC = registerApp({
   app: CALA_APP,
@@ -91,7 +59,9 @@ export const CALA_SPEC = registerApp({
     version: CALA_PARAMS_VERSION,
     schemaName: CALA_PARAMS_SCHEMA_NAME,
     schema: CALA_PARAMS_SCHEMA as unknown as ParamSchema,
-    fromRun: requestOfRun,
+    // Version 10's Speed block and Repeatable switch: a recording runs on the frame-indexed
+    // schedule at any pace, so neither changes results and both read as absent.
+    dropped: { 10: ['/compute/repeatable', '/compute/speed'] },
   },
   stepKinds: CALA_STEP_KINDS,
   artifacts: [{ name: CALA_EXPORT, file: CALA_EXPORT_FILE, scope: 'stream' }],

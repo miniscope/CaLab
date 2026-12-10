@@ -119,6 +119,7 @@ export function lookbackStatus(
     settle: SettleStatus | undefined;
     error: string | undefined;
     source?: LookbackSourceCounts;
+    earned?: number;
   },
 ): LookbackStatus {
   return {
@@ -126,6 +127,7 @@ export function lookbackStatus(
     pushed: s[1] ?? 0,
     heldOut: s[2] ?? 0,
     dropped: s[3] ?? 0,
+    ...(parts.earned !== undefined ? { earned: parts.earned } : {}),
     births: s[4] ?? 0,
     inNeed: s[5] ?? 0,
     recordBytes: s[6] ?? 0,

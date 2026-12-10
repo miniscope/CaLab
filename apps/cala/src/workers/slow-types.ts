@@ -183,7 +183,7 @@ export interface VisitRateCounters {
   dueTiles: number;
   /** Credit earned so far, visits (absent with a short counter array, as test fakes send). */
   earned?: number;
-  /** The schedule's target in force and the hold's floor under it, visits per frame (0: no schedule). */
+  /** The schedule's target in force and the engine's hold floor under it (unread by the app), visits per frame (0: no schedule). */
   target?: number;
   holdFloor?: number;
   /** Auto (true) or fixed. */
@@ -393,17 +393,6 @@ export interface SlowLookbackPort {
 }
 
 /**
- * Main thread -> slow worker: the pacer's target live fps (0: unpaced, Max)
- * and whether the run is paused. Kept across runs; a repeatable run's apply
- * barrier holds only while it is paced.
- */
-export interface SlowSettlePace {
-  type: 'settle-pace';
-  fps: number;
-  paused: boolean;
-}
-
-/**
  * Main thread -> slow worker: look-back worker 0 crashed or reported an error outside any
  * request of `session`'s run; look-back is off for the rest of the run, with `message` as the cause.
  */
@@ -524,7 +513,6 @@ export type MainToSlow =
   | SlowConnect
   | SlowLookbackPort
   | SlowStopSettling
-  | SlowSettlePace
   | SlowLookbackFailed
   | SlowSettlePool;
 

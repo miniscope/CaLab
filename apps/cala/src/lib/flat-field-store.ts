@@ -36,7 +36,7 @@ export interface FlatFieldStoreOptions {
     liveName?: string;
     /** A live stream (its maps are neither read from nor written to the cache). */
     live?: boolean;
-    /** Frames in the recording (a speed curve is a share of them); absent for a stream. */
+    /** Frames in the recording; absent for a stream. */
     frames?: number;
     folder: string;
   } | null;

@@ -26,8 +26,8 @@ import {
 } from '../lib/flat-field-runner.ts';
 import { parseDeviceIdentity } from '../lib/miniscope-meta.ts';
 import type { FrameReader } from '../lib/pipeline-types.ts';
+import { FLAT_APPLY_LAG } from '../lib/apply-barrier.ts';
 import {
-  FLAT_APPLY_LAG,
   FrontStage,
   MotionStage,
   type FlatFieldRun,
@@ -311,6 +311,54 @@ describe('flat field in the stages', () => {
       ]);
     }
     expect(slow.fronts).toEqual(quick.fronts);
+  });
+
+  it('a repeatable run waits for the estimator with no timeout; an estimator that fails ends the wait, recorded', async () => {
+    const len = OPTIONS.batchSize * PX;
+    const frontPool = new StagePool(3, len);
+    const outPool = new StagePool(3, len);
+    let a: FrontStage | null = null;
+    let pushes = 0;
+    const sink: FlatFieldSink = {
+      start: () => {},
+      ready: () => false,
+      stop: () => {},
+      push: (b) => {
+        // Batch 2's push is never answered: the estimator crashed on it.
+        if (pushes++ !== 2) setTimeout(() => a!.onFlatPushed(b.start, 0), 0);
+      },
+    };
+    a = new FrontStage(makeMovie(FLAT_FRAMES), OPTIONS, () => frontPool.acquire(), undefined, {
+      sink,
+      repeatable: true,
+    });
+    const b = new MotionStage(a.setup, () => outPool.acquire());
+    let processed = 0;
+    const drive = (async () => {
+      for (;;) {
+        const job = await a.next();
+        if (!job) break;
+        if (job.step.phase === 'process') processed++;
+        const done = await b.handle(job);
+        if (done.step.phase === 'process') a.onShifts(done.step.start, done.dy!, done.dx!);
+        if (done.front) frontPool.release(done.front);
+        if (done.corrected) outPool.release(done.corrected);
+      }
+    })();
+    // Stage A stops at the batch due after batch 2 and stays there (no timer fires).
+    await new Promise((r) => setTimeout(r, 50));
+    const stuck = processed;
+    expect(a.flatWaits).toBeGreaterThan(0);
+    expect(a.flatLostAt).toBeNull();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(processed).toBe(stuck);
+    // The main thread reports the crash: the wait ends and the loss is recorded at that batch.
+    a.flatFailed();
+    await drive;
+    expect(processed).toBeGreaterThan(stuck);
+    expect(a.flatLostAt).toBe(3 * OPTIONS.batchSize + FLAT_APPLY_LAG);
+    a.dispose();
+    b.dispose();
   });
 
   it('flatField: false ignores the sink, a stored map and offers', async () => {

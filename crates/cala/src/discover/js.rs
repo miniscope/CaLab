@@ -202,9 +202,10 @@ const SEED_REPORT_HEAD: usize = 12;
 impl JsSlowLoop {
     /// `fov` and `noise` (per-pixel σ of the preprocessed frames) come from
     /// the preprocessor, which must have been built from the same `params`
-    /// (the slow loop's flattening copies its). Look-back is on when the
-    /// params turn it on; `observe` then needs the stream index of every
-    /// frame (its held-out decision is recorded).
+    /// (the slow loop's flattening copies its). The loop always has
+    /// look-back, at the params' rate (0 with `lookback.enabled` off), so
+    /// `observe` needs the stream index of every frame (its held-out
+    /// decision is recorded).
     #[wasm_bindgen(constructor)]
     pub fn new(
         width: u32,
@@ -216,7 +217,7 @@ impl JsSlowLoop {
         let (inner, empty) = build("SlowLoop", width, height, fov, noise, params)?;
         let e = params.engine();
         let mut out = JsSlowLoop::wrap(inner, Arc::new(empty), e.visit, e.session_align.clone());
-        out.lookback = e.lookback.clone().map(LookBack::new);
+        out.lookback = Some(LookBack::new(e.lookback.clone()));
         Ok(out)
     }
 
@@ -251,15 +252,28 @@ impl JsSlowLoop {
 
     /// Run the Discover visit cap from the params' schedule
     /// (`discover.visit`: fixed or Auto, and its target). Without this call
-    /// there is no schedule.
+    /// there is no schedule. `cap_at_target`: the cap is the target in force
+    /// (cap ratio 1, as `qc_eval` runs it), for a driver that delivers every
+    /// visit the credit allows (the app's frame-indexed schedule of a
+    /// recording); otherwise the schedule's own ratio (4/3, a live stream).
     #[wasm_bindgen(js_name = setVisitSchedule)]
-    pub fn set_visit_schedule(&mut self) {
-        self.inner.set_visit_schedule(self.visit);
+    pub fn set_visit_schedule(&mut self, cap_at_target: bool) {
+        let s = if cap_at_target {
+            VisitSchedule {
+                cap_ratio: 1.0,
+                ..self.visit
+            }
+        } else {
+            self.visit
+        };
+        self.inner.set_visit_schedule(s);
     }
 
     /// The schedule in force (empty: none): `[auto, target, steps,
     /// fullYield, slowHalfLife, fastHalfLife, warmupVisitsPerTile,
-    /// capRatio, floor, holdFloorRatio]`.
+    /// capRatio, floor, holdFloorRatio, areaFactor]`. `target` is the
+    /// params' target times `areaFactor` (the tiled native area over a
+    /// 600 x 600 field).
     #[wasm_bindgen(js_name = visitSchedule)]
     pub fn visit_schedule(&self) -> Vec<f64> {
         match self.inner.visit_schedule() {
@@ -275,6 +289,7 @@ impl JsSlowLoop {
                 s.cap_ratio,
                 s.floor(),
                 VISIT_HOLD_FLOOR_RATIO,
+                self.inner.visit_area_factor(),
             ],
         }
     }

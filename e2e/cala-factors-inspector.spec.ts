@@ -412,9 +412,19 @@ test('Cala: without look-back the inspector falls back to the kept input frames 
 }) => {
   skipWithoutOpfs(browserName);
   test.skip(browserName !== 'chromium', 'the origin-private folder stands in for a picked folder');
-  test.setTimeout(400_000);
-  await plantRecording(page, '?factors=file&debug&fwait&lookback=0');
+  test.setTimeout(600_000);
+  await plantRecording(page);
   await page.getByRole('button', { name: 'Open a Miniscope folder' }).click();
+  // Every Look-back level has look-back: a run without it is an Apply run (its cells are kept as
+  // they are), here of the first run's footprints.
+  await page.getByTestId('run-start').click();
+  await expect(page.getByTestId('session-run-status')).toContainText('results written', {
+    timeout: 360_000,
+  });
+  await page.getByTestId('back-to-project').click();
+  await page.getByTestId('seed-source').selectOption({ index: 1 });
+  await expect(page.getByTestId('seed-summary')).toBeVisible();
+  await page.getByTestId('seed-mode-apply').click();
   await page.getByTestId('run-start').click();
   // Without look-back there is no Final settle to wait for the compressor: Extract reads the
   // file, and the factors are held once the compressor finishes.

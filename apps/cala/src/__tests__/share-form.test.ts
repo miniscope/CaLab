@@ -75,11 +75,11 @@ describe('share form', () => {
     );
   });
 
-  it('says the data stays inside CaLab, is reviewed, and can be deleted', () => {
+  it('says the data stays inside CaLab, moves to the lab server for review, and can be deleted', () => {
     expect(SHARE_USE_TEXT).toMatch(/stays inside the CaLab team, to develop and test/);
     expect(SHARE_USE_TEXT).toMatch(/never shared outside the team without your permission/);
     expect(SHARE_USE_TEXT).not.toMatch(/lab you share into/);
-    expect(REVIEW_TEXT).toMatch(/reviews .* backs it up to the lab server/);
+    expect(REVIEW_TEXT).toMatch(/move to the lab server, where the CaLab team reviews/);
     expect(REVIEW_TEXT).toMatch(/delete it at any time/);
     expect(`${SHARE_USE_TEXT} ${REVIEW_TEXT}`).not.toMatch(/donat|DANDI/i);
   });
