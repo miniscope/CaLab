@@ -115,15 +115,18 @@ Each app declares itself once (cala: `apps/cala/src/lib/cala-app.ts`):
 ```ts
 registerApp({
   app: 'cala',
-  params: { version, schemaName: 'cala-params', schema, fromRun },
+  params: { version, schemaName: 'cala-params', schema, dropped },
   stepKinds: ['separate', 'joint', 'apply'],
   artifacts: [{ name: 'cala-export', file: 'cala-export.npz', scope: 'stream' }],
 });
 ```
 
 - `params`: the app's params schema (the only place its defaults are written),
-  and its layout version (params of any other version are refused, never
-  migrated); `fromRun` adjusts a run file's request when it is loaded as a config.
+  and its layout version. `dropped` lists, per older version the app still
+  reads, the fields that version had and this one does not (JSON pointers):
+  such params are read without them (`paramsAtVersion`), after the version's optional `migrate`
+  rewrite. Params of any other
+  version are refused, never migrated.
 - `stepKinds`: the plan-step kinds the app runs. `unknownStepKinds(plan)` names a
   step whose kind its app does not register; a step of an app this bundle did not
   register is kept as it is.

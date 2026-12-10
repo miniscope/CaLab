@@ -4,8 +4,6 @@
  * the frame worker's resolution, the worker init messages, and the WASM objects built from them.
  */
 import { setExtractAfterDiscover } from '../lib/run-stages.ts';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   MotionCorrector,
@@ -21,7 +19,7 @@ import { createPipelineStore, type PipelineStore } from '../lib/pipeline-store.t
 import { fastLoopOptions } from '../lib/run-cells.ts';
 import {
   NOT_APPLIED,
-  repeatableAsked,
+  frameIndexedAsked,
   runParams,
   runParamsLayer,
   type ParamsLayer,
@@ -31,24 +29,18 @@ import { buildSlowLoop } from '../lib/slow-runner.ts';
 import { StageChain } from '../lib/stage-chain.ts';
 import type { FastToSlow, SlowInit } from '../workers/slow-types.ts';
 import { blobMovie } from './blob-movie.ts';
-import { acceptingLookbackFeed, paramsStore, testPlan } from './params-fixtures.ts';
+import {
+  acceptingLookbackFeed,
+  paramsStore,
+  recordingGolden,
+  testPlan,
+} from './params-fixtures.ts';
 import { initTestWasm } from './wasm-test.ts';
 import { getAt, schemaFields, setAt, type ParamField } from '@calab/core';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
 import { LOOKBACK_OFF_SETS, SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
 
 beforeAll(initTestWasm);
-
-const golden = (fps: number): unknown =>
-  JSON.parse(
-    readFileSync(
-      resolve(
-        import.meta.dirname,
-        `../../../../crates/cala/tests/golden/engine-view-fps${fps}.json`,
-      ),
-      'utf8',
-    ),
-  );
 
 /** The pipeline options the store's Discover start sends with `options` (its caller's). */
 async function startOptions(
@@ -76,58 +68,28 @@ async function startSent(
   return { options: o, cells };
 }
 
-describe('Repeatable follows compute.repeatable (one source of truth)', () => {
+describe('every recording runs on the frame-indexed schedule', () => {
   const resolved = (o: PipelineOptions) =>
     runParams(resolveRunParams(o.paramsLayer ?? {}, { fps: 20, width: 600, height: 600 }));
 
-  it('off by default: the schema default, and the run is not repeatable', async () => {
-    expect(repeatableAsked({})).toBe(false);
-    const { options, cells } = await startSent();
-    expect(resolved(options).params.compute.repeatable).toBe(false);
-    expect(cells.repeatable).toBeUndefined();
+  it('a recording is frame-indexed, whatever the layers say; a live stream never', async () => {
+    expect(frameIndexedAsked(false)).toBe(true);
+    expect(frameIndexedAsked(true)).toBe(false);
+    const { cells } = await startSent();
+    expect(cells.repeatable).toBe(true);
+    // A playback speed paces the run and keeps it on the schedule.
+    const paced = await startSent((s) => s.params.set('/compute/playback', '2x'));
+    expect(paced.cells.repeatable).toBe(true);
+    expect(resolved(paced.options).params.compute.playback).toBe('2x');
   });
 
-  it('on from the setup page, a config file or the project: the run is repeatable', async () => {
-    const asked: [string, (s: PipelineStore) => void][] = [
-      ['ui', (s) => s.params.set('/compute/repeatable', true)],
-      [
-        'file',
-        (s) =>
-          s.params.load({
-            name: 'c.json',
-            layer: { compute: { repeatable: true } },
-            unknown: [],
-            ignored: {},
-            kind: 'config',
-          }),
-      ],
-      [
-        'project',
-        (s) => s.params.setBase([{ tag: 'project', layer: { compute: { repeatable: true } } }]),
-      ],
-    ];
-    for (const [tag, prepare] of asked) {
-      const { options, cells } = await startSent(prepare);
-      expect(resolved(options).params.compute.repeatable, tag).toBe(true);
-      expect(cells.repeatable, tag).toBe(true);
-    }
-    // The caller's layer (a plan step) counts as well.
-    const step = await startSent(undefined, { paramsLayer: { compute: { repeatable: true } } });
-    expect(step.cells.repeatable).toBe(true);
-  });
-
-  it('the debug override wins over the params', async () => {
-    expect(repeatableAsked({ compute: { repeatable: true } }, false)).toBe(false);
-    expect(repeatableAsked({}, true)).toBe(true);
-    const off = await startSent((s) => {
-      s.params.set('/compute/repeatable', true);
-      s.setRepeatableDebug(false);
-    });
+  it('`?debug&repeatable=0` runs a recording on the arrival path (measurement)', async () => {
+    expect(frameIndexedAsked(false, false)).toBe(false);
+    expect(frameIndexedAsked(true, true)).toBe(false);
+    const off = await startSent((s) => s.setRepeatableDebug(false));
     expect(off.cells.repeatable).toBeUndefined();
-    expect(resolved(off.options).params.compute.repeatable).toBe(false);
     const on = await startSent((s) => s.setRepeatableDebug(true));
     expect(on.cells.repeatable).toBe(true);
-    expect(resolved(on.options).params.compute.repeatable).toBe(true);
   });
 });
 
@@ -142,7 +104,6 @@ describe('the params layer of a Discover start', () => {
         finalSettleLevel: 'thorough',
       }),
     ).toEqual({
-      lookback: { enabled: true },
       discover: { visit: { mode: 'fixed' } },
       flat_field: { enabled: true },
       settle: { final: { level: 'thorough' } },
@@ -181,7 +142,7 @@ describe('the params layer of a Discover start', () => {
       visitMode: 'auto',
       flatField: false,
     });
-    expect(l.lookback).toEqual({ enabled: false });
+    expect(l.lookback).toEqual({ rate: 0 });
     expect(l.discover).toEqual({
       visit: { mode: 'auto' },
       cluster: { update: 'off' },
@@ -202,7 +163,7 @@ describe('the params layer of a Discover start', () => {
 
   it('the settings win over the base layer; the rest of it is kept', () => {
     const base: ParamsLayer = {
-      lookback: { enabled: false, rate: 3 },
+      lookback: { rate: 3 },
       scales: { cell_diameter_px: 16 },
     };
     const l = runParamsLayer({
@@ -212,19 +173,19 @@ describe('the params layer of a Discover start', () => {
       flatField: true,
       base,
     });
-    expect(l.lookback).toEqual({ enabled: true, rate: 3 });
+    expect(l.lookback).toEqual({ rate: 3 });
     expect(l.scales).toEqual({ cell_diameter_px: 16 });
   });
 });
 
 describe("the app's params resolved", () => {
   it.each([20, 30])(
-    'equal the golden engine view at %i fps with the default settings',
+    'equal the golden engine view at %i fps with the default settings, Look-back Off',
     async (fps) => {
       const o = await startOptions();
       const json = resolveRunParams(o.paramsLayer!, { fps, width: 600, height: 600 });
-      expect(runParams(json).engine).toEqual(golden(fps));
-      expect(JSON.parse(ResolvedParams.fromJson(json).engineJson())).toEqual(golden(fps));
+      expect(runParams(json).engine).toEqual(recordingGolden(fps));
+      expect(JSON.parse(ResolvedParams.fromJson(json).engineJson())).toEqual(recordingGolden(fps));
     },
   );
 
@@ -240,9 +201,41 @@ describe("the app's params resolved", () => {
       expect(e.slow_loop.joint_update).toBe(update);
       expect(e.slow_loop.joint_sign_rule).toBe('all');
       expect(e.slow_loop.merge_guard_min_sep).toBe(guard);
-      expect(e.lookback.enabled).toBe(lookback);
+      expect(e.lookback.rate).toBe(lookback ? 1 : 0);
     },
   );
+
+  it('lookback.rate 0 is the level Off: the slow loop with look-back for its settle', () => {
+    const ctx = { fps: 20, width: 32, height: 32 };
+    const off = resolveRunParams(
+      runParamsLayer({
+        lookback: true,
+        lookbackRate: 0,
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+      }),
+      ctx,
+    );
+    expect(runParams(off).engine.lookback.rate).toBe(0);
+    // The engine's slow loop has look-back (its held-out record): a frame without its stream index
+    // is refused, and at rate 0 Discover asks for no look-back frame.
+    const n = ctx.width * ctx.height;
+    const loop = new SlowLoop(
+      ctx.width,
+      ctx.height,
+      new Uint8Array(n).fill(1),
+      new Float32Array(n).fill(1),
+      paramsHandle(off),
+    );
+    expect(() =>
+      loop.observe(new Float32Array(n), 0, new Float32Array(0), undefined, undefined),
+    ).toThrow(/stream index/);
+    expect(loop.observe(new Float32Array(n), 0, new Float32Array(0), undefined, 0)).toBe(true);
+    loop.lookbackNote(1, 1);
+    expect(loop.lookbackTake(16)).toHaveLength(0);
+    loop.free();
+  });
 
   it('the look-back workers get the run params of a look-back run', async () => {
     const feed = acceptingLookbackFeed();
@@ -486,7 +479,7 @@ describe('every field a config file sets reaches the run or is reported as repla
       const req = store!.runRequest()!;
       if (req.overridden[f.pointer]) {
         // Replaced: named in the sheet when the file loads, and in the record; not a source.
-        const lookbackOff = run.params.lookback.enabled === false;
+        const lookbackOff = run.params.lookback.rate === 0;
         expect(
           f.pointer in SET_AT_START ||
             Object.keys(NOT_APPLIED).some(

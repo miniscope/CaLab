@@ -57,6 +57,8 @@ export interface LoadedResult {
   readSignedFrames: ((from: number, to: number) => Promise<Float32Array>) | null;
   /** Joint, sessions 2..: the health flag of the boundary the session starts with (format 6). */
   boundary: BoundaryFlag | null;
+  /** The final keep region (`keep_mask`, 1 = kept, `width * height`); null when the export has none. */
+  keep: Uint8Array | null;
 }
 
 const asF32 = (a: NumericTypedArray): Float32Array =>
@@ -303,6 +305,7 @@ export async function openResult(src: ZipSource, label = ''): Promise<LoadedResu
     readSignedFrames: x.traceKinds.includes('traces_signed')
       ? (from, to) => x.readFrames(from, to, 'traces_signed')
       : null,
+    keep: x.keepMask,
     boundary: parseBoundaryFlag((meta.session as Record<string, unknown> | undefined)?.boundary),
   };
 }

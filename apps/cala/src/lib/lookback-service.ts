@@ -34,9 +34,18 @@
  *
  * The Final settle's window engine sends `window` requests instead: a whole
  * factor window, solved by a factor server on the same request chain.
+ *
+ * Discover's look-back on factors (`discover-factors`, worker 0): requests with `at` go to a
+ * `FactorReader` on the run's `FactorTap` (fed by the compress worker, `handleTap`), apart from
+ * the slot, which keeps serving the Final settle (the recording, or the factors after a `factors`
+ * swap). When the factors cannot serve such a request (`FactorsUnavailable`: given up, or a frame
+ * that never reached the compressor), it and every later one read the recording, and the answer
+ * says why (`fileReason`); with no recording (a live stream) the request fails.
  */
 import { lookbackFrames, type LookbackPrepared, type LookbackSolved } from './lookback-reader.ts';
 import type { FrameServer } from './factor-reader.ts';
+import { FactorsUnavailable, FactorTap } from './factor-tap.ts';
+import type { CompressToLookback } from '../workers/compress-types.ts';
 import type { FlatFieldMap } from './flat-field.ts';
 import type { SessionTransform } from './session-boundary.ts';
 import { ServerSlot } from './server-slot.ts';
@@ -66,13 +75,19 @@ export interface LookbackReaderLike extends FrameServer {
   setFlatField(map: FlatFieldMap | null, seq?: number): void;
   /** The run's resolved params (`run-params.ts`): its motion corrector and trace engine follow them. */
   setParams(params: string): void;
+  /** Keep region `version` (1 = kept), ahead of the requests issued under it. */
+  setKeep(version: number, mask: Uint8Array): void;
+  /** Serve the next requests under keep region `version` (undefined: the sensor FOV mask). */
+  useKeep(version: number | undefined): void;
+  /** Frames the trace solve met with a non-finite pixel so far. */
+  readonly framesWithMissing: number;
   applyLibrary(upTo?: number): void;
   prepare(
     frames: { frame: number; block: number }[],
     out: Float32Array,
     pins?: LookbackPins,
   ): Promise<LookbackPrepared>;
-  solve(p: LookbackPrepared, skip?: ArrayLike<number>): LookbackSolved;
+  solve(p: LookbackPrepared): LookbackSolved;
 }
 
 /** What the service needs of `StagePool`. */
@@ -94,6 +109,8 @@ export interface LookbackServiceDeps {
   }>;
   /** A frame server on a run's factors (`factors` from the slow worker). */
   factorServer(f: FactorSource['factors']): FrameServer;
+  /** Discover's look-back on factors: a frame server on `tap` (`FactorReader` with the tap), once a frame came. */
+  tapServer?(tap: FactorTap): FrameServer;
   /**
    * The run's resolved params (the factor servers' solvers are built from them); null at a
    * `begin` without them, so no request of that run is solved with an earlier run's.
@@ -129,7 +146,34 @@ interface Run {
   /** The error a `fail` cue of request `id` answers with. */
   cueErrors: Map<number, unknown>;
   cueWaiters: Map<number, (c: Cue) => void>;
+  /** The compress worker's tap of this run (`handleTap`). */
+  tap: FactorTap;
+  /**
+   * Discover's look-back reads the factors (`discover-factors`): its server (null until the first
+   * request), and why it reads the file instead (null: it does not).
+   */
+  discover: { server: FrameServer | null; fileReason: string | null } | null;
+  /** The newest libraries (oldest first), for a Discover server built after they came. */
+  libs: { version: number; bytes: Uint8Array }[];
+  /** Discover's keep regions by version, for a Discover server built after they came. */
+  keeps: Map<number, Uint8Array>;
 }
+
+/**
+ * The frame server of a live stream's Discover (`StreamSource`): it has no recording, so it
+ * serves nothing; Discover's look-back reads the tap (`discover-factors`) instead.
+ */
+export function streamServer(): FrameServer {
+  return {
+    setLibrary() {},
+    serve: () =>
+      Promise.reject(new Error('a live stream has no recording: look-back reads its factors')),
+    dispose() {},
+  };
+}
+
+/** Libraries a run keeps for a Discover server built late (a repeatable request may name an older one). */
+const RUN_LIBS = 8;
 
 function messageOf(err: unknown): string {
   return errMsg(err);
@@ -148,14 +192,16 @@ export class LookbackService {
    * the port before the main thread's `begin` of their run (another channel) was handled.
    */
   private early: SlowToLookback[] = [];
+  /** Tap messages of a session newer than `known` (as `early`). */
+  private earlyTap: CompressToLookback[] = [];
   private readonly now: () => number;
 
   constructor(private readonly deps: LookbackServiceDeps) {
     this.now = deps.now ?? (() => performance.now());
   }
 
-  /** A main-thread message (`connect` is the shell's). */
-  handleMain(msg: Exclude<MainToLookback, { type: 'connect' }>): void {
+  /** A main-thread message (`connect` and `tap` are the shell's). */
+  handleMain(msg: Exclude<MainToLookback, { type: 'connect' | 'tap' }>): void {
     this.mainQueue = this.mainQueue
       .then(() => this.main(msg))
       .catch((err: unknown) => {
@@ -168,8 +214,31 @@ export class LookbackService {
     return Promise.all([this.mainQueue, this.requests]).then(() => {});
   }
 
-  private main(msg: Exclude<MainToLookback, { type: 'connect' }>): void {
+  /**
+   * A message of the compress worker's tap. One of a session the main thread has not begun yet
+   * waits for that `begin`; one of an older run is dropped.
+   */
+  handleTap(msg: CompressToLookback): void {
+    if (msg.session > this.known) {
+      this.earlyTap.push(msg);
+      return;
+    }
+    const r = this.run;
+    if (!r || r.session !== msg.session) return;
+    try {
+      r.tap.handle(msg);
+    } catch (err) {
+      this.deps.postMain({ type: 'error', session: msg.session, message: messageOf(err) });
+    }
+  }
+
+  private main(msg: Exclude<MainToLookback, { type: 'connect' | 'tap' }>): void {
     switch (msg.type) {
+      case 'discover-factors': {
+        const r = this.run;
+        if (r && r.session === msg.session) r.discover ??= { server: null, fileReason: null };
+        return;
+      }
       case 'begin':
         this.begin(msg);
         this.caughtUp(msg.session);
@@ -215,6 +284,11 @@ export class LookbackService {
    */
   private caughtUp(session: number): void {
     this.known = Math.max(this.known, session);
+    if (this.earlyTap.some((m) => m.session <= this.known)) {
+      const due = this.earlyTap.filter((m) => m.session <= this.known);
+      this.earlyTap = this.earlyTap.filter((m) => m.session > this.known);
+      for (const m of due) this.handleTap(m);
+    }
     if (!this.early.some((m) => m.session <= this.known)) return;
     const due = this.early.filter((m) => m.session <= this.known);
     this.early = this.early.filter((m) => m.session > this.known);
@@ -233,8 +307,30 @@ export class LookbackService {
   private slow(msg: SlowToLookback): void {
     switch (msg.type) {
       case 'library':
-        this.withRun(msg.session, (_, o) => o.slot.setLibrary(msg.version, msg.bytes));
+        this.withRun(msg.session, (r, o) => {
+          o.slot.setLibrary(msg.version, msg.bytes);
+          if (!r.discover) return;
+          r.libs.push({ version: msg.version, bytes: msg.bytes });
+          if (r.libs.length > RUN_LIBS) r.libs.shift();
+          r.discover.server?.setLibrary(msg.version, msg.bytes);
+        });
         return;
+      case 'keep':
+        this.withRun(msg.session, (r, o) => {
+          o.reader?.setKeep(msg.version, msg.mask);
+          r.keeps.set(msg.version, msg.mask);
+          r.discover?.server?.setKeep?.(msg.version, msg.mask);
+        });
+        return;
+      case 'seen': {
+        const r = this.run;
+        if (!r || r.session !== msg.session) return;
+        // After the requests before it: one taken earlier may still read the frames it drops.
+        this.requests = this.requests.then(() => {
+          if (this.run === r) r.tap.prune(msg.at);
+        });
+        return;
+      }
       case 'factors': {
         const r = this.run;
         if (!r || r.session !== msg.session) return;
@@ -351,6 +447,15 @@ export class LookbackService {
     }
   }
 
+  /** Discover's server on the run's tap, with the libraries that came before it. */
+  private tapServer(r: Run): FrameServer {
+    if (!this.deps.tapServer) throw new Error('look-back: this worker cannot read the factors');
+    const s = this.deps.tapServer(r.tap);
+    for (const l of r.libs) s.setLibrary(l.version, l.bytes);
+    for (const [v, m] of r.keeps) s.setKeep?.(v, m);
+    return s;
+  }
+
   private begin(msg: Extract<MainToLookback, { type: 'begin' }>): void {
     this.stop();
     // In force before any request of the run is taken in (a request held for this `begin` is
@@ -367,6 +472,10 @@ export class LookbackService {
       cues: new Map(),
       cueErrors: new Map(),
       cueWaiters: new Map(),
+      tap: new FactorTap(),
+      discover: null,
+      libs: [],
+      keeps: new Map(),
     };
     r.ready = this.deps.open(msg).then((o) => {
       if (r.stopped) {
@@ -379,7 +488,8 @@ export class LookbackService {
       r.opened = { slot: new ServerSlot(o.server), reader: o.reader, pool: o.pool };
       return r.opened;
     });
-    const what = 'factors' in msg.source ? 'factors' : 'recording';
+    const what =
+      'factors' in msg.source ? 'factors' : 'stream' in msg.source ? 'stream' : 'recording';
     r.ready.catch((err: unknown) => {
       if (this.run === r)
         this.deps.postMain({
@@ -402,6 +512,8 @@ export class LookbackService {
     r.cueWaiters.clear();
     r.opened?.slot.server.dispose();
     for (const s of r.retired) s.dispose();
+    r.tap.stop();
+    r.discover?.server?.dispose();
     r.dispose?.();
   }
 
@@ -469,9 +581,47 @@ export class LookbackService {
       // The server at this request's turn (a `factors` swap before it is applied by now).
       const server = opened.slot.server;
       const reader = opened.reader && server === opened.reader ? opened.reader : null;
-      let solved: LookbackSolved;
+      let solved: LookbackSolved | null = null;
       let finalWaitMs = 0;
-      if (reader) {
+      let fileReason: string | undefined;
+      const disc = msg.at !== undefined && r.discover?.fileReason === null ? r.discover : null;
+      if (disc) {
+        const at = msg.at!;
+        r.tap.prune(at);
+        try {
+          await r.tap.reach(at);
+          if (r.tap.px === 0)
+            throw new FactorsUnavailable(
+              r.tap.gone !== null
+                ? `the factors were given up (${r.tap.gone})`
+                : 'no frame reached the factors',
+            );
+          if (!disc.server) {
+            const s = this.tapServer(r);
+            disc.server = s;
+          }
+          out = await pool.acquire();
+          solved = await disc.server.serve(frames, out, {
+            at,
+            ...(msg.version !== undefined ? { version: msg.version } : {}),
+            ...(msg.keepVersion !== undefined ? { keepVersion: msg.keepVersion } : {}),
+          });
+        } catch (err) {
+          if (!(err instanceof FactorsUnavailable) || !opened.reader || this.run !== r) throw err;
+          // The recording from here on: this request too.
+          disc.fileReason = err.message;
+          fileReason = err.message;
+          if (out) pool.release(out);
+          out = null;
+        }
+        if (solved && this.run !== r) {
+          pool.release(out!);
+          return;
+        }
+      }
+      if (solved) {
+        // Served from the factors above.
+      } else if (reader) {
         // The final-inputs gate applies to the recording only (see the header).
         const final = msg.final === true;
         // Without `hold`, the libraries in hand when its turn comes are the ones it solves with
@@ -489,6 +639,7 @@ export class LookbackService {
         let prepared: LookbackPrepared | null = null;
         let failed: unknown = null;
         try {
+          reader.useKeep(msg.keepVersion);
           prepared = await reader.prepare(frames, out, msg.pins);
         } catch (err) {
           failed = err;
@@ -507,7 +658,9 @@ export class LookbackService {
           pool.release(out);
           return;
         }
-        solved = reader.solve(prepared!, msg.skip);
+        // (Another request may have been served under another keep while this one waited.)
+        reader.useKeep(msg.keepVersion);
+        solved = reader.solve(prepared!);
       } else {
         // A factor server: nothing to prepare ahead; a held request is served whole on its cue.
         if (msg.hold) {
@@ -516,12 +669,13 @@ export class LookbackService {
           if (cue === 'fail') throw r.cueErrors.get(id) ?? new Error('look-back failed');
         }
         out = await pool.acquire();
-        solved = await server.serve(frames, out, msg.skip);
+        solved = await server.serve(frames, out);
         if (this.run !== r) {
           pool.release(out);
           return;
         }
       }
+      if (!solved || !out) throw new Error('look-back: a request was not served');
       const timing = finalWaitMs > 0 ? { ...solved.timing, finalWaitMs } : solved.timing;
       const transfer: Transferable[] = [out.buffer, solved.traces.buffer];
       if (solved.background) transfer.push(solved.background.buffer);
@@ -536,7 +690,10 @@ export class LookbackService {
           frames: out,
           traces: solved.traces,
           ...(solved.background ? { background: solved.background } : {}),
+          ...(reader ? { framesWithMissing: reader.framesWithMissing } : {}),
           timing,
+          ...(solved.from ? { from: solved.from } : {}),
+          ...(fileReason !== undefined ? { fileReason } : {}),
         },
         transfer,
       );

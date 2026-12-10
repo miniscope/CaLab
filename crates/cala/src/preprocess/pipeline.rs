@@ -268,6 +268,8 @@ pub struct Preprocessor {
     /// the current frame's validity (see [`Preprocessor::back_masked`]).
     src_mask: Option<SourceMask>,
     valid: Vec<u8>,
+    /// The keep region (see [`Preprocessor::set_keep`]); `None`: off.
+    keep: Option<Vec<u8>>,
     /// Optional sensor flat field, applied to the raw frame in sensor
     /// coordinates before anything else. Off (None) unless set with
     /// [`Preprocessor::set_flat_field`] or [`Preprocessor::set_flat_field_map`].
@@ -303,6 +305,7 @@ impl Preprocessor {
             next_frame: 0,
             src_mask: None,
             valid: Vec::new(),
+            keep: None,
             flat: None,
         })
     }
@@ -451,10 +454,15 @@ impl Preprocessor {
     /// a pixel's floor snaps down it does so to a value that contains the
     /// current frame's noise, which would correlate with that noise and bias
     /// the estimate low, most while the floor is still settling.
+    ///
+    /// With a keep region set ([`Self::set_keep`]) the frame is 0 outside
+    /// keep before the noise map and the floor see it, and on return.
     pub fn back(&mut self, frame: &mut [f32]) -> Result<BackRecord, PreprocessError> {
         self.dims().check("frame", frame.len())?;
+        self.zero_outside_keep(frame);
         self.noise.update(frame)?;
         let bg = self.background.process(frame)?;
+        self.zero_outside_keep(frame);
         let rec = BackRecord {
             frame_index: self.next_frame,
             floor_mean: bg.floor_mean,
@@ -525,11 +533,16 @@ impl Preprocessor {
     /// [`Self::back_masked`] for a frame registered by the rigid shift
     /// `(dy, dx)` (a [`crate::motion::MotionRecord`]'s `dy`, `dx`) with
     /// bicubic sampling: the validity is the FOV mask moved by the shift.
+    /// With a keep region set it is [`Self::back`]: every keep pixel holds
+    /// data in every frame.
     pub fn back_rigid(
         &mut self,
         frame: &mut [f32],
         shift: (f32, f32),
     ) -> Result<BackRecord, PreprocessError> {
+        if self.keep.is_some() {
+            return self.back(frame);
+        }
         let mut valid = std::mem::take(&mut self.valid);
         valid.resize(self.dims().pixels(), 0);
         let filled = self
@@ -585,7 +598,7 @@ impl Preprocessor {
         // (the fit's `x`) and the unit of the new session's noise.
         let sigma = (self.noise.frames() > 1).then(|| self.noise.sigma());
         if cfg.rescale_floor && self.background.state().frames() > 0 {
-            let fov = self.calib.fov.mask();
+            let fov = self.keep.as_deref().unwrap_or(self.calib.fov.mask());
             let (mut x, cnt) = self.background.boxcar_mean_counts();
             let x_var: Option<Vec<f32>> = sigma.as_ref().map(|s| {
                 s.iter()
@@ -656,6 +669,36 @@ impl Preprocessor {
             }
         };
         Ok(())
+    }
+
+    /// Restrict the back half to the keep region (`h * w`, 1 = kept; see
+    /// [`crate::motion::KeepRegion`]): [`Self::back`] and
+    /// [`Self::back_rigid`] set the frame to 0 outside it, and the session
+    /// fit of [`Self::begin_session_back`] reads only keep pixels. Outside
+    /// keep the floor and the noise map then hold what they hold outside the
+    /// FOV mask (zeros). `None` turns it off. Keep is not part of
+    /// [`PreprocessState`]: [`Self::from_state`] starts without it, and
+    /// [`Self::restore`] leaves it as it is.
+    pub fn set_keep(&mut self, keep: Option<&[u8]>) -> Result<(), PreprocessError> {
+        if let Some(k) = keep {
+            self.dims().check("keep mask", k.len())?;
+        }
+        self.keep = keep.map(<[u8]>::to_vec);
+        Ok(())
+    }
+
+    /// The keep region set with [`Self::set_keep`].
+    pub fn keep(&self) -> Option<&[u8]> {
+        self.keep.as_deref()
+    }
+
+    fn zero_outside_keep(&self, frame: &mut [f32]) {
+        if let Some(k) = &self.keep {
+            // Branch-free (vectorised).
+            for (v, &m) in frame.iter_mut().zip(k) {
+                *v = if m == 0 { 0.0 } else { *v };
+            }
+        }
     }
 
     /// The whole chain with motion correction in the middle.
@@ -1064,6 +1107,45 @@ mod tests {
             src.fill_rigid((*r, 0.0), v).map_err(|e| e.to_string())?;
             Ok(true)
         }
+    }
+
+    #[test]
+    fn keep_zeroes_the_frame_outside_it_and_skips_the_validity() {
+        let dims = Dims::new(24, 20).unwrap();
+        let frames = synthetic(dims, 30);
+        let cfg = PreprocessConfig::for_fps(20.0);
+        let mut a = calibrated(dims, &frames, &cfg);
+        let mut b = a.clone();
+        // Keep: the FOV mask without its top 4 rows.
+        let keep: Vec<u8> = a
+            .calibration()
+            .fov()
+            .mask()
+            .iter()
+            .enumerate()
+            .map(|(i, &m)| u8::from(m != 0 && i / dims.width >= 4))
+            .collect();
+        a.set_keep(Some(&keep)).unwrap();
+        assert_eq!(a.keep(), Some(&keep[..]));
+        b.set_keep(Some(&keep)).unwrap();
+        let mut out_a = vec![0.0; dims.pixels()];
+        let mut out_b = vec![0.0; dims.pixels()];
+        for (t, f) in frames.iter().enumerate() {
+            let s = if t % 4 < 2 { 0.0 } else { 3.0 };
+            a.front(f, &mut out_a).unwrap();
+            RowShift(s).replay(&mut out_a, 24, 20, &s).unwrap();
+            out_b.copy_from_slice(&out_a);
+            a.back_rigid(&mut out_a, (s, 0.0)).unwrap();
+            b.front(f, &mut vec![0.0; dims.pixels()]).unwrap();
+            b.back(&mut out_b).unwrap();
+            // Under keep the rigid back half is the plain one: no validity,
+            // nothing missing, 0 outside keep.
+            assert_eq!(out_a, out_b, "frame {t}");
+            assert!(out_a.iter().all(|v| v.is_finite()));
+            assert!(out_a.iter().zip(&keep).all(|(&v, &k)| k != 0 || v == 0.0));
+        }
+        a.set_keep(None).unwrap();
+        assert_eq!(a.keep(), None);
     }
 
     #[test]

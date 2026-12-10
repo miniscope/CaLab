@@ -244,6 +244,7 @@ mod estimate;
 mod evidence;
 mod fpstats;
 mod handout;
+mod keep;
 mod ledger;
 mod local;
 mod lookback;
@@ -297,7 +298,7 @@ pub use window::WindowStep;
 /// Measurement hook: called with every library a [`SlowLoop`] publishes
 /// ([`SlowLoop::publish_tap`]).
 pub type PublishTap = Box<dyn FnMut(&Library) + Send>;
-pub use visitrate::{VisitRateStats, VisitSchedule, VISIT_BANK_FRAMES, VISIT_HOLD_FLOOR_RATIO};
+pub use visitrate::{VisitRateStats, VisitSchedule, VISIT_BANK_FRAMES, VISIT_REFERENCE_FIELD_PX};
 
 #[cfg(feature = "jsbindings")]
 mod js;
@@ -462,6 +463,8 @@ pub struct SlowLoop {
     pub(crate) skip_unused: bool,
     /// The Discover visit cap ([`SlowLoop::set_visit_rate`]).
     vrate: visitrate::VisitRate,
+    /// Pixels of the box the tiles cover (the FOV mask's bounding box), processed px.
+    tiled_px: usize,
     // observe() buffers
     model: Vec<f32>,
     z: Vec<f32>,
@@ -488,6 +491,11 @@ pub struct SlowLoop {
     sweep_from: Option<Vec<u32>>,
     /// Bumped by every `set_noise` (a visit must run on the same map).
     noise_gen: u64,
+    /// A keep region was set ([`SlowLoop::set_keep`]): publishes crop late
+    /// cells to the FOV mask first.
+    keep_set: bool,
+    /// Cells removed because their centre left the keep region.
+    cells_dropped_by_crop: u64,
     /// Within a visit: the last problem's Gram terms
     /// ([`Problem::new_reusing`]) and the tile's moat grid (both are
     /// cleared when the visit ends).
@@ -554,6 +562,11 @@ impl SlowLoop {
                 xmax = xmax.max(x);
             }
         }
+        let tiled_px = if ymin <= ymax {
+            (ymax + 1 - ymin) * (xmax + 1 - xmin)
+        } else {
+            0
+        };
         let mut tiles = Vec::new();
         if ymin <= ymax {
             let t = cfg.tile_px;
@@ -607,13 +620,7 @@ impl SlowLoop {
             width: dims.width.div_ceil(2),
             height: dims.height.div_ceil(2),
         };
-        let mut coarse_fov = vec![false; coarse_dims.pixels()];
-        for (i, &m) in fov.iter().enumerate() {
-            if m != 0 {
-                let (y, x) = (i / dims.width, i % dims.width);
-                coarse_fov[(y / 2) * coarse_dims.width + x / 2] = true;
-            }
-        }
+        let coarse_fov = keep::coarse_fov(&fov, dims);
         let coarse_sigma = scales::coarse_sigma_px(cfg.cell_diameter_px);
         let coarse_gauss = RecursiveGaussian::new(coarse_dims, coarse_sigma)
             .map_err(|e| TraceError::InvalidConfig(e.to_string()))?;
@@ -707,6 +714,8 @@ impl SlowLoop {
             job_seq: 0,
             sweep_from: None,
             noise_gen: 0,
+            keep_set: false,
+            cells_dropped_by_crop: 0,
             gram_memo: None,
             grid_memo: std::cell::RefCell::new(None),
             col_memo: std::cell::RefCell::default(),
@@ -719,6 +728,7 @@ impl SlowLoop {
             fit_on_demand: true,
             skip_unused: true,
             vrate: visitrate::VisitRate::default(),
+            tiled_px,
             cfg,
         };
         s.set_noise(noise)?;

@@ -14,6 +14,7 @@ import { authLoading, user } from './community-store.ts';
 import {
   DONATION_AUTH_PARAM,
   donationSupabaseAnonKey,
+  donationCaptchaSiteKey,
   donationSupabaseUrl,
   getSupabase,
   isDonationAuthReturn,
@@ -21,7 +22,7 @@ import {
   supabaseEnabled,
 } from './supabase.ts';
 
-export { isDonationAuthReturn, separateDonationProject };
+export { donationCaptchaSiteKey, isDonationAuthReturn, separateDonationProject };
 
 /** Donation is offered when either project is configured. */
 export const donationEnabled: boolean = separateDonationProject || supabaseEnabled;
@@ -157,14 +158,23 @@ export function donationAuthLoading(): boolean {
   return donationLoadingSignal();
 }
 
-/** Email a sign-in link for donating. */
-export async function signInForDonation(email: string): Promise<{ error: string | null }> {
+/**
+ * Email a sign-in link for donating. `captchaToken`: the Turnstile token of
+ * this attempt (single use), required when `donationCaptchaSiteKey` is set.
+ */
+export async function signInForDonation(
+  email: string,
+  captchaToken?: string,
+): Promise<{ error: string | null }> {
   if (!separateDonationProject) return signInWithEmail(email);
   const client = await getDonationSupabase();
   if (!client) return { error: 'Sharing is not configured' };
   const { error } = await client.auth.signInWithOtp({
     email,
-    options: { emailRedirectTo: donationReturnUrl(window.location.href) },
+    options: {
+      emailRedirectTo: donationReturnUrl(window.location.href),
+      ...(captchaToken ? { captchaToken } : {}),
+    },
   });
   if (error) {
     console.error('Donation sign-in error:', error.message);

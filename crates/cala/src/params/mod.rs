@@ -16,8 +16,6 @@
 //!   `_per_d`); tissue lengths that do not follow the cell are µm (`_um`),
 //!   resolved through the optics; absolute pixel sizes end in `_px`.
 //! * `null` means "derived" or "off", as the field's description says.
-//!   The one number that means off is `settle.background.cap: 0`, a
-//!   labelled choice of its enum.
 //! * Every block is `#[serde(default)]`: a partial params object (any subset
 //!   of keys, at any depth) deserialises to the defaults plus what it sets.
 //!   Unknown keys are ignored by serde; the app lists them to the user.
@@ -46,7 +44,7 @@ use serde::{Deserialize, Serialize};
 
 /// The version of the [`CalaParams`] layout. A params file of any other
 /// `params_version` is refused: params are never migrated.
-pub const PARAMS_VERSION: u32 = 9;
+pub const PARAMS_VERSION: u32 = 12;
 
 /// The default footprint spread: a footprint appears about 1.6 × as wide
 /// as the cell body (scattering and the optics' blur). A plain physical
@@ -197,7 +195,7 @@ pub struct CalaParams {
     /// Re-reading past frames for the slow loop during Discover.
     #[schemars(title = "Look-back")]
     pub lookback: Lookback,
-    /// Background settle and Final settle.
+    /// The Final settle.
     #[schemars(title = "Settle")]
     pub settle: Settle,
     /// The per-frame trace solve.
@@ -1298,7 +1296,9 @@ pub struct Visit {
     /// new cells.
     #[schemars(title = "Visit schedule", extend("x-unit" = "none", "x-level" = "advanced"))]
     pub mode: VisitMode,
-    /// Tile visits per Discover frame.
+    /// Tile visits per Discover frame on a 600 x 600 native-pixel field. A smaller
+    /// or masked field gets its share: the rate is scaled by the tiled native
+    /// area over 600 x 600, whatever the spatial binning.
     #[schemars(
         title = "Visit rate",
         range(min = 0.01, max = 4.0),
@@ -1413,12 +1413,6 @@ impl Default for Churn {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Lookback {
-    /// Re-read earlier frames of the recording for each new cell.
-    #[schemars(
-        title = "Look-back",
-        extend("x-unit" = "none", "x-level" = "main", "x-when" = "recording")
-    )]
-    pub enabled: bool,
     /// How far before a cell's birth its frames are re-read.
     #[schemars(
         title = "Look-back horizon",
@@ -1426,11 +1420,12 @@ pub struct Lookback {
         extend("x-unit" = "s", "x-level" = "advanced", "x-when" = "lookback")
     )]
     pub horizon_s: f64,
-    /// Look-back frames read per Discover frame.
+    /// Look-back frames read per Discover frame: re-reads of earlier frames for each new cell (a
+    /// live stream reads them from its factors). 0 reads none; the Final settle runs at any rate.
     #[schemars(
-        title = "Look-back rate",
+        title = "Look-back",
         range(min = 0.0, max = 64.0),
-        extend("x-unit" = "ratio", "x-level" = "internal", "x-when" = "lookback")
+        extend("x-unit" = "ratio", "x-level" = "main")
     )]
     pub rate: f64,
 }
@@ -1438,22 +1433,19 @@ pub struct Lookback {
 impl Default for Lookback {
     fn default() -> Lookback {
         Lookback {
-            enabled: true,
             horizon_s: 150.0,
-            rate: 2.0,
+            // See tools/cala-eval/results/2026-12-09-lookback-on-factors.md.
+            rate: 1.0,
         }
     }
 }
 
 // ---- settle ----
 
-/// Background settle and Final settle.
+/// The Final settle.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Settle {
-    /// Background settle during Discover.
-    #[schemars(title = "Background settle")]
-    pub background: BackgroundSettle,
     /// The Final settle at the end of Discover.
     #[schemars(title = "Final settle")]
     #[serde(rename = "final")]
@@ -1461,29 +1453,6 @@ pub struct Settle {
     /// The slow-loop options of a Final settle on factors.
     #[schemars(title = "Settle on factors")]
     pub on_factors: OnFactors,
-}
-
-/// Background settle during Discover.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
-pub struct BackgroundSettle {
-    /// Most frames re-read per live frame to settle footprints. 0: off.
-    #[schemars(
-        title = "Background settle cap",
-        extend(
-            "x-unit" = "ratio",
-            "x-level" = "main",
-            "enum" = [0.0, 0.5, 1.0, 2.0],
-            "x-enum-labels" = ["Off", "0.5×", "1×", "2×"]
-        )
-    )]
-    pub cap: f64,
-}
-
-impl Default for BackgroundSettle {
-    fn default() -> BackgroundSettle {
-        BackgroundSettle { cap: 2.0 }
-    }
 }
 
 /// The Final settle at the end of Discover.
@@ -1714,22 +1683,19 @@ impl Default for Factors {
 
 // ---- compute ----
 
-/// How much compute the run uses.
+/// How much compute the run uses. Nothing here changes results.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Compute {
-    /// Identical results run to run at a target speed: results apply at
-    /// fixed points in the frames, and the run waits there for a late one.
-    /// The Final settle can be noticeably slower on long recordings. No
-    /// effect at Max or on a live stream.
+    /// Play a recording at a multiple of its frame rate, to watch a run as
+    /// it goes (training, demos). Off: as fast as the machine goes. It paces
+    /// the frames read and nothing else: a recording's results are the same
+    /// at any playback speed. No effect on a live stream.
     #[schemars(
-        title = "Repeatable",
-        extend("x-unit" = "none", "x-level" = "main", "x-affects" = "results")
+        title = "Playback speed",
+        extend("x-unit" = "none", "x-level" = "advanced", "x-affects" = "compute")
     )]
-    pub repeatable: bool,
-    /// The target processing speed.
-    #[schemars(title = "Speed", extend("x-widget" = "speed"))]
-    pub speed: Speed,
+    pub playback: Playback,
     /// Visit workers. `null`: from the machine's core count.
     #[schemars(
         title = "Visit workers",
@@ -1739,98 +1705,25 @@ pub struct Compute {
     pub visit_workers: Option<u32>,
 }
 
-/// The target processing speed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
-#[serde(default)]
-pub struct Speed {
-    /// Max: as fast as the machine goes. Fixed: a target frame rate. Curve:
-    /// a target that follows a preset curve. Auto: a time budget over Max.
-    #[schemars(
-        title = "Speed mode",
-        extend(
-            "x-unit" = "none",
-            "x-level" = "main",
-            "x-affects" = "results",
-            "x-widget" = "speed"
-        )
-    )]
-    pub mode: SpeedMode,
-    /// The target in Fixed mode.
-    #[schemars(
-        title = "Target speed",
-        range(min = 1.0, max = 1000.0),
-        extend(
-            "x-unit" = "Hz",
-            "x-level" = "main",
-            "x-affects" = "results",
-            "x-widget" = "speed"
-        )
-    )]
-    pub fps: f64,
-    /// The preset curve of Curve mode.
-    #[schemars(
-        title = "Speed curve",
-        extend(
-            "x-unit" = "none",
-            "x-level" = "main",
-            "x-affects" = "results",
-            "x-widget" = "speed"
-        )
-    )]
-    pub curve: SpeedCurve,
-    /// Auto's time budget: extra time over a Max run, as a share of it.
-    #[schemars(
-        title = "Auto time budget",
-        extend(
-            "x-unit" = "ratio",
-            "x-level" = "main",
-            "x-affects" = "results",
-            "x-widget" = "speed",
-            "enum" = [0.5, 1.0, 2.0],
-            "x-enum-labels" = ["+50 %", "+100 %", "+200 %"]
-        )
-    )]
-    pub auto_budget: f64,
-}
-
-impl Default for Speed {
-    fn default() -> Speed {
-        Speed {
-            mode: SpeedMode::Max,
-            fps: 30.0,
-            curve: SpeedCurve::FindFast,
-            auto_budget: 1.0,
-        }
-    }
-}
-
-/// The speed mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum SpeedMode {
+/// How fast a recording is played: off (as fast as the machine goes) or a
+/// multiple of the recording's frame rate.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub enum Playback {
     /// As fast as the machine goes.
-    #[schemars(title = "Max")]
-    Max,
-    /// A fixed target frame rate.
-    #[schemars(title = "Fixed")]
-    Fixed,
-    /// A target that follows a preset curve.
-    #[schemars(title = "Curve")]
-    Curve,
-    /// A time budget over a Max run.
-    #[schemars(title = "Auto")]
-    Auto,
-}
-
-/// The preset curves of Curve mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "kebab-case")]
-pub enum SpeedCurve {
-    /// Max for the first half, while most cells are found, then the floor.
-    #[schemars(title = "Find fast, then settle")]
-    FindFast,
-    /// Max for the first third, every-frame-seen speed to two thirds, then
-    /// the floor.
-    #[schemars(title = "Step down")]
-    StepDown,
+    #[default]
+    #[serde(rename = "off")]
+    #[schemars(title = "Off")]
+    Off,
+    /// The recording's frame rate.
+    #[serde(rename = "1x")]
+    #[schemars(title = "1×")]
+    X1,
+    /// Twice the recording's frame rate.
+    #[serde(rename = "2x")]
+    #[schemars(title = "2×")]
+    X2,
+    /// Four times the recording's frame rate.
+    #[serde(rename = "4x")]
+    #[schemars(title = "4×")]
+    X4,
 }

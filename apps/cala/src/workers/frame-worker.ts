@@ -121,8 +121,9 @@ class PortFrontHelper implements FrontHelper {
   }
 }
 
-// Online flat field: raw batches + shifts go to the flat-field worker over `flatPort`
-// (never waited for: see `PortSink`), its maps come back and are applied by stage A.
+// Online flat field: raw batches + shifts go to the flat-field worker over `flatPort` (the post is
+// never waited for: see `PortSink`), its maps come back and are applied by stage A, on the
+// frame-indexed schedule at a fixed frame (`FrontStage.flatSchedule`).
 let flatPort: MessagePort | null = null;
 let flatSink: PortSink | null = null;
 let flatSession = 0;
@@ -334,7 +335,7 @@ async function handle(req: FrameRequest): Promise<void> {
             : null;
         const stage = new FrontStage(src, req.options, () => frontPool!.acquire(), req.replay, {
           session: flatSession,
-          ...(req.cells?.repeatableFlat ? { repeatable: true } : {}),
+          ...(req.cells?.repeatable ? { repeatable: true } : {}),
           ...(flatSink ? { sink: flatSink } : {}),
           ...(req.flat?.seed ? { initial: req.flat.seed } : {}),
         });
@@ -494,6 +495,10 @@ function actNow(req: FrameRequest): boolean {
       }
       if (req.paused === true) gate.pause();
       else if (req.paused === false) gate.resume();
+      post({ type: 'ok', id: req.id });
+      return true;
+    case 'flat-failed':
+      if (req.session === -1 || req.session === flatSession) front?.flatFailed();
       post({ type: 'ok', id: req.id });
       return true;
     case 'set-frame-preview':

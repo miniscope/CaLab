@@ -127,7 +127,13 @@ describe('frames, windows and sessions', () => {
 
   it('says why a result has no factors to inspect', () => {
     const held = { run: 'r1', streams: ['a', 'b'] };
-    const base = { compressing: true, held, result: { run: 'r1', session: 'b' }, windows: 3 };
+    const base = {
+      compressing: true,
+      held,
+      result: { run: 'r1', session: 'b' },
+      windows: 3,
+      final: true,
+    };
     expect(factorsUnavailable(base)).toBeNull();
     expect(factorsUnavailable({ ...base, compressing: false })).toMatch(/without factors/);
     expect(factorsUnavailable({ ...base, held: null })).toMatch(/newest run/);
@@ -138,6 +144,8 @@ describe('frames, windows and sessions', () => {
       /another run/,
     );
     expect(factorsUnavailable({ ...base, windows: 0 })).toMatch(/kept no factors/);
+    // No window yet while the compressor still writes: not a reason (the caller waits for it).
+    expect(factorsUnavailable({ ...base, windows: 0, final: false })).toBeNull();
   });
 });
 

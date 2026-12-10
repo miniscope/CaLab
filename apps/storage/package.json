@@ -1,0 +1,39 @@
+{
+  "name": "storage",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "calab": {
+    "id": "storage",
+    "displayName": "Storage",
+    "description": "Share imaging and behavior data with the CaLab team, privately",
+    "longDescription": "Upload raw calcium imaging recordings, behavior annotations, traces and results for the CaLab tools. Only you and the CaLab team can see your shares, and nothing is public. One file/session or many is up to you.",
+    "features": [
+      "Drag in files or whole folders; each file's kind is recognized and can be changed",
+      "Large files upload in parts, can be paused, and resume after a reload",
+      "Status of every share: awaiting review, approved, backed up",
+      "The CaLab team deletes a share on request",
+      "Limits: a first share of up to 25 GB; 500 GB per account once the CaLab team has approved it"
+    ],
+    "status": "beta",
+    "hidden": false,
+    "aside": true,
+    "screenshot": "card.svg"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "@calab/community": "*",
+    "@calab/community-ui": "*",
+    "@calab/ui": "*",
+    "solid-js": "^1.9.20"
+  },
+  "devDependencies": {
+    "@calab/vite-config": "*"
+  }
+}

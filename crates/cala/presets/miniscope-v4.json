@@ -2,7 +2,7 @@
   "format": "calab-config",
   "version": 2,
   "app": "cala",
-  "params_version": 9,
+  "params_version": 12,
   "preset": {
     "id": "miniscope-v4",
     "order": 1,

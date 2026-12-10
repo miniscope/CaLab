@@ -12,6 +12,7 @@ import { runParams, type ParamsLayer, type RunParams } from '../lib/run-params.t
 import { vi } from 'vitest';
 import type { LookbackFeed } from '../lib/lookback-client.ts';
 import { createPipelineStore, type PipelineStore } from '../lib/pipeline-store.ts';
+import { LOOKBACK_LEVELS, lookbackLevelDefault } from '../lib/lookback-level.ts';
 
 const GOLDEN_20 = resolve(
   import.meta.dirname,
@@ -31,6 +32,36 @@ export const DEFAULT_PARAMS: string = JSON.stringify({
 /** `DEFAULT_PARAMS`, parsed. */
 export const DEFAULT_RUN: RunParams = runParams(DEFAULT_PARAMS);
 
+/** The default run params at playback speed `playback` (`compute.playback`). */
+export function runAtPlayback(playback: RunParams['params']['compute']['playback']): RunParams {
+  const v = JSON.parse(DEFAULT_PARAMS) as { params: RunParams['params'] };
+  v.params.compute.playback = playback;
+  return runParams(JSON.stringify(v));
+}
+
+/** The engine view of the default params at `fps` on a 600 x 600 frame (the engine's golden file). */
+export function engineGolden(fps: number): Record<string, unknown> {
+  return JSON.parse(
+    readFileSync(
+      resolve(
+        import.meta.dirname,
+        `../../../../crates/cala/tests/golden/engine-view-fps${fps}.json`,
+      ),
+      'utf8',
+    ),
+  ) as Record<string, unknown>;
+}
+
+/**
+ * The engine view of the app's default settings on a recording at `fps`: the engine's golden
+ * file with the recording's default Look-back level's rate (Off) in place of the engine's.
+ */
+export function recordingGolden(fps: number): Record<string, unknown> {
+  const g = engineGolden(fps);
+  const rate = LOOKBACK_LEVELS[lookbackLevelDefault(false)].rate;
+  return { ...g, lookback: { ...(g.lookback as object), rate } };
+}
+
 /** `layer` resolved by the WASM module for a recording at `fps` (the suite must load it). */
 export function resolvedParams(layer: ParamsLayer, fps = 20, width = 64, height = 64): string {
   return resolveRunParams(layer, { fps, width, height });
@@ -44,7 +75,7 @@ export function resolvedParams(layer: ParamsLayer, fps = 20, width = 64, height 
 export function engineLayer(d: number): ParamsLayer {
   return {
     scales: { cell_diameter_px: d },
-    lookback: { enabled: false },
+    lookback: { rate: 0 },
     discover: {
       cluster: { update: 'off' },
       merge: { guard_min_sep_d: null },

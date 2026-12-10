@@ -145,9 +145,12 @@ export function SeedPicker(props: {
       </label>
       <Show when={props.source.unlistedNote?.()}>
         {(note) => (
-          <p class="cala-seed__note cala-muted" data-testid="seed-unlisted">
-            {note()}
-          </p>
+          <details class="cala-seed-tip">
+            <summary>Use a downloaded run</summary>
+            <p class="cala-seed__note cala-muted" data-testid="seed-unlisted">
+              {note()}
+            </p>
+          </details>
         )}
       </Show>
       <Show when={from()}>

@@ -49,12 +49,15 @@ pub enum DeleteReason {
     /// background explains the signal about as well as its footprint does
     /// (diffuse light, a neighbour's leftover light or halo, a noise pattern).
     Unsupported,
+    /// Its centre left the keep region ([`super::SlowLoop::set_keep`]).
+    Cropped,
 }
 
 impl DeleteReason {
     pub fn as_str(self) -> &'static str {
         match self {
             DeleteReason::Unsupported => "unsupported",
+            DeleteReason::Cropped => "cropped",
         }
     }
 }

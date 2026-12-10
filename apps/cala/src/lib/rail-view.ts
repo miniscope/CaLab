@@ -10,7 +10,7 @@ import { clock } from './soul.ts';
 import { STEP_LABEL, type StepKey, type StepView } from './step-view.ts';
 
 /**
- * Expected cost of one frame of each stage, in Discover frames at Max. They size the track's
+ * Expected cost of one frame of each stage, in Discover frames at full speed. They size the track's
  * segments and turn the current stage's rate into a whole-run time left; they never change a
  * result. Final settle reads each frame again with look-back visits; Extract only solves
  * traces against frozen footprints, usually on the compressed factors.
@@ -27,14 +27,11 @@ export const MIN_SHARE = { on: 0.24, off: 0.14 } as const;
 /** Share of the Discover segment drawn as the setup lead-in (calibration, motion template). */
 export const LEAD_IN_SHARE = 0.1;
 
-/** The Speed figure's declared range, fps (log); the Speed block's track uses the same. */
+/** The Speed figure's declared range, fps (log); the speed plots use the same (`SPEED_SCALE`). */
 export const RAIL_SPEED_RANGE = { min: 10, max: 500 } as const;
 
 /** The Discover visit rate's declared range, visits per frame (the Run tab's meter row). */
 export const RAIL_VISIT_RANGE = { min: 0, max: 0.5 } as const;
-
-/** The visit rate's allowed band around its target, as factors of the target (`lib/visit-rate.ts`). */
-export const VISIT_BAND = [2 / 3, 4 / 3] as const;
 
 /**
  * The Memory meter's declared range, bytes: 0 to 4 GiB. One WASM instance can address at most

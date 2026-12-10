@@ -3,6 +3,7 @@
  * Config files (`calab-config`) and the setup page's params: load, validation, unknown keys,
  * save with sources, the bound settings, and the µm cell diameter against the engine's own rule.
  */
+import { LOOKBACK_LEVELS, lookbackLevelParams, type LookbackLevel } from '../lib/lookback-level.ts';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -124,14 +125,14 @@ describe('readConfig', () => {
 
   it('refuses values outside the schema, naming each', () => {
     const r = readConfig(
-      JSON.stringify({ params: { scales: { cell_diameter_px: 2 }, lookback: { enabled: 1 } } }),
+      JSON.stringify({ params: { scales: { cell_diameter_px: 2 }, flat_field: { enabled: 1 } } }),
       'bad.json',
     );
     expect(isRefusal(r)).toBe(true);
     if (!isRefusal(r)) return;
     expect(r.errors.map((e) => e.pointer)).toEqual([
       '/scales/cell_diameter_px',
-      '/lookback/enabled',
+      '/flat_field/enabled',
     ]);
   });
 
@@ -305,19 +306,23 @@ describe('the footprint diameter', () => {
       source: 'optics',
       px: 10,
       binningNote: 'binning 1: the 400 px frame is taken as a crop of the 608 px sensor',
+      frameFit: 'cropped',
       sensorMismatch: null,
     });
     expect(diameterPlan(v4, 304)).toMatchObject({
       px: 5,
       binningNote: 'binning 2: the 304 px frame is 1/2 of the 608 px sensor',
+      frameFit: 'binned',
     });
     expect(diameterPlan(v4, 608).binningNote).toBeNull();
+    expect(diameterPlan(v4, 608).frameFit).toBeNull();
     expect(diameterPlan(v4, 0).binningNote).toBeNull();
     // Binning 1 given (as a detected microscope gives it) on a frame that is 1/2 of the sensor:
     // a crop or a subsampled read-out, which the width cannot tell apart.
     expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 304).binningNote).toBe(
       'binning 1: the 304 px frame is 1/2 of the 608 px sensor, taken as a crop; set Sensor binning to 2 if the sensor was binned or subsampled',
     );
+    expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 304).frameFit).toBe('unsure');
     expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 400).binningNote).toBeNull();
     expect(diameterPlan({ optics: { ...v4.optics, binning: 2 } }, 304).binningNote).toBeNull();
   });
@@ -626,8 +631,15 @@ describe('the microscope the recording names', () => {
 });
 
 describe('params versions', () => {
-  it("refuses params of any version but this build's: they are never migrated", () => {
-    for (const v of [1, CALA_PARAMS_VERSION - 1, CALA_PARAMS_VERSION + 1]) {
+  it("refuses params of any version but this build's and the two before (read without their dropped fields)", () => {
+    for (const v of [CALA_PARAMS_VERSION - 1, CALA_PARAMS_VERSION - 2]) {
+      const old = readConfig(
+        JSON.stringify({ format: 'calab-config', params_version: v, params: {} }),
+        'old.json',
+      );
+      expect(isRefusal(old), String(v)).toBe(false);
+    }
+    for (const v of [1, CALA_PARAMS_VERSION - 3, CALA_PARAMS_VERSION + 1]) {
       const r = readConfig(
         JSON.stringify({ format: 'calab-config', params_version: v, params: {} }),
         'old.json',
@@ -658,7 +670,6 @@ describe('params ranges', () => {
       { discover: { accept_z: -1 } },
       { compute: { visit_workers: 65 } },
       { motion: { max_shift_um: -1 } },
-      { settle: { background: { cap: 0.667 } } },
       { preprocess: { fov: { rel_threshold: 0 } } },
       { preprocess: { fov: { rel_threshold: 1 } } },
       { discover: { support_alpha: 0 } },
@@ -678,23 +689,33 @@ describe('params ranges', () => {
       for (const factorSettle of [false, true])
         for (const visitMode of ['fixed', 'auto'] as const)
           for (const finalSettleLevel of ['thorough', 'standard', 'quick'] as const)
-            for (const settleCap of [0, 0.5, 1, 2] as const)
-              for (const repeatable of [false, true]) {
-                const layer = runParamsLayer({
-                  lookback,
-                  factorSettle,
-                  visitMode,
-                  flatField: true,
-                  finalSettleLevel,
-                  settleCap,
-                  repeatable,
-                  findNewCells: true,
-                  extract: !repeatable,
-                  qc: true,
-                });
-                expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
-                expect(wasmRefusal(layer)).toBeNull();
-              }
+            for (const extract of [false, true]) {
+              const layer = runParamsLayer({
+                lookback,
+                factorSettle,
+                visitMode,
+                flatField: true,
+                finalSettleLevel,
+                findNewCells: true,
+                extract,
+                qc: true,
+              });
+              expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+              expect(wasmRefusal(layer)).toBeNull();
+            }
+    // Every Look-back level's params.
+    for (const level of Object.keys(LOOKBACK_LEVELS) as LookbackLevel[]) {
+      const p = lookbackLevelParams(level);
+      const layer = runParamsLayer({
+        lookback: true,
+        lookbackRate: p.rate,
+        factorSettle: false,
+        visitMode: 'fixed',
+        flatField: true,
+      });
+      expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
+      expect(wasmRefusal(layer)).toBeNull();
+    }
   });
 
   it('the engine refuses a derived footprint out of range, as the form does', () => {
@@ -741,7 +762,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 2,
         app: 'cala',
-        params_version: 9,
+        params_version: CALA_PARAMS_VERSION,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: {
           '/scales/cell_diameter_px': 'file:v4.json',
@@ -767,21 +788,58 @@ describe('createParamLayers', () => {
       const lookback = () => on;
       const setLookback = (v: boolean) => (on = v);
       const p = createParamLayers({
-        '/lookback/enabled': { get: lookback, set: (v) => setLookback(v === true) },
+        '/flat_field/enabled': { get: lookback, set: (v) => setLookback(v === true) },
       });
-      p.load(loaded('{"params": {"lookback": {"enabled": false}}}', 'f.json'));
+      p.load(loaded('{"params": {"flat_field": {"enabled": false}}}', 'f.json'));
       expect(lookback()).toBe(false);
-      expect(p.source('/lookback/enabled')).toBe('file:f.json');
-      expect(p.requested()).toEqual({ lookback: { enabled: false } });
+      expect(p.source('/flat_field/enabled')).toBe('file:f.json');
+      expect(p.requested()).toEqual({ flat_field: { enabled: false } });
       // Changed elsewhere in the app: the value is the setting's, set by the user.
       setLookback(true);
-      expect(p.source('/lookback/enabled')).toBe('default');
+      expect(p.source('/flat_field/enabled')).toBe('default');
       expect(p.requested()).toEqual({});
-      p.set('/lookback/enabled', false);
+      p.set('/flat_field/enabled', false);
       expect(lookback()).toBe(false);
-      expect(p.source('/lookback/enabled')).toBe('ui');
+      expect(p.source('/flat_field/enabled')).toBe('ui');
       p.clear();
       expect(lookback()).toBe(true);
+      dispose();
+    });
+  });
+
+  it('a bound setting with a default of its own is set or unset, whatever its value', () => {
+    createRoot((dispose) => {
+      let rate: number | null = null;
+      let own = 0;
+      const p = createParamLayers({
+        '/lookback/rate': {
+          get: () => rate ?? own,
+          set: (v) => (rate = v as number),
+          own: { default: () => own, isSet: () => rate !== null, unset: () => (rate = null) },
+        },
+      });
+      // Unset: its own default, read as a default and never saved, whatever the schema's is.
+      expect(p.value('/lookback/rate')).toBe(0);
+      expect(p.source('/lookback/rate')).toBe('default');
+      expect(p.requested()).toEqual({});
+      own = 1;
+      expect(p.value('/lookback/rate')).toBe(1);
+      // A project layer at the schema's default value still sets it.
+      p.setBase([{ tag: 'project', layer: { lookback: { rate: 1 } } }]);
+      expect(rate).toBe(1);
+      expect(p.source('/lookback/rate')).toBe('project');
+      p.setBase([]);
+      expect(rate).toBeNull();
+      // Set elsewhere in the app (no layer): asked for, even at its default value.
+      rate = 1;
+      expect(p.source('/lookback/rate')).toBe('ui');
+      expect(p.requested()).toEqual({ lookback: { rate: 1 } });
+      p.reset('/lookback/rate');
+      expect(rate).toBeNull();
+      p.load(loaded('{"params": {"lookback": {"rate": 1}}}', 'f.json'));
+      expect(rate).toBe(1);
+      p.clear();
+      expect(rate).toBeNull();
       dispose();
     });
   });
@@ -790,7 +848,7 @@ describe('createParamLayers', () => {
     createRoot((dispose) => {
       let on = true;
       const p = createParamLayers({
-        '/lookback/enabled': { get: () => on, set: (v) => (on = v === true) },
+        '/flat_field/enabled': { get: () => on, set: (v) => (on = v === true) },
       });
       // No base: no project values.
       p.setBase([]);
@@ -802,7 +860,7 @@ describe('createParamLayers', () => {
           layer: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 30 } },
         },
         { tag: 'step', layer: { motion: { template_tau_s: 35 } } },
-        { tag: 'stream', layer: { motion: { max_shift_um: 9 }, lookback: { enabled: false } } },
+        { tag: 'stream', layer: { motion: { max_shift_um: 9 }, flat_field: { enabled: false } } },
       ]);
       // A bound setting follows the layers.
       expect(on).toBe(false);
@@ -810,12 +868,12 @@ describe('createParamLayers', () => {
         '/scales/cell_diameter_px': 'project',
         '/motion/template_tau_s': 'step',
         '/motion/max_shift_um': 'stream',
-        '/lookback/enabled': 'stream',
+        '/flat_field/enabled': 'stream',
       });
       expect(p.requested()).toEqual({
         scales: { cell_diameter_px: 16 },
         motion: { template_tau_s: 35, max_shift_um: 9 },
-        lookback: { enabled: false },
+        flat_field: { enabled: false },
       });
       // A file and an edit go over them.
       p.load(loaded('{"params": {"motion": {"template_tau_s": 50}}}', 'f.json'));
@@ -839,16 +897,16 @@ describe('createParamLayers', () => {
       p.setBase([{ tag: 'project', layer: { motion: { template_tau_s: 30 } } }]);
       expect(on).toBe(true);
       // Saved into a layer: the edits go, the bound setting stays as it is.
-      p.set('/lookback/enabled', false);
+      p.set('/flat_field/enabled', false);
       p.setBase([
         {
           tag: 'project',
-          layer: { motion: { template_tau_s: 30 }, lookback: { enabled: false } },
+          layer: { motion: { template_tau_s: 30 }, flat_field: { enabled: false } },
         },
       ]);
       p.dropEdits();
       expect(on).toBe(false);
-      expect(p.source('/lookback/enabled')).toBe('project');
+      expect(p.source('/flat_field/enabled')).toBe('project');
       // A base removed: a bound setting that followed it goes back to its default.
       p.setBase([]);
       expect(on).toBe(true);
@@ -898,7 +956,7 @@ describe('an edit made before the sessions are read', () => {
       let on = true;
       let level = 'standard';
       const p = createParamLayers({
-        '/lookback/enabled': { get: () => on, set: (v) => (on = v === true) },
+        '/flat_field/enabled': { get: () => on, set: (v) => (on = v === true) },
         '/settle/final/level': { get: () => level, set: (v) => (level = String(v)) },
       });
       on = false; // the user's own toggle, outside the sheet
@@ -906,7 +964,7 @@ describe('an edit made before the sessions are read', () => {
       p.setBase([
         {
           tag: 'project',
-          layer: { lookback: { enabled: true }, settle: { final: { level: 'thorough' } } },
+          layer: { flat_field: { enabled: true }, settle: { final: { level: 'thorough' } } },
         },
       ]);
       expect([on, level]).toEqual([false, 'quick']);
@@ -918,11 +976,11 @@ describe('an edit made before the sessions are read', () => {
     createRoot((dispose) => {
       let on = true;
       const p = createParamLayers({
-        '/lookback/enabled': { get: () => on, set: (v) => (on = v === true) },
+        '/flat_field/enabled': { get: () => on, set: (v) => (on = v === true) },
       });
       p.set(tau, 12);
       p.setBase([
-        { tag: 'project', layer: { lookback: { enabled: false }, motion: { max_shift_um: 9 } } },
+        { tag: 'project', layer: { flat_field: { enabled: false }, motion: { max_shift_um: 9 } } },
       ]);
       expect(on).toBe(false);
       expect(p.source('/motion/max_shift_um')).toBe('project');

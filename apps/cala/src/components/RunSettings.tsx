@@ -1,15 +1,27 @@
 /**
  * The run's settings. The setup page (`SetupSettings`) edits them before Run: one schema-rendered
- * form per section (`SettingsForm`), the footprint the cell size gives (`FootprintGauge`), the
- * microscope preset and config files. The Run tab shows
- * what the run started with, read-only (`SettingsSummary`): one line of chips that opens to each
- * value asked for and where it came from.
+ * form per section (`SettingsForm`), Spatial binning and config files; the microscope
+ * and cell size card is `MicroscopeCard`. The Run tab shows what the run started with, read-only
+ * (`SettingsSummary`): one line of chips that opens to each value asked for and where it came from.
  */
 import { createSignal, For, Show, type JSX } from 'solid-js';
-import { Badge, formatParam, Icon, ParamForm, RangeBar, type ParamFieldExtras } from '@calab/ui';
+import {
+  Badge,
+  formatParam,
+  Icon,
+  ParamForm,
+  SegmentedControl,
+  type ParamFieldExtras,
+} from '@calab/ui';
 import { getAt, layerEntries, schemaFields, type ParamField } from '@calab/core';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { FINAL_SETTLE_LEVELS, type FinalSettleLevel } from '../lib/settle.ts';
+import {
+  LOOKBACK_LEVELS,
+  lookbackLevelLabel,
+  lookbackLevelParams,
+  type LookbackLevel,
+} from '../lib/lookback-level.ts';
 import { appliesText, type SettingsContext } from './DiscoverSettings.tsx';
 import {
   isRefusal,
@@ -20,9 +32,8 @@ import {
 import { mergeLayers, NOT_APPLIED, type ParamsLayer } from '../lib/run-params.ts';
 import { SET_AT_START, sheetShows } from '../lib/sheet-fields.ts';
 import { FPS_OVERRIDE_POINTER, sectionOfBlock, type SetupSection } from '../lib/setup-view.ts';
-import { assumedPreset, SCOPE_PRESETS, scopePreset } from '../params/presets.ts';
-import { assumedScopeLabel, diameterPlan, layerIssue, pixelScale } from '../lib/param-layers.ts';
-import type { CalaParams } from '../params/cala-params.d.ts';
+import { scopePreset } from '../params/presets.ts';
+import { assumedScopeLabel, diameterPlan, layerIssue } from '../lib/param-layers.ts';
 
 /**
  * Why a loaded file's value at `ptr` is not used: a setting of the app sets it at each start
@@ -32,13 +43,6 @@ const notUsed = (ptr: string): { setAtStart: string } | { notApplied: string } |
   if (SET_AT_START[ptr]) return { setAtStart: SET_AT_START[ptr] };
   const why = Object.entries(NOT_APPLIED).find(([p]) => ptr === p || ptr.startsWith(`${p}/`));
   return why ? { notApplied: why[1] } : null;
-};
-
-const EMPTY_OPTICS = {
-  sensor_pixel_um: null,
-  magnification: null,
-  binning: null,
-  sensor_width_px: null,
 };
 
 export interface RunSettingsProps {
@@ -55,6 +59,12 @@ export interface RunSettingsProps {
 export interface SettingsFormProps extends RunSettingsProps {
   /** The fields rendered: a section of the main level (`sectionOfBlock`), or the advanced level. */
   section: SetupSection | 'advanced';
+  /** Only the fields of this stage's card (`/stages/extract` is Extract's); all when unset. */
+  stage?: 'discover' | 'settle' | 'extract';
+  /** Only these fields of the section (all when unset). */
+  fields?: readonly string[];
+  /** Why the optics fields are read-only now (null or unset: they are editable). */
+  opticsLocked?: string | null;
   /** A field starts or stops holding text that is not a valid value (`ParamForm.onInvalid`). */
   onInvalid?: (pointer: string, message: string | null) => void;
   testid: string;
@@ -76,9 +86,11 @@ const DIAMETER_PX = '/scales/cell_diameter_px';
 const SPREAD = '/scales/footprint_spread';
 
 const px1 = (v: number): string => (Math.round(v * 10) / 10).toString();
-const whole = (v: number): string => Math.round(v).toString();
 
 const FIELDS = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
+
+const LOOKBACK_RATE = '/lookback/rate';
+const LOOKBACK_LEVEL_KEYS = Object.keys(LOOKBACK_LEVELS) as LookbackLevel[];
 
 /**
  * The fields of one section of the setup page, rendered from the schema. Every field the sheet
@@ -88,70 +100,95 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
   const s = () => props.pipeline;
   const params = () => s().params;
   const blocked = () => (props.context === 'setup' ? null : s().lookbackBlocked());
-  const lookbackOn = () => s().lookback() && blocked() === null;
+  /** The run has look-back and its Final settle (at every Look-back level, Off included). */
+  const lookbackOn = () => blocked() === null;
+  /** Why the Look-back level cannot be changed (null: it can). */
+  const lookbackFixed = () => s().lookbackForcedOff() ?? blocked();
+  const running = () =>
+    props.context !== 'setup' &&
+    (s().status() === 'running' || s().status() === 'paused' || s().status() === 'starting');
+  /** The run in progress started with another Look-back level than the one chosen now. */
+  const lookbackPending = () =>
+    running() &&
+    (s().runLookbackLevel() !== s().lookbackLevel() ||
+      (s().lookbackLevel() === 'custom' && s().runLookbackRate() !== s().lookbackRate()));
+  /** The Look-back level's field: one level of `LOOKBACK_LEVELS`, written as its `rate`. */
+  const lookbackPicker = (f: ParamField): JSX.Element => (
+    <>
+      <span class="param-form__label">{f.title}</span>
+      <SegmentedControl
+        size="sm"
+        aria-label={f.title}
+        testid="lookback-level"
+        value={s().lookbackLevel()}
+        options={LOOKBACK_LEVEL_KEYS.map((k) => ({
+          value: k,
+          label: LOOKBACK_LEVELS[k].label,
+          title: LOOKBACK_LEVELS[k].help,
+          disabled: lookbackFixed() !== null,
+          testid: `lookback-level-${k}`,
+        }))}
+        onChange={(k) => {
+          const p = lookbackLevelParams(k as LookbackLevel);
+          params().set(LOOKBACK_RATE, p.rate);
+        }}
+      />
+    </>
+  );
+  /** The field's source; none for the level while `?lookback=0` holds it (its note says so). */
+  const fieldSource = (ptr: string): ReturnType<PipelineStore['params']['source']> =>
+    ptr === LOOKBACK_RATE && s().lookbackForcedOff() !== null ? 'default' : params().source(ptr);
+  const fieldReset = (ptr: string): void => {
+    if (props.opticsLocked && ptr.startsWith('/optics/')) return;
+    params().reset(ptr);
+  };
   const applies = () => appliesText(props.context);
   const plan = () => params().diameter(props.frameWidth);
   /** The run in progress started with another level than the one chosen now. */
   const pending = () =>
-    props.context !== 'setup' &&
-    s().lookbackRun() &&
-    (s().status() === 'running' || s().status() === 'paused' || s().status() === 'starting') &&
-    s().runFinalSettleLevel() !== s().finalSettleLevel();
+    running() && s().lookbackRun() && s().runFinalSettleLevel() !== s().finalSettleLevel();
 
-  const value = (ptr: string): unknown => {
-    if (ptr === '/lookback/enabled') return lookbackOn();
-    return params().value(ptr);
-  };
-
-  /** The footprint the run uses, shown under the cell body and spread (`diameterPlan`). */
-  const footprintNote = (): JSX.Element => {
-    const d = plan();
-    const issue = d.issues[0];
-    return (
-      <span data-testid="footprint-readout" data-source={d.source}>
-        <Show when={issue} fallback={<>Footprint ≈ </>}>
-          <span class="cala-sheet__issue">{issue?.message}</span>{' '}
-        </Show>
-        <b>{px1(d.px)} px</b>
-        <Show when={d.um !== null}> ({whole(d.um!)} µm)</Show>
-        {d.source === 'px'
-          ? ', set in pixels (Advanced): the cell body and spread are not used.'
-          : d.source === 'assumed'
-            ? ` at ${d.umPerPx!.toPrecision(3)} µm per pixel, assuming a ${assumedScopeLabel()}${
-                d.partialOptics
-                  ? ' (the optics need both the sensor pixel size and the magnification)'
-                  : ''
-              }.`
-            : ` at ${d.umPerPx!.toPrecision(3)} µm per pixel${
-                d.binningPending
-                  ? ' (binning 1 until a recording gives the frame width)'
-                  : d.binningNote
-                    ? ` (${d.binningNote})`
-                    : ''
-              }.`}
-        <Show when={d.sensorMismatch}>
-          {' '}
-          <span class="cala-sheet__issue" data-testid="footprint-sensor-mismatch">
-            {d.sensorMismatch}
-          </span>
-        </Show>
-      </span>
-    );
-  };
+  const value = (ptr: string): unknown => params().value(ptr);
 
   const extras = (f: ParamField): ParamFieldExtras | undefined => {
     switch (f.pointer) {
-      case '/lookback/enabled':
+      case LOOKBACK_RATE:
         return {
-          testid: 'lookback-toggle',
-          disabled: blocked(),
+          disabled: lookbackFixed(),
           note: (
-            <Show when={s().lookback() ? blocked() : null}>
-              {(why) => (
-                <span data-testid="lookback-note">
-                  Look-back off: {why()} Footprints get no refinement after Discover.
-                </span>
-              )}
+            <Show
+              when={s().lookbackForcedOff()}
+              fallback={
+                <Show
+                  when={blocked()}
+                  fallback={
+                    <>
+                      <span data-testid="lookback-level-help">
+                        {s().lookbackLevel() !== 'custom'
+                          ? LOOKBACK_LEVELS[s().lookbackLevel() as LookbackLevel].help
+                          : `${s().lookbackRate()} look-back frames per Discover frame, as asked for (no level has this rate).`}
+                      </span>
+                      <Show when={lookbackPending()}>
+                        {' '}
+                        <span data-testid="lookback-level-pending" title={applies()}>
+                          this run:{' '}
+                          {lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate())}
+                          {props.context === 'separate' ? ', next session: ' : ', next start: '}
+                          {lookbackLevelLabel(s().lookbackLevel(), s().lookbackRate())}
+                        </span>
+                      </Show>
+                    </>
+                  }
+                >
+                  {(why) => (
+                    <span data-testid="lookback-note">
+                      Look-back off: {why()} Footprints get no refinement after Discover.
+                    </span>
+                  )}
+                </Show>
+              }
+            >
+              {(why) => <span data-testid="lookback-note">{why()}</span>}
             </Show>
           ),
         };
@@ -187,7 +224,10 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
           disabled: props.extractRunning === true ? 'Extract is running.' : null,
         };
       case SPREAD:
-        return { testid: 'footprint-spread', note: footprintNote() };
+        return {
+          testid: 'footprint-spread',
+          note: 'How much larger the footprint is than the cell body. When unsure, err large.',
+        };
       case '/scales/cell_body_diameter_um':
         return { testid: 'cell-body-diameter' };
       case DIAMETER_PX: {
@@ -204,7 +244,9 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
         };
       }
       default:
-        return undefined;
+        return f.pointer.startsWith('/optics/') && props.opticsLocked
+          ? { disabled: props.opticsLocked }
+          : undefined;
     }
   };
 
@@ -223,101 +265,30 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
       schema={PARAMS_SCHEMA}
       level={props.section === 'advanced' ? 'advanced' : 'main'}
       value={value}
-      source={(ptr) => params().source(ptr)}
+      source={fieldSource}
       sourceTitle={sourceTitle}
       onChange={(ptr, v) => params().set(ptr, v)}
-      onReset={(ptr) => params().reset(ptr)}
+      onReset={fieldReset}
       onInvalid={(ptr, m) => props.onInvalid?.(ptr, m)}
       include={(f) =>
+        (!props.fields || props.fields.includes(f.pointer)) &&
+        (!props.stage ||
+          props.stage ===
+            (f.pointer === '/stages/extract'
+              ? 'extract'
+              : f.block === 'settle'
+                ? 'settle'
+                : 'discover')) &&
         sheetShows(f, lookbackOn()) &&
         (props.section === 'advanced' || sectionOfBlock(f.block) === props.section)
       }
       groupTitles={GROUP_TITLES}
       groupOrder={GROUP_ORDER}
-      flat={props.section === 'run'}
+      flat={props.section !== 'advanced'}
       extras={extras}
+      widgets={{ [LOOKBACK_RATE]: lookbackPicker }}
       testid={props.testid}
     />
-  );
-}
-
-const PX_FIELD = FIELDS.get(DIAMETER_PX);
-/** The footprint diameter's declared range, px (the schema's). */
-const PX_RANGE = { min: PX_FIELD?.minimum ?? 4, max: PX_FIELD?.maximum ?? 64 };
-
-/**
- * The footprint diameter the run will use, as a figure on the schema's range, with how it is
- * found: the cell body × the spread through the optics, a value set in pixels, or the default
- * when the microscope is not set (said so, never shown as measured).
- */
-export function FootprintGauge(props: {
-  pipeline: PipelineStore;
-  frameWidth: number;
-}): JSX.Element {
-  const params = () => props.pipeline.params;
-  const d = () => params().diameter(props.frameWidth);
-  const num = (ptr: string) => Number(params().value(ptr));
-  return (
-    <div
-      class="cala-fpgauge"
-      classList={{ 'cala-fpgauge--bad': d().issues.length > 0 }}
-      data-testid="footprint-gauge"
-      data-source={d().source}
-    >
-      <div class="cala-fpgauge__figure">
-        <span class="cala-fpgauge__label">Footprint</span>
-        <span class="cala-fpgauge__value">
-          {px1(d().px)} <small>px</small>
-        </span>
-        <Show when={d().um !== null}>
-          <span class="cala-fpgauge__um">{whole(d().um!)} µm at the sample</span>
-        </Show>
-      </div>
-      <div class="cala-fpgauge__scale">
-        <RangeBar
-          lo={d().px}
-          hi={d().px}
-          mark={d().px}
-          min={PX_RANGE.min}
-          max={PX_RANGE.max}
-          tone={d().issues.length > 0 ? 'critical' : 'neutral'}
-          label="Footprint diameter"
-          format={(v) => `${px1(v)} px`}
-        />
-        <div class="cala-fpgauge__ends" aria-hidden="true">
-          <span>{PX_RANGE.min} px</span>
-          <span>{PX_RANGE.max} px</span>
-        </div>
-      </div>
-      <div class="cala-fpgauge__how">
-        {d().source === 'px' ? (
-          'Set in pixels (Advanced)'
-        ) : (
-          <>
-            <b>{num('/scales/cell_body_diameter_um')} µm</b> body × <b>{num(SPREAD)}</b> spread ÷{' '}
-            <b>{d().umPerPx!.toPrecision(3)} µm/px</b>
-            {d().binningPending
-              ? ' (binning 1 until a recording gives the frame width)'
-              : d().binningNote
-                ? ` (${d().binningNote})`
-                : ''}
-            <Show when={d().source === 'assumed'}>
-              {' '}
-              <Badge
-                tone="warning"
-                title={
-                  d().sensorMismatch ??
-                  'No microscope is named by the recording or set here: this one sizes the footprint.'
-                }
-              >
-                {d().sensorMismatch ? 'Check: ' : 'Assumed: '}
-                {assumedScopeLabel()}
-              </Badge>
-            </Show>
-          </>
-        )}
-      </div>
-    </div>
   );
 }
 
@@ -371,45 +342,6 @@ export function FpsOverrideField(props: {
   );
 }
 
-const REPEATABLE = '/compute/repeatable';
-
-/**
- * Repeatable (`compute.repeatable`, off by default), rendered from the schema under the Speed
- * block: saved and loaded with config files and project defaults like every other field.
- */
-export function RepeatableField(props: { pipeline: PipelineStore; live?: boolean }): JSX.Element {
-  const params = () => props.pipeline.params;
-  return (
-    <section class="cala-sheet__slot" aria-label="Repeatable runs" data-slot="repeatable">
-      <ParamForm
-        schema={PARAMS_SCHEMA}
-        level="main"
-        value={(ptr) => params().value(ptr)}
-        source={(ptr) => params().source(ptr)}
-        onChange={(ptr, v) => params().set(ptr, v)}
-        onReset={(ptr) => params().reset(ptr)}
-        include={(f) => f.pointer === REPEATABLE}
-        groupTitles={{ compute: 'Repeatable runs' }}
-        extras={(f) =>
-          f.pointer === REPEATABLE
-            ? {
-                testid: 'repeatable-toggle',
-                disabled: props.live ? 'A live stream is never repeatable.' : null,
-                note: (
-                  <span data-testid="repeatable-note">
-                    Identical results run to run at a target speed. The Final settle can be
-                    noticeably slower on long recordings. No effect at Max or on a live stream.
-                  </span>
-                ),
-              }
-            : undefined
-        }
-        testid="params-repeatable"
-      />
-    </section>
-  );
-}
-
 const SPATIAL_BINNING = '/input/spatial_binning';
 
 /**
@@ -424,9 +356,10 @@ export function spatialBinningRefusal(requested: ParamsLayer, frameWidth: number
 }
 
 /**
- * Spatial binning (`input.spatial_binning`): Off or 2 × 2. 2 × 2 is offered when the binned
- * scales stay in the engine's range (`spatialBinningRefusal`); a request already at 2 × 2 keeps
- * the control so it can go back to Off.
+ * Spatial binning (`input.spatial_binning`, Off or 2 × 2) as one switch, "Process at half
+ * resolution (2 × 2)": a processing choice, apart from the microscope's Sensor binning. 2 × 2 is
+ * offered when the binned scales stay in the engine's range (`spatialBinningRefusal`); a request
+ * already at 2 × 2 keeps the switch so it can go back to Off.
  */
 export function SpatialBinningField(props: {
   pipeline: PipelineStore;
@@ -435,9 +368,27 @@ export function SpatialBinningField(props: {
   const params = () => props.pipeline.params;
   const on = () => params().value(SPATIAL_BINNING) === 2;
   const refusal = () => spatialBinningRefusal(params().requested(), props.frameWidth);
+  const blocked = () =>
+    !on() && refusal() !== null ? `Not for this recording: ${refusal()}` : null;
   const d = () => params().diameter(props.frameWidth);
+  const halfSwitch = (): JSX.Element => (
+    <label class="param-form__check" title={blocked() ?? undefined}>
+      <input
+        type="checkbox"
+        data-testid="spatial-binning"
+        disabled={blocked() !== null}
+        checked={on()}
+        onChange={(e) => params().set(SPATIAL_BINNING, e.currentTarget.checked ? 2 : 1)}
+      />
+      Process at half resolution (2 × 2)
+    </label>
+  );
   return (
-    <section class="cala-sheet__slot" aria-label="Spatial binning" data-slot="spatial-binning">
+    <section
+      class="cala-sheet__slot"
+      aria-label="Process at half resolution"
+      data-slot="spatial-binning"
+    >
       <ParamForm
         schema={PARAMS_SCHEMA}
         level="main"
@@ -446,24 +397,23 @@ export function SpatialBinningField(props: {
         onChange={(ptr, v) => params().set(ptr, v)}
         onReset={(ptr) => params().reset(ptr)}
         include={(f) => f.pointer === SPATIAL_BINNING}
-        groupTitles={{ input: 'Spatial binning' }}
+        groupTitles={{ input: 'Resolution' }}
+        widgets={{ [SPATIAL_BINNING]: halfSwitch }}
         extras={(f) =>
           f.pointer === SPATIAL_BINNING
             ? {
-                testid: 'spatial-binning',
-                disabled:
-                  !on() && refusal() !== null ? `Not for this recording: ${refusal()}` : null,
+                disabled: blocked(),
                 note: (
                   <span data-testid="spatial-binning-note">
                     {on() && refusal() !== null
                       ? `Too coarse for this recording: ${refusal()}`
                       : on()
-                        ? `Every stage reads the frames averaged 2 × 2: about 4× fewer pixels, faster and lighter. Footprints and exports are on the binned grid${
+                        ? `Spatial binning: every stage reads the frames averaged 2 × 2, about 4× fewer pixels, faster and lighter. Footprints and exports are on the binned grid${
                             d().umPerPx !== null
                               ? ` (${d().umPerPx!.toPrecision(3)} µm per pixel)`
                               : ''
                           }.`
-                        : 'Average 2 × 2 pixels before every stage, for speed and memory.'}
+                        : "Spatial binning: average 2 × 2 pixels before every stage, for speed and memory. Not the microscope's Sensor binning."}
                   </span>
                 ),
               }
@@ -475,77 +425,48 @@ export function SpatialBinningField(props: {
   );
 }
 
+const PLAYBACK = '/compute/playback';
+
+/**
+ * The playback speed (`compute.playback`): play a recording at 1×, 2× or 4× its frame rate to
+ * watch a run as it goes (training, demos); Off, the default, runs at full speed. It paces the
+ * frames read only, so a recording's results are the same at any playback speed.
+ */
+export function PlaybackField(props: { pipeline: PipelineStore }): JSX.Element {
+  const params = () => props.pipeline.params;
+  return (
+    <section class="cala-sheet__slot" aria-label="Playback speed" data-slot="playback">
+      <ParamForm
+        schema={PARAMS_SCHEMA}
+        level="advanced"
+        value={(ptr) => params().value(ptr)}
+        source={(ptr) => params().source(ptr)}
+        onChange={(ptr, v) => params().set(ptr, v)}
+        onReset={(ptr) => params().reset(ptr)}
+        include={(f) => f.pointer === PLAYBACK}
+        groupTitles={{ compute: 'Playback' }}
+        extras={(f) =>
+          f.pointer === PLAYBACK
+            ? {
+                testid: 'playback-speed',
+                note: (
+                  <span data-testid="playback-note">
+                    Watch a run at the recording's own pace or a multiple of it. Results are the
+                    same at any playback speed; Off runs as fast as the machine goes.
+                  </span>
+                ),
+              }
+            : undefined
+        }
+        testid="params-playback"
+      />
+    </section>
+  );
+}
+
 /** The label of preset `id` (the id itself when no preset has it). */
 function presetLabel(id: string): string {
   return scopePreset(id)?.label ?? id;
-}
-
-/**
- * The microscope preset: picking one fills the optics and the cell body diameter (each stays
- * editable); the run file records those values' source as `preset:<id>`. With none picked, the
- * microscope the recording names fills them (`detected:<id>`), unless the optics are set some
- * other way; with neither, Miniscope V4 is assumed, and the page says so.
- */
-export function ScopePresetPicker(props: { pipeline: PipelineStore }): JSX.Element {
-  const params = () => props.pipeline.params;
-  const current = () => params().preset();
-  const detected = () => params().detectedInForce();
-  /** No preset, no detection and no optics from any layer: the assumed microscope sizes cells. */
-  const assumed = () => {
-    if (current() !== null || detected() !== null) return false;
-    const o = params().requested().optics ?? {};
-    return pixelScale({ ...EMPTY_OPTICS, ...o } as CalaParams['optics'], 0).assumed;
-  };
-  const noneLabel = () => {
-    const d = detected();
-    if (d) return `Detected: ${d.preset.label}`;
-    if (assumed()) return `Not identified: assuming ${assumedScopeLabel()}`;
-    return 'None: give the optics below';
-  };
-  return (
-    <div class="cala-sheet__preset" data-testid="scope-preset-row">
-      <label class="cala-sheet__preset-label">
-        <span>Microscope</span>
-        <select
-          class="param-form__select"
-          data-testid="scope-preset"
-          value={current()?.id ?? ''}
-          onChange={(e) => params().pickPreset(scopePreset(e.currentTarget.value) ?? null)}
-        >
-          <option value="">{noneLabel()}</option>
-          <For each={SCOPE_PRESETS}>{(p) => <option value={p.id}>{p.label}</option>}</For>
-        </select>
-      </label>
-      <Show when={current()}>
-        {(p) => (
-          <p class="cala-sheet__preset-note" data-testid="scope-preset-note">
-            {p().description} Every value stays editable.
-          </p>
-        )}
-      </Show>
-      <Show when={current() === null ? detected() : null}>
-        {(d) => (
-          <p
-            class="cala-sheet__preset-note"
-            data-testid="scope-detected-note"
-            data-scope={d().preset.id}
-          >
-            Detected {d().preset.label} from the recording ({d().evidence}). Change it if this is
-            wrong.
-          </p>
-        )}
-      </Show>
-      <Show when={assumed()}>
-        <p
-          class="cala-sheet__preset-note cala-sheet__preset-note--assumed"
-          data-testid="scope-assumed-note"
-          data-scope={assumedPreset().id}
-        >
-          Microscope not identified — assuming {assumedScopeLabel()}. Change it if this is wrong.
-        </p>
-      </Show>
-    </div>
-  );
 }
 
 /**
@@ -790,7 +711,7 @@ export function sourceText(src: string): string {
 
 /** The fields the summary line names with chips of its own. */
 const SUMMARY_OWN = new Set([
-  '/lookback/enabled',
+  '/lookback/rate',
   '/settle/final/level',
   '/stages/extract',
   '/stages/find_new_cells',
@@ -813,6 +734,7 @@ export function SettingsSummary(
 ): JSX.Element {
   const s = () => props.pipeline;
   const lookbackOn = () => s().lookbackRun();
+  const lookbackLevelText = () => lookbackLevelLabel(s().runLookbackLevel(), s().runLookbackRate());
   const level = () =>
     FINAL_SETTLE_LEVELS[s().runFinalSettleLevel() as FinalSettleLevel]?.label ?? '';
   const fields = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
@@ -843,7 +765,7 @@ export function SettingsSummary(
       <summary class="cala-run__summary-line" data-testid="settings-summary">
         <span class="cala-run__summary-name">Settings used</span>
         <Badge tone="neutral" testid="settings-chip-lookback">
-          Look-back {lookbackOn() ? 'on' : 'off'}
+          Look-back {lookbackOn() ? lookbackLevelText() : 'off'}
         </Badge>
         <Show when={lookbackOn()}>
           <Badge tone="neutral">Final settle {level()}</Badge>

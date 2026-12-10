@@ -50,6 +50,8 @@ run.place.is_place, run.place.information_p_adj, run.table()
 cabana.write_results(project, run)               # a new cabana run of the project
 ```
 
+`load_cala_export` gives the cells, footprints and traces of one session; its `keep_mask` (height × width, 1 = kept, `None` in an export without it) is the region cala solved every frame in: the pixels that held data in every frame after motion correction. Footprints and traces cover only those pixels.
+
 The same from a shell: `calab cabana place data/mouse-1 session-1 --params params.json`. The parameters are CaBaNA's `CabanaParams` (a partial object takes the defaults, see `crates/cabana/schema/cabana-params.schema.json`). The same data, parameters and seed give bit-identical null plans, p-values and place-cell calls in Python, in the browser and in native Rust. `calab.cabana.PLACE_ANALYSIS_ID` is the id that keys the place null plan.
 
 The auROC of behaviour states runs the same way: `states = cabana.states_from_bouts(frame_t, ["other", "social"], bouts)` (or `states_from_labels`, from labels per sample; camera times are converted with the params' clock) and `cabana.auroc(activity, fs_hz, states, speed, params)` give, per comparison (each state vs the rest, and the `auroc.pairs`), the auROC, p-values, corrected p-values and selective cells, bit-identical to the browser. Each comparison also carries `speed_ks` (the KS distance between its two groups' speeds) and `speed_confound_warn`; `params={"auroc": {"speed_strata": True}}` compares only frames of similar speed. `calab.cabana.AUROC_ANALYSIS_ID` keys its null plans. Files of any other version than the current ones (project files 2, cala export 10, CaDecon activity 1, `calab-behavior` 2) are refused, never converted.
@@ -295,3 +297,54 @@ For full API documentation with parameter details, see [calab.readthedocs.io](ht
 | `RandomWalkDrift`       | Mean-reverting random walk drift (default)                                    |
 | `PhotobleachingConfig`  | Exponential photobleaching model                                              |
 | `SaturationConfig`      | Hill equation indicator saturation model                                      |
+
+## Lab server: share pull job (`scripts/backup_shares.py`)
+
+Pulls every finished CaLab share from R2 onto solaris, reviewed or not, and drops deleted
+and rejected ones. R2 only holds a share until this job has it: once a pull is confirmed the
+edge function deletes the share from R2, so the copy here is the only one. Standard library
+only; outbound HTTPS only; needs just the ingest token. Details in the script's docstring.
+
+- **Inputs:** the `share` edge function (`ingest_list`, `ingest_download_url`), with
+  `SUPABASE_URL` and `INGEST_TOKEN` from `~/calab-ingest/ingest.env` (the same file as
+  `ingest_donations.py`). The ingest token is the only credential; no Supabase key is sent.
+- **Outputs**, under `/mnt/data_1/mbrosch/calab_data` (override with `--dest` or
+  `CALAB_SHARES_DEST`):
+  - `unreviewed/<user_id>/<share_id>/`: a share the CaLab team has not reviewed yet. Nobody
+    has looked at these files: do not open them with tools that run embedded code.
+  - `<user_id>/<share_id>/`: an approved share. A share approved after its pull is moved
+    here from `unreviewed/` by the next run.
+  - Files `0444`, folder `0555`, plus `.share.json` (the `ingest_list` row).
+- **Checks before R2 lets go of a share:** every file against its declared size and SHA-256
+  as it downloads, flushed to disk, then read back from disk and checked again. Only then
+  is the pull confirmed (`ingest_done`). A mismatch goes to `.rejected/<share_id>/` with
+  `reason.txt` and is not confirmed, so R2 keeps the share; delete that folder to retry.
+- **Disk space:** a share is pulled only if the disk keeps 50 GiB free after it
+  (`--min-free-gb` or `CALAB_SHARES_MIN_FREE_GB`); otherwise it stays in R2 and the run fails.
+- **Deleted and rejected shares:** every copy here is removed, then confirmed with
+  `ingest_removed`.
+- **Exit status:** 0 ok (or another run holds the lock), 1 a share failed or was rejected,
+  2 configuration error. Try `--dry-run -v` first.
+- **When it stops running:** shares pile up in R2 up to the bucket cap (1 TiB), the usage
+  alert emails fire at 50 % and 80 %, and the review email of the next finished share warns
+  about shares that waited more than 24 h. Nothing is lost: R2 keeps a share until its pull
+  is confirmed.
+
+Install: copy `backup_shares.py` next to `ingest_donations.py` in `~/calab-ingest`, then add
+a second `ExecStart` to the `calab-ingest` service (a `Type=oneshot` unit runs them in order).
+Prefix the donation line with `-` so a failed donation does not skip the pull:
+
+```ini
+[Service]
+Type=oneshot
+EnvironmentFile=%h/calab-ingest/ingest.env
+ExecStart=-%h/calab-ingest/.venv/bin/python %h/calab-ingest/ingest_donations.py --dest /mnt/data_1/mbrosch/calab_donations
+ExecStart=%h/calab-ingest/.venv/bin/python %h/calab-ingest/backup_shares.py --dest /mnt/data_1/mbrosch/calab_data
+```
+
+The `calab-ingest` timer runs hourly, which empties R2 soonest and retries a failed pull
+within the hour. To pull once a day at a fixed time instead, set the timer to
+`OnCalendar=*-*-* 03:00:00` with `Persistent=true`.
+
+Then `systemctl --user daemon-reload`. Keep the existing unit's way of loading
+`ingest.env` if it differs from `EnvironmentFile=`.

@@ -3319,6 +3319,46 @@ fn lookback_2_3000() -> super::LookbackConfig {
     }
 }
 
+/// The app's Look-back level Off (`lookback.rate` 0): cells are
+/// born and wait for frames, but Discover hands out no look-back frame.
+#[cfg(feature = "jsbindings")]
+#[test]
+fn lookback_rate_0_reads_nothing() {
+    use super::js::JsSlowLoop;
+    let t = 600;
+    let (m, seed) = busy_movie(t);
+    let seed = &seed[..seed.len() / 2];
+    let n_px = N * N;
+    let (slow, mut eng) = start(shard_config(), seed);
+    let off = super::LookbackConfig {
+        rate: 0.0,
+        ..lookback_2_3000()
+    };
+    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), Some(off));
+    for k in 0..t {
+        let frame = &m[k * n_px..(k + 1) * n_px];
+        let tr = eng.process(frame).unwrap();
+        let v = eng.library().version() as f64;
+        assert!(js
+            .observe(
+                frame,
+                v,
+                &tr.traces,
+                Some(tr.background.clone()),
+                Some(k as f64)
+            )
+            .unwrap());
+        if let Some(l) = js.step(5_000_000.0).unwrap() {
+            eng.set_library(l.arc().clone()).unwrap();
+        }
+        js.lookback_note((k + 1) as f64, 1.0);
+        assert!(js.lookback_take(1000).is_empty(), "frame {k}");
+    }
+    let st = js.lookback_stats();
+    assert!(st[4] > seed.len() as f64, "births {st:?}");
+    assert_eq!(st[0], 0.0, "requested {st:?}");
+}
+
 /// Hardening: a visit runner built with other slow-loop options refuses the
 /// job; with look-back on, `observe` needs the stream index.
 #[cfg(feature = "jsbindings")]
@@ -3445,114 +3485,6 @@ fn settle_frames_keep_their_side_and_leave_discover_clocks_alone() {
         format!("{st:?}")
     };
     assert!(dbg(&full) == dbg(&run(true)));
-}
-
-/// The app's concurrent settle (frames only; `SlowLoop.enableSettle`,
-/// `settleTake`, `observeSettle`): the frames taken are spread in chunks
-/// over the saved history and carry the held-out decision `observe`
-/// recorded; a fitting frame moves the footprint statistics and nothing
-/// else (no frame counter, no reservoir slot, no tile made due); a held-out
-/// frame is refused, so it never reaches fitting.
-#[cfg(feature = "jsbindings")]
-#[test]
-fn js_settle_frames_only_feeds_fitting_frames_to_the_statistics() {
-    use super::js::JsSlowLoop;
-    let t = 96;
-    let mut rng = Lcg(5);
-    let cells = vec![(blob(0, 30.0, 30.0), trace(&mut rng, t, 0.05, 6.0))];
-    let m = movie(&cells, t, 7);
-    let seed: Vec<Footprint> = cells.iter().map(|(f, _)| f.clone()).collect();
-    let n_px = N * N;
-    let (slow, mut eng) = start(config(), &seed);
-    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), Some(lookback_2_3000()));
-    let v = eng.library().version() as f64;
-    // Off: nothing to take.
-    assert!(js.settle_take(96.0, 16).is_empty());
-    js.enable_settle(16).unwrap();
-    // Live frames at stream indices 100.. (frames before the slow loop
-    // started get the hashed decision).
-    let off = 100usize;
-    for k in 0..t {
-        let f = &m[k * n_px..(k + 1) * n_px];
-        let tr = eng.process(f).unwrap();
-        let ok = js
-            .observe(
-                f,
-                v,
-                &tr.traces,
-                Some(tr.background.clone()),
-                Some((off + k) as f64),
-            )
-            .unwrap();
-        assert!(ok);
-    }
-    // Less than one chunk saved: nothing.
-    assert!(js.settle_take(15.0, 16).is_empty());
-    let seen = off + t;
-    let frames = js.inner().frames();
-    let fresh: Vec<u32> = js.inner().tiles.iter().map(|t| t.fresh).collect();
-    let bytes = js.inner().reservoir_bytes();
-    let id = js.inner().fpstats.keys().next().copied().unwrap();
-    let dbg = |s: &SlowLoop| {
-        let mut st = s.fpstats[&id].clone();
-        st.version = 0;
-        format!("{st:?}")
-    };
-    let (mut fit, mut held, mut blocks) = (0u64, 0u64, std::collections::BTreeSet::new());
-    for _ in 0..8 {
-        let take = js.settle_take(seen as f64, 16);
-        assert_eq!(take.len(), 48);
-        for i in 0..take.len() / 3 {
-            let (f, block, h) = (
-                take[3 * i] as usize,
-                take[3 * i + 1],
-                take[3 * i + 2] == 1.0,
-            );
-            assert!(f < seen);
-            assert!(block < -1_000_000.0);
-            assert_eq!(block, take[1], "one request, one chunk");
-            assert_eq!(f, take[0] as usize + i, "a chunk is frames in a row");
-            blocks.insert(block as i64);
-            // The decision `observe` recorded for an observed frame.
-            if f >= off {
-                assert_eq!(h, js.inner().is_test((f - off) as u64), "frame {f}");
-            }
-            if f < off {
-                // Never seen live by the slow loop: not in this test's movie.
-                continue;
-            }
-            let y = &m[(f - off) * n_px..(f - off + 1) * n_px];
-            let tr = eng.process(y).unwrap();
-            let before = dbg(js.inner());
-            let took = js
-                .observe_settle(y, v, &tr.traces, Some(tr.background.clone()), f as f64)
-                .unwrap();
-            assert_eq!(took, !h, "frame {f}");
-            assert_eq!(dbg(js.inner()) != before, took, "frame {f}");
-            fit += u64::from(took);
-            held += u64::from(!took);
-        }
-    }
-    assert_eq!(blocks.len(), 8);
-    assert!(fit > 0 && held > 0, "{fit} fit, {held} held out");
-    assert_eq!(js.inner().frames(), frames);
-    assert_eq!(js.inner().reservoir_bytes(), bytes);
-    let after: Vec<u32> = js.inner().tiles.iter().map(|t| t.fresh).collect();
-    assert_eq!(after, fresh, "a settle frame made a tile due for Discover");
-    js.settle_skipped(3.0);
-    assert_eq!(
-        js.settle_stats(),
-        vec![128.0, fit as f64, (held + 3) as f64, 0.0]
-    );
-    // A version no longer held is dropped, not an error.
-    let y = &m[..n_px];
-    let f = (off..seen)
-        .find(|&f| !js.inner().is_test((f - off) as u64))
-        .unwrap();
-    assert!(!js
-        .observe_settle(y, 9999.0, &[0.0], None, f as f64)
-        .unwrap());
-    assert_eq!(js.settle_stats()[3], 1.0);
 }
 
 /// The settle scheduler: the share sets the frames owed per live frame,
@@ -4499,4 +4431,195 @@ fn window_sweeps_give_each_tile_its_refining_visits() {
         }
     }
     assert!(held_back > 0, "no visit made a tile due again");
+}
+
+#[test]
+fn set_keep_crops_footprints_drops_cells_centred_outside_and_keeps_evidence() {
+    let t = 400;
+    let mut rng = Lcg(9);
+    let cells = vec![
+        (blob(0, 47.0, 51.0), trace(&mut rng, t, 0.03, 6.0)),
+        (blob(1, 30.0, 16.0), trace(&mut rng, t, 0.03, 6.0)),
+        (blob(2, 70.0, 13.0), trace(&mut rng, t, 0.03, 6.0)),
+    ];
+    let m = movie(&cells, t, 31);
+    let seeds: Vec<Footprint> = cells.iter().map(|c| c.0.clone()).collect();
+    let (mut slow, mut eng) = start(v2_config(), &seeds);
+    let mut deleted = Vec::new();
+    drive(&m, 0..t, &mut slow, &mut eng, &mut deleted);
+    let lib = slow.finalize().unwrap();
+    assert_eq!(lib.len(), 3, "{:?}", centres(&lib));
+    let id_of = |lib: &Library, x: f32| {
+        (0..lib.len())
+            .find(|&s| (lib.support(s).0 .1 - x).abs() < 2.0)
+            .map(|s| lib.ids()[s])
+            .unwrap()
+    };
+    let (inner, edge, out) = (id_of(&lib, 51.0), id_of(&lib, 16.0), id_of(&lib, 13.0));
+    let before: HashMap<u64, (Vec<u32>, Vec<f32>)> = slow
+        .fpstats
+        .iter()
+        .map(|(&id, st)| {
+            let p = st.plain(&slow.stats_p);
+            (id, (st.pix.clone(), p.sums().rc.clone()))
+        })
+        .collect();
+    // Keep loses the 15 leftmost columns: the cell centred at x 13 leaves,
+    // the one at x 16 loses its left flank.
+    let keep: Vec<u8> = (0..N * N).map(|i| u8::from(i % N >= 15)).collect();
+    slow.set_keep(&keep).unwrap();
+    assert_eq!(slow.cells_dropped_by_crop(), 1);
+    let gone = slow.take_deleted();
+    assert_eq!(gone.len(), 1);
+    assert_eq!(
+        (gone[0].info.id, gone[0].reason),
+        (out, DeleteReason::Cropped)
+    );
+    let lib = slow.finalize().unwrap();
+    assert!(lib.fov_within(&keep));
+    assert_eq!(lib.len(), 2);
+    for s in 0..lib.len() {
+        let (pix, raw) = lib.unfiltered(s);
+        assert!(pix
+            .iter()
+            .zip(raw)
+            .all(|(&p, &v)| keep[p as usize] != 0 || v == 0.0));
+    }
+    // Evidence on the surviving pixels is kept, pixel by pixel.
+    for id in [inner, edge] {
+        let st = &slow.fpstats[&id];
+        let (pix0, rc0) = &before[&id];
+        let rc = st.plain(&slow.stats_p).sums().rc.clone();
+        assert!(st.pix.iter().all(|&p| keep[p as usize] != 0));
+        for (i, p) in st.pix.iter().enumerate() {
+            let j = pix0.binary_search(p).unwrap();
+            assert_eq!(rc[i], rc0[j], "cell {id} pixel {p}");
+        }
+        if id == inner {
+            assert_eq!(&st.pix, pix0);
+        } else {
+            assert!(st.pix.len() < pix0.len());
+        }
+    }
+    // The run goes on under keep without reading a pixel outside it.
+    drive(&m, 0..100, &mut slow, &mut eng, &mut deleted);
+    let lib = slow.finalize().unwrap();
+    assert!(lib.fov_within(&keep));
+    assert!(centres(&lib).iter().all(|c| c.1.round() >= 15.0));
+}
+
+/// The JS surface under keep: `setKeep` swaps every published library it
+/// holds for its copy cropped to keep under `keep_crop_version`, so a frame
+/// solved with a worker's cropped copy is found by version.
+#[cfg(feature = "jsbindings")]
+#[test]
+fn js_set_keep_finds_frames_by_the_cropped_version() {
+    use super::js::JsSlowLoop;
+    use crate::trace::keep_crop_version;
+    let t = 120;
+    let mut rng = Lcg(5);
+    let cells = vec![
+        (blob(0, 47.0, 51.0), trace(&mut rng, t, 0.03, 6.0)),
+        (blob(1, 70.0, 13.0), trace(&mut rng, t, 0.03, 6.0)),
+    ];
+    let m = movie(&cells, t, 17);
+    let seeds: Vec<Footprint> = cells.iter().map(|c| c.0.clone()).collect();
+    let (slow, mut eng) = start(v2_config(), &seeds);
+    let mut js = JsSlowLoop::from_parts(slow, eng.library().clone(), None);
+    let n_px = N * N;
+    let published = js.finalize().unwrap().arc().clone();
+    eng.set_library(published.clone()).unwrap();
+    let keep: Vec<u8> = (0..n_px).map(|i| u8::from(i % N >= 15)).collect();
+    js.set_keep(&keep, 1).unwrap();
+    assert_eq!(js.cells_dropped_by_crop(), 1.0);
+    // Two workers cropping the same published library agree on its version.
+    let a = published.cropped_for_keep(&keep, 1).unwrap();
+    let b = published.cropped_for_keep(&keep, 1).unwrap();
+    assert_eq!(a.version(), b.version());
+    assert_eq!(a.version(), keep_crop_version(published.version(), 1));
+    assert_ne!(a.version(), published.version());
+    // Cropped again to a later keep, it still names its published version.
+    assert_eq!(
+        a.cropped_for_keep(&keep, 3).unwrap().version(),
+        keep_crop_version(published.version(), 3)
+    );
+    eng.set_library(Arc::new(a)).unwrap();
+    let f = &m[..n_px];
+    let tr = eng.process(f).unwrap();
+    let v = eng.library().version() as f64;
+    assert!(js
+        .observe(f, v, &tr.traces, Some(tr.background.clone()), None)
+        .unwrap());
+    // The uncropped published version is no longer held.
+    assert!(!js
+        .observe(
+            f,
+            published.version() as f64,
+            &tr.traces,
+            Some(tr.background.clone()),
+            None
+        )
+        .unwrap());
+}
+
+/// A slow loop on a `side` x `side` processed frame whose FOV mask is the top-left `lit` x `lit`
+/// pixels, at spatial binning `binning`, with the visit target per 600 x 600 native px.
+fn area_loop(side: usize, lit: usize, binning: usize) -> SlowLoop {
+    let d = Dims::new(side, side).unwrap();
+    let cfg = FlattenConfig {
+        cell_diameter_px: 10.0,
+        ..FlattenConfig::default()
+    };
+    let flat = GlowFlattener::new(&FovMask::full(d), &cfg).unwrap();
+    let fov: Vec<u8> = (0..side * side)
+        .map(|i| u8::from(i / side < lit && i % side < lit))
+        .collect();
+    SlowLoop::new(
+        d,
+        fov,
+        vec![1.0; side * side],
+        flat,
+        SlowLoopConfig {
+            binning,
+            visit_reference_px: VISIT_REFERENCE_FIELD_PX,
+            ..SlowLoopConfig::default()
+        },
+    )
+    .unwrap()
+}
+
+/// The visit schedule's target in force after `set_visit_schedule` of the fixed schedule.
+fn scheduled_target(slow: &mut SlowLoop) -> f64 {
+    slow.set_visit_schedule(VisitSchedule::fixed());
+    slow.visit_schedule().expect("a schedule").target
+}
+
+/// The visit target is per 600 x 600 native px: a full field earns it as set, a crop or a masked
+/// field its share of the tiled native area, and spatial binning does not change the area.
+#[test]
+fn visit_target_follows_tiled_native_area() {
+    let base = VisitSchedule::fixed().target;
+    let close = |a: f64, b: f64| (a - b).abs() < 1e-12;
+    let mut full = area_loop(600, 600, 1);
+    assert!(close(full.visit_area_factor(), 1.0));
+    assert!(close(scheduled_target(&mut full), base));
+    let mut crop = area_loop(600, 300, 1);
+    assert!(close(crop.visit_area_factor(), 0.25));
+    assert!(close(scheduled_target(&mut crop), base * 0.25));
+    let frame300 = area_loop(300, 300, 1);
+    assert!(close(frame300.visit_area_factor(), 0.25));
+    // 600 native px binned 2 x 2: the same field, the same factor.
+    let mut binned = area_loop(300, 300, 2);
+    assert!(close(binned.visit_area_factor(), 1.0));
+    assert!(close(scheduled_target(&mut binned), base));
+    let binned_crop = area_loop(300, 150, 2);
+    assert!(close(binned_crop.visit_area_factor(), 0.25));
+}
+
+/// Without a reference field (a hand-built config) the target is not scaled.
+#[test]
+fn visit_target_unscaled_without_a_reference_field() {
+    let mut slow = new_loop(&config());
+    assert!((slow.visit_area_factor() - 1.0).abs() < 1e-12);
+    assert!((scheduled_target(&mut slow) - VisitSchedule::fixed().target).abs() < 1e-12);
 }

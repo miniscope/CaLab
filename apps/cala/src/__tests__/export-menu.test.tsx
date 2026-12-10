@@ -54,6 +54,7 @@ function mount(
     qc: () => null,
     qcBasis: () => 'provisional',
     firstSeen: () => undefined,
+    status: () => null,
   } as unknown as CellStore;
   const ui = {
     run: { history: () => ({ toExport: () => ({}) }), events: () => ({ toJSON: () => '[]' }) },

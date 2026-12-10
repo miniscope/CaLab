@@ -45,7 +45,7 @@ async function responseJson(res: Response): Promise<Record<string, unknown>> {
   return (await res.json()) as Record<string, unknown>;
 }
 
-const ALLOWED_ORIGIN = 'http://localhost:5173';
+const ALLOWED_ORIGIN = 'https://calab.miniscope.org';
 const DISALLOWED_ORIGIN = 'http://evil.example.com';
 
 // ── pure helpers ───────────────────────────────────────────────────────────
@@ -55,8 +55,8 @@ Deno.test('allowedOrigins includes the hardcoded defaults', () => {
   const origins = allowedOrigins();
   assertEquals(origins.has('https://miniscope.github.io'), true);
   assertEquals(origins.has('https://calab.miniscope.org'), true);
-  assertEquals(origins.has('http://localhost:5173'), true);
-  assertEquals(origins.has('http://127.0.0.1:5173'), true);
+  assertEquals(origins.has('http://localhost:5173'), false);
+  assertEquals(origins.has('http://127.0.0.1:5173'), false);
 });
 
 Deno.test('allowedOrigins merges GEO_SESSION_EXTRA_ORIGINS entries', () => {
@@ -294,6 +294,18 @@ Deno.test('POST missing app_name returns 400', async () => {
     makeRequest('POST', { origin: ALLOWED_ORIGIN, body: { anonymous_id: 'x' } }),
   );
   assertEquals(res.status, 400);
+});
+
+Deno.test('POST with a malformed JSON body returns 400, not 500', async () => {
+  const req = new Request('https://edge.local/geo-session', {
+    method: 'POST',
+    headers: new Headers({ origin: ALLOWED_ORIGIN, 'content-type': 'application/json' }),
+    body: '{not json',
+  });
+  const res = await handleRequest(req);
+  assertEquals(res.status, 400);
+  // The generic message must not leak the parser error.
+  assertStringIncludes((await responseJson(res)).error as string, 'valid JSON');
 });
 
 Deno.test('APP_NAME_PATTERN accepts app slugs and rejects everything else', () => {

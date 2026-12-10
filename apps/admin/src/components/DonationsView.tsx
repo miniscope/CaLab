@@ -8,6 +8,7 @@ import {
   donationUser,
   listDonations,
   separateDonationProject,
+  donationCaptchaSiteKey,
   signInForDonation,
   signOutDonation,
   type DonationRow,
@@ -22,7 +23,6 @@ import {
   filterDonations,
   formatBytes,
   formatCredit,
-  formatSharing,
 } from '../lib/donations.ts';
 import { FIXTURE_MODE } from '../lib/fixture/flag.ts';
 
@@ -50,11 +50,6 @@ const COLUMNS: Column[] = [
     label: 'Frames',
     align: 'right',
     format: (r) => Number(r.n_frames).toLocaleString('en-US'),
-  },
-  {
-    key: 'sharing',
-    label: 'Sharing',
-    format: (r) => formatSharing(r as DonationRow),
   },
   { key: 'credit_name', label: 'Credit', format: (r) => formatCredit(r as DonationRow) },
   { key: 'in_benchmark', label: 'Benchmark', format: (r) => yesNo(r.in_benchmark) },
@@ -85,6 +80,7 @@ export function DonationsView(): JSX.Element {
             user={donationUser}
             authLoading={donationAuthLoading}
             signInWithEmail={signInForDonation}
+            captchaSiteKey={donationCaptchaSiteKey}
             signOut={signOutDonation}
             prompt="Sign in to review donations"
           />

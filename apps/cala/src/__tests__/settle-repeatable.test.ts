@@ -9,12 +9,9 @@
  * follows arrival shows up in the call log.
  */
 import { describe, expect, it } from 'vitest';
-import {
-  SETTLE_VISIT_DEPTH,
-  SETTLE_VISIT_HEADROOM,
-  settleVisitLag,
-} from '../lib/final-settle-driver.ts';
+import { SETTLE_VISIT_HEADROOM, settleVisitLag } from '../lib/final-settle-driver.ts';
 import { SETTLE } from '../lib/settle.ts';
+import { VISIT_SLOTS } from '../lib/apply-barrier.ts';
 import { FRAMES, settleRun, type Schedule } from './settle-fixtures.ts';
 
 /** The same settle under several timings: seeds and the delays of answers and visit results. */
@@ -61,7 +58,7 @@ describe('repeatable Final settle', () => {
   }, 60_000);
 
   it('never holds or falls behind when visits come back at once', async () => {
-    // 4 slots at a lag of 2 pieces keep up with the rate only if a slot freed at its due point
+    // The slots at their lag (`settleVisitLag`) keep up with the rate only if a slot freed at its due point
     // goes out again at once: handed out after the next piece instead, a slot makes a visit per
     // 3 pieces, under the rate, the visits owed pile up to the hold threshold and the rest is
     // paid at the end.
@@ -91,7 +88,7 @@ describe('repeatable Final settle', () => {
     for (const r of runs.slice(1)) expect(r.log).toEqual(runs[0].log);
     for (const r of runs) {
       // A worker gets its next visit before its result is applied, up to its slots.
-      expect(Math.max(...r.queuedMax)).toBe(SETTLE_VISIT_DEPTH);
+      expect(Math.max(...r.queuedMax)).toBe(VISIT_SLOTS / 4);
       expect(r.st.visits!.handed).toBe(Math.floor(SETTLE.visitRate * FRAMES + 1e-9));
       expect(r.pass.over).toBe(0);
     }

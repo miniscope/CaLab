@@ -243,3 +243,55 @@ test('Cala: a recording without a switch is a GPU factor run; without WebGPU it 
   expect(meta).toContain('"settle_source":"file"');
   expect(meta).toContain('GPU compressor could not start');
 });
+
+test("Cala: a recording's Discover look-back reads closed windows' factors and the open window, never the file", async ({
+  page,
+  browserName,
+}) => {
+  skipWithoutOpfs(browserName);
+  test.setTimeout(300_000);
+  // 20-frame windows, so many close during Discover; Discover only (an Extract would start a
+  // new slow-loop run); paced, so the slow loop births cells before the last frame in every browser.
+  // Look-back Standard (`lookback.rate` 1): a recording's default level, Off, reads nothing in Discover.
+  const config = join(mkdtempSync(join(tmpdir(), 'cala-lookback-factors-e2e-')), 'lbf.json');
+  writeFileSync(
+    config,
+    JSON.stringify({
+      params: {
+        factors: { window_frames: 20 },
+        stages: { extract: false },
+        lookback: { rate: 1 },
+      },
+    }),
+  );
+  await page.addInitScript(() => {
+    delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;
+  });
+  await page.goto('Cala/?factors=file&debug&pacefps=40');
+  await page.getByTestId('folder-input').setInputFiles(writeMovie());
+  await page.getByTestId('setup-settings').getByTestId('config-load-input').setInputFiles(config);
+  await startRun(page);
+  const source = () =>
+    page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __cala: {
+              cells: {
+                status(): {
+                  lookback?: {
+                    source?: { written: number; open: number; file: number; fileReason?: string };
+                  };
+                } | null;
+              };
+            };
+          }
+        ).__cala.cells.status()?.lookback?.source ?? null,
+    );
+  await expect
+    .poll(async () => (await source())?.written ?? 0, { timeout: 120_000, intervals: [1000] })
+    .toBeGreaterThan(0);
+  const s = await source();
+  expect(s).toMatchObject({ file: 0 });
+  expect(s?.fileReason).toBeUndefined();
+});

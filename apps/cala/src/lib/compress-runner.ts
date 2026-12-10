@@ -66,6 +66,7 @@ import type {
   CompressInit,
   CompressStatus,
   CompressToFast,
+  CompressToLookback,
   CompressToMain,
   FastToCompress,
   GpuCheck,
@@ -212,6 +213,8 @@ export interface CompressRunnerDeps {
   toMain: PortLike<CompressToMain>;
   /** The fast worker, on the port its chunks come from: room in the GPU's ring (absent: never told). */
   toFast?: PortLike<CompressToFast>;
+  /** Look-back worker 0, for a run with `CompressInit.tap` (absent: nothing is sent). */
+  tap?: PortLike<CompressToLookback>;
   /** The tile pool (absent: the worker compresses every tile itself). */
   pool?: TilePoolLike;
   /** Extract on factors through the `FactorExtractor` (absent: rebuilt frames, one engine). */
@@ -425,6 +428,7 @@ export class CompressRunner {
         if (msg.gpu) this.roomOff();
         this.gaveUp = true;
         this.stopText = LOOP_STUCK_TEXT;
+        this.tapGone(LOOP_STUCK_TEXT);
         this.deps.toMain.postMessage({
           type: 'error',
           session: msg.session,
@@ -529,11 +533,46 @@ export class CompressRunner {
     while (this.loop) await this.loop;
   }
 
+  /** This run feeds look-back (`CompressInit.tap`) and its factors are not given up. */
+  private tapping(): boolean {
+    return this.init?.tap === true && this.deps.tap !== undefined && !this.gaveUp;
+  }
+
+  /** Frames `start..start + count` of the run, quantized in frame order (`data` is transferred). */
+  private tapFrames(start: number, count: number, data: Int16Array): void {
+    this.deps.tap!.postMessage(
+      { type: 'frames', session: this.session, start, count, quant: this.init!.quant, data },
+      [data.buffer as ArrayBuffer],
+    );
+  }
+
+  private tapClosed(window: CompressedWindow): void {
+    if (this.tapping())
+      this.deps.tap!.postMessage({ type: 'closed', session: this.session, window });
+  }
+
+  private tapWritten(window: CompressedWindow): void {
+    if (this.tapping())
+      this.deps.tap!.postMessage({
+        type: 'written',
+        session: this.session,
+        window,
+        folder: this.deps.store.folder,
+      });
+  }
+
+  /** The factors of run `session` are given up (called as `gaveUp` is set). */
+  private tapGone(reason: string, session = this.session): void {
+    if (this.init?.tap === true && this.deps.tap)
+      this.deps.tap.postMessage({ type: 'gone', session, reason });
+  }
+
   private closeOpen(): void {
     const w = this.open;
     if (!w) return;
     this.open = null;
     w.file.close();
+    if (w.frames >= 2) this.tapClosed({ index: w.index, start: w.start, frames: w.frames });
     this.pending.push({
       index: w.index,
       start: w.start,
@@ -570,6 +609,7 @@ export class CompressRunner {
     await this.clear();
     this.gaveUp = true;
     this.stopText = backlogText(cap);
+    this.tapGone(this.stopText);
     this.deps.toMain.postMessage({ type: 'error', session, message: this.stopText });
   }
 
@@ -583,6 +623,7 @@ export class CompressRunner {
     await this.clear();
     this.gaveUp = true;
     this.stopText = STOPPED_TEXT;
+    this.tapGone(STOPPED_TEXT);
   }
 
   private kick(): void {
@@ -958,6 +999,7 @@ export class CompressRunner {
       close();
       await store.remove(windowName(job.index));
       this.done.push({ index: job.index, start: job.start, frames: job.frames });
+      this.tapWritten({ index: job.index, start: job.start, frames: job.frames });
       this.windows++;
       this.frames += job.frames;
       this.factorBytes += at;
@@ -1005,6 +1047,7 @@ export class CompressRunner {
       this.roomOff();
       this.gaveUp = true;
       this.stopText = GPU_TEXT.none(g.reason);
+      this.tapGone(this.stopText);
       this.deps.toMain.postMessage({
         type: 'error',
         session: init.session,
@@ -1095,6 +1138,14 @@ export class CompressRunner {
     w.bytes += data.byteLength;
     w.frames += msg.count;
     w.chunks.push(msg.count);
+    if (this.tapping()) {
+      const quantize = this.deps.quantizeFrames ?? wasmQuantizeFrames;
+      const hw = width * height;
+      const t1 = this.now();
+      const q = quantize(msg.data.subarray(0, msg.count * hw), quant);
+      this.ownMs += this.now() - t1;
+      this.tapFrames(msg.start, msg.count, q);
+    }
     const backlog = this.backlog();
     this.backlogPeak = Math.max(this.backlogPeak, backlog);
     if (backlog > this.cap) {
@@ -1178,6 +1229,7 @@ export class CompressRunner {
       const u0 = this.now();
       g.upload(frames, start, n);
       this.keepForCheck(frames);
+      if (this.tapping()) this.tapFrames(start, n, frames.slice());
       (this.gwin.stats ??= this.takeStats()).push(frames);
       this.ownMs += this.now() - u0;
       this.postBusy();
@@ -1203,6 +1255,7 @@ export class CompressRunner {
       this.postRoom();
       return;
     }
+    this.tapClosed({ index: w.index, start: w.start, frames: w.frames });
     this.gpending.push(w);
     this.kick();
   }
@@ -1338,6 +1391,7 @@ export class CompressRunner {
       this.gchecks.push({ index: w.index, frames: w.frames, data: kept, prev, tiles, ranks });
     }
     this.done.push({ index: w.index, start: w.start, frames: w.frames });
+    this.tapWritten({ index: w.index, start: w.start, frames: w.frames });
     this.windows++;
     this.frames += w.frames;
     this.factorBytes += size;
@@ -1471,6 +1525,7 @@ export class CompressRunner {
     if (cleared !== this.epoch) return;
     this.gaveUp = true;
     this.stopText = text;
+    this.tapGone(text, session);
     this.deps.toMain.postMessage({ type: 'error', session, message: text });
   }
 

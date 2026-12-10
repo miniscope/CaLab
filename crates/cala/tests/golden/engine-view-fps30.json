@@ -49,6 +49,7 @@
     "psf_sigma_px": 1.5,
     "smooth_sigma_px": 1.0,
     "tile_px": 64,
+    "binning": 1,
     "margin_px": 24,
     "frames_per_tile": 128,
     "reservoir_max_bytes": 1610612736,
@@ -93,12 +94,10 @@
     "target": 0.15
   },
   "lookback": {
-    "enabled": true,
-    "rate": 2.0,
+    "rate": 1.0,
     "max_frames": 4500
   },
   "settle": {
-    "background_cap": 2.0,
     "final_level": "thorough",
     "final_max_frames": 27000,
     "on_factors_joint_update": "refine",

@@ -211,6 +211,25 @@ impl JsTraceLibrary {
     pub fn block_px(&self) -> u32 {
         self.inner.block_px() as u32
     }
+
+    /// Whether no functional of the library reads a pixel outside `keep`
+    /// (`h * w`, 1 = kept; `Library::fov_within`).
+    #[wasm_bindgen(js_name = fovWithin)]
+    pub fn fov_within(&self, keep: &[u8]) -> bool {
+        self.inner.fov_within(keep)
+    }
+
+    /// The same cells (same slots and ids, so warm starts carry) cropped to
+    /// keep region `keep` of version `keepVersion` (`KeepRegion.version`):
+    /// nothing outside `keep` is read. Its version is the one every worker
+    /// gives this published library under that keep (`keep_crop_version`).
+    pub fn cropped(&self, keep: &[u8], keep_version: u32) -> Result<JsTraceLibrary, JsError> {
+        let lib = self
+            .inner
+            .cropped_for_keep(keep, keep_version)
+            .map_err(|e| js_err("TraceLibrary.cropped", e))?;
+        Ok(JsTraceLibrary::from_arc(Arc::new(lib)))
+    }
 }
 
 impl JsTraceLibrary {
@@ -253,6 +272,13 @@ impl JsTraceEngine {
             batch_background: Vec::new(),
             batch_signed: Vec::new(),
         })
+    }
+
+    /// Frames this engine solved with a non-finite pixel in them (the
+    /// missing-sample path; 0 when every frame is cropped to keep).
+    #[wasm_bindgen(getter, js_name = framesWithMissing)]
+    pub fn frames_with_missing(&self) -> f64 {
+        self.inner.frames_with_missing() as f64
     }
 
     /// Swap the library before the next frame (warm starts follow cell ids).

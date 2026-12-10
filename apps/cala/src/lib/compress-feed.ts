@@ -68,6 +68,8 @@ export interface CompressFeedOptions {
   gpuKeepOnWait?: boolean;
   /** With `gpu`: a wait for room gives up after this long without progress, ms (default `GPU_STALL_S`). */
   stallMs?: number;
+  /** Feed Discover's look-back on the factors (`CompressInit.tap`). */
+  tap?: boolean;
 }
 
 /**
@@ -133,6 +135,7 @@ export class CompressFeed implements CompressFeedLike {
       | 'gpuCheck'
       | 'gpuKeepOnWait'
       | 'stallMs'
+      | 'tap'
       | 'frameCount'
       | 'sessionStarts'
     >
@@ -144,6 +147,7 @@ export class CompressFeed implements CompressFeedLike {
     gpuCheck?: number;
     gpuKeepOnWait?: boolean;
     stallMs?: number;
+    tap?: boolean;
   };
   private readonly px: number;
   /** A recording's windows (null: a stream, or a recording `windowCuts` cannot cut). */
@@ -209,6 +213,7 @@ export class CompressFeed implements CompressFeedLike {
       gpu,
       gpuCheck,
       gpuKeepOnWait,
+      tap,
     } = this.o;
     if (!this.initSent) {
       this.port.postMessage({
@@ -228,6 +233,7 @@ export class CompressFeed implements CompressFeedLike {
         ...(gpu ? { gpu } : {}),
         ...(gpu && gpuCheck ? { gpuCheck } : {}),
         ...(gpu && gpuKeepOnWait ? { gpuKeepOnWait } : {}),
+        ...(tap ? { tap } : {}),
         ...(this.recording ?? {}),
       });
       this.initSent = true;

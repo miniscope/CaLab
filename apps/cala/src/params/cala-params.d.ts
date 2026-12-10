@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 9;
+export type CalaParamsVersion = 12;
 
 /**
  * All run parameters of cala.
@@ -53,7 +53,7 @@ export interface CalaParams {
    */
   lookback: Lookback;
   /**
-   * Background settle and Final settle.
+   * The Final settle.
    */
   settle: Settle;
   /**
@@ -650,7 +650,7 @@ export interface Visit {
    */
   mode: VisitMode;
   /**
-   * Tile visits per Discover frame.
+   * Tile visits per Discover frame on a 600 x 600 native-pixel field. A smaller or masked field gets its share: the rate is scaled by the tiled native area over 600 x 600, whatever the spatial binning.
    * Unit: visits_per_frame.
    */
   target: number;
@@ -707,29 +707,21 @@ export interface Churn {
  */
 export interface Lookback {
   /**
-   * Re-read earlier frames of the recording for each new cell.
-   */
-  enabled: boolean;
-  /**
    * How far before a cell's birth its frames are re-read.
    * Unit: s.
    */
   horizon_s: number;
   /**
-   * Look-back frames read per Discover frame.
+   * Look-back frames read per Discover frame: re-reads of earlier frames for each new cell (a live stream reads them from its factors). 0 reads none; the Final settle runs at any rate.
    * Unit: ratio.
    */
   rate: number;
 }
 
 /**
- * Background settle and Final settle.
+ * The Final settle.
  */
 export interface Settle {
-  /**
-   * Background settle during Discover.
-   */
-  background: BackgroundSettle;
   /**
    * The Final settle at the end of Discover.
    */
@@ -738,17 +730,6 @@ export interface Settle {
    * The slow-loop options of a Final settle on factors.
    */
   on_factors: OnFactors;
-}
-
-/**
- * Background settle during Discover.
- */
-export interface BackgroundSettle {
-  /**
-   * Most frames re-read per live frame to settle footprints. 0: off.
-   * Unit: ratio.
-   */
-  cap: 0 | 0.5 | 1 | 2;
 }
 
 /**
@@ -863,17 +844,13 @@ export interface Factors {
 }
 
 /**
- * How much compute the run uses.
+ * How much compute the run uses. Nothing here changes results.
  */
 export interface Compute {
   /**
-   * Identical results run to run at a target speed: results apply at fixed points in the frames, and the run waits there for a late one. The Final settle can be noticeably slower on long recordings. No effect at Max or on a live stream.
+   * Play a recording at a multiple of its frame rate, to watch a run as it goes (training, demos). Off: as fast as the machine goes. It paces the frames read and nothing else: a recording's results are the same at any playback speed. No effect on a live stream.
    */
-  repeatable: boolean;
-  /**
-   * The target processing speed.
-   */
-  speed: Speed;
+  playback: Playback;
   /**
    * Visit workers. `null`: from the machine's core count.
    * Unit: count.
@@ -882,35 +859,6 @@ export interface Compute {
 }
 
 /**
- * The target processing speed.
+ * How fast a recording is played: off (as fast as the machine goes) or a multiple of the recording's frame rate.
  */
-export interface Speed {
-  /**
-   * Max: as fast as the machine goes. Fixed: a target frame rate. Curve: a target that follows a preset curve. Auto: a time budget over Max.
-   */
-  mode: SpeedMode;
-  /**
-   * The target in Fixed mode.
-   * Unit: Hz.
-   */
-  fps: number;
-  /**
-   * The preset curve of Curve mode.
-   */
-  curve: SpeedCurve;
-  /**
-   * Auto's time budget: extra time over a Max run, as a share of it.
-   * Unit: ratio.
-   */
-  auto_budget: 0.5 | 1 | 2;
-}
-
-/**
- * The speed mode.
- */
-export type SpeedMode = 'max' | 'fixed' | 'curve' | 'auto';
-
-/**
- * The preset curves of Curve mode.
- */
-export type SpeedCurve = 'find-fast' | 'step-down';
+export type Playback = 'off' | '1x' | '2x' | '4x';

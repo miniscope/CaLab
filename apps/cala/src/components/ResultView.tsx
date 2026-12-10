@@ -126,6 +126,7 @@ export function resultFovSource(r: LoadedResult): FovSource {
     initial: views.at(-1)?.value ?? 'none',
     image: (v) => r.images.find((im) => im.key === v) ?? null,
     frame: () => null,
+    keep: () => r.keep,
     pixelScale: () => savedScale(r.meta),
     fixedRange: (v) => r.images.find((im) => im.key === v)?.range ?? null,
     emptyText: () =>
@@ -387,6 +388,7 @@ export function ResultView(props: {
         session={sessionOfResult(result.meta, result.frames)}
         range={result.images.find((im) => im.key === 'fov_max')?.range ?? null}
         geometry={result.ids.length > 0 ? buildGeometry(result.library) : null}
+        keep={result.keep}
         rebuiltNote={rebuiltNote(result.stages)}
         fps={fps}
         panelHost={panelHost()}

@@ -196,6 +196,8 @@ pub struct SlowLoopView {
     /// Footprint smoothing σ, px.
     pub smooth_sigma_px: f64,
     pub tile_px: u32,
+    /// `input.spatial_binning`: a processed pixel covers this squared native pixels.
+    pub binning: u32,
     pub margin_px: u32,
     pub frames_per_tile: u32,
     pub reservoir_max_bytes: u64,
@@ -251,7 +253,6 @@ pub struct VisitView {
 /// The look-back settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LookbackView {
-    pub enabled: bool,
     pub rate: f64,
     pub max_frames: u64,
 }
@@ -259,7 +260,6 @@ pub struct LookbackView {
 /// The settle settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SettleView {
-    pub background_cap: f64,
     pub final_level: FinalSettleLevel,
     pub final_max_frames: u64,
     pub on_factors_joint_update: ClusterUpdate,
@@ -709,6 +709,7 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
             psf_sigma_px: psf.px,
             smooth_sigma_px: scale.px(s.smooth_sigma_um),
             tile_px: recorded_px(dis.tile_px, k),
+            binning: k,
             margin_px,
             frames_per_tile: dis.frames_per_tile,
             reservoir_max_bytes: u64::from(dis.reservoir_max_mb) << 20,
@@ -753,12 +754,10 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
             target: dis.visit.target,
         },
         lookback: LookbackView {
-            enabled: p.lookback.enabled,
             rate: p.lookback.rate,
             max_frames: lf(p.lookback.horizon_s),
         },
         settle: SettleView {
-            background_cap: p.settle.background.cap,
             final_level: p.settle.final_.level,
             final_max_frames: lf(p.settle.final_.max_s.unwrap_or(3.0 * dis.stats_half_life_s)),
             on_factors_joint_update: p.settle.on_factors.cluster_update,
