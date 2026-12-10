@@ -337,6 +337,8 @@ describe('SlowRunner and the Discover visit cap', () => {
     // A bare cap: its target is the cap, no schedule.
     expect(s.visitRateStats()[7]).toBe(0.5);
     // Auto (opt-in, `discover.visit.mode`): the cap at 4/3 of the 0.15 target, the hold's floor at 2/3.
+    // The target is per 600 x 600 native px: this 64 x 64 field earns its share of it.
+    const area = n / (600 * 600);
     const auto = new SlowLoop(
       64,
       64,
@@ -347,16 +349,17 @@ describe('SlowRunner and the Discover visit cap', () => {
     auto.setVisitRate(0.5);
     auto.setVisitSchedule(false);
     const c = visitRateCounters(auto.visitRateStats(), auto.visitSchedule());
-    expect(c.rate).toBeCloseTo(0.2, 12);
-    expect(c.target).toBeCloseTo(VISIT_RATE.target, 12);
-    expect(c.holdFloor).toBeCloseTo((VISIT_RATE.target * 2) / 3, 12);
+    expect(c.rate).toBeCloseTo(0.2 * area, 12);
+    expect(c.target).toBeCloseTo(VISIT_RATE.target * area, 12);
+    expect(c.holdFloor).toBeCloseTo((VISIT_RATE.target * area * 2) / 3, 12);
     expect(c.auto).toBe(true);
     expect(c.rung).toBe(0);
     expect(c.schedule?.[0]).toBe(1);
     // The TS mirror of the engine's constants agrees with the engine.
-    expect(c.schedule?.[1]).toBeCloseTo(VISIT_RATE.target, 12);
-    expect(c.schedule?.[8]).toBeCloseTo(VISIT_RATE.autoFloor, 12);
-    expect((c.schedule?.[1] ?? 0) * (c.schedule?.[7] ?? 0)).toBeCloseTo(VISIT_RATE.cap, 12);
+    expect(c.schedule?.[10]).toBeCloseTo(area, 12);
+    expect(c.schedule?.[1]).toBeCloseTo(VISIT_RATE.target * area, 12);
+    expect(c.schedule?.[8]).toBeCloseTo(VISIT_RATE.autoFloor * area, 12);
+    expect((c.schedule?.[1] ?? 0) * (c.schedule?.[7] ?? 0)).toBeCloseTo(VISIT_RATE.cap * area, 12);
     auto.free();
     s.setVisitSchedule(false);
     expect(visitRateCounters(s.visitRateStats()).auto).toBe(false);

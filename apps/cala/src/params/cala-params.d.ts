@@ -650,7 +650,7 @@ export interface Visit {
    */
   mode: VisitMode;
   /**
-   * Tile visits per Discover frame.
+   * Tile visits per Discover frame on a 600 x 600 native-pixel field. A smaller or masked field gets its share: the rate is scaled by the tiled native area over 600 x 600, whatever the spatial binning.
    * Unit: visits_per_frame.
    */
   target: number;

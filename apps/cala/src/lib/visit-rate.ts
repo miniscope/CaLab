@@ -2,7 +2,9 @@
  * The Discover visit rate as the app reads it: tile visits per Discover frame. The engine holds
  * it (`crates/cala/src/discover/visitrate.rs`, `VisitSchedule`): ordinary visits are handed out
  * against a credit that grows by the cap per observed Discover frame, and the schedule sets the
- * target. **Fixed** (the default) keeps 0.15 visits per frame; **Auto** (opt-in,
+ * target. **Fixed** (the default) keeps 0.15 visits per frame on a 600 x 600 native-pixel field
+ * (a smaller or masked field earns its share: the engine multiplies the target by the tiled
+ * native area over 600 x 600, `area_factor`); **Auto** (opt-in,
  * `?debug&visitrate=auto`) slides the target down a ladder as new cells stop turning up and back
  * up when they appear. The signal is new cells per visit, never time or speed. On a recording's
  * frame-indexed schedule the cap is the target (`setVisitSchedule(true)`), so every observed frame
@@ -22,7 +24,7 @@ import { schemaDefaults } from '../params/schema.ts';
  * false cells. See tools/cala-eval/results/2026-11-26-visit-rate-auto.md.
  */
 export const VISIT_RATE = {
-  /** Visits per Discover frame (Auto's top; `discover.visit.target`). */
+  /** Visits per Discover frame on a 600 x 600 native-pixel field (Auto's top; `discover.visit.target`). */
   target: schemaDefaults().discover.visit.target,
   /** A live stream's cap, visits per observed Discover frame (4/3 of the target). */
   cap: 0.2,
@@ -89,6 +91,7 @@ export interface VisitTargetChange {
 /** The engine's schedule parameters (`VisitRateCounters.schedule`) by name. */
 export interface VisitScheduleParams {
   auto: boolean;
+  /** Visits per frame in force at the start: the params' target times `area_factor`. */
   target: number;
   steps: number;
   full_yield: number;
@@ -98,6 +101,8 @@ export interface VisitScheduleParams {
   cap_ratio: number;
   floor: number;
   hold_floor_ratio: number;
+  /** The tiled native area over 600 x 600 that scaled the params' target (1: a full field). */
+  area_factor: number;
 }
 
 /** `VisitRateCounters.schedule` as named parameters (null: none). */
@@ -114,6 +119,7 @@ export function visitScheduleParams(a: readonly number[] | undefined): VisitSche
     cap_ratio: a[7],
     floor: a[8],
     hold_floor_ratio: a[9],
+    area_factor: a[10] ?? 1,
   };
 }
 
@@ -124,8 +130,13 @@ export interface VisitRateSummary {
   schedule: VisitSchedule | null;
   /** The engine's schedule parameters (null: none reported, e.g. the visit rate off). */
   schedule_params: VisitScheduleParams | null;
-  /** The fixed rate's target (Auto's top), visits per frame. */
+  /** The fixed rate's target (Auto's top), visits per frame on a 600 x 600 native-pixel field. */
   target: number;
+  /**
+   * The tiled native area over 600 x 600 that scaled the target (1: a full field; null: none
+   * reported). The target in force at the start is `target` times this (`schedule_params.target`).
+   */
+  area_factor: number | null;
   /** The target in force at the last status, and the lowest it reached (null: never reported). */
   target_now: number | null;
   target_min: number | null;
@@ -171,6 +182,14 @@ export class VisitRateTracker {
     readonly mode: VisitRateMode,
     readonly schedule: VisitSchedule | null = mode === 'off' ? null : 'fixed',
   ) {}
+
+  /**
+   * The schedule's top target in force, visits per frame: the params' target times the area factor
+   * (null: not reported yet).
+   */
+  get top(): number | null {
+    return visitScheduleParams(this.last?.scheduleParams)?.target ?? null;
+  }
 
   /** The newest window's visits per frame read (null before the first window). */
   achieved: number | null = null;
@@ -237,6 +256,9 @@ export class VisitRateTracker {
       schedule: this.mode === 'off' ? null : this.schedule,
       schedule_params: visitScheduleParams(b?.scheduleParams),
       target: VISIT_RATE.target,
+      area_factor: b?.scheduleParams
+        ? (visitScheduleParams(b.scheduleParams)?.area_factor ?? null)
+        : null,
       target_now: this.tgt,
       target_min: this.tgtMin,
       target_frames: this.tgtFrames.map((e) => ({ ...e })),
@@ -262,13 +284,15 @@ export function fmtVisitRate(r: number): string {
 
 /**
  * The gauge's line on the visit rate in force during Discover (null: off). Auto says whether new
- * cells are still turning up (the target at its top) or not (below it).
+ * cells are still turning up (the target at its top) or not (below it). `top` is the schedule's
+ * top target (`VisitRateTracker.top`; default the fixed rate on a 600 x 600 native-px field).
  */
 export function visitRateText(
   mode: VisitRateMode | null,
   schedule: VisitSchedule | null,
   target: number | null,
   yieldSlow: number | null,
+  top: number = VISIT_RATE.target,
 ): string | null {
   if (mode === null || mode === 'off') return null;
   const t = target ?? VISIT_RATE.target;
@@ -277,7 +301,7 @@ export function visitRateText(
   const per = yieldSlow !== null && Number.isFinite(yieldSlow) ? yieldSlow : null;
   const found =
     per === null ? '' : `, ${fmtVisitRate(Math.max(per, 0) * 100)} new cells per 100 visits`;
-  return t >= VISIT_RATE.target * (1 - 1e-6)
+  return t >= top * (1 - 1e-6)
     ? `${rate} (Auto: new cells still turning up${found})`
     : `${rate} (Auto: fewer new cells lately${found}; back up when they turn up)`;
 }

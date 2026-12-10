@@ -1296,7 +1296,9 @@ pub struct Visit {
     /// new cells.
     #[schemars(title = "Visit schedule", extend("x-unit" = "none", "x-level" = "advanced"))]
     pub mode: VisitMode,
-    /// Tile visits per Discover frame.
+    /// Tile visits per Discover frame on a 600 x 600 native-pixel field. A smaller
+    /// or masked field gets its share: the rate is scaled by the tiled native
+    /// area over 600 x 600, whatever the spatial binning.
     #[schemars(
         title = "Visit rate",
         range(min = 0.01, max = 4.0),

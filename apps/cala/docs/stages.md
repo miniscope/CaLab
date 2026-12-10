@@ -39,6 +39,19 @@ PR #500; recall levels off near 0.2 while false cells keep growing, and visits a
 the cell-model worker's time, so the target sits low, at 0.15, for speed; only the first
 ~2000 frames find cells a little later than at 0.25).
 
+### The target is per 600 x 600 native-pixel field
+
+The **Visit rate** (`discover.visit.target`, 0.15) is visits per Discover frame on a
+600 x 600 native-pixel field. The engine multiplies it by the native area the tiles cover
+over 600 x 600 (`SlowLoop::visit_area_factor`: the bounding box of the FOV mask that Discover
+tiles, at the recording's pixels as saved, i.e. processed pixels × K² at spatial binning K) and
+the run record keeps the factor (`work.visit_rate.area_factor`). A full field, binned or not, is
+factor 1; a 300 x 300 crop earns a quarter of the visits per frame, which is what its quarter of
+the field earns on a full field. Tiles are 64 native pixels on a side whatever the optics and
+visits cannot overlap, so the visits a field can hold follow its native area; if tiles ever span
+a tissue size instead, the rule should follow the tiles. A field with a masked rim has fewer
+tiles and so a slightly lower rate. Evidence: `tools/cala-eval/results/2026-12-10-visit-rate-per-area.md`.
+
 ### The target: fixed (the default) or Auto (opt-in)
 
 The default is the **fixed** rate: the target stays at 0.15 visits per frame all run,

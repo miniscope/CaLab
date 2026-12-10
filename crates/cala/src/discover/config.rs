@@ -176,6 +176,13 @@ pub struct SlowLoopConfig {
     pub smooth_sigma_px: f32,
     /// Tile side, px.
     pub tile_px: usize,
+    /// Spatial binning of the processed frame: one processed pixel covers
+    /// `binning`² native pixels (at least 1).
+    pub binning: usize,
+    /// Native pixels of the field the visit schedule's target is per
+    /// ([`super::SlowLoop::set_visit_schedule`] scales the target by the tiled
+    /// native area over this). 0: the target is not scaled.
+    pub visit_reference_px: f64,
     /// Extra margin stored around each tile, px. Supports have no upper
     /// bound, so a large cell near the core's edge can reach past its
     /// patch: the patch then sees it clipped, and reservoir refits leave
@@ -404,6 +411,8 @@ impl Default for SlowLoopConfig {
             psf_sigma_px: PSF_SIGMA_PX,
             smooth_sigma_px: 1.0,
             tile_px: 64,
+            binning: 1,
+            visit_reference_px: 0.0,
             margin_px: 24,
             frames_per_tile: 128,
             reservoir_max_bytes: 1536 << 20,
@@ -489,6 +498,9 @@ impl SlowLoopConfig {
             && self.smooth_sigma_px.is_finite()
             && self.smooth_sigma_px > 0.0
             && self.tile_px >= 8
+            && self.binning >= 1
+            && self.visit_reference_px.is_finite()
+            && self.visit_reference_px >= 0.0
             && self.frames_per_tile >= 2
             && self.random_share >= 0.0
             && self.random_share < 1.0
