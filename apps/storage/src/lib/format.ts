@@ -45,9 +45,9 @@ export const STATUS_TONE: Record<ShareStatus, Tone> = {
 export const STATUS_HELP: Record<ShareStatus, string> = {
   uploading:
     'The upload has not finished yet. Unfinished uploads are removed after 48 hours without progress, and 7 days after they started.',
-  uploaded: 'Uploaded. The CaLab team reviews it next.',
-  approved: 'Reviewed and approved. It is backed up to the lab server next.',
-  backed_up: 'Approved and backed up to the lab server.',
+  uploaded: 'Uploaded. It moves to the lab server, and the CaLab team reviews it next.',
+  approved: 'Reviewed and approved. The lab server files it with the reviewed shares next.',
+  backed_up: 'Approved and kept on the lab server.',
   rejected: 'The CaLab team did not accept this share; its files were deleted.',
   deleted: 'Deleted; its files are gone.',
 };

@@ -1030,7 +1030,7 @@ The **Run** tab of an opened recording (not a live source) has a **Share data**
 button, shown when the app is connected to the CaLab community backend. It shares the
 recording through CaLab storage, into your personal space or one of your labs. Who sees it:
 you, the members of that lab (if you pick one) and the CaLab team; nothing is public. The
-CaLab team reviews each share, then backs it up to the lab server. Tick **The CaLab team may
+share moves to the lab server, where the CaLab team reviews it. Tick **The CaLab team may
 use this recording to develop and benchmark CaLab tools** to allow that (off by default).
 
 Nothing is uploaded until you sign in with your email, fill in the form (title, indicator,

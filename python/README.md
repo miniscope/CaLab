@@ -298,27 +298,41 @@ For full API documentation with parameter details, see [calab.readthedocs.io](ht
 | `PhotobleachingConfig`  | Exponential photobleaching model                                              |
 | `SaturationConfig`      | Hill equation indicator saturation model                                      |
 
-## Lab server: share backup job (`scripts/backup_shares.py`)
+## Lab server: share pull job (`scripts/backup_shares.py`)
 
-Copies approved CaLab shares onto solaris and drops deleted ones. Standard library
-only; outbound HTTPS only; needs just the ingest token. Details in the script's
-docstring.
+Pulls every finished CaLab share from R2 onto solaris, reviewed or not, and drops deleted
+and rejected ones. R2 only holds a share until this job has it: once a pull is confirmed the
+edge function deletes the share from R2, so the copy here is the only one. Standard library
+only; outbound HTTPS only; needs just the ingest token. Details in the script's docstring.
 
 - **Inputs:** the `share` edge function (`ingest_list`, `ingest_download_url`), with
   `SUPABASE_URL` and `INGEST_TOKEN` from `~/calab-ingest/ingest.env` (the same file as
   `ingest_donations.py`). The ingest token is the only credential; no Supabase key is sent.
-- **Outputs:** `/mnt/data_1/mbrosch/calab_data/<user_id>/<share_id>/` (by uploader;
-  override with `--dest` or `CALAB_SHARES_DEST`): every file checked against its declared
-  size and SHA-256, files `0444`, folder `0555`, plus `.share.json` (the `ingest_list` row).
-  The share is then marked `backed_up` (`ingest_done`). A mismatch goes to
-  `.rejected/<share_id>/` with `reason.txt` and is not marked; delete that folder to retry.
-  Deleted shares: their folder is removed, then confirmed with `ingest_removed`.
+- **Outputs**, under `/mnt/data_1/mbrosch/calab_data` (override with `--dest` or
+  `CALAB_SHARES_DEST`):
+  - `unreviewed/<user_id>/<share_id>/`: a share the CaLab team has not reviewed yet. Nobody
+    has looked at these files: do not open them with tools that run embedded code.
+  - `<user_id>/<share_id>/`: an approved share. A share approved after its pull is moved
+    here from `unreviewed/` by the next run.
+  - Files `0444`, folder `0555`, plus `.share.json` (the `ingest_list` row).
+- **Checks before R2 lets go of a share:** every file against its declared size and SHA-256
+  as it downloads, flushed to disk, then read back from disk and checked again. Only then
+  is the pull confirmed (`ingest_done`). A mismatch goes to `.rejected/<share_id>/` with
+  `reason.txt` and is not confirmed, so R2 keeps the share; delete that folder to retry.
+- **Disk space:** a share is pulled only if the disk keeps 50 GiB free after it
+  (`--min-free-gb` or `CALAB_SHARES_MIN_FREE_GB`); otherwise it stays in R2 and the run fails.
+- **Deleted and rejected shares:** every copy here is removed, then confirmed with
+  `ingest_removed`.
 - **Exit status:** 0 ok (or another run holds the lock), 1 a share failed or was rejected,
   2 configuration error. Try `--dry-run -v` first.
+- **When it stops running:** shares pile up in R2 up to the bucket cap (1 TiB), the usage
+  alert emails fire at 50 % and 80 %, and the review email of the next finished share warns
+  about shares that waited more than 24 h. Nothing is lost: R2 keeps a share until its pull
+  is confirmed.
 
 Install: copy `backup_shares.py` next to `ingest_donations.py` in `~/calab-ingest`, then add
 a second `ExecStart` to the `calab-ingest` service (a `Type=oneshot` unit runs them in order).
-Prefix the donation line with `-` so a failed donation does not skip the backup:
+Prefix the donation line with `-` so a failed donation does not skip the pull:
 
 ```ini
 [Service]
@@ -327,6 +341,10 @@ EnvironmentFile=%h/calab-ingest/ingest.env
 ExecStart=-%h/calab-ingest/.venv/bin/python %h/calab-ingest/ingest_donations.py --dest /mnt/data_1/mbrosch/calab_donations
 ExecStart=%h/calab-ingest/.venv/bin/python %h/calab-ingest/backup_shares.py --dest /mnt/data_1/mbrosch/calab_data
 ```
+
+The `calab-ingest` timer runs hourly, which empties R2 soonest and retries a failed pull
+within the hour. To pull once a day at a fixed time instead, set the timer to
+`OnCalendar=*-*-* 03:00:00` with `Persistent=true`.
 
 Then `systemctl --user daemon-reload`. Keep the existing unit's way of loading
 `ingest.env` if it differs from `EnvironmentFile=`.

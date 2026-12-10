@@ -1,4 +1,4 @@
-"""Tests for python/scripts/backup_shares.py (CaLab shares, package F).
+"""Tests for python/scripts/backup_shares.py (the lab server's pull of CaLab shares).
 
 The script is not part of the calab package, so it is loaded from its path.
 HTTP goes through a fake opener that plays the ``share`` edge function's
@@ -17,6 +17,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -70,11 +71,14 @@ class FakeBackend:
     """Plays the share edge function's ingest actions and the presigned R2 GETs."""
 
     def __init__(self) -> None:
-        self.approved: list[dict[str, Any]] = []
-        self.deleted: list[dict[str, Any]] = []
+        self.pull: list[dict[str, Any]] = []
+        self.promote: list[dict[str, Any]] = []
+        self.remove: list[dict[str, Any]] = []
         #: (share id, file name) -> bytes served by R2.
         self.objects: dict[tuple[str, str], bytes] = {}
         self.done: list[str] = []
+        #: share id -> the ``reviewed`` of its last ingest_done.
+        self.done_reviewed: dict[str, bool] = {}
         self.removed: list[str] = []
         self.downloads: list[tuple[str, str]] = []
         self.calls: list[dict[str, Any]] = []
@@ -82,8 +86,14 @@ class FakeBackend:
         self.fail_done = False
 
     def add(
-        self, share_id: str, files: dict[str, bytes], user_id: Any = USER, **over: Any
+        self,
+        share_id: str,
+        files: dict[str, bytes],
+        user_id: Any = USER,
+        reviewed: bool = True,
+        **over: Any,
     ) -> dict[str, Any]:
+        """A finished share in R2, listed in ``pull`` (approved unless ``reviewed`` is false)."""
         for name, data in files.items():
             self.objects[(share_id, name)] = data
         row = {
@@ -93,9 +103,10 @@ class FakeBackend:
                 {"name": n, "bytes": len(b), "sha256": sha(b), "kind": "raw-imaging"}
                 for n, b in files.items()
             ],
+            "reviewed": reviewed,
             **over,
         }
-        self.approved.append(row)
+        self.pull.append(row)
         return row
 
     def __call__(self, req: urllib.request.Request) -> FakeResponse:
@@ -122,7 +133,7 @@ class FakeBackend:
     def answer(self, body: dict[str, Any]) -> dict[str, Any]:
         action = body["action"]
         if action == "ingest_list":
-            return {"approved": self.approved, "deleted": self.deleted}
+            return {"pull": self.pull, "promote": self.promote, "remove": self.remove}
         if action == "ingest_download_url":
             url = R2 + f"{body['share_id']}/{urllib.request.quote(body['name'])}"
             request = {"url": url, "method": "GET", "headers": {"X-Test": "1"}, "expires_in": 3600}
@@ -130,7 +141,9 @@ class FakeBackend:
         if action == "ingest_done":
             if self.fail_done:
                 raise urllib.error.HTTPError(ENDPOINT, 503, "busy", {}, io.BytesIO(b"{}"))
+            assert isinstance(body["reviewed"], bool)
             self.done.append(body["share_id"])
+            self.done_reviewed[body["share_id"]] = body["reviewed"]
             return {}
         if action == "ingest_removed":
             self.removed.append(body["share_id"])
@@ -165,10 +178,11 @@ def _writable_cleanup(tmp_path: Path) -> Any:
 
 
 def run_main(backend: FakeBackend, dest: Path, *extra: str) -> int:
-    return bs.main(
-        ["--dest", str(dest), "--supabase-url", "https://proj.supabase.test"] + list(extra),
-        opener=backend,
-    )
+    """Run the script; the free-space floor is off unless ``extra`` sets it."""
+    args = ["--dest", str(dest), "--supabase-url", "https://proj.supabase.test"]
+    if "--min-free-gb" not in extra:
+        args += ["--min-free-gb", "0"]
+    return bs.main(args + list(extra), opener=backend)
 
 
 def reason(dest: Path, share_id: str) -> str:
@@ -198,10 +212,12 @@ def test_single_file_backed_up_read_only(backend: FakeBackend, dest: Path) -> No
 
     final = dest / USER / ID_A
     assert (final / "session 1.avi").read_bytes() == b"frames" * 1000
-    assert json.loads((final / ".share.json").read_text()) == row
+    stored = json.loads((final / ".share.json").read_text())
+    assert stored == {k: v for k, v in row.items() if k != "reviewed"}
     assert mode(final) == 0o555
     assert all(mode(p) == 0o444 for p in final.iterdir())
     assert backend.done == [ID_A]
+    assert backend.done_reviewed == {ID_A: True}
     assert list((dest / ".incoming").iterdir()) == []
     assert not (dest / ".rejected").exists()
 
@@ -322,7 +338,7 @@ def test_bad_row_fields_are_rejected(
 @pytest.mark.parametrize("bad", ["../x", "not-a-uuid", "AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA", 42])
 def test_malformed_share_id_is_skipped(backend: FakeBackend, dest: Path, bad: Any) -> None:
     backend.add(bad, {"a.txt": b"1"})
-    backend.deleted.append({"id": bad, "user_id": USER})
+    backend.remove.append({"id": bad, "user_id": USER})
 
     assert run_main(backend, dest) == 1
 
@@ -427,7 +443,163 @@ def test_leftover_incoming_is_replaced(backend: FakeBackend, dest: Path) -> None
 
 
 # ---------------------------------------------------------------------------
-# Deleted shares
+# Unreviewed shares
+# ---------------------------------------------------------------------------
+
+
+def test_unreviewed_share_is_pulled_apart_from_the_reviewed_ones(
+    backend: FakeBackend, dest: Path
+) -> None:
+    backend.add(ID_A, {"a.avi": b"frames"}, reviewed=False)
+    backend.add(ID_B, {"b.avi": b"more"})
+
+    assert run_main(backend, dest) == 0
+
+    waiting = dest / "unreviewed" / USER / ID_A
+    assert (waiting / "a.avi").read_bytes() == b"frames"
+    assert mode(waiting) == 0o555
+    assert mode(waiting / "a.avi") == 0o444
+    assert "reviewed" not in json.loads((waiting / ".share.json").read_text())
+    assert not (dest / USER / ID_A).exists()
+    assert (dest / USER / ID_B / "b.avi").exists()
+    assert backend.done_reviewed == {ID_A: False, ID_B: True}
+
+
+def test_approved_after_its_pull_moves_to_the_reviewed_shares(
+    backend: FakeBackend, dest: Path
+) -> None:
+    backend.add(ID_A, {"a.avi": b"frames"}, reviewed=False)
+    assert run_main(backend, dest) == 0
+    backend.pull.clear()
+    backend.downloads.clear()
+
+    backend.promote = [{"id": ID_A, "user_id": USER}]
+    assert run_main(backend, dest) == 0
+
+    final = dest / USER / ID_A
+    assert (final / "a.avi").read_bytes() == b"frames"
+    assert mode(final) == 0o555
+    assert not (dest / "unreviewed" / USER).exists()  # the emptied uploader folder goes too
+    assert backend.downloads == []  # R2 no longer has it: a move, not a download
+    assert backend.done == [ID_A, ID_A]
+    assert backend.done_reviewed == {ID_A: True}
+    # A run that could not confirm the move confirms it the next time.
+    assert run_main(backend, dest) == 0
+    assert (final / "a.avi").exists()
+
+
+def test_promote_without_a_copy_fails_and_confirms_nothing(
+    backend: FakeBackend, dest: Path
+) -> None:
+    backend.promote = [{"id": ID_A, "user_id": USER}, {"id": "nope", "user_id": USER}]
+
+    assert run_main(backend, dest) == 1
+
+    assert backend.done == []
+    assert sorted(p.name for p in dest.iterdir()) == [".backup.lock"]
+
+
+def test_approved_before_its_pull_was_confirmed_is_moved_and_confirmed(
+    backend: FakeBackend, dest: Path
+) -> None:
+    row = backend.add(ID_A, {"a.avi": b"frames"}, reviewed=False)
+    backend.fail_done = True
+    assert run_main(backend, dest) == 1  # stored unreviewed, not confirmed
+    backend.fail_done = False
+    backend.downloads.clear()
+
+    row["reviewed"] = True  # approved meanwhile: still listed in `pull`
+    assert run_main(backend, dest) == 0
+
+    assert (dest / USER / ID_A / "a.avi").read_bytes() == b"frames"
+    assert not (dest / "unreviewed" / USER / ID_A).exists()
+    assert backend.downloads == []
+    assert backend.done_reviewed == {ID_A: True}
+
+
+def test_rejected_share_is_removed_from_the_unreviewed_shares(
+    backend: FakeBackend, dest: Path
+) -> None:
+    backend.add(ID_A, {"a.avi": b"frames"}, reviewed=False)
+    assert run_main(backend, dest) == 0
+    backend.pull.clear()
+
+    backend.remove = [{"id": ID_A, "user_id": USER}]
+    assert run_main(backend, dest) == 0
+
+    assert not (dest / "unreviewed" / USER / ID_A).exists()
+    assert backend.removed == [ID_A]
+
+
+def test_removal_without_user_id_searches_the_unreviewed_shares_too(
+    backend: FakeBackend, dest: Path
+) -> None:
+    backend.add(ID_A, {"a.avi": b"frames"}, reviewed=False)
+    assert run_main(backend, dest) == 0
+    backend.pull.clear()
+
+    backend.remove = [{"id": ID_A}]
+    assert run_main(backend, dest) == 0
+
+    assert not (dest / "unreviewed" / USER / ID_A).exists()
+    assert backend.removed == [ID_A]
+
+
+# ---------------------------------------------------------------------------
+# Checks before R2 lets go of a share
+# ---------------------------------------------------------------------------
+
+
+def test_a_file_that_reads_back_wrong_is_rejected(
+    backend: FakeBackend, dest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    backend.add(ID_A, {"a.bin": b"abcdef"})
+    monkeypatch.setattr(bs, "sha256_file", lambda path: "0" * 64)  # the disk returns other bytes
+
+    assert run_main(backend, dest) == 1
+
+    assert_rejected(backend, dest, ID_A)
+    assert "read back from disk" in reason(dest, ID_A)
+
+
+def test_share_stays_in_r2_when_the_disk_would_fall_below_its_floor(
+    backend: FakeBackend, dest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gib = 1024**3
+    backend.add(ID_A, {"a.bin": b"abc"})
+    monkeypatch.setattr(bs.shutil, "disk_usage", lambda path: SimpleNamespace(free=10 * gib))
+
+    assert run_main(backend, dest, "--min-free-gb", "10") == 1  # 10 GiB free minus 3 bytes
+
+    assert backend.downloads == []
+    assert backend.done == []
+    assert not (dest / USER).exists()
+    assert not (dest / ".rejected").exists()  # retried once there is room
+
+    assert run_main(backend, dest, "--min-free-gb", "9.5") == 0
+    assert backend.done == [ID_A]
+
+
+def test_min_free_gb_from_env_and_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert bs.parse_args([]).min_free_gb == 50
+    monkeypatch.setenv("CALAB_SHARES_MIN_FREE_GB", "200")
+    assert bs.parse_args([]).min_free_gb == 200
+    with pytest.raises(SystemExit):
+        bs.parse_args(["--min-free-gb", "-1"])
+
+
+def test_an_older_edge_function_is_a_failed_run_not_a_crash(
+    backend: FakeBackend, dest: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(backend, "answer", lambda body: {"approved": [], "deleted": []})
+
+    assert run_main(backend, dest) == 1
+
+    assert sorted(p.name for p in dest.iterdir()) == [".backup.lock"]
+
+
+# ---------------------------------------------------------------------------
+# Deleted and rejected shares
 # ---------------------------------------------------------------------------
 
 
@@ -437,8 +609,8 @@ def test_deleted_share_is_removed_and_confirmed(backend: FakeBackend, dest: Path
     assert run_main(backend, dest) == 0
     assert mode(dest / USER / ID_A) == 0o555
 
-    backend.approved.clear()
-    backend.deleted = [
+    backend.pull.clear()
+    backend.remove = [
         {"id": ID_A, "user_id": USER},
         {"id": ID_B, "user_id": OTHER_USER},
     ]
@@ -453,7 +625,7 @@ def test_deleted_share_is_removed_and_confirmed(backend: FakeBackend, dest: Path
 def test_deleted_share_goes_straight_to_its_owner_folder(backend: FakeBackend, dest: Path) -> None:
     for owner in (USER, OTHER_USER):
         (dest / owner / ID_A).mkdir(parents=True)
-    backend.deleted = [{"id": ID_A, "user_id": USER}]
+    backend.remove = [{"id": ID_A, "user_id": USER}]
 
     assert run_main(backend, dest) == 0
 
@@ -471,11 +643,11 @@ def test_deleted_share_without_user_id_is_searched(
     assert run_main(backend, dest) == 0
     assert (dest / USER / ID_A).is_dir()
 
-    backend.approved.clear()
+    backend.pull.clear()
     entry: dict[str, Any] = {"id": ID_A}
     if user_id is not None:
         entry["user_id"] = user_id
-    backend.deleted = [entry]
+    backend.remove = [entry]
     assert run_main(backend, dest) == 0
 
     assert not (dest / USER / ID_A).exists()
@@ -483,7 +655,7 @@ def test_deleted_share_without_user_id_is_searched(
 
 
 def test_deleted_share_never_backed_up_is_just_confirmed(backend: FakeBackend, dest: Path) -> None:
-    backend.deleted = [{"id": ID_A, "user_id": USER}]
+    backend.remove = [{"id": ID_A, "user_id": USER}]
 
     assert run_main(backend, dest) == 0
 
@@ -497,8 +669,8 @@ def test_deleted_share_also_drops_rejected_copy(backend: FakeBackend, dest: Path
     assert run_main(backend, dest) == 1
     assert (dest / ".rejected" / ID_A).is_dir()
 
-    backend.approved.clear()
-    backend.deleted = [{"id": ID_A, "user_id": USER}]
+    backend.pull.clear()
+    backend.remove = [{"id": ID_A, "user_id": USER}]
     assert run_main(backend, dest) == 0
 
     assert not (dest / ".rejected" / ID_A).exists()
@@ -513,7 +685,7 @@ def test_removal_never_follows_a_symlink_out_of_dest(
     (outside / "keep.txt").write_text("keep")
     (dest / USER).mkdir()
     (dest / USER / ID_A).symlink_to(outside)
-    backend.deleted = [{"id": ID_A, "user_id": USER}]
+    backend.remove = [{"id": ID_A, "user_id": USER}]
 
     assert run_main(backend, dest) == 0
 
@@ -542,7 +714,7 @@ def test_dry_run_writes_nothing(backend: FakeBackend, dest: Path) -> None:
     (dest / USER / ID_B).mkdir(parents=True)  # on disk: dry run must not mark it done
     gone = "55555555-5555-4555-8555-555555555555"
     (dest / USER / gone).mkdir()
-    backend.deleted = [{"id": gone, "user_id": USER}]
+    backend.remove = [{"id": gone, "user_id": USER}]
 
     assert run_main(backend, dest, "--dry-run") == 0
 

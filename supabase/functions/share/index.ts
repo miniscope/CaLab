@@ -5,6 +5,12 @@
 // writer of `shares` (migration 022, via the service role) and the only holder
 // of the R2 keys: browsers and solaris only ever see presigned URLs.
 //
+// R2 only holds a share until the lab server (solaris) has it. Solaris pulls
+// every finished share, reviewed or not; once it confirms a verified copy
+// (ingest_done) the share's objects are deleted from R2. Review is independent
+// of the pull: an unreviewed share sits apart on solaris until it is approved
+// (migration 027 has the lifecycle).
+//
 // Everything a client sends is checked here; the checks in the apps only give
 // feedback. `create` validates the form, `meta` included, against a fixed
 // schema. `finish` reads the size and the first bytes of every stored file and
@@ -22,16 +28,18 @@
 //     finish            {share_id}                    -> sizes checked, status uploaded
 //     delete            {share_id}                    -> multiparts aborted, objects deleted
 //   admin (app_metadata.role = 'admin')
-//     review            {share_id, decision, note?}   -> approved / rejected (files deleted)
-//     download_url      {share_id, name}              -> presigned GET (uploaders get 404:
-//                                                        no file hosting, once uploaded a
-//                                                        share can only be deleted)
-//   solaris backup (x-ingest-token header, no user JWT)
-//     ingest_list                                     -> approved shares, deleted shares
-//                                                        (also runs the stale sweep and the
-//                                                        follow-up purge)
-//     ingest_download_url {share_id, name}            -> presigned GET (approved only)
-//     ingest_done       {share_id}                    -> approved -> backed_up
+//     review            {share_id, decision, note?}   -> approved / rejected (every copy deleted)
+//     download_url      {share_id, name}              -> presigned GET while R2 holds the
+//                                                        files (uploaders get 404: no file
+//                                                        hosting, once uploaded a share can
+//                                                        only be deleted)
+//   solaris (x-ingest-token header, no user JWT)
+//     ingest_list                                     -> {pull, promote, remove} (also runs
+//                                                        the stale sweep and the follow-up
+//                                                        purge)
+//     ingest_download_url {share_id, name}            -> presigned GET (a share in `pull`)
+//     ingest_done       {share_id, reviewed}          -> backed_up_at set, objects deleted;
+//                                                        reviewed: approved -> backed_up
 //     ingest_removed    {share_id}                    -> backup_removed
 //
 // Objects: shares/<share_id>/<file name>; the status lives in the row. Each
@@ -47,7 +55,8 @@
 // delete, reject and the stale sweep abort every recorded id plus whatever
 // ListMultipartUploads still finds under the share's prefix, and delete the
 // objects; the follow-up purge on ingest_list does it all again once every
-// URL has expired (`objects_purged`, migration 023).
+// URL has expired (`objects_purged`, migration 023). It also retries the
+// delete of a pulled share's objects.
 //
 // create runs as one SQL call (share_create, migration 026) that checks every
 // limit under a lock and inserts, so parallel creates cannot overshoot.
@@ -111,15 +120,20 @@ export interface NewShare {
 export interface ShareRow extends NewShare {
   id: string;
   review_note: string | null;
+  /** False while solaris may hold, or be fetching, a copy of this deleted / rejected share. */
   backup_removed: boolean;
   /** Unfinished multipart uploads: file name -> upload id. */
   uploads: Record<string, string>;
-  /** The follow-up purge (after every URL expired) ran for this deleted / rejected share. */
+  /**
+   * R2 holds nothing of this share: its objects were deleted after the
+   * pull, or the follow-up purge ran for this deleted / rejected share.
+   */
   objects_purged: boolean;
   created_at: string;
   updated_at: string;
   uploaded_at: string | null;
   reviewed_at: string | null;
+  /** When solaris confirmed a verified copy; null while the files are in R2 only. */
   backed_up_at: string | null;
   deleted_at: string | null;
 }
@@ -168,7 +182,8 @@ const TiB = 1024 * GiB;
 export const SHARE_MAX_BYTES = 500 * GiB;
 export const SHARE_USER_LIMIT_BYTES = 500 * GiB;
 export const SHARE_MAX_OPEN_PER_USER = 3;
-export const SHARE_GLOBAL_CAP_BYTES = 3 * TiB;
+/** Bytes R2 may hold at once: the shares solaris has not pulled yet. */
+export const SHARE_GLOBAL_CAP_BYTES = 1 * TiB;
 /** Storage of an account before the team approved one of its shares. */
 export const SHARE_NEW_USER_LIMIT_BYTES = 25 * GiB;
 /** Open shares of such an account. */
@@ -220,8 +235,17 @@ export const STORED_UPLOAD_ID = 'stored';
 
 /** Statuses counted against the open-shares limit per user. */
 export const OPEN_STATUSES: ShareStatus[] = ['uploading', 'uploaded'];
-/** Statuses whose files can be downloaded (by admins). */
+/** Statuses whose files can be downloaded (by admins), while R2 holds them. */
 export const DOWNLOADABLE_STATUSES: ShareStatus[] = ['uploaded', 'approved', 'backed_up'];
+/** Statuses solaris pulls: every finished share, reviewed or not. */
+export const PULL_STATUSES: ShareStatus[] = ['uploaded', 'approved'];
+/** Statuses of a share solaris may hold (after its pull). */
+export const PULLED_STATUSES: ShareStatus[] = ['uploaded', 'approved', 'backed_up'];
+/**
+ * A finished share still in R2 after this many hours means the pull is not
+ * running: the next review mail says so.
+ */
+export const PULL_OVERDUE_HOURS = 24;
 
 /** Largest request body accepted (a 10000-file list is ~3 MB at most). */
 const MAX_BODY_BYTES = 4 * MiB;
@@ -229,7 +253,7 @@ const MAX_BODY_BYTES = 4 * MiB;
 const STORE_CONCURRENCY = 16;
 /** Stale uploads deleted per call (bounds the work of one request). */
 const STALE_PER_CALL = 50;
-/** Deleted / rejected shares purged again per ingest_list call. */
+/** Shares whose objects are deleted again per ingest_list call. */
 const PURGE_PER_CALL = 10;
 /** Part URLs upload_start signs up front (a small file is one part: no upload_parts call). */
 export const INLINE_PART_URLS = 4;
@@ -363,7 +387,7 @@ export interface ShareDb {
   countOpenByUser(userId: string): Promise<number>;
   /** declared_bytes of a user's shares not rejected or deleted. */
   userUsage(userId: string): Promise<number>;
-  /** declared_bytes of every share not rejected or deleted. */
+  /** Bytes R2 holds: declared_bytes of the shares, not rejected or deleted, not pulled yet. */
   totalUsage(): Promise<number>;
   /**
    * `uploading` shares last updated before `idleBefore` or created before
@@ -376,13 +400,17 @@ export interface ShareDb {
     limit: number,
   ): Promise<ShareRow[]>;
   /**
-   * Shares not yet purged again (`objects_purged` false): `deleted` before
-   * `before` (deleted_at) or `rejected` before `before` (reviewed_at), oldest first.
+   * Shares whose objects may still be in R2 (`objects_purged` false): `deleted`
+   * before `before` (deleted_at), `rejected` before `before` (reviewed_at), or
+   * pulled before `before` (backed_up_at, PULLED_STATUSES); oldest first.
    */
   listPurgePending(before: string, limit: number): Promise<ShareRow[]>;
-  listByStatus(status: ShareStatus): Promise<ShareRow[]>;
-  /** `deleted` shares whose solaris copy is not confirmed removed. */
-  listDeletedPendingRemoval(): Promise<ShareRow[]>;
+  /** PULL_STATUSES shares solaris does not hold yet (backed_up_at null), oldest upload first. */
+  listPullPending(): Promise<ShareRow[]>;
+  /** `approved` shares solaris holds (backed_up_at set) and has yet to file as reviewed. */
+  listPromotePending(): Promise<ShareRow[]>;
+  /** `deleted` and `rejected` shares whose solaris copy is not confirmed removed. */
+  listRemovalPending(): Promise<ShareRow[]>;
 }
 
 export interface ObjectStore {
@@ -436,8 +464,11 @@ export interface ShareDeps {
   resolveUser(authHeader: string | null): Promise<ShareUser | null>;
   /** Current time, ms since the epoch (tests pin it). Default `Date.now`. */
   now?: () => number;
-  /** Tell the CaLab team a share is ready for review (absent: no notification). */
-  notify?: (row: ShareRow) => Promise<void>;
+  /**
+   * Tell the CaLab team a share is ready for review (absent: no notification).
+   * `pullOverdue`: other finished shares still in R2 after PULL_OVERDUE_HOURS.
+   */
+  notify?: (row: ShareRow, pullOverdue: number) => Promise<void>;
   /** Tell the CaLab team that usage passed an alert threshold (absent: no alert). */
   alert?: (alert: UsageAlert) => Promise<void>;
 }
@@ -1240,7 +1271,7 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
    * upload abandoned), or that are still unfinished uploadDeadlineHours after
    * create however active (quota squatting), so they stop holding the user's
    * open slot and the caps. Runs for the caller on every user call and for
-   * everyone on ingest_list (solaris' hourly timer); a bounded number per call.
+   * everyone on ingest_list (solaris' timer); a bounded number per call.
    */
   async function expireStaleUploads(userId: string | null): Promise<void> {
     const deadline = now() - env.uploadDeadlineHours * HOUR_MS;
@@ -1265,8 +1296,9 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
   /**
    * The follow-up purge: once every URL handed out for a deleted or rejected
    * share has expired, abort and delete again (whatever a late request or a
-   * failed cleanup left), then mark the share `objects_purged`. Runs on
-   * ingest_list; a few shares per call, a failure is retried next time.
+   * failed cleanup left), then mark the share `objects_purged`. A pulled share
+   * whose objects could not be deleted at ingest_done is retried the same way.
+   * Runs on ingest_list; a few shares per call, a failure is retried next time.
    */
   async function purgeExpired(): Promise<void> {
     const before = new Date(now() - PURGE_AFTER_MS).toISOString();
@@ -1606,7 +1638,11 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     // Best effort: a failed notification never fails the share.
     if (deps.notify) {
       try {
-        await deps.notify({ ...row, status: 'uploaded', uploaded_at: uploadedAt });
+        const overdueBefore = new Date(now() - PULL_OVERDUE_HOURS * HOUR_MS).toISOString();
+        const overdue = (await db.listPullPending()).filter(
+          (r) => r.id !== row.id && (r.uploaded_at ?? r.updated_at) < overdueBefore,
+        );
+        await deps.notify({ ...row, status: 'uploaded', uploaded_at: uploadedAt }, overdue.length);
       } catch (e) {
         console.error('share notify failed:', e instanceof Error ? e.message : e);
       }
@@ -1629,6 +1665,9 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
     const row = await load(body);
     if (!user.isAdmin) return fail(404, 'share not found');
     requireStatus(row, DOWNLOADABLE_STATUSES);
+    if (row.backed_up_at) {
+      fail(410, 'the files of this share are on the lab server; R2 no longer holds them');
+    }
     return { request: await signDownload(row, declaredFile(row, body.name)) };
   }
 
@@ -1644,11 +1683,14 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       fail(403, 'only the CaLab team can delete a finished share; ask them to delete it');
     }
     // Status first, so no presign / review / ingest acts on it meanwhile.
-    // solaris only has (or may be fetching) approved and backed-up shares.
+    // solaris has, or may be fetching, every finished share; a rejected one
+    // keeps what solaris confirmed so far.
+    const backupRemoved =
+      row.status === 'uploading' || (row.status === 'rejected' && row.backup_removed);
     await transitionOrConflict(row, [row.status], {
       status: 'deleted',
       deleted_at: isoNow(),
-      backup_removed: row.status !== 'approved' && row.status !== 'backed_up',
+      backup_removed: backupRemoved,
       objects_purged: false,
     });
     await removeObjects(await reread(row));
@@ -1670,50 +1712,91 @@ export function createHandler(deps: ShareDeps): (req: Request) => Promise<Respon
       await transitionOrConflict(row, ['uploaded'], { ...patch, status: 'approved' });
       return {};
     }
+    // solaris has, or may be fetching, its copy: it removes it and confirms.
     await transitionOrConflict(row, ['uploaded'], {
       ...patch,
       status: 'rejected',
       objects_purged: false,
+      backup_removed: false,
     });
     await removeObjects(await reread(row));
     return {};
   }
 
-  // ── solaris backup (ingest) ──────────────────────────────────────────────
+  // ── solaris (ingest) ─────────────────────────────────────────────────────
+
+  /**
+   * Delete a pulled share's objects and record that R2 holds none. A failure
+   * is left to the follow-up purge.
+   */
+  async function releaseObjects(row: ShareRow): Promise<void> {
+    try {
+      await removeObjects(row);
+      await db.transition(row.id, PULLED_STATUSES, { objects_purged: true });
+    } catch (e) {
+      console.error(
+        `share: deleting the pulled ${row.id} from R2 failed:`,
+        e instanceof Error ? e.message : e,
+      );
+    }
+  }
+
+  /**
+   * Solaris holds a verified copy: among its reviewed shares (`reviewed`
+   * true, approved shares only) or among the unreviewed ones. The first
+   * confirmation sets backed_up_at and deletes the objects from R2.
+   */
+  async function ingestDone(row: ShareRow, body: Body): Promise<Body> {
+    const reviewed = body.reviewed;
+    if (typeof reviewed !== 'boolean') return fail(400, 'reviewed must be true or false');
+    if (row.status === 'backed_up') return {}; // idempotent retry
+    requireStatus(row, PULL_STATUSES);
+    if (reviewed && row.status !== 'approved') {
+      fail(409, 'share is not approved; keep it with the unreviewed shares');
+    }
+    const patch: SharePatch = {};
+    if (!row.backed_up_at) patch.backed_up_at = isoNow();
+    if (reviewed) patch.status = 'backed_up';
+    if (patch.backed_up_at || patch.status) {
+      // An unreviewed copy stays valid if the share is approved meanwhile.
+      await transitionOrConflict(row, reviewed ? ['approved'] : PULL_STATUSES, patch);
+    }
+    if (!row.objects_purged) await releaseObjects(await reread(row));
+    return {};
+  }
 
   async function ingest(action: string, body: Body): Promise<Body> {
     if (action === 'ingest_list') {
       await expireStaleUploads(null);
       await purgeExpired();
-      const [approved, deleted] = await Promise.all([
-        db.listByStatus('approved'),
-        db.listDeletedPendingRemoval(),
+      const [pull, promote, remove] = await Promise.all([
+        db.listPullPending(),
+        db.listPromotePending(),
+        db.listRemovalPending(),
       ]);
+      // user_id: solaris files a share under <user_id>/<share_id>.
+      const where = (r: ShareRow) => ({ id: r.id, user_id: r.user_id });
       return {
-        approved: approved.map((r) => ({ id: r.id, user_id: r.user_id, files: r.files })),
-        // user_id: the backup folder is <user_id>/<share_id>.
-        deleted: deleted.map((r) => ({ id: r.id, user_id: r.user_id })),
+        // In R2, to fetch. `reviewed`: approved already, so it is filed as reviewed.
+        pull: pull.map((r) => ({ ...where(r), files: r.files, reviewed: r.status === 'approved' })),
+        // Pulled unreviewed and approved since: to file as reviewed.
+        promote: promote.map(where),
+        // Deleted or rejected: solaris removes its copy.
+        remove: remove.map(where),
       };
     }
 
     const row = await load(body);
     if (action === 'ingest_download_url') {
-      requireStatus(row, ['approved']);
+      requireStatus(row, PULL_STATUSES);
+      if (row.backed_up_at) fail(409, 'the lab server already holds this share');
       return { request: await signDownload(row, declaredFile(row, body.name)) };
     }
-    if (action === 'ingest_done') {
-      if (row.status === 'backed_up') return {}; // idempotent retry
-      requireStatus(row, ['approved']);
-      await transitionOrConflict(row, ['approved'], {
-        status: 'backed_up',
-        backed_up_at: isoNow(),
-      });
-      return {};
-    }
+    if (action === 'ingest_done') return await ingestDone(row, body);
     // ingest_removed
-    requireStatus(row, ['deleted']);
+    requireStatus(row, ['deleted', 'rejected']);
     if (!row.backup_removed) {
-      await transitionOrConflict(row, ['deleted'], { backup_removed: true });
+      await transitionOrConflict(row, [row.status], { backup_removed: true });
     }
     return {};
   }
@@ -1815,9 +1898,9 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
   const rpc = async (fn: string, args: Record<string, unknown> = {}): Promise<unknown> =>
     check(await client.rpc(fn, args));
 
-  /** Rows of two queries, deduplicated, sorted by `order` (ISO times), at most `limit`. */
-  const merge = (a: ShareRow[], b: ShareRow[], order: (r: ShareRow) => string, limit: number) =>
-    [...new Map([...a, ...b].map((r) => [r.id, r])).values()]
+  /** Rows of several queries, deduplicated, sorted by `order` (ISO times), at most `limit`. */
+  const merge = (lists: ShareRow[][], order: (r: ShareRow) => string, limit: number) =>
+    [...new Map(lists.flat().map((r) => [r.id, r])).values()]
       .sort((x, y) => Date.parse(order(x)) - Date.parse(order(y)))
       .slice(0, limit);
 
@@ -1925,44 +2008,65 @@ export function supabaseDb(client: SupabaseClient): ShareDb {
         query('created_at', createdBefore),
       ]);
       return merge(
-        check(idle) as ShareRow[],
-        check(overdue) as ShareRow[],
+        [check(idle) as ShareRow[], check(overdue) as ShareRow[]],
         (r) => r.updated_at,
         limit,
       );
     },
     async listPurgePending(before, limit) {
-      const query = (status: 'deleted' | 'rejected', column: 'deleted_at' | 'reviewed_at') =>
+      const query = (
+        statuses: ShareStatus[],
+        column: 'deleted_at' | 'reviewed_at' | 'backed_up_at',
+      ) =>
         shares()
           .select('*')
-          .eq('status', status)
+          .in('status', statuses)
           .eq('objects_purged', false)
           .lt(column, before)
           .order(column, { ascending: true })
           .limit(limit);
-      const [deleted, rejected] = await Promise.all([
-        query('deleted', 'deleted_at'),
-        query('rejected', 'reviewed_at'),
+      const [deleted, rejected, pulled] = await Promise.all([
+        query(['deleted'], 'deleted_at'),
+        query(['rejected'], 'reviewed_at'),
+        query(PULLED_STATUSES, 'backed_up_at'),
       ]);
+      const since = (r: ShareRow) =>
+        r.status === 'deleted'
+          ? r.deleted_at
+          : r.status === 'rejected'
+            ? r.reviewed_at
+            : r.backed_up_at;
       return merge(
-        check(deleted) as ShareRow[],
-        check(rejected) as ShareRow[],
-        (r) => (r.status === 'deleted' ? r.deleted_at : r.reviewed_at) ?? r.updated_at,
+        [check(deleted) as ShareRow[], check(rejected) as ShareRow[], check(pulled) as ShareRow[]],
+        (r) => since(r) ?? r.updated_at,
         limit,
       );
     },
-    async listByStatus(status) {
-      return check(
-        await shares().select('*').eq('status', status).order('created_at', { ascending: true }),
-      ) as ShareRow[];
-    },
-    async listDeletedPendingRemoval() {
+    async listPullPending() {
       return check(
         await shares()
           .select('*')
-          .eq('status', 'deleted')
+          .in('status', PULL_STATUSES)
+          .is('backed_up_at', null)
+          .order('uploaded_at', { ascending: true }),
+      ) as ShareRow[];
+    },
+    async listPromotePending() {
+      return check(
+        await shares()
+          .select('*')
+          .eq('status', 'approved')
+          .not('backed_up_at', 'is', null)
+          .order('reviewed_at', { ascending: true }),
+      ) as ShareRow[];
+    },
+    async listRemovalPending() {
+      return check(
+        await shares()
+          .select('*')
+          .in('status', ['deleted', 'rejected'])
           .eq('backup_removed', false)
-          .order('deleted_at', { ascending: true }),
+          .order('updated_at', { ascending: true }),
       ) as ShareRow[];
     },
   };
@@ -2315,7 +2419,7 @@ function metaText(meta: Record<string, unknown>, key: string): string | null {
  * Storage page (app 'general') show their task and analysis tool instead of
  * the app.
  */
-export function notificationText(row: ShareRow, adminUrl: string | null) {
+export function notificationText(row: ShareRow, adminUrl: string | null, pullOverdue = 0) {
   const size = formatBytes(row.declared_bytes);
   const types = row.kinds.join(', ');
   const general = row.app === 'general';
@@ -2345,6 +2449,12 @@ export function notificationText(row: ShareRow, adminUrl: string | null) {
     `Share:      ${row.id}`,
   );
   if (row.notes) lines.push('', `Notes: ${row.notes}`);
+  if (pullOverdue > 0) {
+    lines.push(
+      '',
+      `Warning: ${pullOverdue} other share(s) finished more than ${PULL_OVERDUE_HOURS} h ago and the lab server has not pulled them. Check the backup job on the lab server (its log, and the free disk space).`,
+    );
+  }
   if (adminUrl) lines.push('', `Review: ${adminUrl}`);
   return { subject, text: lines.join('\n') };
 }
@@ -2359,8 +2469,8 @@ export function alertText(alert: UsageAlert, adminUrl: string | null) {
     : `CaLab new-account storage passed ${percent}%: ${usage}`;
   const lines = bucket
     ? [
-        `The shares in CaLab storage now hold ${usage} (declared sizes; rejected and deleted shares do not count).`,
-        'At the cap nobody can start a share. Back up and delete reviewed shares, or raise SHARE_GLOBAL_CAP_BYTES.',
+        `The shares waiting in R2 for the lab server now hold ${usage} (declared sizes).`,
+        'At the cap nobody can start a share. R2 empties as the lab server pulls: if this does not go down, check the backup job on the lab server, or raise SHARE_GLOBAL_CAP_BYTES.',
       ]
     : [
         `Accounts without an approved share now hold ${usage} together.`,
@@ -2390,8 +2500,9 @@ async function sendMail(
 export function resendNotifier(
   cfg: NotifyConfig,
   fetchFn: typeof fetch = fetch,
-): (row: ShareRow) => Promise<void> {
-  return (row) => sendMail(cfg, fetchFn, notificationText(row, cfg.adminUrl));
+): (row: ShareRow, pullOverdue?: number) => Promise<void> {
+  return (row, pullOverdue = 0) =>
+    sendMail(cfg, fetchFn, notificationText(row, cfg.adminUrl, pullOverdue));
 }
 
 /** Send the usage alert through the Resend API, to the same people. */

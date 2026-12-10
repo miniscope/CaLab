@@ -51,6 +51,11 @@ describe('signed out', () => {
     const text = root.textContent ?? '';
     expect(text).toContain('Nothing is public');
     expect(text).toContain('500 GB of storage per account');
+    // A first share is small, and the page says so before sign-in.
+    const first = q('[data-testid="first-share-limit"]')!.textContent ?? '';
+    expect(first).toContain('Your first share: up to 25 GB, one share at a time.');
+    expect(first).toContain('Start with something small');
+    expect(text).toContain('Your files move to the lab server');
     expect(text).not.toMatch(/personal space|lab manager|members of/i);
     expect(text).not.toContain('3 TB'); // bucket-wide figures are for the CaLab team
     // The sharing terms, folded: title in the summary, every numbered point; no public contact link.
@@ -103,7 +108,7 @@ describe('signed in', () => {
     await flush();
     expect(q('[data-testid="usage-user"]')!.textContent).toContain('0 B of 25.0 GB');
     expect(q('[data-testid="new-account-note"]')!.textContent).toBe(
-      'New accounts start with 25.0 GB. The full 500.0 GB opens once the CaLab team has approved your first share.',
+      'New accounts start with 25.0 GB, so start with a small share. The full 500.0 GB opens once the CaLab team has approved your first share.',
     );
   });
 
@@ -148,7 +153,7 @@ describe('signed in', () => {
   });
 
   it('says CaLab storage is nearly full below 10 % free, without figures', async () => {
-    mocks.getShareLimits.mockResolvedValue({ ...LIMITS, global_free: 200 * GiB });
+    mocks.getShareLimits.mockResolvedValue({ ...LIMITS, global_free: 50 * GiB });
     mount();
     await flush();
     expect(q('[data-testid="global-low"]')!.textContent).toContain('CaLab storage is nearly full');

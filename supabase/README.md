@@ -33,6 +33,7 @@ All tables share a common set of base columns defined in `000_base_template.sql`
 | `024_share_terms_v2.sql`                   | **Donation project only.** `share_terms` holds the text of every version of the sharing terms (anyone reads, nobody writes); `shares.terms_accepted` is required from v2 on; `shares.terms_version` references `share_terms`.                        |
 | `025_shares_revoke_anon.sql`               | **Donation project only.** `anon` holds no privilege on `shares`: a read with the public anon key is refused outright, whatever the policies.                                                                                                        |
 | `026_share_new_account_tier.sql`           | **Donation project only.** `share_create` takes new-account limits: an account without an approved share gets a small storage, one open share, and a pool shared by all such accounts. Apply before deploying the `share` function that passes them. |
+| `027_share_transfer.sql`                   | **Donation project only.** R2 only holds a share until the lab server has it: `share_usage_total()` (the bucket cap) counts the shares not pulled yet. Apply before deploying the `share` function that pulls uploaded shares.                       |
 
 ## Applying migrations
 
@@ -171,13 +172,13 @@ under `pending/` after a few weeks (abandoned uploads). Tests:
 Backend for CaLab shares
 (`docs/superpowers/specs/2026-12-08-calab-data-storage-design.md`; actions and
 shapes in `docs/superpowers/plans/2026-12-08-calab-shares.md`). The only writer
-of `shares` (apply migrations `022` to `026` in the donation project first) and the only
+of `shares` (apply migrations `022` to `027` in the donation project first) and the only
 holder of the R2 keys. Each login has its own storage limit; a share is seen
 by its uploader and admins only. `create` records the sharing terms version
 (`SHARE_TERMS_VERSION` in the function and in `@calab/community`; bump both
 together when the terms change). Same bucket, R2 keys and
 `INGEST_TOKEN` as `donation`; objects go under `shares/<share_id>/`. Deploy
-without gateway JWT verification (the solaris backup job uses
+without gateway JWT verification (the lab server's pull job uses
 `x-ingest-token`):
 
 ```bash
@@ -191,7 +192,7 @@ supabase secrets set --project-ref <your-project-ref> SHARE_NOTIFY_EMAILS=... SH
 | `SHARE_MAX_BYTES`                                                                        | Optional. Per-share limit in bytes (default 500 GiB).                                                            |
 | `SHARE_USER_LIMIT_BYTES`                                                                 | Optional. Storage per user: bytes of their shares not rejected or deleted (default 500 GiB).                     |
 | `SHARE_MAX_OPEN_PER_USER`                                                                | Optional. Shares per user that are uploading or awaiting review (default 3).                                     |
-| `SHARE_GLOBAL_CAP_BYTES`                                                                 | Optional. Bytes of all shares not rejected or deleted (default 3 TiB).                                           |
+| `SHARE_GLOBAL_CAP_BYTES`                                                                 | Optional. Bytes R2 may hold at once: the shares the lab server has not pulled yet (default 1 TiB).               |
 | `SHARE_NEW_USER_LIMIT_BYTES`                                                             | Optional. Storage of an account before one of its shares is approved (default 25 GiB).                           |
 | `SHARE_NEW_USER_MAX_OPEN`                                                                | Optional. Shares such an account may have uploading or awaiting review (default 1).                              |
 | `SHARE_NEW_POOL_BYTES`                                                                   | Optional. Bytes all such accounts may hold together (default 250 GiB).                                           |
@@ -201,6 +202,35 @@ supabase secrets set --project-ref <your-project-ref> SHARE_NOTIFY_EMAILS=... SH
 | `RESEND_API_KEY`, `SHARE_NOTIFY_EMAILS`                                                  | Optional. Review email to these comma-separated addresses when a share finishes uploading, and the usage alerts. |
 | `SHARE_NOTIFY_FROM`, `SHARE_ADMIN_URL`                                                   | Optional. Sender (default `onboarding@resend.dev`) and a review link in the email.                               |
 | `SHARE_EXTRA_ORIGINS`                                                                    | Optional. Comma-separated extra CORS origins (e.g. preview deploys). localhost is not allowed by default.        |
+
+R2 is transfer, not storage. The lab server (solaris, `python/scripts/backup_shares.py`)
+pulls every finished share, reviewed or not, and confirms each verified copy
+with `ingest_done`; the function then deletes the share's objects from R2
+(`backed_up_at` set, `objects_purged` true; a failed delete is retried by the
+follow-up purge on `ingest_list`). From then on the lab server holds the only
+copy. Review is independent of the pull:
+
+- `ingest_list` answers `pull` (finished shares still in R2; `reviewed` says
+  whether a share is approved already), `promote` (pulled unreviewed, approved
+  since) and `remove` (deleted or rejected: the lab server removes its copy
+  and confirms with `ingest_removed`).
+- An unreviewed share stays `uploaded` after its pull and keeps its open slot;
+  on the lab server it sits under `unreviewed/` until an admin approves it.
+  `ingest_done` with `reviewed: true` takes an approved share to `backed_up`.
+- An account's storage (`SHARE_USER_LIMIT_BYTES`) and the new accounts' pool
+  count every share not rejected or deleted, wherever its files are, so they
+  bound what the lab server receives. Only the bucket cap counts R2 alone.
+- Admins download from R2 until the pull; afterwards the files are on the lab
+  server only.
+- When a share finishes uploading while others have waited more than 24 h for
+  their pull, the review email says so: the pull job is not running, or the
+  lab server's disk is below its free-space floor.
+
+Deploying this over the earlier flow (R2 kept every approved share): apply
+`027`, deploy the function, then install the new `backup_shares.py` on the
+lab server (the earlier script stops with "no approved/deleted lists" against
+the new function and changes nothing). The next `ingest_list` then deletes
+from R2 the objects of every share already `backed_up`.
 
 Allowed origins are the deployed sites only, in all three functions. For local
 work use the Storage page's fixture mode, or serve the function locally
@@ -239,7 +269,7 @@ Access: user actions verify the caller's session with Supabase Auth and need a
 real sign-in (`is_anonymous` exactly `false`; anything else is refused). The
 ingest actions need `x-ingest-token` and nothing else: the public anon key
 grants nothing (RLS hides every share from it, and `025` revokes the table
-privilege), so the backup job does not send it.
+privilege), so the pull job does not send it.
 
 Validation is done by the function; the checks in the apps only give feedback.
 `create` refuses unknown fields, validates `meta` against a fixed schema
@@ -263,7 +293,8 @@ ListMultipartUploads still finds under the share's prefix, and delete the
 objects; `ingest_list` repeats that once every URL has expired
 (`objects_purged`). Uploaders can only cancel an unfinished upload; finished
 shares are deleted and downloaded by admins only (downloads are signed as
-`attachment`, `application/octet-stream`). Bucket setup: the
+`attachment`, `application/octet-stream`, and end once the lab server has
+pulled the share). Bucket setup: the
 CORS rule must also allow `PUT` from the app origins and **expose the `ETag`
 header** (the browser reads each part's ETag), and keep a lifecycle rule that
 aborts incomplete multipart uploads after a few days. Tests:
