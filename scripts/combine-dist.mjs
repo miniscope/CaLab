@@ -9,6 +9,7 @@ import {
   repoRoot as root,
   siteDir,
 } from './lib/apps.mjs';
+import { buildLandingAuth } from './lib/landing-auth-bundle.mjs';
 import { renderLandingPage } from './lib/landing.mjs';
 
 // dist/<repo>: the Pages project name, derived like appBase in @calab/vite-config.
@@ -59,14 +60,21 @@ for (const app of apps) {
 // Machine-readable list of the published apps (python/src/calab/_bridge reads it).
 writeFileSync(join(out, MANIFEST_FILE), JSON.stringify(buildManifest(apps), null, 2) + '\n');
 
+// Auth env vars, injected into the page at build time. The sign-in bundle is
+// built and written only when they are set: without them the page has no menu.
+const supabaseUrl = process.env.VITE_SUPABASE_URL ?? '';
+const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY ?? '';
+const authBundle = supabaseUrl && supabaseAnonKey ? await buildLandingAuth() : null;
+for (const file of authBundle?.files ?? []) writeFileSync(join(out, file.fileName), file.code);
+
 writeFileSync(
   resolve(out, 'index.html'),
   renderLandingPage({
     apps,
     version: process.env.VITE_APP_VERSION ?? '',
-    // Auth env vars, injected at build time
-    supabaseUrl: process.env.VITE_SUPABASE_URL ?? '',
-    supabaseAnonKey: process.env.VITE_SUPABASE_ANON_KEY ?? '',
+    supabaseUrl,
+    supabaseAnonKey,
+    authScript: authBundle?.entry,
   }),
 );
 
