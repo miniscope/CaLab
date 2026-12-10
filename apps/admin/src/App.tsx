@@ -3,8 +3,9 @@ import { Switch, Match, ErrorBoundary, Show } from 'solid-js';
 import { DashboardShell, CompactHeader } from '@calab/ui';
 import { isAuthCallback, AuthCallback } from '@calab/community-ui';
 import {
-  donationAuthError,
+  communitySignInLink,
   donationAuthLoading,
+  donationSignInLink,
   donationUser,
   isDonationAuthReturn,
 } from '@calab/community';
@@ -42,18 +43,20 @@ import { cycleTheme, theme } from './lib/theme.ts';
 const ownData = () => OWN_DATA_VIEWS.includes(activeView());
 
 const App: Component = () => {
-  // Magic-link callback: show lightweight confirmation instead of full app.
-  // `isAuthCallback()` inspects window.location at mount time; the URL
-  // doesn't change within a single component lifetime, so the early
-  // return is safe.
-  // eslint-disable-next-line solid/components-return-once
-  // A donation sign-in link (separate donation project) is confirmed against that project.
+  // A sign-in link opened this page: show its outcome, or its prompt, instead
+  // of the app. A donation sign-in link (separate donation project) is checked
+  // against that project. Both checks report on the address the page was
+  // opened with, which never changes, so the early returns are safe.
   if (isDonationAuthReturn()) {
+    // eslint-disable-next-line solid/components-return-once
     return (
-      <AuthCallback user={donationUser} loading={donationAuthLoading} error={donationAuthError} />
+      <AuthCallback user={donationUser} loading={donationAuthLoading} link={donationSignInLink} />
     );
   }
-  if (isAuthCallback()) return <AuthCallback user={user} loading={authLoading} />;
+  if (isAuthCallback()) {
+    // eslint-disable-next-line solid/components-return-once
+    return <AuthCallback user={user} loading={authLoading} link={communitySignInLink} />;
+  }
 
   return (
     <AdminGuard>

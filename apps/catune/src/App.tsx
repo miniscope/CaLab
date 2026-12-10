@@ -79,9 +79,8 @@ function loadBannerDismissedState(): boolean {
 
 const App: Component = () => {
   // Magic-link callback: show lightweight confirmation instead of full app.
-  // `isAuthCallback()` inspects window.location at mount time; the URL
-  // doesn't change within a single component lifetime, so the early
-  // return is safe.
+  // `isAuthCallback()` reports on the address the page was opened with,
+  // which never changes, so the early return is safe.
   // eslint-disable-next-line solid/components-return-once
   if (isAuthCallback()) return <AuthCallback />;
 

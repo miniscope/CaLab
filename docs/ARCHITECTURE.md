@@ -224,7 +224,10 @@ array selection, dimensions, sampling rate, demo data, bridge loading,
 **`@calab/community`**. The only package that talks to Supabase. `getSupabase()`
 lazily `import()`s the SDK; `supabaseEnabled` is false when the `VITE_SUPABASE_*`
 env vars are unset, and the apps then run with community features off. Exports
-auth (`subscribeAuth`, `signInWithEmail`, `signOut`), `createSubmissionService`,
+auth (`subscribeAuth`, `signInWithEmail`, `signOut`), the sign-in link's return
+(`isAuthCallback`, `communitySignInLink`: a link signs in only with the nonce of
+the browser that asked for it, or after the user confirmed the account),
+`createSubmissionService`,
 field options, `computeDatasetHash`, GitHub issue URL builders, analytics
 (`initSession`, `trackEvent`), and the lazy community store (`initCommunityStore`,
 `user`, `authLoading`, `fieldOptions`, `loadFieldOptions`). Its `DataSource`

@@ -3,18 +3,19 @@ import { Show } from 'solid-js';
 import { DashboardShell, VizLayout } from '@calab/ui';
 import { ImportOverlay } from '@calab/ui/import';
 import { AuthCallback, ImportFeedbackLinks, isAuthCallback } from '@calab/community-ui';
-import { authLoading, user } from '@calab/community';
+import { authLoading, communitySignInLink, user } from '@calab/community';
 import { importStore as store } from './lib/data-store.ts';
 import { Header } from './components/Header.tsx';
 import { TraceView } from './components/TraceView.tsx';
 
 const App: Component = () => {
   // Magic-link redirect: show the sign-in confirmation instead of the app.
-  // `isAuthCallback()` inspects window.location at mount time; the URL
-  // doesn't change within a single component lifetime, so the early
-  // return is safe.
-  // eslint-disable-next-line solid/components-return-once
-  if (isAuthCallback()) return <AuthCallback user={user} loading={authLoading} />;
+  // `isAuthCallback()` reports on the address the page was opened with,
+  // which never changes, so the early return is safe.
+  if (isAuthCallback()) {
+    // eslint-disable-next-line solid/components-return-once
+    return <AuthCallback user={user} loading={authLoading} link={communitySignInLink} />;
+  }
 
   return (
     <Show

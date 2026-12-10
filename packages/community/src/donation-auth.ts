@@ -1,18 +1,22 @@
-// Sign-in and client for data donation (apps/cala/docs/data-donation.md).
+// Sign-in and client for data donation (apps/cala/docs/data-sharing.md).
 //
 // Donations can live in a Supabase project of their own, apart from the
 // community project (analytics, CaTune / CaDecon submissions): set
 // VITE_DONATION_SUPABASE_URL and VITE_DONATION_SUPABASE_ANON_KEY. Then the
 // donor signs in to that project separately, with its own stored session
-// (`storageKey`). Without them, donation uses the community client and its
-// sign-in, exactly as before.
+// (`storageKey`), and its sign-in links return with DONATION_AUTH_PARAM, which
+// hands them to that project's client. Without them, donation uses the
+// community client and its sign-in.
 
 import type { SupabaseClient, User } from '@supabase/supabase-js';
 import { createSignal } from 'solid-js';
-import { isAuthReturnFragment, realUser, signInWithEmail, signOut } from './auth.ts';
+import { realUser, signInWithEmail, signOut } from './auth.ts';
 import { authLoading, user } from './community-store.ts';
+import { DONATION_AUTH_PARAM, createSignInLink, signInReturnUrl } from './signin-link.ts';
+import type { SignInLink, SignInLinkHandler } from './signin-link.ts';
 import {
-  DONATION_AUTH_PARAM,
+  communitySignInLink,
+  createLinkClient,
   donationSupabaseAnonKey,
   donationCaptchaSiteKey,
   donationSupabaseUrl,
@@ -29,93 +33,37 @@ export const donationEnabled: boolean = separateDonationProject || supabaseEnabl
 
 const STORAGE_KEY = 'calab-donation-auth';
 
+/** The separate donation project's sign-in link: the nonce of its requests, its prompt and outcome. */
+const separateSignInLink: SignInLinkHandler = createSignInLink('calab-donation-signin-nonce');
+
 /**
- * The address the page was opened with, read when this module loads: an app
- * that routes by the URL fragment (the admin app's `#/donations`) rewrites it
- * right after, which would drop a sign-in link's `#access_token=...`.
+ * The sign-in link of the project donations use, for the page it opens: the
+ * prompt of a link this browser did not ask for, and why a link failed.
  */
-const landingHref = typeof window === 'undefined' ? '' : window.location.href;
+export const donationSignInLink: SignInLink = separateDonationProject
+  ? separateSignInLink
+  : communitySignInLink;
 
 let clientPromise: Promise<SupabaseClient | null> | null = null;
 
-/** The Supabase client donations use (the community client unless a separate project is set). */
+/**
+ * The Supabase client donations use (the community client unless a separate
+ * project is set). A donation sign-in link the page was opened with is handled
+ * before the client is handed out.
+ */
 export function getDonationSupabase(): Promise<SupabaseClient | null> {
   if (!separateDonationProject) return getSupabase();
   if (!clientPromise) {
-    clientPromise = import('@supabase/supabase-js').then(async ({ createClient }) => {
-      const client = createClient(donationSupabaseUrl!, donationSupabaseAnonKey!, {
-        // The tokens of a donation sign-in link are taken in `consumeReturn`,
-        // only when the link carries DONATION_AUTH_PARAM.
-        auth: { storageKey: STORAGE_KEY, detectSessionInUrl: false },
-      });
-      await consumeReturn(client);
-      return client;
+    clientPromise = createLinkClient({
+      url: donationSupabaseUrl!,
+      anonKey: donationSupabaseAnonKey!,
+      storageKey: STORAGE_KEY,
+      link: separateSignInLink,
+      param: DONATION_AUTH_PARAM,
+      ownsLanding: isDonationAuthReturn(),
     });
   }
   return clientPromise;
-}
-
-/** Tokens from a sign-in link's URL fragment (`#access_token=...&refresh_token=...`). */
-export function tokensFromHash(
-  hash: string,
-): { access_token: string; refresh_token: string } | null {
-  const p = new URLSearchParams(hash.replace(/^#/, ''));
-  const access = p.get('access_token');
-  const refresh = p.get('refresh_token');
-  return access && refresh ? { access_token: access, refresh_token: refresh } : null;
-}
-
-/** `href` without the donation sign-in flag, and without the fragment if it holds sign-in data. */
-export function urlWithoutDonationReturn(href: string): string {
-  const u = new URL(href);
-  u.searchParams.delete(DONATION_AUTH_PARAM);
-  if (isAuthReturnFragment(u.hash)) u.hash = '';
-  return u.toString();
-}
-
-/** Why a sign-in link did not sign in: Supabase's own message from the link, if any. */
-export function linkError(href: string): string | null {
-  const u = new URL(href);
-  const fromHash = new URLSearchParams(u.hash.replace(/^#/, ''));
-  const msg =
-    fromHash.get('error_description') ??
-    u.searchParams.get('error_description') ??
-    fromHash.get('error') ??
-    u.searchParams.get('error');
-  if (msg) return msg.replace(/\+/g, ' ');
-  if (u.searchParams.has('code'))
-    return 'the link uses the PKCE code flow, which this page does not handle';
-  return null;
-}
-
-const [returnError, setReturnError] = createSignal<string | null>(null);
-
-/** Why the last donation sign-in link failed (null: it did not, or none was used). */
-export function donationAuthError(): string | null {
-  return returnError();
-}
-
-async function consumeReturn(client: SupabaseClient): Promise<void> {
-  if (!isDonationAuthReturn()) return;
-  const href = landingHref || window.location.href;
-  const tokens = tokensFromHash(new URL(href).hash);
-  if (tokens) {
-    const { error } = await client.auth.setSession(tokens);
-    if (error) setReturnError(error.message);
-  } else {
-    setReturnError(linkError(href) ?? 'the link carried no sign-in tokens');
-  }
-  if (returnError()) console.error('Donation sign-in failed:', returnError());
-  // Clean the live URL (which may carry the app's own route fragment by now).
-  window.history.replaceState(null, '', urlWithoutDonationReturn(window.location.href));
-}
-
-/** Where a donation sign-in link should return: this page, flagged for the donation client. */
-export function donationReturnUrl(href: string): string {
-  const u = new URL(href);
-  u.hash = '';
-  u.searchParams.set(DONATION_AUTH_PARAM, '1');
-  return u.toString();
 }
 
 // --- Reactive state (separate project only; otherwise the community store) ---
@@ -172,7 +120,11 @@ export async function signInForDonation(
   const { error } = await client.auth.signInWithOtp({
     email,
     options: {
-      emailRedirectTo: donationReturnUrl(window.location.href),
+      emailRedirectTo: signInReturnUrl(
+        window.location.href,
+        DONATION_AUTH_PARAM,
+        separateSignInLink.issueNonce(),
+      ),
       ...(captchaToken ? { captchaToken } : {}),
     },
   });

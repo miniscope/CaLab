@@ -2,10 +2,12 @@
 // Wraps Supabase auth with graceful degradation when not configured.
 
 import type { User } from '@supabase/supabase-js';
-import { getSupabase, supabaseEnabled } from './supabase.ts';
+import { SIGNIN_PARAM, signInReturnUrl } from './signin-link.ts';
+import { communitySignInLink, getSupabase, supabaseEnabled } from './supabase.ts';
 
 export type { User };
 
+/** The community sign-in as `subscribeAuth` reports it. */
 export interface AuthState {
   user: User | null;
   loading: boolean;
@@ -76,21 +78,10 @@ export function subscribeAuth(callback: (state: AuthState) => void): () => void 
 
 /**
  * The app's root URL: Vite's `BASE_URL` resolved against the current page.
- * An absolute base (`/CaLab/CaTune/`, GitHub Pages) gives origin + base, as
- * before; the relative `./` of the calab.miniscope.org build gives the folder
- * the page is served from, so a magic link returns to /CaTune/ or
- * /CaTune/v2.23.1/ alike.
+ * An absolute base (`/CaLab/CaTune/`, GitHub Pages) gives origin + base; the
+ * relative `./` of the calab.miniscope.org build gives the folder the page is
+ * served from, so a magic link returns to /CaTune/ or /CaTune/v2.23.1/ alike.
  */
-/**
- * True when a URL fragment carries a sign-in link's result
- * (`#access_token=...`, or `#error=...` for a failed link). An app that routes
- * by the fragment must leave such a fragment alone until Supabase has read it,
- * or the sign-in is lost and the page asks for the email again.
- */
-export function isAuthReturnFragment(hash: string): boolean {
-  return /(^#|&)(access_token|refresh_token|error)=/.test(hash);
-}
-
 export function appRootUrl(href: string, baseUrl: string | undefined): string {
   const url = new URL(baseUrl || '/', href);
   url.search = '';
@@ -98,7 +89,11 @@ export function appRootUrl(href: string, baseUrl: string | undefined): string {
   return url.href;
 }
 
-/** Sign in with email magic link. */
+/**
+ * Email a sign-in link (magic link). It returns to `redirectTo` (default: the
+ * app's root) with a nonce of this browser, so that opening it here signs in
+ * without a prompt (signin-link.ts).
+ */
 export async function signInWithEmail(
   email: string,
   redirectTo?: string,
@@ -106,15 +101,16 @@ export async function signInWithEmail(
   const client = await getSupabase();
   if (!client) return { error: 'Community features not configured' };
 
+  const returnTo =
+    redirectTo ??
+    appRootUrl(
+      window.location.href,
+      (import.meta as unknown as { env: Record<string, string> }).env.BASE_URL,
+    );
   const { error } = await client.auth.signInWithOtp({
     email,
     options: {
-      emailRedirectTo:
-        redirectTo ??
-        appRootUrl(
-          window.location.href,
-          (import.meta as unknown as { env: Record<string, string> }).env.BASE_URL,
-        ),
+      emailRedirectTo: signInReturnUrl(returnTo, SIGNIN_PARAM, communitySignInLink.issueNonce()),
     },
   });
 
