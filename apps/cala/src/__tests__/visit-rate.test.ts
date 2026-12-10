@@ -85,6 +85,29 @@ describe('VisitRateTracker', () => {
     expect(s.achieved_visits_per_observed_frame).toBeCloseTo(0.1667, 3);
   });
 
+  it("reports the engine's area factor and a full field's factor of 1", () => {
+    const sample = (scheduleParams: number[]) => {
+      const t = new VisitRateTracker('on');
+      t.update({
+        now: 1000,
+        framesRead: 100,
+        observed: 100,
+        visits: 4,
+        cappedFrames: 0,
+        target: scheduleParams[1],
+        scheduleParams,
+      });
+      return t.summary();
+    };
+    // A 300 x 300 native-px field: the engine scaled 0.15 to 0.0375.
+    const crop = sample([0, 0.0375, 4, 0.2, 64, 24, 2, 1, 0.0375, 2 / 3, 0.25]);
+    expect(crop.area_factor).toBe(0.25);
+    expect(crop.schedule_params?.target).toBe(0.0375);
+    // The schedule vector of a build without the factor (10 entries) reads as a full field.
+    expect(sample([0, 0.15, 4, 0.2, 64, 24, 2, 1, 0.15, 2 / 3, 1]).area_factor).toBe(1);
+    expect(new VisitRateTracker('on').summary().area_factor).toBeNull();
+  });
+
   it('has no schedule with the visit rate off', () => {
     const s = new VisitRateTracker('off').summary();
     expect(s.mode).toBe('off');

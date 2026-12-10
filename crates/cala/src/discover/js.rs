@@ -271,7 +271,9 @@ impl JsSlowLoop {
 
     /// The schedule in force (empty: none): `[auto, target, steps,
     /// fullYield, slowHalfLife, fastHalfLife, warmupVisitsPerTile,
-    /// capRatio, floor, holdFloorRatio]`.
+    /// capRatio, floor, holdFloorRatio, areaFactor]`. `target` is the
+    /// params' target times `areaFactor` (the tiled native area over a
+    /// 600 x 600 field).
     #[wasm_bindgen(js_name = visitSchedule)]
     pub fn visit_schedule(&self) -> Vec<f64> {
         match self.inner.visit_schedule() {
@@ -287,6 +289,7 @@ impl JsSlowLoop {
                 s.cap_ratio,
                 s.floor(),
                 VISIT_HOLD_FLOOR_RATIO,
+                self.inner.visit_area_factor(),
             ],
         }
     }
