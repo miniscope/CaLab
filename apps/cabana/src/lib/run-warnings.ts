@@ -20,9 +20,12 @@ export const shortSessionWarning = (durationS: number, limitS: number): string =
 export const periodicWarning = (periodS: number): string =>
   `The events are strictly periodic (every ${periodS.toFixed(2)} s): shifts near multiples of the period realign events with responses, so the corrected call loses power.`;
 
-/** The warning for a baseline window set apart from the response window. */
+/**
+ * The warning for a baseline window set apart from the response window. The default baseline has
+ * a 1 s gap on purpose, so the warning shows on default runs too: it says what the gap costs.
+ */
 export const baselineGapWarning = (gapS: number): string =>
-  `The baseline window ends ${gapS.toFixed(1)} s before the response window starts: a slow drift can then look like a response.`;
+  `The baseline window ends ${gapS.toFixed(1)} s before the response window starts. The gap keeps anticipatory activity out of the baseline, but a drift faster than about 10 s can then look like a response (false positives up to 0.16 in tools/cabana-eval/results/2026-12-01-peth.md); a baseline that ends at onset avoids this.`;
 
 /** The note that speed bands on calcium need a time bin (live only: the record cannot know the activity is calcium). */
 export const CALCIUM_BANDS_NOTE =

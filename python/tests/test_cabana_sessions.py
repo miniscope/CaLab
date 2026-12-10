@@ -127,8 +127,10 @@ def test_peth_warnings_are_the_agreed_sentences(session):
     spec = {"source": "markers", "set": "tones", "value": None}
     w = cabana.analyze_peth_session(session, gap, spec).record["warnings"]
     assert (
-        "The baseline window ends 0.5 s before the response window starts: "
-        "a slow drift can then look like a response."
+        "The baseline window ends 0.5 s before the response window starts. The gap keeps "
+        "anticipatory activity out of the baseline, but a drift faster than about 10 s can then "
+        "look like a response (false positives up to 0.16 in tools/cabana-eval/results/2026-12-01-peth.md); "
+        "a baseline that ends at onset avoids this."
     ) in w
 
 
