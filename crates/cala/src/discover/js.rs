@@ -25,7 +25,7 @@ use wasm_bindgen::prelude::*;
 use super::seed::{align, place, AlignMethod, ExportFootprints, Placement};
 use super::{
     EditScope, HeldOutRecord, LookBack, LookbackNext, LookbackOutcome, SlowLoop, VisitJob,
-    VisitResult, VisitRunner, VisitSchedule, VISIT_HOLD_FLOOR_RATIO,
+    VisitResult, VisitRunner, VisitSchedule,
 };
 use crate::js_util::{init_panic_hook, js_err};
 use crate::motion::SessionAlignConfig;
@@ -271,7 +271,7 @@ impl JsSlowLoop {
 
     /// The schedule in force (empty: none): `[auto, target, steps,
     /// fullYield, slowHalfLife, fastHalfLife, warmupVisitsPerTile,
-    /// capRatio, floor, holdFloorRatio, areaFactor]`. `target` is the
+    /// capRatio, floor, areaFactor]`. `target` is the
     /// params' target times `areaFactor` (the tiled native area over a
     /// 600 x 600 field).
     #[wasm_bindgen(js_name = visitSchedule)]
@@ -288,14 +288,13 @@ impl JsSlowLoop {
                 s.warmup_visits_per_tile,
                 s.cap_ratio,
                 s.floor(),
-                VISIT_HOLD_FLOOR_RATIO,
                 self.inner.visit_area_factor(),
             ],
         }
     }
 
     /// The visit cap's counters: `[rate, credit, frames, visits,
-    /// cappedFrames, dueTiles, earned, target, holdFloor, auto, rung,
+    /// cappedFrames, dueTiles, earned, target, auto, rung,
     /// yieldSlow, yieldFast, fedVisits, fedNew, rungChanges]`.
     #[wasm_bindgen(js_name = visitRateStats)]
     pub fn visit_rate_stats(&self) -> Vec<f64> {
@@ -309,7 +308,6 @@ impl JsSlowLoop {
             v.due_tiles as f64,
             v.earned,
             v.target,
-            v.hold_floor,
             f64::from(u8::from(v.auto)),
             f64::from(v.rung),
             v.yield_slow,

@@ -39,7 +39,7 @@
 //!   lowest rung at or above what the slow window asks for, up when the
 //!   larger of the two windows asks for at least one rung more.
 //! * The cap is the target times `cap_ratio` (the app: 4/3, as the fixed
-//!   0.15 / 0.2 pair; `qc_eval`, which has no frame-loop hold: 1).
+//!   0.15 / 0.2 pair; `qc_eval`: 1).
 //!
 //! The schedule is fed where a visit's result lands ([`SlowLoop::step`] for
 //! a visit made in place, [`SlowLoop::apply_job`] for a job), so a run with
@@ -67,10 +67,6 @@ pub const VISIT_BANK_FRAMES: f64 = 16.0;
 /// Native pixels of the field a params-resolved visit target is per: 600 x 600.
 /// A slow-loop tile is 64 native pixels on a side whatever the optics.
 pub const VISIT_REFERENCE_FIELD_PX: f64 = 600.0 * 600.0;
-
-/// The frame-loop hold's floor as a share of the target (the app's
-/// governor: 0.1 against 0.15).
-pub const VISIT_HOLD_FLOOR_RATIO: f64 = 2.0 / 3.0;
 
 /// The Discover visit rate's schedule ([`SlowLoop::set_visit_schedule`]).
 /// See the module docs; the constants are in [`VisitSchedule::auto`].
@@ -180,10 +176,8 @@ pub struct VisitRateStats {
     pub due_tiles: u64,
     /// Credit earned so far, visits (the sum of `rate` over observed frames).
     pub earned: f64,
-    /// The target in force, visits per frame (0: off), and the frame-loop
-    /// hold's floor under it.
+    /// The target in force, visits per frame (0: off).
     pub target: f64,
-    pub hold_floor: f64,
     /// Auto (1) or fixed (0).
     pub auto: bool,
     /// The rung in force (0: the target).
@@ -350,7 +344,6 @@ impl SlowLoop {
             due_tiles,
             earned: v.earned,
             target,
-            hold_floor: target * VISIT_HOLD_FLOOR_RATIO,
             auto: v.sched.is_some_and(|s| s.auto),
             rung: v.rung,
             yield_slow: ratio(v.slow),

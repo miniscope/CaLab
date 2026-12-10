@@ -100,14 +100,13 @@ export interface VisitScheduleParams {
   warmup_visits_per_tile: number;
   cap_ratio: number;
   floor: number;
-  hold_floor_ratio: number;
   /** The tiled native area over 600 x 600 that scaled the params' target (1: a full field). */
   area_factor: number;
 }
 
 /** `VisitRateCounters.schedule` as named parameters (null: none). */
 export function visitScheduleParams(a: readonly number[] | undefined): VisitScheduleParams | null {
-  if (!a || a.length < 10) return null;
+  if (!a || a.length < 9) return null;
   return {
     auto: a[0] === 1,
     target: a[1],
@@ -118,8 +117,7 @@ export function visitScheduleParams(a: readonly number[] | undefined): VisitSche
     warmup_visits_per_tile: a[6],
     cap_ratio: a[7],
     floor: a[8],
-    hold_floor_ratio: a[9],
-    area_factor: a[10] ?? 1,
+    area_factor: a[9] ?? 1,
   };
 }
 

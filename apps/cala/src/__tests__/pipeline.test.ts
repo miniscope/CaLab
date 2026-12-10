@@ -1290,7 +1290,6 @@ describe('pipeline store: the Discover visit-rate readout', () => {
               dueTiles: 5,
               earned: read * 0.05,
               target: 0.0375,
-              holdFloor: 0.025,
               yieldSlow: 0.01,
             },
           };
