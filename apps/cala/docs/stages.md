@@ -31,11 +31,9 @@ the removal.
 Discover's slow loop refines the model tile by tile ("visits"). How many visits it
 makes per frame sets how many cells it finds and, at high rates, how many false
 cells it adds; footprint and trace quality do not move
-(`tools/cala-eval/results/2026-11-24-visit-budget-sweep.md`). The rate used to be
-whatever time was spare: about 0.2 visits per frame at Max (the cell-model worker
-saturated) and about 4.7 paced at 30 fps, so the result depended on the machine and
-the Speed setting. Discover now sets it from the data (`src/lib/visit-rate.ts`, the
-schedule in `crates/cala/src/discover/visitrate.rs`, `VisitSchedule`; the fixed values
+(`tools/cala-eval/results/2026-11-24-visit-budget-sweep.md`). A rate set by whatever time
+is spare would make the result depend on the machine and the pace, so Discover sets it from
+the data (`src/lib/visit-rate.ts`, the schedule in `crates/cala/src/discover/visitrate.rs`, `VisitSchedule`; the fixed values
 from constant-rate runs on full-length sims and Samara data, see the results note and
 PR #500; recall levels off near 0.2 while false cells keep growing, and visits are most of
 the cell-model worker's time, so the target sits low, at 0.15, for speed; only the first
@@ -63,49 +61,30 @@ while visits find new cells and moves it down a ladder of steps of 1/√2 (0.15,
 - It is fed where each visit's result lands, with or without visit workers, so the app
   and `qc_eval --visit-rate auto` follow the same rule.
 
-`?debug&visitrate=fixed` (the default) keeps the target at 0.15. The cap
-and the floor follow the target in force (the values below are the fixed rate's):
+`?debug&visitrate=fixed` (the default) keeps the target at 0.15. The cap follows the target
+in force:
 
-| Bound  |                                        Visits per frame (top) | Where                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| ------ | ------------------------------------------------------------: | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| cap    | 0.2 (4/3 of target; the target on the frame-indexed schedule) | in the slow loop (`crates/cala/src/discover/visitrate.rs`): ordinary visits are handed out against a credit that grows by the cap per observed Discover frame (banked at most 16 frames' worth, not banked while nothing is due). It covers every ordinary visit, whatever made its tile due (live frames, look-back frames, edits nearby); settle visits, the Final settle and Refine-scope visits are not held. Recordings and live streams.                                                                                                                                             |
-| target |                                                          0.15 | the governor (`VisitRateGovernor`): every second of run time (longer while a window would hold fewer than 8 visits at the target) it compares the visits per frame **read** with the target; when they fall behind while tiles are due and the cap is not what limits them, it holds the frame loop to the speed at which the measured visit throughput meets the target (down at once, up by at most 25 % per window, released once the hold no longer binds). Recordings on the on-arrival path only (`?debug&repeatable=0`); on the frame-indexed schedule it measures and never holds. |
-| floor  |                                           0.1 (2/3 of target) | below it the hold is cut a further 25 % so the run catches up (where the target holds). A live stream cannot slow down, so it keeps the cap only (which follows the same schedule).                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Bound |                                        Visits per frame (top) | Where                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----- | ------------------------------------------------------------: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| cap   | 0.2 (4/3 of target; the target on the frame-indexed schedule) | in the slow loop (`crates/cala/src/discover/visitrate.rs`): ordinary visits are handed out against a credit that grows by the cap per observed Discover frame (banked at most 16 frames' worth, not banked while nothing is due). It covers every ordinary visit, whatever made its tile due (live frames, look-back frames, edits nearby); settle visits, the Final settle and Refine-scope visits are not held. Recordings and live streams. |
 
-The hold combines with the Speed setting: the frame loop gets the lower of the two
-(Max, Fixed, Curve and Auto keep their own target; the hold only lowers it). The Speed
-block shows the rate in force during Discover as a **Visit rate** gauge (0 to 0.5 visits per frame,
-the target ticked and its 2/3 to 4/3 band shaded; its tooltip names the schedule, for example
-"Visit rate 0.075 visits/frame (Auto: fewer new cells lately, …)") and says when the hold binds
-(the gauge turns amber, with "Held at N fps to keep refinement up"); the run log gets an entry
-each time the hold or the target moves.
+On the frame-indexed schedule every frame is observed and earns exactly its share, so a
+recording makes the same visits at any pace; nothing on the main thread slows the run to keep
+the rate. The main thread only reads it (`VisitRateTracker`): Discover's panel in the Run tab
+shows the rate as a **Visit rate** gauge (0 to 0.5 visits per frame, the target ticked; its
+tooltip names the schedule, for example "Visit rate 0.075 visits/frame (Auto: fewer new cells
+lately, …)"), and the run log gets an entry each time the target moves.
 
-The Speed block's "max" mark is what the run can actually reach: the fast loop's own
-top speed, lowered to what the visits allow once they have held the run back
-(throughput / target in force, the median throughput of the last 5 windows where they
-fell behind, raised when a later window reads faster and keeps up). The floor's Max clamp, curves,
-Auto and the run record's `max_fps_median` use the same figure; `fast_max_fps_median`
-keeps the fast loop's own. A paced run whose visits the cap limits has no such
-reading, so its Max stays the fast loop's. With `?debug&visitrate=off`, on a live
-stream and on the frame-indexed schedule, Max is the fast loop's.
-
-The floor and target count visits per frame **read** (dropped batches included), the
-cap per frame observed. At Max the fast loop drops batches for the slow loop (about
-25 % of the frames on the 3k sim); counted per observed frame, dropping frames would
-itself meet the rate, and a run that drops more would visit less over the same
-recording, which is the speed dependence this removes. Because the cap (4/3) is close
-to the target, a run that drops many frames can stay under the target per frame read
-while the cap binds per observed frame; the governor then still slows it, since fewer
-drops is what raises the rate. The run record keeps the
-schedule, its parameters, the target's curve and what the run achieved
-(`work.visit_rate`, [run-record.md](run-record.md)). `?debug&visitrate=off` restores the
-behaviour before the fixed rate (no cap, no hold); qc_eval's `--visit-rate auto|fixed`
-runs the same schedule (with the cap at the target, as a held Max run sits, unless
+The readout counts visits per frame **read** and per frame observed. A live stream drops
+batches for the slow loop when it is busy, so it can sit under the target per frame read
+while the cap binds per observed frame. The run record keeps the schedule, its parameters, the
+target's curve and what the run achieved (`work.visit_rate`, [run-record.md](run-record.md)).
+`?debug&visitrate=off` runs Discover with no cap; qc_eval's `--visit-rate auto|fixed` runs the
+same schedule (with the cap at the target, as on the frame-indexed schedule, unless
 `--visit-cap-ratio` says otherwise) and `--visit-rate R` a bare cap of R.
 
-**Discover's end.** The governor acts on windows of run time, so a recording read in less
-than a window or two (a few hundred frames at Max) ends before it can hold the frame loop,
-and its visits may still be out or not handed out at all. Its end therefore drains the
+**Discover's end.** When Discover reads its last frame, visits may still be out or not
+handed out at all. Its end therefore drains the
 visits first (`SlowRunner.end`): it waits for every visit out, applies each round in slot
 order once the whole round is back, and hands out the visits the cap still allows (the
 credit its frames banked, at most 16 frames' worth) until none is due or allowed. Only then
@@ -113,13 +92,12 @@ does it freeze the cell set for the Final settle, wait for factors, or publish t
 library. The drain waits on visit results, never on a timer. With the cap off
 (`?debug&visitrate=off`) or a frozen cell set (Apply, a seeded run without Find new cells)
 it only waits for the visits out. `qc_eval` makes its visits in place, so it never has one
-out at Discover's end. How many visits a short recording gets before its end still depends
-on how fast the visit workers answer, as do the batches the fast loop drops.
+out at Discover's end.
 
 ## The frame-indexed schedule
 
-Every recording runs on the frame-indexed schedule (`RunCells.repeatable`, at any speed, Max
-included); a live stream never does (`?debug&repeatable=0` runs a recording without it, for
+Every recording runs on the frame-indexed schedule (`RunCells.repeatable`, at any playback
+speed); a live stream never does (`?debug&repeatable=0` runs a recording without it, for
 measurement only). Each Discover frame gets a fixed amount of work, handed out in a fixed
 order, and the run takes as long as the machine needs to do it: two runs of a recording with
 the same settings give identical results however fast the machine is, and a slow machine
@@ -128,13 +106,18 @@ run record ([run-record.md](run-record.md)).
 
 - **No dropped batches.** The fast loop waits before each batch until one of its forward
   buffers is free (`ForwardPool.room`), so the slow loop observes every frame. The frame loop
-  runs at the pace of its slowest consumer; the Speed control still caps it from above.
+  runs at the pace of its slowest consumer; a playback speed caps it from above.
+
+- **Playback speed.** By default a recording runs at full speed. The playback speed under
+  Advanced (`compute.playback`: 1×, 2× or 4× the recording's fps) paces the frames read to
+  watch a run as it goes; `?debug&pacefps=N` (measurement) wins over it. Either only paces
+  the frame worker's gate (`lib/frame-pacer.ts`): results and the params fingerprint are the
+  same at any pace. A live stream is paced by its input.
 - **Visits per frame.** The visit cap is the target (`visit_cap_ratio` 1, 0.15 visits per
-  frame): each observed frame earns exactly its share, so a paced or a fast run makes the same
-  visits. The visit-rate governor never holds the frame loop here: slowing down adds no visits
-  per frame. Where visits fall short of the target (a small field, whose few zones are busy
-  with the visits out), the run still reads at full speed, and the run record shows the
-  shortfall (`work.visit_rate.achieved_visits_per_frame`). Visits go out on 16 fixed logical slots (`VISIT_SLOTS`), whatever the machine's
+  frame): each observed frame earns exactly its share, so a slow or a fast run makes the same
+  visits. Where visits fall short of the target (a small field, whose few zones are busy with
+  the visits out), the run still reads at full speed, and the run record shows the shortfall
+  (`work.visit_rate.achieved_visits_per_frame`). Visits go out on 16 fixed logical slots (`VISIT_SLOTS`), whatever the machine's
   visit-worker count; slot `i` runs on worker `i % workers`, and a machine with fewer workers
   queues the rest (each worker answers in order).
 - **Look-back per frame.** At a non-Off Look-back level every Discover frame earns the level's
@@ -145,7 +128,7 @@ run record ([run-record.md](run-record.md)).
   out (`ApplyBarrier`, `src/lib/apply-barrier.ts`): a visit 32 frames later
   (`VISIT_APPLY_LAG_FRAMES`), a look-back answer 16 (`APPLY_LAG_FRAMES`). It waits there for
   anything late, with no timeout. About 0.15 x 32 visits are out at once, so a longer visit lag
-  waits less at Max, but no visit goes out on a zone that overlaps one out and the engine banks
+  waits less at full speed, but no visit goes out on a zone that overlaps one out and the engine banks
   little credit, so too long a lag makes fewer visits than the target. Libraries are published at batch ends only and stamped with that batch's last
   frame; the fast loop adopts each one forward-buffer-count + 1 batches after it
   (`FastLoop.adoptFrame`). The fast loop cannot start that batch before the ack of the batch

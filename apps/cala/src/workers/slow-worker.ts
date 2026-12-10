@@ -22,8 +22,6 @@ let visits: MessagePort[] = [];
 /** The ports to the look-back workers, by index (runs with look-back only; see `SlowRunner`). */
 const lookbackPorts: (MessagePort | null)[] = [];
 let runner: SlowRunner | null = null;
-/** The last pacer target from the main thread (a runner made later starts from it). */
-let pace: { fps: number; paused: boolean } | null = null;
 /** The settle pool, as last sent (a runner made later starts with it). */
 let pool: { session: number; workers: number } | null = null;
 /** The seed of the next run, as last sent (a runner made later gets it). */
@@ -77,12 +75,6 @@ workerScope.onmessage = (e) => {
     connectLookback(i);
     return;
   }
-  // Not queued: a setting the next request reads.
-  if (data.type === 'settle-pace') {
-    runner?.setPace(data.fps, data.paused);
-    pace = { fps: data.fps, paused: data.paused };
-    return;
-  }
   // Not queued: it must be in place before the run's init, which is.
   if (data.type === 'seed') {
     runner?.setSeed(data.session, data.seed);
@@ -128,7 +120,6 @@ workerScope.onmessage = (e) => {
   const r = runner;
   if (data.debugTiming) r.setDebugTiming(true);
   if (data.detlog) r.setDetlog(true);
-  if (pace) r.setPace(pace.fps, pace.paused);
   if (pool) r.setSettlePool(pool.session, pool.workers);
   if (seed) r.setSeed(seed.session, seed.wire);
   lookbackPorts.forEach((_, i) => connectLookback(i));

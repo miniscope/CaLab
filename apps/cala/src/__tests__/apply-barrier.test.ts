@@ -105,9 +105,7 @@ function frames(start: number, count = 8): Frames {
  * themselves: the test delivers what they were sent (`deliver`). Every slow-loop call is logged in
  * `calls`.
  */
-function setup(
-  o: { repeatable?: boolean; pace?: number; lookback?: boolean; workers?: number } = {},
-) {
+function setup(o: { repeatable?: boolean; lookback?: boolean; workers?: number } = {}) {
   const calls: string[] = [];
   let job = 0;
   let housekeeps = 0;
@@ -178,7 +176,6 @@ function setup(
       };
     },
   });
-  r.setPace(o.pace ?? 60, false);
   r.handle({
     ...INIT,
     ...(o.lookback !== false ? { lookback: true } : {}),
@@ -374,10 +371,10 @@ describe('SlowRunner apply barrier', () => {
     expect(status?.type === 'status' && status.status.repeatable?.lostAt).toBe(56);
   });
 
-  it('holds the barrier at Max as at a target speed', async () => {
-    const paced = await drive('late', { pace: 30 });
-    const max = await drive('eager', { pace: 0 });
-    expect(max.calls).toEqual(paced.calls);
+  it('holds the barrier whether answers come late or at once', async () => {
+    const late = await drive('late');
+    const max = await drive('eager');
+    expect(max.calls).toEqual(late.calls);
     expect(max.toFast.some((m) => m.type === 'library' && m.frame !== undefined)).toBe(true);
   });
 

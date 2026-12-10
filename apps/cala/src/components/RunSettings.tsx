@@ -434,6 +434,45 @@ export function SpatialBinningField(props: {
   );
 }
 
+const PLAYBACK = '/compute/playback';
+
+/**
+ * The playback speed (`compute.playback`): play a recording at 1×, 2× or 4× its frame rate to
+ * watch a run as it goes (training, demos); Off, the default, runs at full speed. It paces the
+ * frames read only, so a recording's results are the same at any playback speed.
+ */
+export function PlaybackField(props: { pipeline: PipelineStore }): JSX.Element {
+  const params = () => props.pipeline.params;
+  return (
+    <section class="cala-sheet__slot" aria-label="Playback speed" data-slot="playback">
+      <ParamForm
+        schema={PARAMS_SCHEMA}
+        level="advanced"
+        value={(ptr) => params().value(ptr)}
+        source={(ptr) => params().source(ptr)}
+        onChange={(ptr, v) => params().set(ptr, v)}
+        onReset={(ptr) => params().reset(ptr)}
+        include={(f) => f.pointer === PLAYBACK}
+        groupTitles={{ compute: 'Playback' }}
+        extras={(f) =>
+          f.pointer === PLAYBACK
+            ? {
+                testid: 'playback-speed',
+                note: (
+                  <span data-testid="playback-note">
+                    Watch a run at the recording's own pace or a multiple of it. Results are the
+                    same at any playback speed; Off runs as fast as the machine goes.
+                  </span>
+                ),
+              }
+            : undefined
+        }
+        testid="params-playback"
+      />
+    </section>
+  );
+}
+
 /** The label of preset `id` (the id itself when no preset has it). */
 function presetLabel(id: string): string {
   return scopePreset(id)?.label ?? id;

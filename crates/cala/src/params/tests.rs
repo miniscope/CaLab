@@ -204,10 +204,6 @@ fn compute_only_fields_are_in_the_compute_block() {
             assert!(ptr.starts_with("/compute/"), "{ptr}");
         }
     }
-    let rep = leaves()
-        .into_iter()
-        .find(|(p, _)| p == "/compute/repeatable");
-    assert_eq!(rep.unwrap().1["x-affects"], "results");
 }
 
 #[test]
@@ -1094,26 +1090,11 @@ fn the_fingerprint_follows_the_results_fields_only() {
     let mut b = a.clone();
     b.discover.merge.guard_min_sep_d = None;
     assert_ne!(fingerprint(&a), fingerprint(&b));
-    let mut c = a.clone();
-    c.compute.repeatable = !c.compute.repeatable;
-    assert_ne!(fingerprint(&a), fingerprint(&c));
-    // The target speed decides whether the visit rate holds the speed.
-    let mut fixed = a.clone();
-    fixed.compute.speed.mode = SpeedMode::Fixed;
-    assert_ne!(fingerprint(&a), fingerprint(&fixed));
-    let mut faster = fixed.clone();
-    faster.compute.speed.fps += 10.0;
-    assert_ne!(fingerprint(&fixed), fingerprint(&faster));
-    // What the chosen mode does not read and the worker count leave it alone.
+    // The compute block (playback speed, visit workers) leaves it alone.
     let mut d = a.clone();
-    d.compute.speed.fps += 10.0;
-    d.compute.speed.curve = SpeedCurve::StepDown;
-    d.compute.speed.auto_budget = 2.0;
+    d.compute.playback = Playback::X2;
     d.compute.visit_workers = Some(3);
     assert_eq!(fingerprint(&a), fingerprint(&d));
-    let mut fixed_other = fixed.clone();
-    fixed_other.compute.speed.curve = SpeedCurve::StepDown;
-    assert_eq!(fingerprint(&fixed), fingerprint(&fixed_other));
 }
 
 // ---- the app's configurations (the wasm bindings) ----

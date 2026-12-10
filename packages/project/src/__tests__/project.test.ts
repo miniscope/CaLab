@@ -47,6 +47,7 @@ import { brokenLinks, linkedFrom, resolveStepLink, staleLinks } from '../links.t
 import {
   appArtifact,
   appSpec,
+  paramsAtVersion,
   projectDefaults,
   registerApp,
   registeredApp,
@@ -486,6 +487,26 @@ describe('app registry', () => {
       expect(projectDefaults(withDefaults(v), demo)).toEqual({
         error: expect.stringMatching(new RegExp(`version ${v};.*version 2 only`)),
       });
+  });
+
+  it('reads an older version it lists without the fields that version dropped', () => {
+    const p = threeSessionProject();
+    const spec: AppSpec = {
+      ...demo,
+      params: { ...demo.params, dropped: { 1: ['/gone', '/b/old'] } },
+    };
+    const v1 = {
+      ...p,
+      defaults: { demo: { params_version: 1, params: { a: 1, gone: { x: 2 }, b: { old: 3 } } } },
+    };
+    expect(projectDefaults(v1, spec)).toEqual({ params: { a: 1 } });
+    expect(paramsAtVersion(spec, 1, { a: 1, b: { old: 3, kept: 4 } })).toEqual({
+      a: 1,
+      b: { kept: 4 },
+    });
+    expect(paramsAtVersion(spec, 2, { gone: 1 })).toEqual({ gone: 1 });
+    expect(paramsAtVersion(spec, 0, {})).toBeNull();
+    expect(paramsAtVersion(spec, '1', {})).toBeNull();
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * The setup page's action bar: Run (one session) or Run plan (several), always on screen, with
- * what it would run (sessions, frames, recording length, the stages, the speed, the footprint)
- * and, when it is held, the reason beside the button.
+ * what it would run (sessions, frames, recording length, the stages, the playback speed when set,
+ * the footprint) and, when it is held, the reason beside the button.
  */
 import { For, Show, type JSX } from 'solid-js';
 import { ActionBar, Badge, Icon, StatusNote } from '@calab/ui';
@@ -45,16 +45,7 @@ const plural = (n: number, word: string) => `${word}${n === 1 ? '' : 's'}`;
 export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
   const s = () => props.pipeline;
   const on = () => stagePreview(props.stages).filter((x) => x.state !== 'off');
-  const speed = (): string =>
-    props.stages.live
-      ? 'Live'
-      : s().autoBudget() !== null
-        ? 'Auto'
-        : s().speedCurve()
-          ? 'Curve'
-          : s().paceTarget() > 0
-            ? `${s().paceTarget()} fps`
-            : 'Max';
+  const playback = () => String(s().params.value('/compute/playback') ?? 'off');
   const footprint = () => s().params.diameter(props.frameWidth);
   return (
     <ActionBar
@@ -108,12 +99,13 @@ export function SetupRunBar(props: SetupRunBarProps): JSX.Element {
               <span class="cala-muted">only</span>
             </Show>
           </span>
-          <Show when={!props.stages.live}>
+          <Show when={!props.stages.live && playback() !== 'off'}>
             <span
               class="cala-runbar__fact cala-runbar__fact--extra cala-runbar__fact--minor"
-              title="Target speed, set under Advanced"
+              title="Playback speed, set under Advanced: paces the run to watch it; results are the same"
+              data-testid="setup-run-playback"
             >
-              Speed {speed()}
+              Playback {playback().replace('x', '×')}
             </span>
           </Show>
           <span

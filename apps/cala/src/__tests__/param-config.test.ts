@@ -631,8 +631,17 @@ describe('the microscope the recording names', () => {
 });
 
 describe('params versions', () => {
-  it("refuses params of any version but this build's: they are never migrated", () => {
-    for (const v of [1, CALA_PARAMS_VERSION - 1, CALA_PARAMS_VERSION + 1]) {
+  it("refuses params of any version but this build's and the one before (read without its dropped fields)", () => {
+    const prev = readConfig(
+      JSON.stringify({
+        format: 'calab-config',
+        params_version: CALA_PARAMS_VERSION - 1,
+        params: {},
+      }),
+      'prev.json',
+    );
+    expect(isRefusal(prev)).toBe(false);
+    for (const v of [1, CALA_PARAMS_VERSION - 2, CALA_PARAMS_VERSION + 1]) {
       const r = readConfig(
         JSON.stringify({ format: 'calab-config', params_version: v, params: {} }),
         'old.json',
@@ -682,16 +691,15 @@ describe('params ranges', () => {
       for (const factorSettle of [false, true])
         for (const visitMode of ['fixed', 'auto'] as const)
           for (const finalSettleLevel of ['thorough', 'standard', 'quick'] as const)
-            for (const repeatable of [false, true]) {
+            for (const extract of [false, true]) {
               const layer = runParamsLayer({
                 lookback,
                 factorSettle,
                 visitMode,
                 flatField: true,
                 finalSettleLevel,
-                repeatable,
                 findNewCells: true,
-                extract: !repeatable,
+                extract,
                 qc: true,
               });
               expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
@@ -756,7 +764,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 2,
         app: 'cala',
-        params_version: 10,
+        params_version: CALA_PARAMS_VERSION,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: {
           '/scales/cell_diameter_px': 'file:v4.json',

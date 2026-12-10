@@ -389,7 +389,7 @@ describe('App', () => {
     expect(root.querySelectorAll('.cala-flow-arrow')).toHaveLength(2);
     expect(root.querySelector('[data-testid="work-per-frame"]')).toBeNull();
     expect(
-      root.querySelector('[data-testid="params-advanced"] [data-testid="setup-speed"]'),
+      root.querySelector('[data-testid="params-advanced"] [data-testid="params-playback"]'),
     ).not.toBeNull();
     // A recording always runs on the frame-indexed schedule: there is no Repeatable switch.
     expect(root.querySelector('[data-testid="repeatable-toggle"]')).toBeNull();

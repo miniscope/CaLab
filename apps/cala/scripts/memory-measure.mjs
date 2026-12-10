@@ -241,8 +241,8 @@ if (burners.length) L(`BURN ${burners.length} nice ${burnNice}`);
 process.on('exit', () => burners.forEach((b) => b.kill()));
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
 await page.addInitScript(() => {
-  // The Speed block saves its target and cap in the browser and applies them at page load: a
-  // measurement run takes its speed from the URL (`--pacefps`, `--csrate`) only.
+  // Builds with a Speed block save its target and cap in the browser and apply them at page load:
+  // a measurement run takes its speed from the URL (`--pacefps`, `--csrate`) or `--params` only.
   try {
     localStorage.removeItem('cala.speed.v1');
   } catch {
@@ -681,7 +681,8 @@ await page.evaluate((withRelease) => {
         p.lastFrameAt = now;
       }
       p.frames = n;
-      // The Discover visit rate's hold (null: not held), its time and lowest value.
+      // The Discover visit rate's hold, in builds that have one (null: not held), its time and
+      // lowest value.
       const hold = c.pipeline.visitHold?.() ?? null;
       if (hold !== null) {
         p.heldMs = (p.heldMs ?? 0) + 100;

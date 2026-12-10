@@ -349,7 +349,7 @@ describe('SlowRunner and the Discover visit cap', () => {
     const c = visitRateCounters(auto.visitRateStats(), auto.visitSchedule());
     expect(c.rate).toBeCloseTo(0.2, 12);
     expect(c.target).toBeCloseTo(VISIT_RATE.target, 12);
-    expect(c.holdFloor).toBeCloseTo(VISIT_RATE.floor, 12);
+    expect(c.holdFloor).toBeCloseTo((VISIT_RATE.target * 2) / 3, 12);
     expect(c.auto).toBe(true);
     expect(c.rung).toBe(0);
     expect(c.schedule?.[0]).toBe(1);

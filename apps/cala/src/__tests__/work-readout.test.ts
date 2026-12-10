@@ -29,10 +29,8 @@ function setup() {
       status: st,
       processed: () => 0,
       runHistory: history,
-      gatePace: () => 0,
+      targetNow: () => 0,
       paceStats: () => null,
-      visitMaxFps: () => null,
-      needRate: () => 1,
     });
     return { readout, setSt, calls };
   });

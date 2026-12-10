@@ -102,10 +102,8 @@ import { createLookbackClient } from './lib/lookback-client.ts';
 import { lookbackRateUsed } from './lib/lookback-level.ts';
 import type { ReplayInputs } from './lib/replay-frames.ts';
 import type { LookbackSource } from './workers/lookback-types.ts';
-import { loadSpeedSettings } from './lib/speed-track.ts';
 import { PACE_SLACK } from './lib/frame-pacer.ts';
 import { PACE_BATCH } from './lib/pipeline-plan.ts';
-import { FLOOR, TRACKER } from './lib/speed-floor.ts';
 import { LOOKBACK } from './lib/slow-runner.ts';
 import { noiseMap, SETTLE, settleChange, unitFootprints } from './lib/settle.ts';
 import {
@@ -335,14 +333,6 @@ const App: Component = () => {
       }),
     );
   }
-  // The Speed block's saved settings (mode, last Fixed speed, curve preset, Auto budget); the URL
-  // parameters below win for this page.
-  const speed = loadSpeedSettings();
-  // Each mode's value first (remembered while another mode is chosen), then the mode.
-  pipeline.setSpeedParam('fps', speed.fixedFps, 'setting');
-  pipeline.setSpeedParam('curve', speed.preset, 'setting');
-  pipeline.setSpeedParam('auto_budget', speed.autoBudget, 'setting');
-  pipeline.setSpeedParam('mode', speed.mode, 'setting');
   // `?lookback=0` holds `lookback.enabled` off for every start, over the setting: the Look-back
   // level Off (Discover's look-back reads nothing; the Final settle runs).
   if (flags.lookbackOff)
@@ -891,24 +881,14 @@ const App: Component = () => {
     runTrace.notePoolStart(workers, frame, forFinal),
   );
   pipeline.onWorkSample((sample) => runTrace.noteSample(sample));
-  // A curve that takes over mid-run replaces the one noted at the start.
-  pipeline.onCurveArmed((curve) => runTrace.noteCurve(curve));
-  // Auto's budget and decisions are kept in the trace, so changing Speed after the run does not lose them.
-  pipeline.onAutoChange((a) => runTrace.noteAuto(a));
-  // The Discover visit rate's summary (floor, target, cap, achieved, time held).
+  // The Discover visit rate's summary (schedule, target, achieved).
   pipeline.onVisitRate((s) => runTrace.noteVisitRate(s));
-  // A Discover start begins a new run: the target speed in force is its first entry.
+  // A Discover start begins a new run: the gate's target its start sets is the first entry.
   createEffect(
     on(
       () => pipeline.status() === 'starting',
       (starting) => {
-        if (!starting) return;
-        runTrace.reset();
-        // What is applied: a live stream is not paced by a target, and has no settle.
-        runTrace.noteTargetSpeed(pipeline.targetNow(), 0, 'run start');
-        // The curve armed at the start (before this reset) is the run's.
-        runTrace.noteCurve(pipeline.curveNow());
-        runTrace.noteAuto(pipeline.autoNow());
+        if (starting) runTrace.reset();
       },
     ),
   );
@@ -982,7 +962,6 @@ const App: Component = () => {
           maxFrames: e?.lookback.max_frames ?? null,
         },
         pacer: { PACE_BATCH, PACE_SLACK },
-        floor: { FLOOR, TRACKER },
         factorStorage: { FACTOR_BYTES_PER_PIXEL_FRAME, FACTOR_QUOTA_SHARE },
         // The engine's hot-pixel detector (`crates/cala/src/preprocess/hot_pixels.rs`):
         // the 5x5-median test bounded by the point-spread σ in `record.params.psf_sigma`.
@@ -1474,12 +1453,7 @@ const App: Component = () => {
         if (a.lookbackLevel !== undefined) pipeline.setLookbackLevel(a.lookbackLevel);
         else if (a.lookback !== undefined) pipeline.setLookback(a.lookback);
         if (a.lookbackRate !== undefined) pipeline.setLookbackRate(a.lookbackRate);
-        if (a.repeatable !== undefined) pipeline.params.set('/compute/repeatable', a.repeatable);
         if (a.finalSettleLevel !== undefined) pipeline.setFinalSettleLevel(a.finalSettleLevel);
-        if (a.paceFps !== undefined) pipeline.setPaceFps(a.paceFps, 'run record');
-        // A Curve or Auto run replays as a curve: exactly its realised steps (the pace above is
-        // only where it began).
-        if (a.curve) pipeline.setSpeedCurve(a.curve, { preset: 'replay', normalize: false });
         if (a.smoothPlayback !== undefined) pipeline.setSmoothPlayback(a.smoothPlayback);
         // The pool size is fixed at page load: say so rather than run differently in silence.
         const warnings: string[] = [];
@@ -1804,7 +1778,6 @@ const App: Component = () => {
             pipeline={pipeline}
             cells={cells}
             live={lp.info.live !== undefined}
-            fps={runFps() ?? 0}
             cores={cores}
             compress={pipeline.compressRun() ? compress : undefined}
           />

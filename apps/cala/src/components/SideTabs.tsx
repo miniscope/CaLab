@@ -17,8 +17,7 @@ import { QcTable, type QcTableState } from './QcTable.tsx';
  *
  * Panels mount only while shown, except those whose state would be lost or
  * that act on the run (`keepMounted` on the tab): Run (Extract), Cell (the
- * trace window, the footprint version), Compute (the Speed control holds the
- * target at Max while look-back is blocked), Settings (Find new cells) and Raw
+ * trace window, the footprint version), Settings (Find new cells) and Raw
  * file (its held display range).
  */
 export function SideColumn(props: {

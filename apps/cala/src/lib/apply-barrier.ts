@@ -24,7 +24,7 @@ export const APPLY_LAG_FRAMES = APPLY_LAG_BATCHES * PACE_BATCH;
 
 /**
  * Stream frames between a visit's hand-out and the apply of its result, whole batches. About the
- * visit rate times this many visits are out at once, so at Max the frame loop waits at the
+ * visit rate times this many visits are out at once, so at full speed the frame loop waits at the
  * barrier whenever a visit takes longer than this many frames of the loop. Longer is not free: no
  * visit is handed out on a zone that overlaps one out, and the engine banks at most
  * `VISIT_BANK_FRAMES` of credit (`crates/cala/src/discover/visitrate.rs`), so with too many out a

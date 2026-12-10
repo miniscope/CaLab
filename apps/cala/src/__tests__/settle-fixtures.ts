@@ -352,8 +352,7 @@ export async function settleRun(sch: Schedule) {
     traces: new Float32Array(0),
   });
   if (sch.repeatable) {
-    // A repeatable Discover: paced, in batches, its visits applied at its batch ends.
-    runner.setPace(60, false);
+    // A repeatable Discover: in batches, its visits applied at its batch ends.
     runner.handle(init);
     const pause = () => new Promise<void>((r) => setTimeout(r, 0));
     for (let s = 0; s < FRAMES; s += PACE_BATCH)

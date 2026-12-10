@@ -1414,12 +1414,6 @@
   margin: 0;
 }
 
-.cala-setup__speed {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
 /* The run bar: its top edge is the run's stages in their hues (one that will not run is grey). */
 .cala-project > .cala-runbar {
   max-width: 76rem;

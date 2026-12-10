@@ -27,13 +27,11 @@ import type { CellStore } from '../lib/cell-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { groupKeys, kindSeriesKey } from '../lib/run-history.ts';
 import { createSampled } from '../lib/sampled.ts';
-import { normalizeCurve, planLine } from '../lib/speed-schedule.ts';
 import { WORK_KINDS, workByKind, type WorkKind } from '../lib/work-meter.ts';
 import {
   bandPath,
   KIND_COLOR,
   linePath,
-  planPath,
   plannedSettleFrames,
   speedPos,
   stackBands,
@@ -103,8 +101,6 @@ interface Snapshot {
   settleFps: string;
   marks: { x: number; label: string }[];
   nowX: number | null;
-  floorY: number | null;
-  floorFps: number;
   grid: number[];
   labels: AxisLabel[];
   workers: number;
@@ -304,7 +300,6 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
     }
     const labels = placeAxisLabels(candidates, { x0: 0, x1: W, charPx: 6, gap: 6 });
 
-    const floorFps = s().floor().fps;
     const live = props.live === true;
     const status = s().status();
     last = {
@@ -320,11 +315,6 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
       achieved: line('proc_fps', 'mean', false),
       marks,
       nowX: live || status === 'idle' ? null : xOfT(Math.min(a1, r.now())),
-      floorY:
-        status === 'idle' || live || !(floorFps > 0)
-          ? null
-          : GEO.sBot - (GEO.sBot - GEO.sTop) * speedPos(floorFps),
-      floorFps,
       grid: ticks.map((tk) => xOfT(tk.t)),
       labels,
       workers: workerCount,
@@ -332,39 +322,6 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
     return last;
   };
   const snap = createSampled(read, key, SAMPLE_MS);
-
-  /**
-   * The curve's plan over the recording (Curve mode, recordings only): what the run follows once
-   * it starts, with the floor and "every frame seen" at their latest values. Mapped through the
-   * window, so it lines up with the other rows.
-   */
-  const plan = createMemo(() => {
-    if (props.live) return '';
-    const curve = s().speedCurve();
-    if (!curve) return '';
-    const f = s().floor();
-    const liveNow = { floorFps: f.fps, seeAllFps: f.estimate.seeAllFps };
-    const armed = s().curveNow();
-    let points = armed ? armed.effective_points : curve.curve.points;
-    const n = total();
-    if (!armed && curve.normalize && n > 0 && Number.isFinite(n))
-      points = normalizeCurve(curve.curve, {
-        totalFrames: n,
-        ...liveNow,
-        maxFps: s().workMaxFps() > 0 ? s().workMaxFps() : null,
-      }).curve.points;
-    const v = snap();
-    const end = run().runEnd() ?? v.span.t1;
-    const seg = v.layout.discover;
-    const xOfT = (t: number) =>
-      seg.x0 + ((t - v.span.t0) / (v.span.t1 - v.span.t0)) * (seg.x1 - seg.x0);
-    return planPath(
-      planLine({ points }, liveNow),
-      { x0: xOfT(0), x1: xOfT(end) },
-      GEO.sTop,
-      GEO.sBot,
-    );
-  });
 
   // ---- the shared window control ----
   const windowValue = () => {
@@ -516,11 +473,7 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
 
             {/* Row titles and fixed-range labels in the gutter. */}
             <text class="cala-tstrip__row-title" x={disc().x0} y={GEO.sLabel}>
-              {compact()
-                ? 'fps, log 10–500'
-                : plan()
-                  ? 'fps, log 10–500: plan long dashes, target short dashes, achieved solid'
-                  : 'fps, log 10–500: target dashed, achieved solid'}
+              {compact() ? 'fps, log 10–500' : 'fps, log 10–500: target dashed, achieved solid'}
             </text>
             <text class="cala-tstrip__row-title" x={disc().x0} y={GEO.wLabel}>
               {compact() ? 'workers busy' : 'workers busy, by kind (colours as in Compute)'}
@@ -588,36 +541,12 @@ export function TimeStrip(props: TimeStripProps): JSX.Element {
                 </>
               )}
             </Show>
-            <Show when={snap().floorY}>
-              {(y) => (
-                <>
-                  <line
-                    class="cala-tstrip__floor"
-                    x1={disc().x0}
-                    x2={disc().x1}
-                    y1={y()}
-                    y2={y()}
-                    data-testid="work-floor"
-                  />
-                  <text x={disc().x1 - 2} y={y() - 3} text-anchor="end">
-                    {`floor ${n0(snap().floorFps)}`}
-                  </text>
-                </>
-              )}
-            </Show>
             <path
               class="cala-tstrip__line cala-tstrip__line--settle"
               d={snap().settleFps}
               data-testid="settle-rate"
             />
             <g clip-path="url(#cala-tstrip-discover)">
-              <Show when={plan()}>
-                <path
-                  class="cala-tstrip__line cala-tstrip__line--plan"
-                  d={plan()}
-                  data-testid="work-plan"
-                />
-              </Show>
               <path class="cala-tstrip__line cala-tstrip__line--target" d={snap().target} />
               <path class="cala-tstrip__line cala-tstrip__line--achieved" d={snap().achieved} />
             </g>
