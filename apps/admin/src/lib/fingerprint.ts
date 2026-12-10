@@ -55,6 +55,7 @@ export const FINGERPRINT_CHECKS: readonly FingerprintCheck[] = [
     label: 'admin read indexes',
     optional: true,
   },
+  { key: '028_insert_limits', migration: '028', label: 'insert limits (sessions, submissions)' },
 ];
 
 export type CheckState = 'ok' | 'missing' | 'unknown';

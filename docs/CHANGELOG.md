@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Security
+
+- Community database: **limits on what one visitor or account can add.** One account holds at most 500 community submissions per app, 50 of them from the last 24 hours (a submit past that fails with "Daily submission limit reached" or "Submission limit reached"; deleting a submission frees its place), and the server sets a submission's date and id. One browser profile or account starts at most 200 analytics sessions in 24 hours; a session's fields are checked for type, length and shape by the `geo-session` function (400 for a field that does not fit, 413 for a request body over 4 KiB) and by the database; the 500 events of a session hold for parallel and multi-row inserts, and an event's time is the server's. `geo-session` verifies the caller before it looks up the country of the IP address and no longer returns database error text. Needs migration `028_insert_limits.sql` (then `019` again) and a redeploy of `geo-session`, both by hand; see `supabase/README.md`, "Insert limits".
+
 ### Fixed
 
 - Cala: **View results opens runs that downloaded as a zip** (Safari, Firefox): the export of such a run is also kept in browser storage (newest first, up to 2 GB over every project).
