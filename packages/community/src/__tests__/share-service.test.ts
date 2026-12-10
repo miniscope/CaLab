@@ -24,7 +24,6 @@ const getDonationSupabase = vi.fn(async (): Promise<unknown> => ({ functions: { 
 vi.mock('../donation-auth.ts', () => ({ getDonationSupabase: () => getDonationSupabase() }));
 
 import {
-  ShareApiError,
   createShare,
   deleteShare,
   finishShare,
@@ -32,14 +31,18 @@ import {
   guessKind,
   kindAccepts,
   listShares,
+  newAccountNote,
+  newPoolError,
+  type NewShare,
   reviewShare,
+  ShareApiError,
   shareDownloadUrl,
   shareFileNameError,
   shareFilesError,
+  type ShareLimits,
   shareUploadComplete,
   shareUploadParts,
   shareUploadStart,
-  type NewShare,
 } from '../share-service.ts';
 
 beforeEach(() => {
@@ -181,6 +184,38 @@ describe('edge function calls', () => {
   it('fails clearly when sharing is not configured', async () => {
     getDonationSupabase.mockResolvedValueOnce(null);
     await expect(getShareLimits()).rejects.toThrow('Sharing is not configured');
+  });
+});
+
+describe('new accounts', () => {
+  const GiB = 1024 ** 3;
+  const base: ShareLimits = {
+    max_share_bytes: 25 * GiB,
+    open_max: 1,
+    open_used: 0,
+    user: { limit: 25 * GiB, used: 0 },
+    global_free: 1000 * GiB,
+    global_cap: 3000 * GiB,
+    global_used: 2000 * GiB,
+  };
+  const gib = (n: number) => `${n / GiB} GiB`;
+
+  it('newAccountNote: only for a new account with less than the full storage', () => {
+    expect(newAccountNote({ ...base, tier: 'new', full_user_limit: 500 * GiB }, gib)).toBe(
+      'New accounts start with 25 GiB, so start with a small share. The full 500 GiB opens once the CaLab team has approved your first share.',
+    );
+    expect(
+      newAccountNote({ ...base, tier: 'approved', full_user_limit: 500 * GiB }, gib),
+    ).toBeNull();
+    expect(newAccountNote({ ...base, tier: 'new', full_user_limit: 25 * GiB }, gib)).toBeNull();
+    expect(newAccountNote(base, gib)).toBeNull();
+  });
+
+  it('newPoolError: only when the share is above what new accounts may still add', () => {
+    expect(newPoolError({ ...base, new_pool_free: 5 * GiB }, 6 * GiB)).toMatch(/first shares/);
+    expect(newPoolError({ ...base, new_pool_free: 5 * GiB }, 5 * GiB)).toBeNull();
+    expect(newPoolError({ ...base, new_pool_free: null }, 6 * GiB)).toBeNull();
+    expect(newPoolError(base, 6 * GiB)).toBeNull();
   });
 });
 

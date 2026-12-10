@@ -44,9 +44,9 @@ export const LIMITS: ShareLimits = {
   open_max: 3,
   open_used: 1,
   user: { limit: 500 * GiB, used: 12 * GiB },
-  global_free: 2048 * GiB,
-  global_cap: 3072 * GiB,
-  global_used: 1024 * GiB,
+  global_free: 724 * GiB,
+  global_cap: 1024 * GiB,
+  global_used: 300 * GiB,
 };
 
 export function makeShare(p: Partial<Share> & Pick<Share, 'id' | 'status'>): Share {

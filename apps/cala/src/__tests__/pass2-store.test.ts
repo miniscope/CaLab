@@ -47,6 +47,8 @@ function batch(start: number, count: number, ids = IDS, withSigned = true): Pipe
       discovering: false,
       forwardedFrames: 0,
       droppedFrames: 0,
+      forwardWaits: 0,
+      forwardWaitMs: 0,
       slowFrame: 0,
       qcOn: false,
     },

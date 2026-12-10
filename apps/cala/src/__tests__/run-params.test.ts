@@ -19,7 +19,7 @@ import { createPipelineStore, type PipelineStore } from '../lib/pipeline-store.t
 import { fastLoopOptions } from '../lib/run-cells.ts';
 import {
   NOT_APPLIED,
-  repeatableAsked,
+  frameIndexedAsked,
   runParams,
   runParamsLayer,
   type ParamsLayer,
@@ -68,58 +68,28 @@ async function startSent(
   return { options: o, cells };
 }
 
-describe('Repeatable follows compute.repeatable (one source of truth)', () => {
+describe('every recording runs on the frame-indexed schedule', () => {
   const resolved = (o: PipelineOptions) =>
     runParams(resolveRunParams(o.paramsLayer ?? {}, { fps: 20, width: 600, height: 600 }));
 
-  it('off by default: the schema default, and the run is not repeatable', async () => {
-    expect(repeatableAsked({})).toBe(false);
-    const { options, cells } = await startSent();
-    expect(resolved(options).params.compute.repeatable).toBe(false);
-    expect(cells.repeatable).toBeUndefined();
+  it('a recording is frame-indexed, whatever the layers say; a live stream never', async () => {
+    expect(frameIndexedAsked(false)).toBe(true);
+    expect(frameIndexedAsked(true)).toBe(false);
+    const { cells } = await startSent();
+    expect(cells.repeatable).toBe(true);
+    // A playback speed paces the run and keeps it on the schedule.
+    const paced = await startSent((s) => s.params.set('/compute/playback', '2x'));
+    expect(paced.cells.repeatable).toBe(true);
+    expect(resolved(paced.options).params.compute.playback).toBe('2x');
   });
 
-  it('on from the setup page, a config file or the project: the run is repeatable', async () => {
-    const asked: [string, (s: PipelineStore) => void][] = [
-      ['ui', (s) => s.params.set('/compute/repeatable', true)],
-      [
-        'file',
-        (s) =>
-          s.params.load({
-            name: 'c.json',
-            layer: { compute: { repeatable: true } },
-            unknown: [],
-            ignored: {},
-            kind: 'config',
-          }),
-      ],
-      [
-        'project',
-        (s) => s.params.setBase([{ tag: 'project', layer: { compute: { repeatable: true } } }]),
-      ],
-    ];
-    for (const [tag, prepare] of asked) {
-      const { options, cells } = await startSent(prepare);
-      expect(resolved(options).params.compute.repeatable, tag).toBe(true);
-      expect(cells.repeatable, tag).toBe(true);
-    }
-    // The caller's layer (a plan step) counts as well.
-    const step = await startSent(undefined, { paramsLayer: { compute: { repeatable: true } } });
-    expect(step.cells.repeatable).toBe(true);
-  });
-
-  it('the debug override wins over the params', async () => {
-    expect(repeatableAsked({ compute: { repeatable: true } }, false)).toBe(false);
-    expect(repeatableAsked({}, true)).toBe(true);
-    const off = await startSent((s) => {
-      s.params.set('/compute/repeatable', true);
-      s.setRepeatableDebug(false);
-    });
+  it('`?debug&repeatable=0` runs a recording on the arrival path (measurement)', async () => {
+    expect(frameIndexedAsked(false, false)).toBe(false);
+    expect(frameIndexedAsked(true, true)).toBe(false);
+    const off = await startSent((s) => s.setRepeatableDebug(false));
     expect(off.cells.repeatable).toBeUndefined();
-    expect(resolved(off.options).params.compute.repeatable).toBe(false);
     const on = await startSent((s) => s.setRepeatableDebug(true));
     expect(on.cells.repeatable).toBe(true);
-    expect(resolved(on.options).params.compute.repeatable).toBe(true);
   });
 });
 

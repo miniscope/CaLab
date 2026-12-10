@@ -7,14 +7,14 @@
  * drops frames instead of queueing them). Pausing simply stops requesting.
  *
  * Its parts: playback (`playback-controller.ts`), the flat field (`flat-field-store.ts`), the
- * Speed control (`speed-control-store.ts`), the settle pool (`settle-pool-store.ts`) and the work
+ * pace (`pace-store.ts`), the settle pool (`settle-pool-store.ts`) and the work
  * readout (`work-readout-store.ts`). This store owns the run's lifecycle and wires them.
  */
 import type { FovProjections } from './fov-projection.ts';
 import {
   runParams as parseRunParams,
   mergeLayers,
-  repeatableAsked,
+  frameIndexedAsked,
   runParamsLayer,
   spatialBinningOf,
   binnedSize,
@@ -42,7 +42,6 @@ import type { PipelineOptions, PipelinePhase, PipelinePlan } from './pipeline-pl
 import { createPlaybackController } from './playback-controller.ts';
 import { RunRecord } from './run-record.ts';
 import { createParamLayers } from './param-layers.ts';
-import { schemaDefaults } from '../params/schema.ts';
 import { detectScope } from './scope-detect.ts';
 import { seedGridRefusal, seedRequest, type PreparedSeed, type SeedProvider } from './seed.ts';
 import { deleteAt } from '@calab/core';
@@ -70,9 +69,9 @@ import {
   type LookbackLevelOrCustom,
 } from './lookback-level.ts';
 import { createSettlePoolControl } from './settle-pool-store.ts';
-import { createSpeedControl, SPEED_PARAM_KEYS, type SpeedParams } from './speed-control-store.ts';
+import { createPaceControl } from './pace-store.ts';
 import { createWorkReadout } from './work-readout-store.ts';
-import { visitRateCap, visitRateMode } from './visit-rate.ts';
+import { visitRateCap } from './visit-rate.ts';
 
 /** Step requests kept outstanding: one running, one queued so the worker never idles. */
 export const MAX_IN_FLIGHT = 2;
@@ -181,8 +180,8 @@ export function createPipelineStore(
     client,
     clock,
     paused: () => status() === 'paused',
-    paceRun: () => speed.paceRun(),
-    paceFps: () => speed.paceFps(),
+    paceRun: () => pace.paceRun(),
+    paceFps: () => pace.paceFps(),
     rate: () => meter.rate(),
   });
   const { previews, offerPreviews, syncFramePreview } = playbackCtl;
@@ -252,14 +251,12 @@ export function createPipelineStore(
     setLookbackRateSig(typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 64 ? v : null);
   };
   /**
-   * Repeatable runs come from the run's params (`compute.repeatable`, off by default; the setup
-   * page's Repeatable field, a config file or a project layer): at a target speed, the slow worker
-   * applies results at batch barriers and the fast loop adopts libraries at stamped frames
-   * (`RunCells.repeatable`). A live stream never is. `?debug&repeatable=0|1` overrides the params
-   * for every start (measurement; null: no override).
+   * Every recording runs on the frame-indexed schedule (`RunCells.repeatable`, `frameIndexedAsked`);
+   * a live stream never does. `?debug&repeatable=0|1` decides for a recording instead
+   * (measurement; null: no override).
    */
   let repeatableDebug: boolean | null = null;
-  /** The current run is repeatable (a recording with `compute.repeatable` on at its start). */
+  /** The current run is on the frame-indexed schedule (a recording, unless `?debug&repeatable=0`). */
   const [repeatableRun, setRepeatableRun] = createSignal(false);
   /** The current run (its `session`); a frame worker's `repeatable-lost` of another run is ignored. */
   let runSession = -1;
@@ -297,37 +294,27 @@ export function createPipelineStore(
    * The params the user asked for on the setup page or a config file. The fields with a
    * setting of their own here write through to it.
    */
-  const params = createParamLayers(
-    {
-      '/lookback/enabled': { get: () => lookback(), set: (v) => setLookback(v === true) },
-      '/lookback/rate': {
-        get: () => lookbackRate(),
-        set: setLookbackRate,
-        own: {
-          default: lookbackRateDefault,
-          isSet: () => lookbackRateSet() !== null,
-          unset: () => setLookbackRateSig(null),
-        },
+  const params = createParamLayers({
+    '/lookback/enabled': { get: () => lookback(), set: (v) => setLookback(v === true) },
+    '/lookback/rate': {
+      get: () => lookbackRate(),
+      set: setLookbackRate,
+      own: {
+        default: lookbackRateDefault,
+        isSet: () => lookbackRateSet() !== null,
+        unset: () => setLookbackRateSig(null),
       },
-      '/settle/final/level': {
-        get: () => finalSettleLevelSig(),
-        set: (v) => setFinalSettleLevelSig(finalSettleLevel(v)),
-      },
-      '/stages/find_new_cells': { get: () => discover(), set: (v) => setDiscover(v === true) },
-      '/stages/extract': {
-        get: () => extractAfterDiscover(),
-        set: (v) => setExtractAfterDiscover(v === true),
-      },
-      // The Speed block (`speed`, created below; the bindings are read only after the store is).
-      ...Object.fromEntries(
-        SPEED_PARAM_KEYS.map((k) => [
-          `/compute/speed/${k}`,
-          { get: () => speed.speedParams()[k], set: (v: unknown) => speed.setSpeedParam(k, v) },
-        ]),
-      ),
     },
-    { groups: ['/compute/speed/'] },
-  );
+    '/settle/final/level': {
+      get: () => finalSettleLevelSig(),
+      set: (v) => setFinalSettleLevelSig(finalSettleLevel(v)),
+    },
+    '/stages/find_new_cells': { get: () => discover(), set: (v) => setDiscover(v === true) },
+    '/stages/extract': {
+      get: () => extractAfterDiscover(),
+      set: (v) => setExtractAfterDiscover(v === true),
+    },
+  });
   /** What the current run asked for (null: no run yet): the requested values and their sources. */
   const [runRequest, setRunRequest] = createSignal<{
     requested: Record<string, unknown>;
@@ -552,7 +539,6 @@ export function createPipelineStore(
             detail: 'A batch arrived out of order: the run record is incomplete',
           });
         setProcessed(step.start + step.count);
-        speed.driveCurve(step.start + step.count);
         const rate = meter.record(clock(), step.count);
         if (step.previews) {
           offerPreviews(step.previews, rate);
@@ -570,7 +556,12 @@ export function createPipelineStore(
             (t.readMs + t.preprocessMs + t.motionMs + t.otherMs + t.traceMs) / step.count;
           runHistory.batch(step, rate, perFrame, lag);
         }
-        if (step.cells) workReadout.noteForwardDrops(step.cells.droppedFrames);
+        if (step.cells)
+          workReadout.noteForward(
+            step.cells.droppedFrames,
+            step.cells.forwardWaits,
+            step.cells.forwardWaitMs,
+          );
         if (step.cells && cells) cells.onBatch(step.start, step.count, step.cells, t);
         totals = {
           readMs: totals.readMs + t.readMs,
@@ -617,10 +608,9 @@ export function createPipelineStore(
           lookbackFeed?.backState(lookbackSession, step.backState);
         }
         noteFinalInputs({ back: true });
-        speed.endCurve();
         if (!exhausted) {
           exhausted = true;
-          speed.endVisitHold();
+          pace.endDiscover();
           boundaryMonitor?.end();
           refreshBoundaryFlags(true);
           flushFlatField();
@@ -640,45 +630,26 @@ export function createPipelineStore(
     lookbackSession: () => lookbackSession,
     status,
     processed,
-    paceRun: () => speed.paceRun(),
-    paceFps: () => speed.paceFps(),
   });
-  const { tellSettlePace } = settlePool;
-  const speed = createSpeedControl({
+  const pace = createPaceControl({
     client,
     clock,
     status,
     processed,
     runHistory,
     identity: () => flat.identity?.(),
-    lookbackFeed,
-    tellSettlePace,
-    floor: () => workReadout.floor(),
-    runMaxFps: () => workReadout.runMaxFps(),
   });
-  /**
-   * The Speed block as a start paces it (`compute.speed` of the run's params): the Speed block's,
-   * or Max on a live stream, whose input rate paces it (`paceRun`).
-   */
-  function ranSpeed(live: boolean): SpeedParams {
-    const asked = untrack(speed.speedParams);
-    return live ? { ...schemaDefaults().compute.speed } : asked;
-  }
   const workReadout = createWorkReadout({
     clock,
     status,
     processed,
     runHistory,
-    gatePace: speed.gatePace,
-    paceStats: speed.paceStats,
-    visitMaxFps: speed.visitMaxFps,
-    needRate: () => runLookback?.rate ?? lookbackRateUsed(lookback(), lookbackRate()),
+    targetNow: pace.targetNow,
+    paceStats: pace.paceStats,
   });
-  // Registration order is evaluation order within one status: the floor and the work readout
-  // read the visit hold before the visit governor updates it.
   cells?.onStatus(workReadout.onStatus);
   cells?.onStatus(workReadout.onBirths);
-  cells?.onStatus(speed.onVisitStatus);
+  cells?.onStatus(pace.onVisitStatus);
 
   function pump(): void {
     while (
@@ -716,7 +687,7 @@ export function createPipelineStore(
     inFlight = 0;
     exhausted = false;
     framesDone = 0;
-    speed.reset();
+    pace.reset();
     if (lookbackSession) lookbackFeed?.reset(lookbackSession);
     lookbackSession = 0;
     setLookbackRun(false);
@@ -762,10 +733,9 @@ export function createPipelineStore(
     setStatus('starting');
     setDiscoverProjection(null);
     // A curve's first step is the run's first target (the run record's "run start" row).
-    speed.armCurve(0);
     const session = nextSession++;
     runSession = session;
-    speed.beginRun(session);
+    pace.beginRun(session);
     cells?.reset(session);
     compress?.reset(session);
     try {
@@ -825,7 +795,7 @@ export function createPipelineStore(
       }
       setSeedRun(seedPlan);
       const applyRun = seedPlan?.request.apply === true;
-      const rep = repeatableAsked(baseLayer, repeatableDebug) && !live;
+      const rep = frameIndexedAsked(live, repeatableDebug);
       setRepeatableRun(rep);
       const joint = jointOf();
       let runPlan = factorRunPlan({
@@ -884,15 +854,13 @@ export function createPipelineStore(
         lookbackEnabled: lookback(),
         lookbackRate: lookbackRate(),
         factorSettle: runPlan.factorSettle,
-        visitMode: untrack(speed.visitRateSetting) === 'auto' ? 'auto' : 'fixed',
+        visitMode: untrack(pace.visitRateSetting) === 'auto' ? 'auto' : 'fixed',
         flatField: useFlat,
         finalSettleLevel: runLevel,
         findNewCells: discover(),
         // A live stream's Extract is decided by its source (none, or on its factors).
         extract: live ? true : untrack(extractAfterDiscover),
         qc,
-        repeatable: rep,
-        speed: ranSpeed(live),
         base: baseLayer,
       });
       // A cell body and spread that give a footprint out of range through the optics
@@ -930,8 +898,7 @@ export function createPipelineStore(
         const flatLatest = flatStore.flatFieldMap();
         // The map in force from the run's first frame (a stored one), as map 0.
         if (flatLatest) lookbackFeed!.flatField(session, flatLatest, 0);
-        // The target before the run's init (the slow worker keeps it across runs).
-        tellSettlePace();
+        settlePool.startSettlePool();
       }
       // Discover's look-back reads the factors this run compresses (a recording on the factor
       // route, or a live stream); without them it reads the file.
@@ -955,15 +922,12 @@ export function createPipelineStore(
             settleFraction: FINAL_SETTLE_LEVELS[finalSettleLevelSig()].fraction,
             // The Discover visit rate's schedule sets the cap and the target (recordings and live
             // streams alike); `?debug&visitrate=off` sends none.
-            ...(discover() &&
-            !applyRun &&
-            visitRateCap(visitRateMode(untrack(speed.visitRateOff), false)) > 0
-              ? { visitSchedule: untrack(speed.visitRateSetting) === 'auto' ? 'auto' : 'fixed' }
+            ...(discover() && !applyRun && visitRateCap(untrack(pace.visitRateSetting)) > 0
+              ? { visitSchedule: untrack(pace.visitRateSetting) === 'auto' ? 'auto' : 'fixed' }
               : {}),
             // The Final settle's visit rate (a recording's or a stream's settle; with visit workers).
             ...(discover() && !applyRun ? { settleVisitRate: settleVisits } : {}),
             repeatable: rep,
-            repeatableFlat: rep && speed.paceFps() > 0,
           }),
           qc,
           residual: residual(),
@@ -1017,8 +981,13 @@ export function createPipelineStore(
       workReadout.start();
       setStatus('running');
       syncFramePreview(0);
-      // An Apply run makes no visits: the speed control treats it as a run without Discover.
-      speed.startRun(discover() && !applyRun, flat.identity?.()?.live === true);
+      // An Apply run makes no visits: its visit readout is a run without Discover's.
+      pace.startRun({
+        discover: discover() && !applyRun,
+        live: flat.identity?.()?.live === true,
+        playback: run.params.compute.playback,
+        fps: run.engine.fps,
+      });
       pump();
     } catch (err) {
       if (gen !== generation) return;
@@ -1031,7 +1000,7 @@ export function createPipelineStore(
     if (status() !== 'running') return;
     setStatus('paused');
     playbackCtl.pause();
-    speed.pause();
+    pace.pause();
     runHistory?.log({ frame: processed(), kind: 'pause', detail: 'Paused' });
   }
 
@@ -1039,7 +1008,7 @@ export function createPipelineStore(
     if (status() !== 'paused') return;
     // Answers to steps sent before the pause still arrive and count.
     setStatus('running');
-    speed.resume();
+    pace.resume();
     runHistory?.log({ frame: processed(), kind: 'resume', detail: 'Resumed' });
     pump();
   }
@@ -1048,9 +1017,9 @@ export function createPipelineStore(
   function stop(): void {
     const wasActive = status() !== 'idle';
     // The stopped run's pacing readouts stay, and its final one (flushed on stop) still lands.
-    const keep = speed.takePaceReadout();
+    const keep = pace.takePaceReadout();
     reset();
-    speed.restorePaceReadout(keep);
+    pace.restorePaceReadout(keep);
     setStatus('idle');
     if (wasActive) void client.stopPipeline().catch(() => {});
   }
@@ -1170,6 +1139,15 @@ export function createPipelineStore(
     /** A recording's factor file run compresses on the GPU (the default, `?factors=gpu`). */
     setFactorsGpu,
     setFactorsDefault,
+    /** A live stream started now would run the Final settle and Extract on its factors after the last frame. */
+    livePostProcessing: () =>
+      factorRunPlan({
+        live: true,
+        discover: discover(),
+        factors: factors(),
+        factorsDefault: factorsDefault() && compress !== undefined,
+        compress: compressAsked() && compress !== undefined,
+      }).factorSettle,
     setCompressAsked,
     factorRun,
     factorFileRun,
@@ -1199,7 +1177,7 @@ export function createPipelineStore(
     lookbackBlocked: () =>
       lookbackFeed ? lookbackFeed.blocked() : 'Look-back is not available here.',
     lookbackRun,
-    /** `?debug&repeatable=0|1` (measurement): every start is (not) repeatable; null: the params decide. */
+    /** `?debug&repeatable=0|1` (measurement): a recording runs (not) on the frame-indexed schedule; null: it does. */
     setRepeatableDebug(on: boolean | null): void {
       repeatableDebug = on;
     },
@@ -1216,7 +1194,7 @@ export function createPipelineStore(
      * gate run; null before the first readout of a run (a run that never had a target has none).
      * The stopped run's final readout stays until the next start.
      */
-    paceStats: speed.paceStats,
+    paceStats: pace.paceStats,
     /**
      * Who is doing what, over the last second or so (the slow, visit and look-back workers, and in
      * `side` the compress workers); null until a second of data.
@@ -1228,101 +1206,44 @@ export function createPipelineStore(
     workPeek: workReadout.workPeek,
     /** Measurement only: the slow worker's newest raw cumulative accounting (`?debug` adds `detail`, `stage`). */
     accounting: workReadout.accounting,
-    /** The smart floor's `?debug` lines (value, which consumer sets it, confidence); empty before the first status. */
-    floorLine: workReadout.floorLine,
-    /** The floor for the Speed control's mark: `published` once measured, else the prior; refreshed about once a second. */
-    floor: workReadout.floor,
     /** The fast loop's live estimate of its top speed, frames per second (0 until a batch has busy time). */
     maxFps: workReadout.maxFps,
-    /**
-     * The run's top speed as of the last `work` reading: the fast loop's, lowered to what the
-     * visits allow while the visit rate holds the run. The Speed block's Max.
-     */
+    /** The fast loop's top speed as of the last `work` reading, fps (0: not known). */
     workMaxFps: workReadout.workMaxFps,
-    /** The fast loop's own top speed as of the last `work` reading (the `?debug` readout). */
-    workFastMaxFps: workReadout.workFastMaxFps,
-    /** `workMaxFps` is set by the visits (the refinement rate), not by the fast loop. */
-    workMaxVisitLimited: workReadout.workMaxVisitLimited,
-    /** The run's top speed now, fps (0: not known); `workMaxFps` is its once-a-second copy. */
-    runMaxFps: workReadout.runMaxFps,
-    /** Read no faster than this many frames a second (0: off); applies to a running recording at once. */
-    setPaceFps: speed.setPaceFps,
-    /** The speed curve of Curve mode, as set (null: none); a signal. */
-    speedCurve: speed.speedCurve,
+    /** Pace a recording at this many frames a second (0: full speed), at once if one is running. */
+    setPaceFps: pace.setPaceFps,
+    /** The gate's target now, frames per second (0: full speed). */
+    paceFps: pace.paceFps,
     /**
-     * Choose a speed curve (null: none). The run follows it from its start, or from the frame it is
-     * chosen at mid-run; steps too short for the governor's ramp are merged at that point (not for
-     * `normalize: false`, a replayed curve, which runs exactly as recorded).
-     */
-    setSpeedCurve: speed.setSpeedCurve,
-    /** The Auto budget of Auto mode (extra time over a Max run, as a share; null: not Auto); a signal. */
-    autoBudget: speed.autoBudget,
-    /**
-     * Choose Auto with a time budget (null: leave Auto). A run follows it from its start, or from
-     * the frame it is chosen at mid-run. Replaces a curve.
-     */
-    setAutoBudget: speed.setAutoBudget,
-    /** The Speed block's mode now (`max`, `fixed`, `curve`, `auto`); a signal. */
-    speedMode: speed.speedMode,
-    /** The value each Speed mode reads, remembered across modes; a signal. */
-    speedChoice: speed.speedChoice,
-    /** The Speed block as params (`compute.speed`); a signal. */
-    speedParams: speed.speedParams,
-    /**
-     * Set one field of the Speed block as a params value (`source` names who set it in the run
-     * record); the target changes only when the mode, or the value it reads, changes.
-     */
-    setSpeedParam: speed.setSpeedParam,
-    /** What this run's Auto decided so far (null: not an Auto run), for the run record. */
-    autoNow: speed.autoNow,
-    /** The Auto time budget and how much of it Discover has used, s (null: not an Auto run, or not known yet). */
-    autoBudgetUse: speed.autoBudgetUse,
-    /** Called when Auto arms and after each decision it makes (the run record's copy). */
-    onAutoChange: speed.onAutoChange,
-    /** The curve the run follows after the minimum-step rule (null: none armed), with the steps merged; a signal. */
-    armedCurve: speed.armedCurve,
-    /** Install another policy (Auto) in place of the curve; `record` is kept in the run record. */
-    armPolicy: speed.armPolicy,
-    /** The curve this run is following (null: none), as the run record keeps it. */
-    curveNow: speed.curveNow,
-    /** Called when a curve takes over the target (at the run's start, or mid-run). */
-    onCurveArmed: speed.onCurveArmed,
-    /** The target speed now, frames per second (0: Max). */
-    paceFps: speed.paceFps,
-    /**
-     * `?debug&visitrate=off|auto` (measurement): no visit cap and no hold, or the Auto schedule
+     * `?debug&visitrate=off|auto` (measurement): no visit cap, or the Auto schedule
      * instead of the fixed rate, from the next start.
      */
-    setVisitRateSetting: speed.setVisitRateSetting,
-    visitRateSetting: speed.visitRateSetting,
+    setVisitRateSetting: pace.setVisitRateSetting,
+    visitRateSetting: pace.visitRateSetting,
     /** `?debug&settlevisits=`: the Final settle's visit rate from the next start (0: none). */
     setSettleVisitRate(rate: number): void {
       settleVisits = Number.isFinite(rate) && rate > 0 ? rate : 0;
     },
     /** The Final settle's visit rate the next run starts with (0: none). */
     settleVisitRate: (): number => settleVisits,
-    visitRateOff: speed.visitRateOff,
-    /** This run's visit-rate mode (null: not a Discover run), the hold (fps; null: not held) and the newest window's visits per frame read. */
-    visitMode: speed.visitMode,
-    visitHold: speed.visitHold,
-    visitAchieved: speed.visitAchieved,
+    visitRateOff: pace.visitRateOff,
+    /** This run's visit-rate mode (null: not a Discover run) and the newest window's visits per frame read. */
+    visitMode: pace.visitMode,
+    visitAchieved: pace.visitAchieved,
     /** This run's schedule (`auto`, `fixed`; null: off or not a Discover run). */
-    visitSchedule: speed.visitSchedule,
+    visitSchedule: pace.visitSchedule,
     /** The schedule's target in force, visits per frame (null: not reported yet), and new cells per visit. */
-    visitTarget: speed.visitTarget,
-    visitYield: speed.visitYield,
-    /** The pace the frame gate is held to now (the user's target or the visit hold, whichever is lower; 0: Max). */
-    gatePace: speed.gatePaceTracked,
+    visitTarget: pace.visitTarget,
+    visitYield: pace.visitYield,
     /** Called with the visit-rate summary as it changes and when Discover ends (the run record). */
-    onVisitRate: speed.onVisitRate,
-    /** The target speed as a signal (0: Max). */
-    paceTarget: speed.paceTarget,
-    paceFromUrl: speed.paceFromUrl,
-    /** The target speed this run is paced at (0: Max, and always 0 for a live stream, which a target does not pace). */
-    targetNow: speed.targetNow,
-    /** Called with the new target speed, the frame reached and what set it, whenever `setPaceFps` runs (the run record's log). */
-    onPaceChange: speed.onPaceChange,
-    /** Called about once a second while the slow loop reports: the governor's limit, the Max estimate and the floor (the run record's log). */
+    onVisitRate: pace.onVisitRate,
+    /** The gate's target as a signal (0: full speed). */
+    paceTarget: pace.paceTarget,
+    /** The target this run is paced at (0: full speed, and always 0 for a live stream). */
+    targetNow: pace.targetNow,
+    /** Called with the new target, the frame reached and what set it, whenever it is set (the run record's log). */
+    onPaceChange: pace.onPaceChange,
+    /** Called about once a second while the slow loop reports: the work counters and the Max estimate (the run record's log). */
     onWorkSample: workReadout.onWorkSample,
     /** The Final settle on the recording's factors begins: start the settle pool for it (`startFactorPool`). */
     startFactorPool: settlePool.startFactorPool,

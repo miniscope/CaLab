@@ -10,6 +10,7 @@ import './styles/run-rail.css';
 import './styles/run-tab.css';
 import './styles/compute.css';
 import './styles/delight.css';
+import './styles/setup.css';
 
 // Per-app localStorage key for tutorial progress. Bump the suffix when a
 // tutorial change should reset everyone's progress.

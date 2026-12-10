@@ -306,19 +306,23 @@ describe('the footprint diameter', () => {
       source: 'optics',
       px: 10,
       binningNote: 'binning 1: the 400 px frame is taken as a crop of the 608 px sensor',
+      frameFit: 'cropped',
       sensorMismatch: null,
     });
     expect(diameterPlan(v4, 304)).toMatchObject({
       px: 5,
       binningNote: 'binning 2: the 304 px frame is 1/2 of the 608 px sensor',
+      frameFit: 'binned',
     });
     expect(diameterPlan(v4, 608).binningNote).toBeNull();
+    expect(diameterPlan(v4, 608).frameFit).toBeNull();
     expect(diameterPlan(v4, 0).binningNote).toBeNull();
     // Binning 1 given (as a detected microscope gives it) on a frame that is 1/2 of the sensor:
     // a crop or a subsampled read-out, which the width cannot tell apart.
     expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 304).binningNote).toBe(
       'binning 1: the 304 px frame is 1/2 of the 608 px sensor, taken as a crop; set Sensor binning to 2 if the sensor was binned or subsampled',
     );
+    expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 304).frameFit).toBe('unsure');
     expect(diameterPlan({ optics: { ...v4.optics, binning: 1 } }, 400).binningNote).toBeNull();
     expect(diameterPlan({ optics: { ...v4.optics, binning: 2 } }, 304).binningNote).toBeNull();
   });
@@ -627,8 +631,17 @@ describe('the microscope the recording names', () => {
 });
 
 describe('params versions', () => {
-  it("refuses params of any version but this build's: they are never migrated", () => {
-    for (const v of [1, CALA_PARAMS_VERSION - 1, CALA_PARAMS_VERSION + 1]) {
+  it("refuses params of any version but this build's and the one before (read without its dropped fields)", () => {
+    const prev = readConfig(
+      JSON.stringify({
+        format: 'calab-config',
+        params_version: CALA_PARAMS_VERSION - 1,
+        params: {},
+      }),
+      'prev.json',
+    );
+    expect(isRefusal(prev)).toBe(false);
+    for (const v of [1, CALA_PARAMS_VERSION - 2, CALA_PARAMS_VERSION + 1]) {
       const r = readConfig(
         JSON.stringify({ format: 'calab-config', params_version: v, params: {} }),
         'old.json',
@@ -678,16 +691,15 @@ describe('params ranges', () => {
       for (const factorSettle of [false, true])
         for (const visitMode of ['fixed', 'auto'] as const)
           for (const finalSettleLevel of ['thorough', 'standard', 'quick'] as const)
-            for (const repeatable of [false, true]) {
+            for (const extract of [false, true]) {
               const layer = runParamsLayer({
                 lookback,
                 factorSettle,
                 visitMode,
                 flatField: true,
                 finalSettleLevel,
-                repeatable,
                 findNewCells: true,
-                extract: !repeatable,
+                extract,
                 qc: true,
               });
               expect(checkLayer(PARAMS_SCHEMA, layer).errors).toEqual([]);
@@ -752,7 +764,7 @@ describe('createParamLayers', () => {
         format: 'calab-config',
         version: 2,
         app: 'cala',
-        params_version: 10,
+        params_version: CALA_PARAMS_VERSION,
         params: { scales: { cell_diameter_px: 16 }, motion: { template_tau_s: 40 }, x: 1 },
         sources: {
           '/scales/cell_diameter_px': 'file:v4.json',

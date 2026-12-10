@@ -19,6 +19,7 @@ import { formatBytes } from '../lib/donations.ts';
 import {
   BUCKET_CAP_BYTES,
   DEFAULT_SHARE_FILTERS,
+  bucketUsage,
   SHARE_STATUS_ORDER,
   USER_LIMIT_BYTES,
   type ShareFilters,
@@ -29,6 +30,7 @@ import {
   totalUsage,
   uploaderText,
   usageByUploader,
+  whereText,
 } from '../lib/shares.ts';
 import { FIXTURE_MODE } from '../lib/fixture/flag.ts';
 
@@ -66,6 +68,7 @@ function columns(): Column[] {
       format: (r) => String((r.files as unknown[]).length),
     },
     { key: 'status', label: 'Status', format: (r) => statusLabel(r.status as ShareStatus) },
+    { key: 'backed_up_at', label: 'Files', format: (r) => whereText(r as Share) },
     { key: 'benchmark_ok', label: 'Benchmark', format: (r) => (r.benchmark_ok ? 'yes' : 'no') },
   ];
 }
@@ -100,20 +103,24 @@ function SharesTable(): JSX.Element {
     setFilters((f) => ({ ...f, [k]: v }));
   const cols = columns();
   const total = createMemo(() => totalUsage(all()));
+  const inBucket = createMemo(() => bucketUsage(all()));
   const uploaders = createMemo(() => usageByUploader(all()));
 
   return (
     <div class="view">
       <p class="note">
-        Data shared with the CaLab team from the Storage page and the apps. Approve queues a share
-        for the solaris backup (the R2 copy stays); reject deletes its files. Newest first; not
-        affected by the date or app filters above the other tabs.
+        Data shared with the CaLab team from the Storage page and the apps. The lab server pulls
+        every finished share from R2, reviewed or not, and R2 then lets go of it: an unreviewed
+        share waits in the lab server's <code>unreviewed</code> folder. Approve files it with the
+        reviewed shares; reject deletes every copy. Newest first; not affected by the date or app
+        filters above the other tabs.
       </p>
       <section class="share-usage" aria-label="Storage use" data-testid="share-usage">
         <div class="share-usage__total">
-          Storage: <strong>{formatBytes(total())}</strong> of {formatBytes(BUCKET_CAP_BYTES)} (
-          {percent(total(), BUCKET_CAP_BYTES)})
-          <meter min={0} max={BUCKET_CAP_BYTES} value={total()} high={0.8 * BUCKET_CAP_BYTES} />
+          In R2, waiting for the lab server: <strong>{formatBytes(inBucket())}</strong> of{' '}
+          {formatBytes(BUCKET_CAP_BYTES)} ({percent(inBucket(), BUCKET_CAP_BYTES)})
+          <meter min={0} max={BUCKET_CAP_BYTES} value={inBucket()} high={0.8 * BUCKET_CAP_BYTES} />
+          <span data-testid="share-usage-all"> All shares: {formatBytes(total())}</span>
         </div>
         <Show when={uploaders().length > 0}>
           <ul class="share-usage__list">

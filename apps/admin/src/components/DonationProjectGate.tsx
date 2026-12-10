@@ -7,6 +7,7 @@ import {
   donationAuthLoading,
   donationUser,
   separateDonationProject,
+  donationCaptchaSiteKey,
   signInForDonation,
   signOutDonation,
 } from '@calab/community';
@@ -31,6 +32,7 @@ export function DonationProjectGate(props: {
             user={donationUser}
             authLoading={donationAuthLoading}
             signInWithEmail={signInForDonation}
+            captchaSiteKey={donationCaptchaSiteKey}
             signOut={signOutDonation}
             prompt={`Sign in to ${props.purpose}`}
           />

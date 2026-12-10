@@ -245,15 +245,19 @@ export function createFrameClient(
   const progressListeners = new Map<number, (p: ProbeProgress) => void>();
   let nextId = 1;
   let terminalError: Error | null = null;
-  /** The running pipeline compresses on the GPU (`cells.compressGpu`): its Discover may wait for the GPU. */
-  let gpuRun = false;
   /**
-   * The run is stopped or replaced: a batch of a GPU run waiting for the GPU
-   * compressor's ring (trace worker, answered at once) must not hold it up.
+   * The running pipeline's Discover may wait in the trace worker: for the GPU compressor's ring
+   * (`cells.compressGpu`) or for a forward buffer (a recording's frame-indexed schedule,
+   * `cells.repeatable`).
    */
-  function releaseGpuWait(): void {
-    if (gpuRun) void call({ type: 'release-compress' }, [], traceTarget).catch(() => {});
-    gpuRun = false;
+  let waitRun = false;
+  /**
+   * The run is stopped or replaced: a batch waiting in the trace worker (answered at once, outside
+   * its queue) must not hold it up.
+   */
+  function releaseWaits(): void {
+    if (waitRun) void call({ type: 'release-waits' }, [], traceTarget).catch(() => {});
+    waitRun = false;
   }
 
   function fail(err: Error): void {
@@ -301,11 +305,16 @@ export function createFrameClient(
   function startFlatWorker(make: () => WorkerLike): void {
     const w = make();
     flatWorker = w;
+    // The estimator failing must never stop the pipeline: it is reported, not fatal, and a
+    // frame-indexed run's stage A stops waiting for it (`flat-failed`).
+    const failed = (session: number): void =>
+      void call({ type: 'flat-failed', session }).catch(() => {});
     w.onmessage = (e: MessageEvent<FlatFieldEvent>) => {
+      if (e.data.type === 'error') failed(e.data.session);
       for (const l of flatListeners) l(e.data);
     };
-    // The estimator failing must never stop the pipeline: it is reported, not fatal.
     w.onerror = (e: ErrorEvent) => {
+      failed(-1);
       for (const l of flatListeners)
         l({ type: 'error', session: -1, message: e.message || 'The flat-field worker crashed.' });
     };
@@ -441,11 +450,11 @@ export function createFrameClient(
         }
       : {}),
     async open(entries) {
-      releaseGpuWait();
+      releaseWaits();
       return expectType(await call({ type: 'open', entries }), 'opened').info;
     },
     async openSessions(sessions) {
-      releaseGpuWait();
+      releaseWaits();
       return expectType(await call({ type: 'open-sessions', sessions }), 'opened').info;
     },
     async probe(sessions, onProgress) {
@@ -453,7 +462,7 @@ export function createFrameClient(
       return expectType(res, 'probed').results;
     },
     async openLive(url) {
-      releaseGpuWait();
+      releaseWaits();
       return expectType(await call({ type: 'open-live', url }), 'opened').info;
     },
     async readFrames(start, count) {
@@ -463,11 +472,11 @@ export function createFrameClient(
       return this.readFrames(index, 1);
     },
     async startPipeline(options = {}, cells, replay, flat) {
-      releaseGpuWait();
+      releaseWaits();
       // A Discover run with the flat field on needs its estimator: started again if it was ended.
       if (makeFlatWorker && !flatWorker && !replay && options.flatField !== false)
         startFlatWorker(makeFlatWorker);
-      gpuRun = cells?.compressGpu === true;
+      waitRun = cells?.compressGpu === true || (cells?.repeatable === true && !replay);
       await linkSolveWorker(replay !== undefined);
       await linkFrontWorker(replay !== undefined);
       extractRun = replay !== undefined;
@@ -533,7 +542,7 @@ export function createFrameClient(
       return expectType(await call({ type: 'pipeline-step' }), 'pipeline-step').step;
     },
     async stopPipeline() {
-      releaseGpuWait();
+      releaseWaits();
       expectType(await call({ type: 'pipeline-stop' }), 'pipeline-stopped');
     },
     dispose() {

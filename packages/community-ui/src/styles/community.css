@@ -43,6 +43,12 @@
   box-shadow: 0 0 0 2px var(--accent-muted);
 }
 
+.auth-gate__captcha {
+  margin-bottom: var(--space-sm);
+  /* Height of the Turnstile widget, so the form does not jump when it loads. */
+  min-height: 65px;
+}
+
 .auth-gate__sent {
   color: var(--accent);
   font-size: 0.9rem;

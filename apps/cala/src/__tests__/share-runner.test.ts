@@ -515,5 +515,9 @@ describe('limitsError', () => {
     expect(limitsError(limits({ global_free: 0.5 * GiB }), GiB)).toMatch(
       /CaLab storage is nearly full; please contact the CaLab team/,
     );
+    expect(limitsError(limits({ tier: 'new', new_pool_free: 0.5 * GiB }), GiB)).toMatch(
+      /reviewing many first shares/,
+    );
+    expect(limitsError(limits({ tier: 'new', new_pool_free: GiB }), GiB)).toBeNull();
   });
 });

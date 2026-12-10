@@ -45,7 +45,7 @@ async function responseJson(res: Response): Promise<Record<string, unknown>> {
   return (await res.json()) as Record<string, unknown>;
 }
 
-const ALLOWED_ORIGIN = 'http://localhost:5173';
+const ALLOWED_ORIGIN = 'https://calab.miniscope.org';
 const DISALLOWED_ORIGIN = 'http://evil.example.com';
 
 // ── pure helpers ───────────────────────────────────────────────────────────
@@ -55,8 +55,8 @@ Deno.test('allowedOrigins includes the hardcoded defaults', () => {
   const origins = allowedOrigins();
   assertEquals(origins.has('https://miniscope.github.io'), true);
   assertEquals(origins.has('https://calab.miniscope.org'), true);
-  assertEquals(origins.has('http://localhost:5173'), true);
-  assertEquals(origins.has('http://127.0.0.1:5173'), true);
+  assertEquals(origins.has('http://localhost:5173'), false);
+  assertEquals(origins.has('http://127.0.0.1:5173'), false);
 });
 
 Deno.test('allowedOrigins merges GEO_SESSION_EXTRA_ORIGINS entries', () => {

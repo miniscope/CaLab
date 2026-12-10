@@ -234,13 +234,7 @@
       "title": "Compute",
       "description": "How much compute the run uses, and whether its results may depend on it.",
       "default": {
-        "repeatable": false,
-        "speed": {
-          "mode": "max",
-          "fps": 30.0,
-          "curve": "find-fast",
-          "auto_budget": 1.0
-        },
+        "playback": "off",
         "visit_workers": null
       }
     }
@@ -2061,27 +2055,15 @@
     "Compute": {
       "type": "object",
       "properties": {
-        "repeatable": {
-          "type": "boolean",
-          "title": "Repeatable",
-          "description": "Identical results run to run at a target speed: results apply at fixed points in the frames, and the run waits there for a late one. The Final settle can be noticeably slower on long recordings. No effect at Max or on a live stream.",
-          "default": false,
+        "playback": {
+          "$ref": "#/$defs/Playback",
+          "title": "Playback speed",
+          "description": "Play a recording at a multiple of its frame rate, to watch a run as it goes (training, demos). Off: as fast as the machine goes. It paces the frames read and nothing else: a recording's results are the same at any playback speed. No effect on a live stream.",
+          "default": "off",
           "x-unit": "none",
-          "x-level": "main",
-          "x-affects": "results",
+          "x-level": "advanced",
+          "x-affects": "compute",
           "x-scope": "run"
-        },
-        "speed": {
-          "$ref": "#/$defs/Speed",
-          "title": "Speed",
-          "description": "The target processing speed.",
-          "default": {
-            "mode": "max",
-            "fps": 30.0,
-            "curve": "find-fast",
-            "auto_budget": 1.0
-          },
-          "x-widget": "speed"
         },
         "visit_workers": {
           "type": ["integer", "null"],
@@ -2097,110 +2079,37 @@
           "x-scope": "run"
         }
       },
-      "description": "How much compute the run uses."
+      "description": "How much compute the run uses. Nothing here changes results."
     },
-    "Speed": {
-      "type": "object",
-      "properties": {
-        "mode": {
-          "$ref": "#/$defs/SpeedMode",
-          "title": "Speed mode",
-          "description": "Max: as fast as the machine goes. Fixed: a target frame rate. Curve: a target that follows a preset curve. Auto: a time budget over Max.",
-          "default": "max",
-          "x-unit": "none",
-          "x-level": "main",
-          "x-affects": "results",
-          "x-widget": "speed",
-          "x-scope": "run"
-        },
-        "fps": {
-          "type": "number",
-          "format": "double",
-          "title": "Target speed",
-          "description": "The target in Fixed mode.",
-          "minimum": 1.0,
-          "maximum": 1000.0,
-          "default": 30.0,
-          "x-unit": "Hz",
-          "x-level": "main",
-          "x-affects": "results",
-          "x-widget": "speed",
-          "x-scope": "run"
-        },
-        "curve": {
-          "$ref": "#/$defs/SpeedCurve",
-          "title": "Speed curve",
-          "description": "The preset curve of Curve mode.",
-          "default": "find-fast",
-          "x-unit": "none",
-          "x-level": "main",
-          "x-affects": "results",
-          "x-widget": "speed",
-          "x-scope": "run"
-        },
-        "auto_budget": {
-          "type": "number",
-          "format": "double",
-          "title": "Auto time budget",
-          "description": "Auto's time budget: extra time over a Max run, as a share of it.",
-          "default": 1.0,
-          "x-unit": "ratio",
-          "x-level": "main",
-          "x-affects": "results",
-          "x-widget": "speed",
-          "enum": [0.5, 1.0, 2.0],
-          "x-enum-labels": ["+50 %", "+100 %", "+200 %"],
-          "x-scope": "run"
-        }
-      },
-      "description": "The target processing speed."
-    },
-    "SpeedMode": {
+    "Playback": {
       "oneOf": [
         {
           "type": "string",
-          "const": "max",
-          "title": "Max",
+          "const": "off",
+          "title": "Off",
           "description": "As fast as the machine goes."
         },
         {
           "type": "string",
-          "const": "fixed",
-          "title": "Fixed",
-          "description": "A fixed target frame rate."
+          "const": "1x",
+          "title": "1×",
+          "description": "The recording's frame rate."
         },
         {
           "type": "string",
-          "const": "curve",
-          "title": "Curve",
-          "description": "A target that follows a preset curve."
+          "const": "2x",
+          "title": "2×",
+          "description": "Twice the recording's frame rate."
         },
         {
           "type": "string",
-          "const": "auto",
-          "title": "Auto",
-          "description": "A time budget over a Max run."
+          "const": "4x",
+          "title": "4×",
+          "description": "Four times the recording's frame rate."
         }
       ],
-      "description": "The speed mode."
-    },
-    "SpeedCurve": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "find-fast",
-          "title": "Find fast, then settle",
-          "description": "Max for the first half, while most cells are found, then the floor."
-        },
-        {
-          "type": "string",
-          "const": "step-down",
-          "title": "Step down",
-          "description": "Max for the first third, every-frame-seen speed to two thirds, then the floor."
-        }
-      ],
-      "description": "The preset curves of Curve mode."
+      "description": "How fast a recording is played: off (as fast as the machine goes) or a multiple of the recording's frame rate."
     }
   },
-  "x-params-version": 10
+  "x-params-version": 11
 }

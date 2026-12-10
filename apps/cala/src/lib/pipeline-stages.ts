@@ -59,6 +59,7 @@ import {
   type PipelinePlan,
   type PipelineStep,
 } from './pipeline-plan.ts';
+import { FLAT_APPLY_LAG } from './apply-barrier.ts';
 import { GpuMotion } from './gpu-motion.ts';
 import { median, MotionTrial, type MotionChoice } from './motion-choice.ts';
 import {
@@ -183,23 +184,14 @@ export interface FlatFieldRun {
   /** Tags the estimator run (echoed by its answers). */
   session?: number;
   /**
-   * A repeatable run (`RunCells.repeatable`): every batch goes to the estimator, and each map takes
-   * effect at a frame fixed by the batch that made it (`FLAT_APPLY_LAG`), not when it arrives.
+   * The frame-indexed schedule (`RunCells.repeatable`): every batch goes to the estimator, and each
+   * map takes effect at a frame fixed by the batch that made it (`FLAT_APPLY_LAG`), not when it
+   * arrives.
    */
   repeatable?: boolean;
 }
 
-/**
- * A repeatable run: frames from the end of the batch whose push made a flat-field map to the first
- * batch that map is in force for. Stage A waits there for the estimator if it is late, so the map
- * in force at every frame depends on the data only.
- */
-export const FLAT_APPLY_LAG = 128;
-
-/** A repeatable run gives up waiting for the estimator after this long (it then counts as lost). */
-const FLAT_WAIT_MAX_MS = 30_000;
-
-/** A repeatable run's batch on its way through the estimator (`FrontStage.flatLedger`). */
+/** The frame-indexed schedule's batch on its way through the estimator (`FrontStage.flatLedger`). */
 interface FlatLedgerEntry {
   end: number;
   /** Pushed, with the newest map's seq after it; or never fed (no sink, a rotated session). */
@@ -275,8 +267,12 @@ export class FrontStage {
   private flatSeq = 0;
   private flatDueSeq = 0;
   private flatWaiter: (() => void) | null = null;
-  /** Repeatable: the estimator stopped answering; maps apply as they arrive from then on. */
+  /** Repeatable: the estimator failed; maps apply as they arrive from then on. */
   private flatLost = false;
+  /** The run is stopped or cut short (`truncate`): a wait for the estimator goes on, unrecorded. */
+  private flatReleased = false;
+  /** The first frame of the batch the next `flatSchedule` call is for (where a failure is recorded). */
+  private flatAt = 0;
   /**
    * Repeatable: the first frame of the batch where the flat-field schedule was lost (null: kept).
    * The run is not repeatable from there; the frame worker reports it once (`repeatable-lost`).
@@ -348,6 +344,18 @@ export class FrontStage {
   /** End the recording here: `next()` returns `null` from now on (Discover finished early). */
   truncate(): void {
     this.cursor.truncate();
+    this.flatReleased = true;
+    this.wakeFlat();
+  }
+
+  /**
+   * The flat-field estimator failed (an error or a crash): a frame-indexed run loses its flat-field
+   * schedule here, recorded (`flatLostAt`), and a batch waiting for the estimator goes on.
+   */
+  flatFailed(): void {
+    if (!this.flatRepeatable || this.flatLost || this.flatReleased) return;
+    this.loseFlatSchedule(this.flatAt);
+    this.wakeFlat();
   }
 
   get setup(): StageSetup {
@@ -631,36 +639,35 @@ export class FrontStage {
     if (!e) return;
     e.done = true;
     e.seq = Math.max(0, seq);
+    this.wakeFlat();
+  }
+
+  private wakeFlat(): void {
     const w = this.flatWaiter;
     this.flatWaiter = null;
     w?.();
   }
 
   /**
-   * A repeatable run, before the batch that starts at `start`: the map in force is the newest made
-   * by a batch that ended at least `FLAT_APPLY_LAG` frames before it. Waits until every such batch
-   * is through the estimator; after `FLAT_WAIT_MAX_MS` without an answer the schedule is lost
-   * (maps apply as they arrive, as without repeatable).
+   * The frame-indexed schedule, before the batch that starts at `start`: the map in force is the
+   * newest made by a batch that ended at least `FLAT_APPLY_LAG` frames before it. Waits until every
+   * such batch is through the estimator, with no timeout; an estimator that fails ends the schedule
+   * (`flatFailed`: maps apply as they arrive from then on), and a stop ends the wait.
    */
   private async flatSchedule(start: number): Promise<void> {
-    if (this.flatLost) return;
+    this.flatAt = start;
+    if (this.flatLost || this.flatReleased) return;
     const upTo = start - FLAT_APPLY_LAG;
     const late = () => [...this.flatLedger.values()].some((e) => e.end <= upTo && !e.done);
     if (late()) {
       const t0 = now();
       this.flatWaits++;
-      while (late() && !this.flatLost) {
-        const answered = await new Promise<boolean>((resolve) => {
-          const timer = setTimeout(() => resolve(false), FLAT_WAIT_MAX_MS);
-          this.flatWaiter = () => {
-            clearTimeout(timer);
-            resolve(true);
-          };
+      while (late() && !this.flatLost && !this.flatReleased)
+        await new Promise<void>((resolve) => {
+          this.flatWaiter = resolve;
         });
-        if (!answered) this.loseFlatSchedule(start);
-      }
       this.flatWaitMs += now() - t0;
-      if (this.flatLost) return;
+      if (this.flatLost || this.flatReleased) return;
     }
     for (const [k, e] of this.flatLedger)
       if (e.end <= upTo) {
@@ -676,7 +683,7 @@ export class FrontStage {
     }
   }
 
-  /** The estimator stopped answering: maps from now on apply as they arrive (the newest kept). */
+  /** The estimator failed: maps from now on apply as they arrive (the newest kept). */
   private loseFlatSchedule(start: number): void {
     this.flatLost = true;
     this.flatLostAt = start;
@@ -684,7 +691,7 @@ export class FrontStage {
     if (newest > this.flatSeq) this.offered = { seq: newest, map: this.flatMaps.get(newest)! };
     this.flatMaps.clear();
     this.flatLedger.clear();
-    console.warn('cala flat field: the estimator stopped answering; maps apply as they arrive');
+    console.warn('cala flat field: the estimator failed; maps apply as they arrive');
   }
 
   private takeFlatField(start: number): FlatFieldApplied | undefined {
