@@ -502,7 +502,7 @@ card at the top of the tab; the rail's alert line names it too.
   running step is a panel with its header (name, state, percent), its bar and its meter
   rows, each on a fixed range (the rail has its speed and time left):
   - Discover: **Visit rate** first (visits per frame on a fixed 0 to 0.5 scale, the target
-    tick and its allowed band, 2/3 to 4/3 of the target, shaded), then, with
+    tick), then, with
     look-back, **Cells waiting for data** (of the cells found) and **Look-back re-read**
     (frames), and **Lag behind reading**: how many frames the cell
     model is behind the frames read (fixed 0 to 60 s of recording).
@@ -712,7 +712,7 @@ A run has two named stages: **Discover** and **Extract** (see
    rarely active cells that extra visits still pick up (1–2 % of matched cells on
    simulations, about 5 % of cells on real data), so it is not the default.) The **Visit rate**
    row of Discover's panel (Run tab) shows the visits
-   per frame achieved (0 to 0.5), the target in force ticked and the allowed band shaded;
+   per frame achieved (0 to 0.5), the target in force ticked;
    its tooltip says which schedule runs.
    On a recording every frame gets exactly its share of visits, and the run waits for
    them when the workers cannot keep up, so the same recording gives the same cells at any

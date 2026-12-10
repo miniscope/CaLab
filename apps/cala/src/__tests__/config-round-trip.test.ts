@@ -117,6 +117,21 @@ describe('a params version 10 config', () => {
     expect(run.run.params.compute.playback).toBe('off');
   });
 
+  it('loads a version 10 run file without its Speed block', async () => {
+    const a = await started((s) => s.params.set('/discover/accept_z', 4.5));
+    const file = exportedRunFile(a.store, a.run) as {
+      config: { params_version: number; requested: Record<string, unknown> };
+    };
+    file.config.params_version = CALA_PARAMS_VERSION - 1;
+    file.config.requested.compute = { repeatable: true, speed: { mode: 'auto', auto_budget: 1 } };
+    const cfg = readConfigJson(file, 'cala-export.npz');
+    if (isRefusal(cfg)) throw new Error(cfg.message);
+    expect(cfg.kind).toBe('run');
+    expect(cfg.unknown).toEqual([]);
+    const b = await started((s) => s.params.load(cfg));
+    expect(b.run.fingerprint).toBe(a.run.fingerprint);
+  });
+
   it('is refused at any other old version', () => {
     const cfg = readConfigJson({ ...v10({}), params_version: CALA_PARAMS_VERSION - 2 }, 'x.json');
     expect(isRefusal(cfg)).toBe(true);

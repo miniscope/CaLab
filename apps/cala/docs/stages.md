@@ -70,8 +70,8 @@ in force:
 
 On the frame-indexed schedule every frame is observed and earns exactly its share, so a
 recording makes the same visits at any pace; nothing on the main thread slows the run to keep
-the rate. The main thread only reads it (`VisitRateTracker`): the Compute tab shows the rate
-during Discover as a **Visit rate** gauge (0 to 0.5 visits per frame, the target ticked; its
+the rate. The main thread only reads it (`VisitRateTracker`): Discover's panel in the Run tab
+shows the rate as a **Visit rate** gauge (0 to 0.5 visits per frame, the target ticked; its
 tooltip names the schedule, for example "Visit rate 0.075 visits/frame (Auto: fewer new cells
 lately, …)"), and the run log gets an entry each time the target moves.
 

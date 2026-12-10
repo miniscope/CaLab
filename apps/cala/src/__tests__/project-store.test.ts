@@ -916,7 +916,7 @@ describe('settings layers', () => {
       defaults: { cala: { params_version: CALA_PARAMS_VERSION, params: { zz: 1 } } },
     };
     expect(layerWarnings(unknown)[0]).toContain('/zz is not a cala setting');
-    // Defaults of an older params version are never migrated: none of them is used.
+    // Defaults of a params version this build does not read: none of them is used.
     const v1: ProjectFile = {
       ...proj,
       defaults: {
@@ -925,6 +925,23 @@ describe('settings layers', () => {
     };
     expect(baseLayers(v1, null, [])).toEqual([]);
     expect(layerWarnings(v1)[0]).toContain('params version 1');
+    // Defaults of params version 10 are read without its Speed block and Repeatable switch.
+    const v10: ProjectFile = {
+      ...proj,
+      defaults: {
+        cala: {
+          params_version: CALA_PARAMS_VERSION - 1,
+          params: {
+            compute: { repeatable: true, speed: { mode: 'fixed', fps: 45 } },
+            motion: { template_tau_s: 30 },
+          },
+        },
+      },
+    };
+    expect(layerWarnings(v10)).toEqual([]);
+    expect(baseLayers(v10, null, []).map((l) => l.layer)).toEqual([
+      { motion: { template_tau_s: 30 } },
+    ]);
     // Defaults that set a removed field keep the rest; the field is named as unknown.
     const removed: ProjectFile = {
       ...proj,
