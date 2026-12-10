@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js';
+import { signalText } from '../lib/run-file.ts';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile, SegmentedControl } from '@calab/ui';
@@ -499,7 +500,7 @@ export const PethDetails: Component<{ run: PethRunView }> = (props) => {
       'Strict period',
       rec().period_s === null ? 'none' : `${(rec().period_s as number).toFixed(2)} s`,
     ],
-    ['Activity', rec().activity_source],
+    ['Neural signal', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Responsive cells', String(rec().responsive_cells)],
     ['Run', props.run.savedAs ?? 'not saved into the project'],

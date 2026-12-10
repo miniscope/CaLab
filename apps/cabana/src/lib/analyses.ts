@@ -46,6 +46,7 @@ import {
 import { epochSets, labelColumns, markerSets } from './behavior-sources.ts';
 import { runStatus, type RunChoice, type RunStatus } from './run-status.ts';
 import type { HeadlineRecord } from './headline.ts';
+import type { NeuralSignal } from './session-data.ts';
 
 /** The analyses, in the order of the Analysis page and of "Run selected". */
 export const ANALYSIS_IDS = ['place', 'auroc', 'peth'] as const;
@@ -69,6 +70,8 @@ export interface InputChip {
 export interface ChipFacts {
   /** The activity's kind (`CaDecon activity`, `cala traces`, ...), or null without one. */
   activity: string | null;
+  /** The activity's signal, or null without one. */
+  signal: NeuralSignal | null;
   position: boolean;
   /** True when the position is in cm (the arena's scale is known). */
   arenaScale: boolean;
@@ -84,7 +87,8 @@ export function inputChips(id: AnalysisId, f: ChipFacts): InputChip[] {
   switch (id) {
     case 'place':
       return [
-        neural,
+        // Place cells need deconvolved events: traces leave the chip missing.
+        f.signal === 'events' ? neural : { label: 'Deconvolved events', ok: false },
         { label: 'Position', ok: f.position },
         { label: 'Arena scale', ok: f.arenaScale },
       ];
@@ -224,6 +228,7 @@ export const chipFacts = createMemo<ChipFacts>(() => {
   const p = prepared();
   return {
     activity: l.state === 'ready' && l.activity ? l.activity.kind : null,
+    signal: l.state === 'ready' && l.activity ? l.activity.signal : null,
     position: !!p?.pre,
     arenaScale: !!p?.pre,
     stateSources: p ? epochSets(p).length + labelColumns(p).length : 0,

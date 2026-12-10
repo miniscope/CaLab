@@ -40,6 +40,11 @@ export { placeState, placeRun, selectedCell, setSelectedCell };
 export function placeInputsBlock(l: SessionLoad, p: PreparedBehavior | null): string | null {
   if (l.state !== 'ready') return 'The session is still being read.';
   if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
+  if (l.activity.signal !== 'events')
+    return 'Place cells need deconvolved events, and this session has fluorescence traces: run CaDecon on its stream first.';
+  const neg = l.activity.negative;
+  if (neg.samples > 0)
+    return `The events have ${neg.samples} negative samples in ${neg.cells} cells; deconvolved events are never negative, so check the file.`;
   if (!l.behavior) return l.behaviorError ?? 'The session has no behaviour: import it first.';
   if (!p) return 'The behaviour is being prepared on the neural frames.';
   if (!p.series) return 'The behaviour has no position.';
@@ -83,7 +88,7 @@ export async function startPlaceRun(opts: RunOptions = {}): Promise<void> {
     const inputs: PlaceRunInputs = {
       session: s.session,
       stream: s.stream,
-      activitySource: activitySourceOf(a.kind),
+      activitySource: activitySourceOf(a),
       cells: a.cellIds.length,
       frames: a.frames,
       framesMoving: moving,
@@ -121,10 +126,6 @@ export const INFORMATION_ONLY_WARNING =
 export function runWarnings(r: PlaceResults, rule?: string): string[] {
   const out: string[] = [];
   if (rule === 'information') out.push(INFORMATION_ONLY_WARNING);
-  if (r.negativeSamplesClipped > 0)
-    out.push(
-      `${r.negativeSamplesClipped} negative activity samples were read as 0 (noise below a trace's baseline).`,
-    );
   if (r.cellsNonfinite > 0)
     out.push(
       `${r.cellsNonfinite} cells have a non-finite sample and are never called place cells.`,

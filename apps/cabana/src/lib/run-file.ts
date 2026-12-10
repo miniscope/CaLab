@@ -5,7 +5,7 @@
  */
 import type { RunFile, RunLink } from '@calab/project';
 import type { ResolvedSession } from './resolve-inputs.ts';
-import type { ActivityKind } from './session-data.ts';
+import type { ActivityKind, NeuralSignal } from './session-data.ts';
 import { CABANA_APP, CABANA_PARAMS_SCHEMA_NAME } from './app-ids.ts';
 import { CABANA_PARAMS_VERSION } from '../params/schema.ts';
 
@@ -104,13 +104,24 @@ export function inputLinks(s: ResolvedSession): RunLink[] {
   return out;
 }
 
-/** The activity source a record names. */
-export function activitySourceOf(kind: ActivityKind): string {
-  return kind === 'CaDecon activity'
+/** The activity source a record names: `cadecon`, `cala:traces` or `attached:<signal>`. */
+export function activitySourceOf(a: { kind: ActivityKind; signal: NeuralSignal }): string {
+  return a.kind === 'CaDecon activity'
     ? 'cadecon'
-    : kind === 'cala traces'
+    : a.kind === 'cala traces'
       ? 'cala:traces'
-      : 'attached';
+      : `attached:${a.signal}`;
+}
+
+/** The neural signal a record's activity source names, for the results pages. */
+export function signalText(source: unknown): string {
+  const known: Record<string, string> = {
+    cadecon: 'Deconvolved events (CaDecon)',
+    'cala:traces': 'Fluorescence traces (cala)',
+    'attached:events': 'Deconvolved events (attached file)',
+    'attached:traces': 'Fluorescence traces (attached file)',
+  };
+  return known[String(source)] ?? (source ? `Attached file (${String(source)})` : 'unknown');
 }
 
 /** The seconds a session spans, from its frame count and rate. */

@@ -42,7 +42,6 @@ export interface PlaceRecord {
   cells_nonfinite: number;
   frames: number;
   frames_moving: number;
-  negative_samples_clipped: number;
   place_cells: number;
   warnings: string[];
 }
@@ -74,7 +73,6 @@ export function placeRecord(r: PlaceResults, input: RecordInput): PlaceRecord {
     cells_nonfinite: r.cellsNonfinite,
     frames: input.inputs.frames,
     frames_moving: input.inputs.framesMoving,
-    negative_samples_clipped: r.negativeSamplesClipped,
     place_cells: place,
     warnings: [...input.warnings],
   };

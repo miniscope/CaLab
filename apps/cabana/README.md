@@ -82,8 +82,8 @@ block, config file download and load, and **Save as project defaults** only with
 (`cabana-worker.ts`: progress between batches of shuffles; Cancel stops the worker and a new one starts),
 and the results as overview, rate-map gallery, cell inspector and run details. A run is written as a
 `cabana` run: `cabana-results.npz` (the keys `calab.cabana` writes, plus the rate maps) and a run file
-whose `record` holds the seed, the shuffles, the null-plan hash, the analysis id and the count of negative
-samples read as 0. The analysis id is `PLACE_ANALYSIS_ID` in `crates/cabana`; a run re-run with
+whose `record` holds the seed, the shuffles, the null-plan hash, the analysis id and the neural signal. Place cells need
+deconvolved events (CaDecon): the card is blocked on cala's traces, or on events with a negative sample. The analysis id is `PLACE_ANALYSIS_ID` in `crates/cabana`; a run re-run with
 `calab.cabana` gives identical p-values and calls (`python/tests/test_cabana_app_run.py`, with the fixture
 `python/tests/fixtures/ts/cabana-app` written by `src/lib/__tests__/app-run-fixture.test.ts`, rewritten with
 `WRITE_APP_RUN_FIXTURE=1`; the test compares a run file by its record and the parameters the analysis reads, so an unrelated setting does not break it). Every rate map (gallery and inspector) is drawn on one fixed colour range, the highest peak among the place cells unless you type another (`rateMapTop`); each map's own peak is printed under it. Maps are never scaled to their own peak.

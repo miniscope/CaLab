@@ -31,7 +31,6 @@ describe('a place run of the example session', () => {
     expect(planted).toBeGreaterThanOrEqual(3);
     expect(others).toBeLessThanOrEqual(2);
     expect(a.analysis).toBe(1);
-    expect(a.negativeSamplesClipped).toBe(0);
     const b = await run(i);
     expect(Array.from(b.informationP)).toEqual(Array.from(a.informationP));
     expect(b.planHash).toBe(a.planHash);
@@ -89,29 +88,30 @@ describe('a place run of the example session', () => {
     expect(checkFile('run', file)).toEqual([]);
   });
 
-  it('counts the negative samples it reads as 0', async () => {
+  it('refuses negative samples: place cells need deconvolved events', async () => {
     const i = await sessionInputs();
     const noisy = Float64Array.from(i.activity.values, (v, k) =>
       v === 0 && k % 7 === 0 ? -0.1 : v,
     );
     const expected = noisy.filter((v) => v < 0).length;
-    const r = handle(
-      {
-        type: 'place',
-        id: 2,
-        activity: noisy,
-        nCells: i.activity.cellIds.length,
-        fsHz: i.activity.fs,
-        xCm: i.pre.xCm,
-        yCm: i.pre.yCm,
-        moving: i.pre.moving,
-        arena: i.pre.info.extent_cm,
-        params: JSON.stringify(i.params),
-      },
-      undefined,
-    );
-    expect(r.negativeSamplesClipped).toBe(expected);
     expect(expected).toBeGreaterThan(0);
+    const r = () =>
+      handle(
+        {
+          type: 'place',
+          id: 2,
+          activity: noisy,
+          nCells: i.activity.cellIds.length,
+          fsHz: i.activity.fs,
+          xCm: i.pre.xCm,
+          yCm: i.pre.yCm,
+          moving: i.pre.moving,
+          arena: i.pre.info.extent_cm,
+          params: JSON.stringify(i.params),
+        },
+        undefined,
+      );
+    expect(r).toThrow(`${expected} samples in`);
   });
 });
 

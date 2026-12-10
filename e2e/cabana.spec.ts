@@ -298,7 +298,7 @@ test('CaBaNA: the example session runs the place-cell analysis, shows and export
 
     // The record keeps what makes the run reproducible.
     await expect(page.getByTestId('place-details')).toContainText('Null plan hash');
-    await expect(page.getByTestId('place-details')).toContainText('Negative samples read as 0');
+    await expect(page.getByTestId('place-details')).toContainText('Deconvolved events (CaDecon)');
 
     if (process.env.CABANA_SHOTS) {
       await page.setViewportSize({ width: 1280, height: 1400 });

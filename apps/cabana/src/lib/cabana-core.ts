@@ -102,7 +102,6 @@ export function runPlace(q: PlaceRequest, onProgress?: (p: PlaceProgress) => voi
       minShiftFrames: r.minShiftFrames,
       nShuffles: r.nShuffles,
       planHash: r.planHash.toString(),
-      negativeSamplesClipped: r.negativeSamplesClipped,
       cellsNonfinite: r.cellsNonfinite,
       information: Float64Array.from(r.information),
       informationP: Float64Array.from(r.informationP),

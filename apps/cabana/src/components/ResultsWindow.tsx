@@ -1,4 +1,5 @@
 import type { Component, JSX } from 'solid-js';
+import { signalText } from '../lib/run-file.ts';
 import { For, Match, Show, Switch, createSignal } from 'solid-js';
 import {
   DataTable,
@@ -186,7 +187,7 @@ function runSettings(id: AnalysisId, run: ShownRun): Record<string, unknown> {
 const Summary: Component<{ id: AnalysisId; run: ShownRun; parts: Parts }> = (p) => {
   const rows = (): [string, string][] => [
     ['Run type', runTypeText(p.run.record.n_shuffles, p.run.quickLook === true)],
-    ['Activity', String(p.run.record.activity_source ?? '')],
+    ['Neural signal', signalText(p.run.record.activity_source)],
     ['Cells', String(p.run.record.cells)],
     ['Ran', runTime(p.run.started)],
     ['Run', p.run.savedAs ?? 'not saved into the project'],

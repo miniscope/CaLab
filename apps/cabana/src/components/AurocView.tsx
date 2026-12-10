@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js';
+import { signalText } from '../lib/run-file.ts';
 import { For, Show, createSignal } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile } from '@calab/ui';
@@ -446,7 +447,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
     ['Speed bands', prm().auroc.speed_strata ? `${prm().auroc.speed_stratum_cm_s} cm/s` : 'off'],
     ['Samples', String(rec().n_samples)],
     ['Mixed bins left out', String(rec().n_mixed_dropped)],
-    ['Activity', rec().activity_source],
+    ['Neural signal', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Frames', String(rec().frames)],
     ['Core version', rec().core_version],

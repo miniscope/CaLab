@@ -191,7 +191,7 @@ export async function startPethRun(opts: RunOptions = {}): Promise<void> {
     const inputs: RunInputs = {
       session: s.session,
       stream: s.stream,
-      activitySource: activitySourceOf(a.kind),
+      activitySource: activitySourceOf(a),
       cells: a.cellIds.length,
       frames: a.frames,
       fsHz: a.fs,

@@ -24,7 +24,13 @@ import { ACTION_OPEN_SESSION } from '../tutorials/place-cells.ts';
 import { cabanaClient } from './cabana-client.ts';
 import { params, useProjectDefaults } from './settings-store.ts';
 import { resolveSessions, type LooseActivity, type ResolvedSession } from './resolve-inputs.ts';
-import { describeLoose, readActivity, readBehavior, type SessionActivity } from './session-data.ts';
+import {
+  describeLoose,
+  readActivity,
+  readBehavior,
+  type NeuralSignal,
+  type SessionActivity,
+} from './session-data.ts';
 import { prepareBehavior, type PreparedBehavior } from './prepare-behavior.ts';
 import { exampleScenario, type ExampleId, type ExampleScenario } from './examples/scenarios.ts';
 import { generateExample } from './examples/generate.ts';
@@ -35,7 +41,10 @@ const [busy, setBusy] = createSignal<string | null>(null);
 const [selected, setSelected] = createSignal<string | null>(null);
 const [streamChoice, setStreamChoice] = createSignal<ReadonlyMap<string, string>>(new Map());
 const [loose, setLoose] = createSignal<
-  ReadonlyMap<string, LooseActivity & { file: File; fs: number | null }>
+  ReadonlyMap<
+    string,
+    LooseActivity & { file: File; fs: number | null; signal: NeuralSignal | null }
+  >
 >(new Map());
 /** Behaviour imported in this page and not yet saved into the project (session id → artifact). */
 const [unsaved, setUnsaved] = createSignal<ReadonlyMap<string, Behavior>>(new Map());
@@ -206,14 +215,18 @@ export function chooseStream(sessionId: string, ref: string): void {
   setStreamChoice((m) => new Map(m).set(sessionId, ref));
 }
 
-/** Attach a file as a session's activity (a CaDecon file, a cala export, or a `.npy` at `fs` Hz). */
+/**
+ * Attach a file as a session's activity: a CaDecon file, a cala export, or a `.npy` at `fs` Hz
+ * holding `signal` (asked of the user: a `.npy` cannot say whether it is events or traces).
+ */
 export async function attachActivity(
   sessionId: string,
   file: File,
   fs: number | null,
+  signal: NeuralSignal | null = null,
 ): Promise<void> {
   const info = await describeLoose(file);
-  setLoose((m) => new Map(m).set(sessionId, { ...info, file, fs }));
+  setLoose((m) => new Map(m).set(sessionId, { ...info, file, fs, signal }));
 }
 
 /** Keep behaviour imported in this page, so the views use it before it is saved. */
@@ -266,7 +279,11 @@ createRoot(() => {
           let behaviorError: string | null = null;
           try {
             const l = loose().get(s.session);
-            activity = await readActivity(p.folder, s, l ? { file: l.file, fs: l.fs } : undefined);
+            activity = await readActivity(
+              p.folder,
+              s,
+              l ? { file: l.file, fs: l.fs, signal: l.signal } : undefined,
+            );
           } catch (e) {
             activityError = errMsg(e);
           }

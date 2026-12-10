@@ -249,7 +249,6 @@
     "cells_nonfinite": 0,
     "frames": 3600,
     "frames_moving": 2063,
-    "negative_samples_clipped": 0,
     "place_cells": 3,
     "warnings": []
   }

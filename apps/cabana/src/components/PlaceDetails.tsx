@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js';
+import { signalText } from '../lib/run-file.ts';
 import type { PlaceRunView } from '../lib/place-store.ts';
 import { RunDetails } from './RunWorkspace.tsx';
 
@@ -14,12 +15,11 @@ export const PlaceDetails: Component<{ run: PlaceRunView }> = (props) => {
     ['Smallest shift', `${shiftS()} s (${rec().min_shift_frames} frames)`],
     ['Smoothing width', `${rec().sigma_cm} cm`],
     ['Bin size', `${rec().bin_cm} cm`],
-    ['Activity', rec().activity_source],
+    ['Neural signal', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Cells with a non-finite sample', String(rec().cells_nonfinite)],
     ['Frames', String(rec().frames)],
     ['Frames moving', String(rec().frames_moving)],
-    ['Negative samples read as 0', String(rec().negative_samples_clipped)],
     ['Place cells', String(rec().place_cells)],
     ['Core version', rec().core_version],
     ['Random stream version', String(rec().rng_version)],
