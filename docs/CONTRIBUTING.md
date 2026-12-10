@@ -51,27 +51,28 @@ path aliases, no separate build step for development).
 
 Run from the repo root:
 
-| Script                        | Description                                                         |
-| ----------------------------- | ------------------------------------------------------------------- |
-| `npm run dev [app]`           | Start an app's dev server (default: CaTune)                         |
-| `npm run build`               | Build WASM + every app in `apps/`                                   |
-| `npm run build:pages`         | Build + combine dist for GitHub Pages                               |
-| `npm run build:site`          | The same with relative asset paths, for calab.miniscope.org         |
-| `npm run build:wasm`          | Compile the Rust solver and cala crates to WASM                     |
-| `npm run test`                | Run Vitest tests across all workspaces                              |
-| `npm run test:watch`          | Run tests in watch mode (`apps/catune`)                             |
-| `npm run test:coverage`       | Run all tests once under V8 coverage (floors in `vitest.config.ts`) |
-| `npm run build:e2e`           | Build the combined site for the smoke tests                         |
-| `npm run test:e2e`            | Playwright smoke tests against that build                           |
-| `npm run test:e2e:ui`         | The smoke tests in Playwright UI mode                               |
-| `npm run check:app-tests`     | Fail if an app has no `test` script                                 |
-| `npm run check:apps-manifest` | Check `dist/CaLab/apps.json` lists every non-hidden app             |
-| `npm run lint`                | Run ESLint on `apps/`, `packages/`, `scripts/`, `e2e/`              |
-| `npm run lint:fix`            | Auto-fix ESLint issues                                              |
-| `npm run typecheck`           | `tsc -b` every `apps/*` and `packages/*` project                    |
-| `npm run typecheck:e2e`       | Type-check the Playwright suite                                     |
-| `npm run format`              | Format all files with Prettier                                      |
-| `npm run format:check`        | Check formatting (CI gate)                                          |
+| Script                          | Description                                                         |
+| ------------------------------- | ------------------------------------------------------------------- |
+| `npm run dev [app]`             | Start an app's dev server (default: CaTune)                         |
+| `npm run build`                 | Build WASM + every app in `apps/`                                   |
+| `npm run build:pages`           | Build + combine dist for GitHub Pages                               |
+| `npm run build:site`            | The same with relative asset paths, for calab.miniscope.org         |
+| `npm run build:wasm`            | Compile the Rust solver and cala crates to WASM                     |
+| `npm run test`                  | Run Vitest tests across all workspaces                              |
+| `npm run test:watch`            | Run tests in watch mode (`apps/catune`)                             |
+| `npm run test:coverage`         | Run all tests once under V8 coverage (floors in `vitest.config.ts`) |
+| `npm run build:e2e`             | Build the combined site for the smoke tests                         |
+| `npm run test:e2e`              | Playwright smoke tests against that build                           |
+| `npm run test:e2e:ui`           | The smoke tests in Playwright UI mode                               |
+| `npm run check:app-tests`       | Fail if an app has no `test` script                                 |
+| `npm run check:apps-manifest`   | Check `dist/CaLab/apps.json` lists every non-hidden app             |
+| `npm run check:landing-scripts` | Fail if the landing page loads code from another origin             |
+| `npm run lint`                  | Run ESLint on `apps/`, `packages/`, `scripts/`, `e2e/`              |
+| `npm run lint:fix`              | Auto-fix ESLint issues                                              |
+| `npm run typecheck`             | `tsc -b` every `apps/*` and `packages/*` project                    |
+| `npm run typecheck:e2e`         | Type-check the Playwright suite                                     |
+| `npm run format`                | Format all files with Prettier                                      |
+| `npm run format:check`          | Check formatting (CI gate)                                          |
 
 Apps are discovered from `apps/*/package.json` by the build, dev, typecheck and deploy
 scripts, so adding one needs no edit to the root `package.json` or `scripts/`.
@@ -134,6 +135,7 @@ The CI pipeline runs on every PR and on pushes to `main`:
 6. Coverage (`test:coverage`, per-package floors; the lcov report is uploaded)
 7. Build (`build:apps`)
 8. Apps manifest (`combine-dist.mjs` + `check:apps-manifest`)
+9. Landing page scripts (`check:landing-scripts`: no code from another origin)
 
 `crates/solver/pkg/` is not committed: CI installs Rust + wasm-pack and builds it before
 these steps. Separate jobs run the Playwright smoke tests (`e2e`), `cargo fmt`/`clippy`/`test`

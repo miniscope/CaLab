@@ -1,7 +1,11 @@
 /**
  * The landing page (dist/<repo>/index.html), rendered by combine-dist.
  *
- * It is plain HTML with inline CSS: no bundle, so it loads before any app.
+ * It is plain HTML with inline CSS and inline scripts, so it loads before any
+ * app. The one script file is the sign-in bundle
+ * (scripts/lib/landing-auth-bundle.mjs), present only when Supabase is
+ * configured. Every script the page runs is a file of the site: nothing is
+ * loaded from another origin (scripts/check-landing-scripts.mjs).
  * Its colours, type, spacing and radii come from the apps' own design tokens,
  * packages/ui/src/styles/tokens.css, inlined at build time, so the page tracks
  * the apps instead of keeping a copy of their values. The page pins the light
@@ -184,18 +188,26 @@ ${apps.map(renderAsideApp).join('\n')}
 }
 
 /**
+ * The page has a sign-in menu when `supabaseUrl` and `supabaseAnonKey` are
+ * both set; `authScript` is then required.
+ *
  * @param {object} opts
  * @param {Array} opts.apps discoverApps() entries plus `screenshotFile` ('' if none)
  * @param {string} opts.version release name (e.g. v2.13.0), or ''
- * @param {string} opts.supabaseUrl
- * @param {string} opts.supabaseAnonKey
+ * @param {string} opts.supabaseUrl community project URL, or ''
+ * @param {string} opts.supabaseAnonKey community project anon key, or ''
+ * @param {string} [opts.authScript] file name of the sign-in bundle's entry
+ *   module, in the page's folder (`entry` of buildLandingAuth())
  */
-export function renderLandingPage({ apps, version, supabaseUrl, supabaseAnonKey }) {
+export function renderLandingPage({ apps, version, supabaseUrl, supabaseAnonKey, authScript }) {
   const listed = apps.filter((a) => !a.hidden);
   const released = listed.filter((a) => a.status !== 'coming-soon' && !a.aside);
   const aside = listed.filter((a) => a.status !== 'coming-soon' && a.aside);
   const upcoming = listed.filter((a) => a.status === 'coming-soon');
   const authEnabled = !!(supabaseUrl && supabaseAnonKey);
+  if (authEnabled && !authScript) {
+    throw new Error('renderLandingPage: Supabase is configured but authScript is missing');
+  }
 
   const versionText = escapeHtml(version);
   const versionLink = /^v\d/.test(version)
@@ -589,172 +601,26 @@ ${renderStages(released)}
       });
     }
   </script>
-  ${authEnabled ? authScript(supabaseUrl, supabaseAnonKey) : ''}
+  ${authEnabled ? authLoader(authScript, { supabaseUrl, supabaseAnonKey }) : ''}
 </body>
 </html>
 `;
 }
 
-/** Magic-link sign-in menu, and the confirmation shown on the auth callback. */
-function authScript(supabaseUrl, supabaseAnonKey) {
+/** `value` as a JavaScript literal for an inline script: no `<`, so it cannot end the script element. */
+function inlineJson(value) {
+  return JSON.stringify(value).replace(/</g, '\\u003c');
+}
+
+/**
+ * Starts the sign-in menu (packages/community/src/landing-auth.ts): the
+ * magic-link menu in #auth-menu, and the confirmation a sign-in link lands on.
+ * `authScript` is imported relative to the page, so it loads under any path
+ * the site is served at.
+ */
+function authLoader(authScript, config) {
   return `<script type="module">
-    const SUPABASE_URL = ${JSON.stringify(supabaseUrl)};
-    const SUPABASE_ANON_KEY = ${JSON.stringify(supabaseAnonKey)};
-    const container = document.getElementById('auth-menu');
-    if (!container) throw new Error('Missing #auth-menu');
-
-    const ref = new URL(SUPABASE_URL).hostname.split('.')[0];
-    const storageKey = 'sb-' + ref + '-auth-token';
-
-    let dropdownOpen = false;
-    let supabase = null;
-
-    // Auth callback: if URL hash has access_token, show confirmation page
-    const hash = window.location.hash;
-    if (hash.includes('access_token=') || hash.includes('token_hash=')) {
-      const page = document.querySelector('main');
-      page.textContent = '';
-      const wrap = document.createElement('div');
-      wrap.className = 'auth-cb';
-      const card = document.createElement('div');
-      card.className = 'auth-cb__card';
-      const icon = document.createElement('div');
-      icon.className = 'auth-cb__icon';
-      icon.textContent = '\\u2713';
-      const heading = document.createElement('h2');
-      heading.className = 'auth-cb__heading';
-      heading.textContent = "You're signed in";
-      const text = document.createElement('p');
-      text.className = 'auth-cb__text';
-      text.textContent = 'You can close this tab and return to the CaLab tab where you requested sign-in.';
-      card.append(icon, heading, text);
-      wrap.appendChild(card);
-      page.appendChild(wrap);
-      const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-      createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-    } else {
-      render();
-    }
-
-    function getSession() {
-      try {
-        const raw = localStorage.getItem(storageKey);
-        if (!raw) return null;
-        const data = JSON.parse(raw);
-        return data?.user?.email ? data.user.email : null;
-      } catch { return null; }
-    }
-
-    async function getClient() {
-      if (supabase) return supabase;
-      const { createClient } = await import('https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm');
-      supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-      return supabase;
-    }
-
-    function render() {
-      const email = getSession();
-      dropdownOpen = false;
-      container.textContent = '';
-      if (email) {
-        const btn = document.createElement('button');
-        btn.className = 'auth-landing__avatar';
-        btn.setAttribute('aria-haspopup', 'true');
-        btn.textContent = email.charAt(0).toUpperCase();
-        btn.onclick = () => toggleDropdown(email);
-        container.appendChild(btn);
-      } else {
-        const btn = document.createElement('button');
-        btn.className = 'auth-landing__trigger';
-        btn.textContent = 'Sign In';
-        btn.onclick = () => toggleSignInDropdown();
-        container.appendChild(btn);
-      }
-    }
-
-    function toggleDropdown(email) {
-      if (dropdownOpen) { closeDropdown(); return; }
-      dropdownOpen = true;
-      const dd = document.createElement('div');
-      dd.className = 'auth-landing__dropdown';
-      const emailEl = document.createElement('div');
-      emailEl.className = 'auth-landing__email';
-      emailEl.textContent = email;
-      const signOutBtn = document.createElement('button');
-      signOutBtn.className = 'auth-landing__signout';
-      signOutBtn.textContent = 'Sign Out';
-      signOutBtn.onclick = async () => {
-        const client = await getClient();
-        await client.auth.signOut({ scope: 'local' });
-        render();
-      };
-      dd.append(emailEl, signOutBtn);
-      container.appendChild(dd);
-      requestAnimationFrame(() => {
-        document.addEventListener('pointerdown', outsideClick);
-        document.addEventListener('keydown', escClose);
-      });
-    }
-
-    function toggleSignInDropdown() {
-      if (dropdownOpen) { closeDropdown(); return; }
-      dropdownOpen = true;
-      const dd = document.createElement('div');
-      dd.className = 'auth-landing__dropdown';
-      const form = document.createElement('div');
-      form.className = 'auth-landing__form';
-      const input = document.createElement('input');
-      input.type = 'email';
-      input.placeholder = 'you@lab.edu';
-      const btn = document.createElement('button');
-      btn.textContent = 'Send Sign-In Link';
-      btn.onclick = async () => {
-        const addr = input.value.trim();
-        if (!addr) return;
-        btn.textContent = 'Sending...';
-        btn.disabled = true;
-        const client = await getClient();
-        const { error } = await client.auth.signInWithOtp({
-          email: addr,
-          options: { emailRedirectTo: window.location.origin + window.location.pathname },
-        });
-        if (error) {
-          dd.querySelector('.auth-landing__error')?.remove();
-          const p = document.createElement('p');
-          p.className = 'auth-landing__error';
-          p.textContent = error.message;
-          dd.appendChild(p);
-          btn.textContent = 'Send Sign-In Link';
-          btn.disabled = false;
-        } else {
-          dd.textContent = '';
-          const sent = document.createElement('p');
-          sent.className = 'auth-landing__sent';
-          sent.textContent = 'Check your email for a sign-in link.';
-          dd.appendChild(sent);
-        }
-      };
-      form.append(input, btn);
-      dd.appendChild(form);
-      container.appendChild(dd);
-      input.focus();
-      requestAnimationFrame(() => {
-        document.addEventListener('pointerdown', outsideClick);
-        document.addEventListener('keydown', escClose);
-      });
-    }
-
-    function outsideClick(e) {
-      if (!container.contains(e.target)) closeDropdown();
-    }
-    function escClose(e) {
-      if (e.key === 'Escape') closeDropdown();
-    }
-    function closeDropdown() {
-      dropdownOpen = false;
-      container.querySelector('.auth-landing__dropdown')?.remove();
-      document.removeEventListener('pointerdown', outsideClick);
-      document.removeEventListener('keydown', escClose);
-    }
+    import { mountLandingAuth } from ${inlineJson(`./${authScript}`)};
+    mountLandingAuth(document.getElementById('auth-menu'), ${inlineJson(config)});
   </script>`;
 }
