@@ -3,10 +3,10 @@
 //! `scripts/export_calab_fixture.py` (repo, branch and commit in its `source`).
 //! It holds the framework defaults the port mirrors (place, auROC, PETH, the minimum-shift rule,
 //! the corrections) and seeded cases with the framework's outputs: split-half stability (rate maps
-//! and correlations), autocorrelation times (checked once the port has them), and the max-statistic
-//! correction.
+//! and correlations), autocorrelation times, and the max-statistic correction.
 
 use calab_cabana::kernels::grid::Arena;
+use calab_cabana::nullplan::timescale::{autocorrelation_time, neural_time, state_time};
 use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
 use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_STABILITY};
 use calab_cabana::shuffle::ShiftStatistic;
@@ -155,6 +155,57 @@ fn split_half_stability_reproduces_the_framework() {
             );
         }
     }
+}
+
+fn flags(v: &Value) -> Vec<bool> {
+    v.as_array()
+        .expect("an array")
+        .iter()
+        .map(|x| x.as_u64() == Some(1))
+        .collect()
+}
+
+/// Times are whole frames, so they agree exactly unless an autocorrelation
+/// lies within round-off of `1/e` (the framework sums by FFT).
+#[test]
+fn autocorrelation_times_reproduce_the_framework() {
+    let f = fixture();
+    let a = &f["autocorrelation"];
+    for c in a["series"].as_array().expect("series") {
+        let name = c["name"].as_str().unwrap();
+        let tau = autocorrelation_time(
+            &floats(&c["x"]),
+            &flags(&c["valid"]),
+            c["fs_hz"].as_f64().unwrap(),
+        )
+        .expect("a time");
+        assert_close(name, &[tau.s], &[c["tau_s"].as_f64().unwrap()]);
+    }
+    let st = &a["states"];
+    let member: Vec<Vec<bool>> = st["member"].as_array().unwrap().iter().map(flags).collect();
+    let tau = state_time(
+        member.len(),
+        |s, t| member[s][t],
+        &flags(&st["valid"]),
+        st["fs_hz"].as_f64().unwrap(),
+    )
+    .expect("a time");
+    assert_close("states", &[tau.s], &[st["tau_s"].as_f64().unwrap()]);
+    let ne = &a["neural"];
+    let rows: Vec<Vec<f64>> = ne["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(floats)
+        .collect();
+    let tau = neural_time(
+        &rows.concat(),
+        rows.len(),
+        &flags(&ne["valid"]),
+        ne["fs_hz"].as_f64().unwrap(),
+    )
+    .expect("a time");
+    assert_close("neural median", &[tau.s], &[ne["tau_s"].as_f64().unwrap()]);
 }
 
 #[test]
