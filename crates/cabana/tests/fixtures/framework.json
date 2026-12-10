@@ -2,12 +2,22 @@
  "source": {
   "repo": "miniscope/CaBaNA",
   "branch": "backend-framework",
-  "commit": "6ee4132b288b9101bb339d962f0ffd66d5a9b6b1",
+  "commit": "e871b91e47086d7dab275ccc41e832e02e6e70d7",
   "script": "scripts/export_calab_fixture.py"
  },
  "defaults": {
   "place.min_occupancy_s": 0.05,
-  "place.stability_split": "first_second_half"
+  "place.stability_split": "first_second_half",
+  "auroc.min_group_s": 1.0,
+  "peth.pre_s": 4.0,
+  "peth.post_s": 4.0,
+  "peth.baseline_start_s": -4.0,
+  "peth.baseline_end_s": -1.0,
+  "peth.response_start_s": 0.0,
+  "peth.response_end_s": 1.5,
+  "peth.min_events": 3,
+  "peth.min_epoch_s": 1.5,
+  "peth.min_gap_s": 1.0
  },
  "stability": [
   {

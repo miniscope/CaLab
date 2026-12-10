@@ -1,7 +1,7 @@
 //! The port against the CaBaNA framework, the reference for its methods:
 //! `tests/fixtures/framework.json` is written by the framework's
 //! `scripts/export_calab_fixture.py` (repo, branch and commit in its `source`).
-//! It holds framework defaults the port mirrors and seeded split-half
+//! It holds the framework defaults the port mirrors (place, auROC, PETH) and seeded split-half
 //! stability cases with the framework's rate maps and correlations.
 
 use calab_cabana::kernels::grid::Arena;
@@ -37,20 +37,31 @@ fn assert_close(what: &str, got: &[f64], want: &[f64]) {
     }
 }
 
+/// Framework defaults the port does not have yet, with where they are due.
+const PENDING: [&str; 1] = [
+    // Minimum spacing of PETH bouts: the event selection of gap 13, a later PR.
+    "peth.min_gap_s",
+];
+
 #[test]
 fn defaults_match_the_framework() {
     let f = fixture();
-    let d = &f["defaults"];
-    let place = CabanaParams::default().place;
-    assert_eq!(
-        place.min_occupancy_s,
-        d["place.min_occupancy_s"].as_f64().unwrap()
-    );
-    let split = match place.stability_split {
-        StabilitySplit::FirstSecondHalf => "first_second_half",
-        StabilitySplit::Interleaved => "interleaved",
-    };
-    assert_eq!(split, d["place.stability_split"].as_str().unwrap());
+    let port = serde_json::to_value(CabanaParams::default()).unwrap();
+    for (key, want) in f["defaults"].as_object().expect("defaults") {
+        let got = key.split('.').fold(&port, |v, k| &v[k]);
+        if PENDING.contains(&key.as_str()) {
+            assert!(
+                got.is_null(),
+                "{key} is in the port now: take it off PENDING"
+            );
+            continue;
+        }
+        let same = match (got.as_f64(), want.as_f64()) {
+            (Some(g), Some(w)) => g == w,
+            _ => got == want,
+        };
+        assert!(same, "{key}: port {got}, framework {want}");
+    }
 }
 
 /// The case's frames placed at bin centres of 1 cm bins: label `-1` (no
