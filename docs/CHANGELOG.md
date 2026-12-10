@@ -7,6 +7,8 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Added
 
+- Storage: **a picture and a tab icon.** The Storage card on the CaLab landing page shows a neuron sending its calcium traces up to a cloud, and the Storage page has a cloud-upload icon in the browser tab. The card's Details say that files move to the lab server and that a first share is at most 25 GB.
+
 - Admin: **an admin of the shares project alone can review shares**. Where shares live in a Supabase project of their own, the sign-in card has a second sign-in, **Shares only**, for an admin of that project; it opens the Shares and Legacy donations tabs. Before, the dashboard needed an admin account of the community project first.
 
 - Cala: **recordings run on a frame-indexed schedule.** Every recording now gives identical results for the same settings at any speed, Max included, and on any machine: each Discover frame gets a fixed amount of work (0.15 refinement visits, the Look-back level's rate in re-read frames), handed out and applied at fixed frames, and the run waits for late work instead of dropping it, so a slower machine takes longer instead of doing less. Discover is no longer slowed to keep its visit rate up: on this schedule slowing down adds no visits. The **Repeatable** switch is gone. A Look-back level other than Off delivers its rate exactly. The run record adds `settings.schedule`, `work.per_frame`, `work.realised.waits` and `work.realised.lookback_delivered`. Live streams are unchanged: paced by the input, work dropped when the machine falls behind.
