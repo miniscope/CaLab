@@ -19,6 +19,9 @@ import {
   createMemoryDraftStore,
   createOpfsRunCopyStore,
   createMemoryRunCopyStore,
+  createMemoryExportStore,
+  createIdbExportStore,
+  exportsOverBudget,
   projectKey,
   keyName,
   type DraftStore,
@@ -1151,5 +1154,68 @@ describe('browser storage', () => {
     await c.save('k', 'r', '{}');
     expect(await c.list('k')).toEqual([]);
     await c.remove('k', 'r');
+  });
+
+  it('View results opens the export of a run that went into a zip, from browser storage', async () => {
+    const exports = createMemoryExportStore();
+    const { entries, sessions } = animal();
+    const fake = fakeRunner();
+    const store = createRoot(() =>
+      createProjectStore({
+        probe: async (s) => s.map(() => ({ info: INFO })),
+        multiRun: fake.runner,
+        version: 'test',
+        drafts: createMemoryDraftStore(),
+        exports,
+      }),
+    );
+    await store.open({ rootName: 'mouse1', entries, handle: null, sessions });
+    store.toggle(ids[0], true);
+    store.addToPlan('separate');
+    await vi.waitFor(() => expect(store.plan()).toHaveLength(1));
+    expect(await store.startPlan()).toBe(true);
+    const plan = fake.plans[0];
+    const run = await plan.openRun(0);
+    expect(run.sink.method).toBe('zip');
+    const rec = plan.sessions[0].resultsPath;
+    const at = (p: string) => (rec === '.' || rec === '' ? p : `${rec}/${p}`);
+    await run.sink.writeFile(at('cala-export.npz'), async (s) => {
+      await s.write(new Uint8Array([1, 2]));
+      await s.write(new Uint8Array([3]));
+    });
+    await run.sink.writeText(at('notes.txt'), 'not kept');
+    await plan.onProgress!({
+      run: runDoc(plan, run, 'finished'),
+      folder: run.folder,
+      sink: run.sink,
+    });
+    // Back to project: the run is in no folder the page can read, its export in browser storage.
+    await store.refresh();
+    const result = store.tableRows().find((r) => r.session.id === ids[0])!.status.current!;
+    expect(result.export_path).toBe(`${run.folder}/${at('cala-export.npz')}`);
+    const file = await store.resultFile(result);
+    expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([1, 2, 3]);
+    // Without a kept copy the error still says to pick the folder again.
+    await expect(store.resultFile({ export_path: 'runs/x/cala-export.npz' })).rejects.toThrow(
+      /pick the animal folder again/,
+    );
+  });
+
+  it('keeps the newest exports within the budget (the newest always)', async () => {
+    const recs = [
+      { id: 'a', saved: 1, size: 5 },
+      { id: 'b', saved: 3, size: 5 },
+      { id: 'c', saved: 2, size: 5 },
+    ];
+    expect(exportsOverBudget(recs, 10)).toEqual(['a']);
+    expect(exportsOverBudget(recs, 1)).toEqual(['c', 'a']);
+    const m = createMemoryExportStore(6);
+    await m.save('k', 'one', new Blob([new Uint8Array(4)]));
+    await m.save('k', 'two', new Blob([new Uint8Array(4)]));
+    expect(await m.get('k', 'one')).toBeNull();
+    expect((await m.get('k', 'two'))!.size).toBe(4);
+    const idb = createIdbExportStore(undefined);
+    await idb.save('k', 'p', new Blob([]));
+    expect(await idb.get('k', 'p')).toBeNull();
   });
 });
