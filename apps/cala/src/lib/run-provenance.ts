@@ -417,7 +417,7 @@ export interface RealisedWork {
 
 /**
  * The fixed work per Discover frame of a frame-indexed run (`work.per_frame`): every observed frame
- * earns `visit_rate` ordinary visits (the cap is the target, `visit_cap_ratio` 1) and `lookback_rate`
+ * earns `visit_rate` ordinary visits (the params' target times the field's area factor) (the cap is the target, `visit_cap_ratio` 1) and `lookback_rate`
  * look-back frames, handed out at batch ends on `visit_slots` slots and `lookback_lanes` look-back
  * workers; a visit applies `visit_apply_lag_frames` and a look-back answer
  * `lookback_apply_lag_frames` after its hand-out; a flat-field map is in force `flat_apply_lag_frames`
@@ -1071,7 +1071,12 @@ export function gatherRunRecord(src: RunRecordSources, extras: RunRecordExtras =
       pool: 1 + (pool?.workers ?? 0),
       visit_workers: src.visitWorkers(),
       per_frame: p.repeatableRun?.()
-        ? perFrameWork(runParamsNow?.params.discover.visit.target ?? null, p.lookbackRate())
+        ? perFrameWork(
+            src.trace.visitRate()?.schedule_params?.target ??
+              runParamsNow?.params.discover.visit.target ??
+              null,
+            p.lookbackRate(),
+          )
         : null,
     },
     visitRate: src.trace.visitRate(),

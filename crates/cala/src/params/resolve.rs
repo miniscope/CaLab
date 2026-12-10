@@ -196,6 +196,8 @@ pub struct SlowLoopView {
     /// Footprint smoothing σ, px.
     pub smooth_sigma_px: f64,
     pub tile_px: u32,
+    /// `input.spatial_binning`: a processed pixel covers this squared native pixels.
+    pub binning: u32,
     pub margin_px: u32,
     pub frames_per_tile: u32,
     pub reservoir_max_bytes: u64,
@@ -708,6 +710,7 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
             psf_sigma_px: psf.px,
             smooth_sigma_px: scale.px(s.smooth_sigma_um),
             tile_px: recorded_px(dis.tile_px, k),
+            binning: k,
             margin_px,
             frames_per_tile: dis.frames_per_tile,
             reservoir_max_bytes: u64::from(dis.reservoir_max_mb) << 20,

@@ -14,6 +14,7 @@ import {
   MANIFEST_FILE,
   MANIFEST_VERSION,
   discoverApps,
+  asideErrors,
   pipelineErrors,
   repoRoot,
   siteDir,
@@ -41,6 +42,7 @@ if (!Array.isArray(manifest.apps)) fail('apps is not an array');
 // dropped there silently, so fail on it here.
 for (const app of discoverApps()) {
   for (const msg of pipelineErrors(app.meta.pipeline)) fail(`apps/${app.dir}: calab.${msg}`);
+  for (const msg of asideErrors(app.meta.aside)) fail(`apps/${app.dir}: calab.${msg}`);
 }
 
 const expected = discoverApps().filter((app) => !app.hidden);

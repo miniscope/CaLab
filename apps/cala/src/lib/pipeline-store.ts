@@ -1235,6 +1235,7 @@ export function createPipelineStore(
     /** The schedule's target in force, visits per frame (null: not reported yet), and new cells per visit. */
     visitTarget: pace.visitTarget,
     visitYield: pace.visitYield,
+    visitTop: pace.visitTop,
     /** Called with the visit-rate summary as it changes and when Discover ends (the run record). */
     onVisitRate: pace.onVisitRate,
     /** The gate's target as a signal (0: full speed). */

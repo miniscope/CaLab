@@ -41,7 +41,10 @@ export const APP_ID_PATTERN = (() => {
 export const MANIFEST_FILE = 'apps.json';
 export const MANIFEST_VERSION = 1;
 
-/** Landing-page (and manifest) order: stable, then beta, then coming-soon. */
+/**
+ * Landing-page (and manifest) order: by `calab.pipeline.step` (apps without one
+ * last), then stable, beta, coming-soon within a step.
+ */
 const STATUS_ORDER = { stable: 0, beta: 1, 'coming-soon': 2 };
 
 /** Fallback when not on GitHub Actions; mirrors DEFAULT_PAGES_REPO in @calab/vite-config. */
@@ -62,19 +65,32 @@ export function siteDir(env = process.env) {
 
 /**
  * `calab.pipeline` (optional): where the app sits in the analysis chain, as
- * `{ "input": "Raw Miniscope video", "output": "cell footprints and traces", "step": 1 }`.
- * The landing page's "How the apps fit together" panel lists every released
- * app that sets it, by `step`: an optional coarse stage of use (lower is
- * earlier). Apps with equal steps are alternatives, shown together as one
- * stage; landing order holds within a stage and for apps without a step. Absent, null, or both strings empty (the
- * template's placeholder) leaves the app out of the panel.
+ * `{ "input": "Traces", "output": "spikes", "step": 2, "approach": "Automatic" }`.
+ * The landing page groups released apps into one section per `step` (the stage
+ * of analysis; its heading is in scripts/lib/landing.mjs), shows `input → output`
+ * on the card, and `approach` (optional, a word or two) as a chip that tells
+ * apps of the same stage apart. Absent, null, or input and output both empty
+ * (the template's placeholder) leaves the app out of every stage.
  */
 function pipelineOf(value) {
   if (value == null) return null;
   const input = value.input.trim();
   const output = value.output.trim();
   if (input === '' && output === '') return null;
-  return { input, output, step: typeof value.step === 'number' ? value.step : null };
+  return {
+    input,
+    output,
+    step: typeof value.step === 'number' ? value.step : null,
+    approach: typeof value.approach === 'string' ? value.approach.trim() : '',
+  };
+}
+
+/**
+ * `calab.aside` (optional, boolean): the landing page shows the app in its
+ * Data sharing panel beside the stages instead of as a card in one.
+ */
+export function asideErrors(value) {
+  return value == null || typeof value === 'boolean' ? [] : ['aside must be true or false'];
 }
 
 /** Problems with a `calab.pipeline` value; [] when it is valid or absent. */
@@ -85,7 +101,7 @@ export function pipelineErrors(value) {
   }
   const errors = [];
   for (const key of Object.keys(value)) {
-    if (!['input', 'output', 'step'].includes(key)) {
+    if (!['input', 'output', 'step', 'approach'].includes(key)) {
       errors.push(`pipeline has unknown key "${key}"`);
     }
   }
@@ -94,6 +110,9 @@ export function pipelineErrors(value) {
   }
   if (value.step != null && !(typeof value.step === 'number' && Number.isFinite(value.step))) {
     errors.push('pipeline.step must be a number (or null)');
+  }
+  if (value.approach != null && typeof value.approach !== 'string') {
+    errors.push('pipeline.approach must be a string');
   }
   if (errors.length > 0) return errors;
   const blank = ['input', 'output'].filter((k) => value[k].trim() === '');
@@ -129,12 +148,17 @@ export function discoverApps() {
           features: meta.features ?? [],
           status: meta.status ?? 'coming-soon',
           hidden: meta.hidden ?? false,
+          aside: meta.aside === true,
           screenshot: meta.screenshot ?? '',
           pipeline: pipelineErrors(meta.pipeline).length === 0 ? pipelineOf(meta.pipeline) : null,
         },
       ];
     })
-    .sort((a, b) => (STATUS_ORDER[a.status] ?? 99) - (STATUS_ORDER[b.status] ?? 99));
+    .sort(
+      (a, b) =>
+        (a.pipeline?.step ?? Infinity) - (b.pipeline?.step ?? Infinity) ||
+        (STATUS_ORDER[a.status] ?? 99) - (STATUS_ORDER[b.status] ?? 99),
+    );
 }
 
 /** Run git, returning trimmed stdout or null (no git, not a checkout, no match). */

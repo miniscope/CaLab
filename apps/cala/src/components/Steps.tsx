@@ -325,7 +325,13 @@ export function DiscoverBody(props: {
           ? {
               achieved: s.visitAchieved(),
               target,
-              text: visitRateText(s.visitMode(), s.visitSchedule(), target, s.visitYield()),
+              text: visitRateText(
+                s.visitMode(),
+                s.visitSchedule(),
+                target,
+                s.visitYield(),
+                s.visitTop() ?? undefined,
+              ),
             }
           : null,
         facts: st?.lookback ? lookbackFacts(st.lookback, st.final ?? false) : null,

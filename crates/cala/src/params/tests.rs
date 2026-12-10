@@ -950,6 +950,7 @@ fn engine_params_build_the_engines_configs() {
         e.slow_loop,
         SlowLoopConfig {
             fingerprint: e.slow_loop.fingerprint,
+            visit_reference_px: crate::discover::VISIT_REFERENCE_FIELD_PX,
             ..SlowLoopConfig::default()
         }
     );
@@ -986,6 +987,7 @@ fn default_params_are_the_engine_params_plus_the_apps_look_back() {
             joint_update: JointUpdate::All,
             merge_guard_min_sep: 0.6,
             fingerprint: e.slow_loop.fingerprint,
+            visit_reference_px: crate::discover::VISIT_REFERENCE_FIELD_PX,
             ..SlowLoopConfig::default()
         }
     );
@@ -1139,6 +1141,7 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
                     joint_update: update,
                     merge_guard_min_sep: guard,
                     fingerprint: e.slow_loop.fingerprint,
+                    visit_reference_px: crate::discover::VISIT_REFERENCE_FIELD_PX,
                     ..SlowLoopConfig::default()
                 },
                 "{layer} {fps}"
@@ -1579,6 +1582,7 @@ fn spatial_binning_divides_every_scale_and_names_its_refusal() {
     pre.discover.margin_px = Some(12);
     let mut w = resolve(&pre, ctx(300)).unwrap();
     w.recorded_frame = v.recorded_frame;
+    w.slow_loop.binning = v.slow_loop.binning;
     assert_eq!(w, v);
     // Pixel fields count pixels of the recording as saved.
     p.scales.cell_diameter_px = Some(12.0);

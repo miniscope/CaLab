@@ -16,7 +16,7 @@ import {
   type RunViewBase,
 } from './run-slot.ts';
 import { params, setParam } from './settings-store.ts';
-import { load, prepared, session } from './project-store.ts';
+import { load, prepared, session, sourceFiles } from './project-store.ts';
 import { activitySourceOf, inputLinks, sessionSeconds } from './run-file.ts';
 import {
   epochSets,
@@ -224,6 +224,7 @@ export async function startAurocRun(opts: RunOptions = {}): Promise<void> {
       frames: a.frames,
       fsHz: a.fs,
       links: inputLinks(s),
+      files: [...(sourceFiles().get(s.session) ?? [])],
     };
     let selective = 0;
     for (let i = 0; i < aurocCellCount(results); i++)
@@ -293,6 +294,7 @@ export async function openSavedAurocRun(runId: string): Promise<void> {
         frames: record.frames,
         fsHz: 0,
         links: read.run.links,
+        files: [],
       },
       started: read.run.run.created,
       savedAs: runId,

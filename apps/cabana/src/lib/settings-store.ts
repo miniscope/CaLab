@@ -53,6 +53,14 @@ export function useProjectDefaults(project: Pick<ProjectFile, 'defaults'> | null
   else setLayers({ ...emptyLayers(), project: d.params });
 }
 
+/**
+ * Use a CaBaNA session's config (`name`, null when there is none) as the loaded file's layer; the
+ * page's edits stay above it.
+ */
+export function useFolderConfig(name: string | null, layer: Record<string, unknown>): void {
+  setLayers((l) => ({ ...l, file: name ? { name, layer } : null }));
+}
+
 /** Set one value by hand. */
 export function setParam(pointer: string, value: unknown): void {
   setLayers((l) => setValue(l, pointer, value));

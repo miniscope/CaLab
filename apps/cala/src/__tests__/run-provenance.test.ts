@@ -436,6 +436,30 @@ describe('gatherRunRecord', () => {
     expect((off.work as Record<string, unknown>).per_frame).toBeNull();
   });
 
+  it("a frame-indexed run's visit_rate per frame is the target in force: the params' times the area factor", () => {
+    const tracker = new VisitRateTracker('on');
+    tracker.update({
+      now: 1000,
+      framesRead: 100,
+      observed: 100,
+      visits: 3,
+      cappedFrames: 0,
+      target: 0.0375,
+      scheduleParams: [0, 0.0375, 4, 0.2, 64, 24, 2, 1, 0.0375, 2 / 3, 0.25],
+    });
+    const trace = new RunTrace();
+    trace.noteVisitRate(tracker.summary());
+    const r = gatherRunRecord({
+      ...gatherSources(),
+      pipeline: { ...gatherSources().pipeline, repeatableRun: () => true },
+      params: () => DEFAULT_RUN,
+      slowStatus: () => null,
+      trace,
+    } as never) as Rec;
+    expect(r.work.per_frame.visit_rate).toBe(0.0375);
+    expect(r.work.visit_rate).toMatchObject({ area_factor: 0.25 });
+  });
+
   it('repeatableResult: the speed is never a cause; late libraries and a lost barrier are', () => {
     expect(repeatableResult({ slow: null, frameWorker: [] })).toEqual({
       repeatable: true,
