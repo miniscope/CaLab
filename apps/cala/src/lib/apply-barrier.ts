@@ -1,10 +1,10 @@
 /**
  * The frame-indexed schedule (`SlowInit.repeatable`, every recording, at any speed): the slow
  * worker hands out visits and look-back requests only at batch ends and applies what comes back at
- * a fixed later batch end, in the order it went out, whatever order the answers arrive in. This
- * ledger keeps what is out, holds what came back early, and says when a batch end has to wait for
- * something late. The schedule's fixed amounts are here too (`APPLY_LAG_BATCHES`, `VISIT_SLOTS`,
- * `FLAT_APPLY_LAG`).
+ * a fixed later batch end (one lag for visits, one for look-back), in the order it went out,
+ * whatever order the answers arrive in. This ledger keeps what is out, holds what came back early, and says when a batch end has to wait for
+ * something late. The schedule's fixed amounts are here too (`VISIT_APPLY_LAG_FRAMES`,
+ * `APPLY_LAG_BATCHES`, `VISIT_SLOTS`, `FLAT_APPLY_LAG`).
  *
  * Pure (no workers, no clocks), so the order rules are unit-tested on their own; `SlowRunner`
  * owns the waiting and the applying. The frame clock is the caller's: stream frames in Discover,
@@ -13,26 +13,36 @@
 import { PACE_BATCH } from './pipeline-plan.ts';
 
 /**
- * Batches between hand-out and apply. One visit slot then makes at most one visit per this many
- * batches, so `slots / (APPLY_LAG_BATCHES * PACE_BATCH)` visits per frame. A look-back worker gets
- * a request at every batch end, so this many are out on it at once (and it needs that many frame
- * buffers); it reads up to `LOOKBACK.takeMax` frames per batch.
+ * Batches between a look-back request's hand-out and the apply of its answer. A look-back worker
+ * gets a request at every batch end, so this many are out on it at once (and it needs that many
+ * frame buffers); it reads up to `LOOKBACK.takeMax` frames per batch.
  */
 export const APPLY_LAG_BATCHES = 2;
 
-/** The lag in stream frames (counted in frames, so a dropped batch does not move it). */
+/** The look-back apply lag in stream frames (counted in frames, so a dropped batch does not move it). */
 export const APPLY_LAG_FRAMES = APPLY_LAG_BATCHES * PACE_BATCH;
+
+/**
+ * Stream frames between a visit's hand-out and the apply of its result, whole batches. About the
+ * visit rate times this many visits are out at once, so at Max the frame loop waits at the
+ * barrier whenever a visit takes longer than this many frames of the loop. Longer is not free: no
+ * visit is handed out on a zone that overlaps one out, and the engine banks at most
+ * `VISIT_BANK_FRAMES` of credit (`crates/cala/src/discover/visitrate.rs`), so with too many out a
+ * 600 x 600 field makes fewer visits than the target. Counted in frames, not seconds of recording:
+ * a visit's cost does not depend on the frame rate. See
+ * tools/cala-eval/results/2026-12-09-visit-apply-lag.md.
+ */
+export const VISIT_APPLY_LAG_FRAMES = 4 * PACE_BATCH;
 
 /**
  * Visit slots of the frame-indexed schedule: fixed, so which visits are out together never depends
  * on the machine. Slot `i` posts to visit worker `i % workers`; a machine with fewer workers than
- * slots queues the rest on its workers (each answers in order), slower with the same results. Twice
- * the most visit workers a machine starts (`MAX_VISIT_WORKERS`), so the slot count never limits a
- * large machine: with `APPLY_LAG_BATCHES` they allow `VISIT_SLOTS / APPLY_LAG_FRAMES` (0.5) visits
- * per frame, above any visit target, and every worker can have a visit queued behind the one it is
- * making.
+ * slots queues the rest on its workers (each answers in order), slower with the same results. A
+ * slot makes at most one visit per `VISIT_APPLY_LAG_FRAMES`, so the slots allow 0.5 visits per
+ * frame, above any visit target. The Final settle's visit lag follows the slot count too
+ * (`settleVisitLag`).
  */
-export const VISIT_SLOTS = 8;
+export const VISIT_SLOTS = VISIT_APPLY_LAG_FRAMES / 2;
 
 /**
  * The frame-indexed schedule: frames from the end of the batch whose push made a flat-field map to
@@ -47,7 +57,7 @@ export type BarrierKind = 'visit' | 'lookback';
 
 /** One thing out, in hand-out order. */
 export interface BarrierItem<T> {
-  /** Hand-out order across both kinds (the apply order). */
+  /** Hand-out order across both kinds: what is due at one batch end applies in this order. */
   seq: number;
   /** Applied at the first batch end whose last stream frame is at or after this. */
   due: number;
@@ -69,7 +79,14 @@ export class ApplyBarrier<T> {
   /** Set by `abort`: nothing more is waited for (the run is being dropped). */
   aborted = false;
 
-  constructor(readonly lag = APPLY_LAG_FRAMES) {}
+  /**
+   * @param visitLag frames from a visit's hand-out to its apply.
+   * @param lookbackLag frames from a look-back request's hand-out to its apply.
+   */
+  constructor(
+    readonly visitLag = VISIT_APPLY_LAG_FRAMES,
+    readonly lookbackLag = APPLY_LAG_FRAMES,
+  ) {}
 
   /** Things out or held. */
   get size(): number {
@@ -79,7 +96,8 @@ export class ApplyBarrier<T> {
   /** Hand-out at the batch end whose last stream frame is `frame`; returns the item's `seq`. */
   issue(kind: BarrierKind, key: number, frame: number, id = 0): number {
     const seq = ++this.seq;
-    this.items.push({ seq, due: frame + this.lag, kind, key, id, arrived: false });
+    const due = frame + (kind === 'visit' ? this.visitLag : this.lookbackLag);
+    this.items.push({ seq, due, kind, key, id, arrived: false });
     return seq;
   }
 

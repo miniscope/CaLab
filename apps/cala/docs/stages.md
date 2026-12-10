@@ -131,16 +131,19 @@ run record ([run-record.md](run-record.md)).
   runs at the pace of its slowest consumer; the Speed control still caps it from above.
 - **Visits per frame.** The visit cap is the target (`visit_cap_ratio` 1, 0.15 visits per
   frame): each observed frame earns exactly its share, so a held or a fast run makes the same
-  visits. Visits go out on 8 fixed logical slots (`VISIT_SLOTS`), whatever the machine's
+  visits. Visits go out on 16 fixed logical slots (`VISIT_SLOTS`), whatever the machine's
   visit-worker count; slot `i` runs on worker `i % workers`, and a machine with fewer workers
   queues the rest (each worker answers in order).
 - **Look-back per frame.** At a non-Off Look-back level every Discover frame earns the level's
   rate in look-back frames, handed out on one look-back worker; none is dropped, so a run
   delivers its rate exactly (`work.realised.lookback_delivered`).
 - **Fixed apply points.** The slow worker hands out tile visits and look-back requests only at
-  batch ends and applies what comes back two batches (16 frames) later, in the order it went
-  out (`ApplyBarrier`, `src/lib/apply-barrier.ts`); it waits there for anything late, with no
-  timeout. Libraries are published at batch ends only and stamped with that batch's last
+  batch ends and applies what comes back a fixed number of frames later, in the order it went
+  out (`ApplyBarrier`, `src/lib/apply-barrier.ts`): a visit 32 frames later
+  (`VISIT_APPLY_LAG_FRAMES`), a look-back answer 16 (`APPLY_LAG_FRAMES`). It waits there for
+  anything late, with no timeout. About 0.15 x 32 visits are out at once, so a longer visit lag
+  waits less at Max, but no visit goes out on a zone that overlaps one out and the engine banks
+  little credit, so too long a lag makes fewer visits than the target. Libraries are published at batch ends only and stamped with that batch's last
   frame; the fast loop adopts each one forward-buffer-count + 1 batches after it
   (`FastLoop.adoptFrame`). The fast loop cannot start that batch before the ack of the batch
   that published the library, which the slow worker sends after the library on the same
@@ -168,10 +171,10 @@ in arrival order the next request went to whichever worker answered first, and t
 request came back with different traces; on one worker in request order, each request
 follows the same one. Its visits go out between pieces of 4 settle frames and are applied in
 hand-out order a fixed number of settle frames later, waiting there for a late one. It uses
-Discover's 8 logical visit slots: with 4 visit workers each has two, so its second visit waits
+Discover's 16 logical visit slots: with 4 visit workers each has four, so its next visit waits
 in its queue and it starts work as soon as the first is done instead of when the first is
 applied. The lag (`settleVisitLag`) is whole pieces, as many as let the slots make 1.25 x the
-settle's visit rate (16 frames with 8 slots at 0.4 visits per settle frame). When too many visits are owed, the oldest out
+settle's visit rate (32 frames with 16 slots at 0.4 visits per settle frame). When too many visits are owed, the oldest out
 is applied before the next piece instead of the first back. The pay-at-end, the last round
 and a Stop apply a round once all of it is back. The waits are counted in the settle's
 `visits.holds` / `heldMs`.

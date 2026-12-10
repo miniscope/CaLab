@@ -26,6 +26,7 @@ import {
 } from '../lib/run-provenance.ts';
 import type { StageRun } from '../lib/run-stages.ts';
 import { DEFAULT_RUN } from './params-fixtures.ts';
+import { VISIT_APPLY_LAG_FRAMES, VISIT_SLOTS } from '../lib/apply-barrier.ts';
 import { DEV_PAGE_FLAGS, KNOWN_FLAGS, urlFlags } from '../lib/page-flags.ts';
 
 /** A loosely typed JSON document, for reading the record in assertions. */
@@ -403,12 +404,13 @@ describe('gatherRunRecord', () => {
     expect(work.per_frame).toEqual({
       visit_rate: DEFAULT_RUN.params.discover.visit.target,
       visit_cap_ratio: 1,
-      visit_slots: 8,
+      visit_slots: VISIT_SLOTS,
       lookback_rate: 2,
       lookback_lanes: 1,
-      apply_lag_frames: 16,
+      visit_apply_lag_frames: VISIT_APPLY_LAG_FRAMES,
+      lookback_apply_lag_frames: 16,
       flat_apply_lag_frames: 128,
-      settle_visit_slots: 8,
+      settle_visit_slots: VISIT_SLOTS,
     });
     expect(work.realised.waits).toEqual({
       forward: { count: 12, s: 3.4 },

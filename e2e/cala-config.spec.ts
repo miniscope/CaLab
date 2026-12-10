@@ -84,7 +84,9 @@ test('Cala: a config file sets the cell diameter, and the run carries it', async
   expect(run.record.settings.schedule).toBe('frame-indexed');
   expect(run.record.settings.repeatable).toBe(true);
   expect(run.record.settings.repeatable_result.repeatable).toBe(true);
-  expect(run.record.work.per_frame.visit_slots).toBe(8);
+  expect(run.record.work.per_frame.visit_slots).toBe(16);
+  expect(run.record.work.per_frame.visit_apply_lag_frames).toBe(32);
+  expect(run.record.work.per_frame.lookback_apply_lag_frames).toBe(16);
 });
 
 /**

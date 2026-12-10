@@ -24,7 +24,12 @@
  * `RUN_RECORD_VERSION` only when an existing field changes meaning.
  */
 import { binnedSize, psfRecord, spatialBinningOf, type RunParams } from './run-params.ts';
-import { APPLY_LAG_FRAMES, FLAT_APPLY_LAG, VISIT_SLOTS } from './apply-barrier.ts';
+import {
+  APPLY_LAG_FRAMES,
+  FLAT_APPLY_LAG,
+  VISIT_APPLY_LAG_FRAMES,
+  VISIT_SLOTS,
+} from './apply-barrier.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
 import type {
   LookbackSourceCounts,
@@ -571,7 +576,8 @@ export interface RealisedWork {
  * The fixed work per Discover frame of a frame-indexed run (`work.per_frame`): every observed frame
  * earns `visit_rate` ordinary visits (the cap is the target, `visit_cap_ratio` 1) and `lookback_rate`
  * look-back frames, handed out at batch ends on `visit_slots` slots and `lookback_lanes` look-back
- * workers and applied `apply_lag_frames` later; a flat-field map is in force `flat_apply_lag_frames`
+ * workers; a visit applies `visit_apply_lag_frames` and a look-back answer
+ * `lookback_apply_lag_frames` after its hand-out; a flat-field map is in force `flat_apply_lag_frames`
  * after the batch that made it; the Final settle's visits go out on `settle_visit_slots` slots.
  * Constants of the schedule (`apply-barrier.ts`) or settings of the run, never of the machine.
  */
@@ -581,7 +587,8 @@ export interface PerFrameWork {
   visit_slots: number;
   lookback_rate: number;
   lookback_lanes: number;
-  apply_lag_frames: number;
+  visit_apply_lag_frames: number;
+  lookback_apply_lag_frames: number;
   flat_apply_lag_frames: number;
   settle_visit_slots: number;
 }
@@ -610,7 +617,8 @@ export function perFrameWork(visitRate: number | null, lookbackRate: number): Pe
     visit_slots: VISIT_SLOTS,
     lookback_rate: lookbackRate,
     lookback_lanes: 1,
-    apply_lag_frames: APPLY_LAG_FRAMES,
+    visit_apply_lag_frames: VISIT_APPLY_LAG_FRAMES,
+    lookback_apply_lag_frames: APPLY_LAG_FRAMES,
     flat_apply_lag_frames: FLAT_APPLY_LAG,
     settle_visit_slots: VISIT_SLOTS,
   };

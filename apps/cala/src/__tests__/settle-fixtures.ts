@@ -28,7 +28,8 @@ export function port<T>(deliver: (m: T) => void, rand: () => number, maxMs: numb
   };
 }
 
-const TILES = 24;
+/** Tiles of the fake: enough that the visits out at once (each blocks its tile and both neighbours) never limit the settle visit rate. */
+const TILES = 64;
 
 /**
  * Tiles in a row; every observed frame adds a slot to two of them, and a tile is due after
