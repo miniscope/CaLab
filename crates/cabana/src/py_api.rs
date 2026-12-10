@@ -432,6 +432,21 @@ impl PlaceCells {
     fn stability_p_adj<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
         PyArray1::from_slice(py, &self.0.stability_p_adj)
     }
+    /// Field ratio per cell: mean rate in the fields over mean rate outside.
+    #[getter]
+    fn field_ratio<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_ratio)
+    }
+    /// Its p-values.
+    #[getter]
+    fn field_p<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_p)
+    }
+    /// Its corrected p-values.
+    #[getter]
+    fn field_p_adj<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_p_adj)
+    }
     /// 1 for a place cell, 0 otherwise.
     #[getter]
     fn is_place<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<u8>> {

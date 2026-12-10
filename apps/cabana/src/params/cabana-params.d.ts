@@ -324,6 +324,11 @@ export interface Place {
    */
   field_threshold: number;
   /**
+   * A bin counts in the field test's map only when the animal spent at least this long in it, as in the CaBaNA framework's field metric.
+   * Unit: s.
+   */
+  field_min_occupancy_s: number;
+  /**
    * Smaller connected sets of bins are not fields.
    * Unit: cm2.
    */

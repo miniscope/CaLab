@@ -27,7 +27,7 @@ use crate::kernels::grid::{frame_labels, occupancy_frames, Arena, Grid, GridErro
 use crate::kernels::ratemap::OccupancyMap;
 use crate::kernels::smooth::Kernel;
 use crate::kernels::sums::{shifted_binned_sums, SparseTrace};
-use crate::metrics::fields::{place_fields, PlaceField};
+use crate::metrics::fields::{field_ratio, place_fields, PlaceField};
 use crate::metrics::{map_correlation, skaggs_information};
 use crate::nullplan::timescale::{min_shift, neural_time, state_time, MinShift};
 use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
@@ -46,6 +46,8 @@ pub const PLACE_ANALYSIS_ID: u32 = 1;
 pub const STAT_INFORMATION: usize = 0;
 /// Index of the map stability among the statistics of [`PlaceStatistic`].
 pub const STAT_STABILITY: usize = 1;
+/// Index of the field statistic (in-field over out-of-field rate) in the statistic's output.
+pub const STAT_FIELDS: usize = 2;
 /// Both statistics are tested on the upper tail: more information and more
 /// stable maps than chance.
 pub const TAIL: Tail = Tail::Upper;
@@ -143,8 +145,9 @@ fn labels_of(input: &PlaceInput<'_>, grid: &Grid) -> Vec<i32> {
 }
 
 /// The place statistics of a set of cells, ready to evaluate under any shift:
-/// a [`ShiftStatistic`] with information ([`STAT_INFORMATION`]) and
-/// stability ([`STAT_STABILITY`]).
+/// a [`ShiftStatistic`] with information ([`STAT_INFORMATION`]), stability
+/// ([`STAT_STABILITY`]) and the field ratio ([`STAT_FIELDS`]), the CaBaNA
+/// framework's three place-cell tests.
 #[derive(Clone, Debug)]
 pub struct PlaceStatistic {
     traces: Vec<Option<SparseTrace>>,
@@ -156,6 +159,10 @@ pub struct PlaceStatistic {
     kernel: Option<Kernel>,
     full: OccupancyMap,
     halves: [OccupancyMap; 2],
+    /// The full session's occupancy at the field test's minimum occupancy.
+    field_occ: OccupancyMap,
+    field_threshold: f64,
+    min_field_area_cm2: f64,
 }
 
 /// Working memory of [`PlaceStatistic::eval`].
@@ -165,6 +172,7 @@ pub struct PlaceScratch {
     full: Vec<f64>,
     tmp: Vec<f64>,
     rate: Vec<f64>,
+    rate_f: Vec<f64>,
     rate_a: Vec<f64>,
     rate_b: Vec<f64>,
 }
@@ -208,18 +216,22 @@ impl PlaceStatistic {
         let kernel = Kernel::gaussian(sigma_cm / grid.bin_cm);
         let occ2 = occupancy_frames(&half_labels, 2 * nb);
         let occ_full: Vec<u32> = (0..nb).map(|b| occ2[b] + occ2[nb + b]).collect();
-        let map = |frames: &[u32]| {
+        let map = |frames: &[u32], min_occupancy_s: f64| {
             OccupancyMap::new(
                 frames,
                 frame_s,
-                place.min_occupancy_s,
+                min_occupancy_s,
                 kernel.as_ref(),
                 grid.nx,
                 grid.ny,
             )
         };
-        let full = map(&occ_full);
-        let halves = [map(&occ2[..nb]), map(&occ2[nb..])];
+        let full = map(&occ_full, place.min_occupancy_s);
+        let halves = [
+            map(&occ2[..nb], place.min_occupancy_s),
+            map(&occ2[nb..], place.min_occupancy_s),
+        ];
+        let field_occ = map(&occ_full, place.field_min_occupancy_s);
         let read: Vec<Option<(SparseTrace, u64)>> =
             input.activity.chunks_exact(n).map(read_cell).collect();
         let n_clipped = read.iter().flatten().map(|(_, k)| k).sum();
@@ -232,6 +244,9 @@ impl PlaceStatistic {
             kernel,
             full,
             halves,
+            field_occ,
+            field_threshold: place.field_threshold,
+            min_field_area_cm2: place.min_field_area_cm2,
         })
     }
 
@@ -259,6 +274,17 @@ impl PlaceStatistic {
     /// for a cell with a non-finite sample).
     pub fn rate_map(&self, cell: usize) -> Vec<f64> {
         self.rate_maps(cell).0
+    }
+
+    /// The observed map of `cell` the field test reads (the full session at
+    /// the field test's minimum occupancy).
+    pub fn field_map(&self, cell: usize) -> Vec<f64> {
+        let mut s = self.scratch();
+        if self.maps(cell, 0, &mut s) {
+            s.rate_f
+        } else {
+            vec![f64::NAN; self.grid.n_bins()]
+        }
     }
 
     /// The observed maps of `cell`: the full session's and the two stability
@@ -289,6 +315,8 @@ impl PlaceStatistic {
         self.full.rate_map(&s.full, k, &mut s.tmp, &mut s.rate);
         self.halves[0].rate_map(&s.sums[..nb], k, &mut s.tmp, &mut s.rate_a);
         self.halves[1].rate_map(&s.sums[nb..], k, &mut s.tmp, &mut s.rate_b);
+        self.field_occ
+            .rate_map(&s.full, k, &mut s.tmp, &mut s.rate_f);
         true
     }
 }
@@ -301,7 +329,7 @@ impl ShiftStatistic for PlaceStatistic {
     }
 
     fn n_stats(&self) -> usize {
-        2
+        3
     }
 
     fn scratch(&self) -> PlaceScratch {
@@ -311,6 +339,7 @@ impl ShiftStatistic for PlaceStatistic {
             full: vec![0.0; nb],
             tmp: vec![0.0; nb],
             rate: vec![f64::NAN; nb],
+            rate_f: vec![f64::NAN; nb],
             rate_a: vec![0.0; nb],
             rate_b: vec![0.0; nb],
         }
@@ -320,10 +349,17 @@ impl ShiftStatistic for PlaceStatistic {
         if !self.maps(cell, shift, s) {
             out[STAT_INFORMATION] = f64::NAN;
             out[STAT_STABILITY] = f64::NAN;
+            out[STAT_FIELDS] = f64::NAN;
             return;
         }
         out[STAT_INFORMATION] = skaggs_information(&s.rate, &self.full.occupancy_s);
         out[STAT_STABILITY] = map_correlation(&s.rate_a, &s.rate_b);
+        out[STAT_FIELDS] = field_ratio(
+            &s.rate_f,
+            &self.grid,
+            self.field_threshold,
+            self.min_field_area_cm2,
+        );
     }
 }
 
@@ -377,9 +413,17 @@ pub struct PlaceResult {
     pub stability_p: Vec<f64>,
     /// Its p-value corrected across cells.
     pub stability_p_adj: Vec<f64>,
+    /// Field ratio per cell: mean rate inside the fields over mean rate
+    /// outside them; `NaN` with no field.
+    pub field_ratio: Vec<f64>,
+    /// Its p-value per cell.
+    pub field_p: Vec<f64>,
+    /// Its p-value corrected across cells.
+    pub field_p_adj: Vec<f64>,
     /// Whether each cell passes the place-cell rule.
     pub is_place: Vec<bool>,
-    /// Place fields of each cell's observed map.
+    /// Place fields of each cell's observed map at the field test's minimum
+    /// occupancy.
     pub fields: Vec<Vec<PlaceField>>,
 }
 
@@ -493,6 +537,8 @@ pub fn analyze(
     let stability_p = shuffled.p_values(STAT_STABILITY, TAIL);
     let information_p_adj = correction.across_cells(&information_p);
     let stability_p_adj = correction.across_cells(&stability_p);
+    let field_p = shuffled.p_values(STAT_FIELDS, TAIL);
+    let field_p_adj = correction.across_cells(&field_p);
     let alpha = params.inference.alpha;
     let is_place = (0..input.n_cells)
         .map(|c| {
@@ -506,7 +552,7 @@ pub fn analyze(
     let fields = (0..input.n_cells)
         .map(|c| {
             place_fields(
-                &stat.rate_map(c),
+                &stat.field_map(c),
                 stat.grid(),
                 place.field_threshold,
                 place.min_field_area_cm2,
@@ -549,6 +595,9 @@ pub fn analyze(
         stability: shuffled.observed_of(STAT_STABILITY),
         stability_p,
         stability_p_adj,
+        field_ratio: shuffled.observed_of(STAT_FIELDS),
+        field_p,
+        field_p_adj,
         is_place,
         fields,
     })
@@ -623,7 +672,7 @@ mod tests {
             let mut ri = input(&s);
             ri.activity = &rolled;
             let rstat = PlaceStatistic::new(&ri, &place, 5.0, sigma).unwrap();
-            let (mut a, mut b) = ([0.0; 2], [0.0; 2]);
+            let (mut a, mut b) = ([0.0; 3], [0.0; 3]);
             let (mut sa, mut sb) = (stat.scratch(), rstat.scratch());
             for c in 0..s.n_cells {
                 stat.eval(c, k as u32, &mut sa, &mut a);
@@ -670,7 +719,7 @@ mod tests {
         let stat = tiny(&a);
         assert_eq!(stat.occupancy().occupancy_s, vec![2.0, 1.0, 0.5, 0.5]);
         let mut s = stat.scratch();
-        let mut out = [0.0; 2];
+        let mut out = [0.0; 3];
         stat.eval(0, 0, &mut s, &mut out);
         assert!(out[STAT_INFORMATION].abs() < 1e-15, "{}", out[0]);
         stat.eval(1, 0, &mut s, &mut out);

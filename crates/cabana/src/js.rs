@@ -317,6 +317,21 @@ impl PlaceCells {
     pub fn stability_p_adj(&self) -> Vec<f64> {
         self.0.stability_p_adj.clone()
     }
+    /// Field ratio per cell: mean rate in the fields over mean rate outside.
+    #[wasm_bindgen(getter, js_name = fieldRatio)]
+    pub fn field_ratio(&self) -> Vec<f64> {
+        self.0.field_ratio.clone()
+    }
+    /// Its p-values.
+    #[wasm_bindgen(getter, js_name = fieldP)]
+    pub fn field_p(&self) -> Vec<f64> {
+        self.0.field_p.clone()
+    }
+    /// Its corrected p-values.
+    #[wasm_bindgen(getter, js_name = fieldPAdj)]
+    pub fn field_p_adj(&self) -> Vec<f64> {
+        self.0.field_p_adj.clone()
+    }
     /// 1 for a place cell, 0 otherwise.
     #[wasm_bindgen(getter, js_name = isPlace)]
     pub fn is_place(&self) -> Vec<u8> {

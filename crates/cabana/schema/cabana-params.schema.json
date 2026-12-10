@@ -85,6 +85,7 @@
         "rule": "information_and_stability",
         "correction": "none",
         "field_threshold": 0.5,
+        "field_min_occupancy_s": 0.1,
         "min_field_area_cm2": 12.5
       }
     },
@@ -695,6 +696,17 @@
           "default": 0.5,
           "x-unit": "ratio",
           "x-level": "advanced"
+        },
+        "field_min_occupancy_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Minimum occupancy for fields",
+          "description": "A bin counts in the field test's map only when the animal spent at least this long in it, as in the CaBaNA framework's field metric.",
+          "minimum": 0.0,
+          "default": 0.1,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "min_field_area_cm2": {
           "type": "number",

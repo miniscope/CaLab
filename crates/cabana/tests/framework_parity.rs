@@ -3,15 +3,15 @@
 //! `scripts/export_calab_fixture.py` (repo, branch and commit in its `source`).
 //! It holds the framework defaults the port mirrors (place, auROC, PETH, the minimum-shift rule,
 //! the corrections) and seeded cases with the framework's outputs: split-half stability (rate maps
-//! and correlations), autocorrelation times, the max-statistic correction, smoothed rate maps and
-//! held-out smoothing scores.
+//! and correlations), autocorrelation times, the max-statistic correction, smoothed rate maps,
+//! held-out smoothing scores and the place-field ratio.
 
 use calab_cabana::kernels::grid::{Arena, Grid};
 use calab_cabana::kernels::ratemap::OccupancyMap;
 use calab_cabana::kernels::smooth::Kernel;
 use calab_cabana::nullplan::timescale::{autocorrelation_time, neural_time, state_time};
 use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
-use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_STABILITY};
+use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_FIELDS, STAT_STABILITY};
 use calab_cabana::shuffle::ShiftStatistic;
 use calab_cabana::smoothing::{heldout_scores, CANDIDATES_BINS};
 use calab_cabana::stats::{max_stat_p, Tail};
@@ -45,11 +45,9 @@ fn assert_close(what: &str, got: &[f64], want: &[f64]) {
 }
 
 /// Framework defaults the port does not have yet, with where they are due.
-const PENDING: [&str; 2] = [
+const PENDING: [&str; 1] = [
     // Minimum spacing of PETH bouts: the event selection of gap 13, a later PR.
     "peth.min_gap_s",
-    // The place-field test: a later commit.
-    "place.field_min_occupancy_s",
 ];
 
 #[test]
@@ -134,7 +132,7 @@ fn split_half_stability_reproduces_the_framework() {
         let stat = PlaceStatistic::new(&input, &place, 1.0, 0.0).unwrap();
         let want_r = floats(&c["stability"]);
         let mut s = stat.scratch();
-        let mut out = [0.0; 2];
+        let mut out = [0.0; 3];
         for cell in 0..rows.len() {
             let (_, a, b) = stat.rate_maps(cell);
             assert_close(
@@ -351,4 +349,49 @@ fn heldout_smoothing_reproduces_the_framework() {
         }
     }
     assert_eq!(h.one_se() as u64, c["pick"].as_u64().unwrap());
+}
+
+/// The field ratio of each cell, unsmoothed and smoothed by one bin.
+#[test]
+fn field_ratio_reproduces_the_framework() {
+    let f = fixture();
+    let c = &f["place_session"];
+    let p = PlaceSession::read(c);
+    let centre = |l: i64, along_x: bool| {
+        let l = l as usize;
+        (if along_x { l % p.nx } else { l / p.nx }) as f64 + 0.5
+    };
+    let x: Vec<f64> = p.labels.iter().map(|&l| centre(l, true)).collect();
+    let y: Vec<f64> = p.labels.iter().map(|&l| centre(l, false)).collect();
+    let activity = p.rows.concat();
+    let input = PlaceInput {
+        activity: &activity,
+        n_cells: p.rows.len(),
+        fs_hz: p.fs,
+        x_cm: &x,
+        y_cm: &y,
+        moving: &p.moving,
+        arena: p.arena(),
+    };
+    let place = Place {
+        field_min_occupancy_s: c["field_min_occupancy_s"].as_f64().unwrap(),
+        // 1 cm bins: the framework's smallest field in bins is this many cm².
+        min_field_area_cm2: c["min_field_bins"].as_f64().unwrap(),
+        ..Place::default()
+    };
+    for (sigma, want) in c["field_ratio"].as_object().unwrap() {
+        let stat = PlaceStatistic::new(&input, &place, 1.0, sigma.parse().unwrap()).unwrap();
+        let (mut s, mut out) = (stat.scratch(), [0.0; 3]);
+        let got: Vec<f64> = (0..p.rows.len())
+            .map(|cell| {
+                stat.eval(cell, 0, &mut s, &mut out);
+                out[STAT_FIELDS]
+            })
+            .collect();
+        assert_close(
+            &format!("field ratio, sigma {sigma} bins"),
+            &got,
+            &floats(want),
+        );
+    }
 }

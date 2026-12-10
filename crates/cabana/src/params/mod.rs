@@ -316,6 +316,14 @@ pub struct Place {
         extend("x-unit" = "ratio", "x-level" = "advanced")
     )]
     pub field_threshold: f64,
+    /// A bin counts in the field test's map only when the animal spent at
+    /// least this long in it, as in the CaBaNA framework's field metric.
+    #[schemars(
+        title = "Minimum occupancy for fields",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub field_min_occupancy_s: f64,
     /// Smaller connected sets of bins are not fields.
     #[schemars(
         title = "Minimum field area",
@@ -336,6 +344,7 @@ impl Default for Place {
             rule: PlaceRule::InformationAndStability,
             correction: Correction::None,
             field_threshold: 0.5,
+            field_min_occupancy_s: 0.1,
             min_field_area_cm2: 12.5,
         }
     }
