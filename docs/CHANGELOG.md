@@ -7,6 +7,8 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Fixed
 
+- Data sharing: **the `donation` function takes no uploads.** Its `create`, `upload_url` and `finish` actions answer 410 and it can no longer sign an upload to the bucket; an upload URL it handed out used to stay valid for an hour after the donation was withdrawn. Recordings are shared from Storage. Review and lab ingest of the recordings already donated are unchanged. The function needs a redeploy; `DONATION_MAX_BYTES`, `DONATION_GLOBAL_CAP_BYTES`, `DONATION_MAX_OPEN_PER_USER` and the `DONATION_NOTIFY_*` secrets are no longer read.
+
 - Cala: **View results opens runs that downloaded as a zip** (Safari, Firefox): the export of such a run is also kept in browser storage (newest first, up to 2 GB over every project).
 
 ## [2.26.0] - 2026-12-10
