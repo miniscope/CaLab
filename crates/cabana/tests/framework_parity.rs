@@ -1,13 +1,16 @@
 //! The port against the CaBaNA framework, the reference for its methods:
 //! `tests/fixtures/framework.json` is written by the framework's
 //! `scripts/export_calab_fixture.py` (repo, branch and commit in its `source`).
-//! It holds the framework defaults the port mirrors (place, auROC, PETH) and seeded split-half
-//! stability cases with the framework's rate maps and correlations.
+//! It holds the framework defaults the port mirrors (place, auROC, PETH, the minimum-shift rule,
+//! the corrections) and seeded cases with the framework's outputs: split-half stability (rate maps
+//! and correlations), autocorrelation times (checked once the port has them), and the max-statistic
+//! correction.
 
 use calab_cabana::kernels::grid::Arena;
 use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
 use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_STABILITY};
 use calab_cabana::shuffle::ShiftStatistic;
+use calab_cabana::stats::{max_stat_p, Tail};
 use serde_json::Value;
 
 fn fixture() -> Value {
@@ -38,9 +41,15 @@ fn assert_close(what: &str, got: &[f64], want: &[f64]) {
 }
 
 /// Framework defaults the port does not have yet, with where they are due.
-const PENDING: [&str; 1] = [
+const PENDING: [&str; 6] = [
     // Minimum spacing of PETH bouts: the event selection of gap 13, a later PR.
     "peth.min_gap_s",
+    // The smallest-shift rule and the per-analysis corrections: the next commit.
+    "null.min_shift_multiple",
+    "null.min_shift_floor_s",
+    "null.min_shift_max_fraction",
+    "place.correction",
+    "auroc.correction",
 ];
 
 #[test]
@@ -143,6 +152,28 @@ fn split_half_stability_reproduces_the_framework() {
                 &format!("{name}: stability of cell {cell}"),
                 &[out[STAT_STABILITY]],
                 &[want_r[cell]],
+            );
+        }
+    }
+}
+
+#[test]
+fn max_stat_reproduces_the_framework() {
+    let f = fixture();
+    for case in f["max_stat"].as_array().expect("cases") {
+        let tail = match case["tail"].as_str().unwrap() {
+            "upper" => Tail::Upper,
+            "two" => Tail::Two,
+            t => panic!("tail {t}"),
+        };
+        for (c, cell) in case["null"].as_array().unwrap().iter().enumerate() {
+            let nulls: Vec<Vec<f64>> = cell.as_array().unwrap().iter().map(floats).collect();
+            let refs: Vec<&[f64]> = nulls.iter().map(Vec::as_slice).collect();
+            let got = max_stat_p(&refs, &floats(&case["p"][c]), tail);
+            assert_close(
+                &format!("{tail:?} tail, cell {c}"),
+                &got,
+                &floats(&case["p_adj"][c]),
             );
         }
     }
