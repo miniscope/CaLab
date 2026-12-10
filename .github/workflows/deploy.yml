@@ -315,8 +315,10 @@ jobs:
       - name: Build site
         run: npm run build:e2e
 
-      # Browser binaries are cached by Playwright version; the OS packages
-      # the browser needs are installed every run (`--with-deps`), cache or not.
+      # Browser binaries are cached by Playwright version; the OS packages the
+      # browser needs are not cached. The install step installs both, cache or
+      # not, and retries an attempt that fails or stalls
+      # (scripts/install-playwright-browser.sh).
       - name: Cache Playwright browsers
         uses: actions/cache@v6
         with:
@@ -326,7 +328,7 @@ jobs:
             ${{ runner.os }}-playwright-${{ matrix.browser }}-
 
       - name: Install ${{ matrix.browser }}
-        run: npx playwright install --with-deps ${{ matrix.browser }}
+        run: ./scripts/install-playwright-browser.sh ${{ matrix.browser }}
 
       - name: Type check (e2e)
         run: npm run typecheck:e2e
