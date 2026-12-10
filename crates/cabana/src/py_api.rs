@@ -498,6 +498,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(place_analysis_id, m)?)?;
     crate::py_auroc::register(m)?;
     crate::py_peth::register(m)?;
+    crate::py_qc::register(m)?;
     m.add("__version__", crate::CABANA_VERSION)?;
     Ok(())
 }

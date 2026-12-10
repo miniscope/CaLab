@@ -11,8 +11,9 @@
 //! * [`params`]: the run parameters and their JSON Schema.
 //! * [`preprocess`]: behaviour onto the neural frame clock: alignment, gaps,
 //!   smoothing, speed, arena units, grid bins and masks.
-//! * [`qc`]: quality checks of the tracked position: lost samples, gaps, jumps,
-//!   speed outliers, dropped camera frames.
+//! * [`qc`]: quality checks of the tracked position (lost samples, gaps, jumps,
+//!   speed outliers, dropped camera frames) and of the recording clocks
+//!   ([`qc::timing`]).
 //! * [`kernels`]: the arena grid, shifted binned sums, occupancy and rate
 //!   maps, smoothing, connected components, folds.
 //! * [`shuffle`]: the streaming shuffle engine of shift nulls.
@@ -64,6 +65,8 @@ mod js_peth;
 #[cfg(feature = "jsbindings")]
 mod js_preprocess;
 #[cfg(feature = "jsbindings")]
+mod js_qc;
+#[cfg(feature = "jsbindings")]
 mod js_util;
 
 #[cfg(feature = "pybindings")]
@@ -72,3 +75,5 @@ pub mod py_api;
 mod py_auroc;
 #[cfg(feature = "pybindings")]
 mod py_peth;
+#[cfg(feature = "pybindings")]
+mod py_qc;
