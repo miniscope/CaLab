@@ -166,6 +166,14 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                   <td>{fmtP(r().stabilityP[cell()])}</td>
                   <td>{fmtP(r().stabilityPAdj[cell()])}</td>
                 </tr>
+                <tr>
+                  <th title="Mean rate inside the place fields over the mean rate outside them. Tested against the shift null.">
+                    Field ratio (inside over outside the fields)
+                  </th>
+                  <td>{fmt(r().fieldRatio[cell()])}</td>
+                  <td>{fmtP(r().fieldP[cell()])}</td>
+                  <td>{fmtP(r().fieldPAdj[cell()])}</td>
+                </tr>
               </tbody>
             </table>
             <Show when={fieldsOf(r(), cell()).length > 0} fallback={<p>No place field.</p>}>

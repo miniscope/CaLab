@@ -38,6 +38,7 @@ export interface PlaceRecord {
   min_shift_s: number;
   min_shift_note: string;
   sigma_cm: number;
+  smooth_note: string;
   bin_cm: number;
   activity_source: string;
   cells: number;
@@ -72,6 +73,7 @@ export function placeRecord(r: PlaceResults, input: RecordInput): PlaceRecord {
     min_shift_s: r.minShiftS,
     min_shift_note: r.minShiftNote,
     sigma_cm: r.sigmaCm,
+    smooth_note: r.smoothNote,
     bin_cm: r.binCm,
     activity_source: input.inputs.activitySource,
     cells: input.inputs.cells,

@@ -17,6 +17,8 @@ export interface PlaceSummary {
   informationSignificant: number;
   /** Cells whose corrected stability p-value is below `alpha`. */
   stabilitySignificant: number;
+  /** Cells whose corrected field-test p-value is below `alpha`. */
+  fieldSignificant: number;
   /** Cells with a non-finite statistic (never called). */
   notTested: number;
 }
@@ -27,12 +29,14 @@ export function summarize(r: PlaceResults, alpha: number): PlaceSummary {
   let withFields = 0;
   let infoSig = 0;
   let stabSig = 0;
+  let fieldSig = 0;
   let notTested = 0;
   for (let c = 0; c < cellCount(r); c++) {
     if (r.isPlace[c]) placeCells++;
     if (r.nFields[c] > 0) withFields++;
     if (r.informationPAdj[c] < alpha) infoSig++;
     if (r.stabilityPAdj[c] < alpha) stabSig++;
+    if (r.fieldPAdj[c] < alpha) fieldSig++;
     if (!Number.isFinite(r.information[c])) notTested++;
   }
   return {
@@ -41,6 +45,7 @@ export function summarize(r: PlaceResults, alpha: number): PlaceSummary {
     withFields,
     informationSignificant: infoSig,
     stabilitySignificant: stabSig,
+    fieldSignificant: fieldSig,
     notTested,
   };
 }

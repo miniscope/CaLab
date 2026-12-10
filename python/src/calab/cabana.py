@@ -70,8 +70,9 @@ def resolve_params(params: dict[str, Any] | None = None) -> dict[str, Any]:
 class PlaceResult:
     """The place-cell results of one session: one entry per cell, in the row order of the activity."""
 
-    #: Smoothing width used, cm.
+    #: Smoothing width used, cm, and one line on how it was set.
     sigma_cm: float
+    smooth_note: str
     #: Smallest shift of the null plan, frames, and in seconds with the reason it was chosen.
     min_shift_frames: int
     min_shift_s: float
@@ -87,6 +88,11 @@ class PlaceResult:
     stability: F64
     stability_p: F64
     stability_p_adj: F64
+    #: Field test: mean rate inside the place fields over the mean rate outside them (NaN without a
+    #: field); its p-values and corrected p-values.
+    field_ratio: F64
+    field_p: F64
+    field_p_adj: F64
     #: 1 for a place cell, 0 otherwise.
     is_place: NDArray[np.uint8]
     n_fields: NDArray[np.uint32]
@@ -143,6 +149,7 @@ def place_cells(
     )
     return PlaceResult(
         sigma_cm=r.sigma_cm,
+        smooth_note=r.smooth_note,
         min_shift_frames=r.min_shift_frames,
         min_shift_s=r.min_shift_s,
         min_shift_note=r.min_shift_note,
@@ -154,6 +161,9 @@ def place_cells(
         stability=r.stability,
         stability_p=r.stability_p,
         stability_p_adj=r.stability_p_adj,
+        field_ratio=r.field_ratio,
+        field_p=r.field_p,
+        field_p_adj=r.field_p_adj,
         is_place=r.is_place,
         n_fields=r.n_fields,
         bin_cm=r.bin_cm,
@@ -503,6 +513,9 @@ class PlaceRun:
                 "stability": float(p.stability[i]),
                 "stability_p": float(p.stability_p[i]),
                 "stability_p_adj": float(p.stability_p_adj[i]),
+                "field_ratio": float(p.field_ratio[i]),
+                "field_p": float(p.field_p[i]),
+                "field_p_adj": float(p.field_p_adj[i]),
                 "n_fields": int(p.n_fields[i]),
                 "is_place": bool(p.is_place[i]),
             }
@@ -578,6 +591,7 @@ def analyze_session(
         "min_shift_s": result.min_shift_s,
         "min_shift_note": result.min_shift_note,
         "sigma_cm": result.sigma_cm,
+        "smooth_note": result.smooth_note,
         "activity_source": session.activity_source,
         "cells": int(act.shape[0]),
         "cells_nonfinite": result.cells_nonfinite,
@@ -613,6 +627,9 @@ def write_results(project: Project, run: PlaceRun) -> Path:
         stability=p.stability,
         stability_p=p.stability_p,
         stability_p_adj=p.stability_p_adj,
+        field_ratio=p.field_ratio,
+        field_p=p.field_p,
+        field_p_adj=p.field_p_adj,
         is_place=p.is_place,
         n_fields=p.n_fields,
         rate_maps=p.rate_maps,

@@ -94,12 +94,14 @@
       },
       "place": {
         "min_occupancy_s": 0.05,
+        "smooth_rule": "held_out",
         "smooth_sigma_cm": 3,
         "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
         "correction": "none",
         "field_threshold": 0.5,
+        "field_min_occupancy_s": 0.1,
         "min_field_area_cm2": 12.5
       },
       "auroc": {
@@ -188,12 +190,14 @@
       },
       "place": {
         "min_occupancy_s": 0.05,
+        "smooth_rule": "held_out",
         "smooth_sigma_cm": 3,
         "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
         "correction": "none",
         "field_threshold": 0.5,
+        "field_min_occupancy_s": 0.1,
         "min_field_area_cm2": 12.5
       },
       "auroc": {
@@ -257,6 +261,7 @@
     "min_shift_s": 5,
     "min_shift_note": "5 s: 3 × the longer autocorrelation time (neural 0.033 s, behavior 0.552 s), raised to the 5 s floor",
     "sigma_cm": 3,
+    "smooth_note": "3 cm (1 bins): the smallest of 0 to 4 bins within one standard error of the best held-out score (1.5 bins), 5 blocks",
     "bin_cm": 3,
     "activity_source": "cadecon",
     "cells": 24,
