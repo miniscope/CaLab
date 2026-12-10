@@ -171,6 +171,11 @@ traces, meta = calab.load_minian("minian_output/", fs=30.0)
 
 Requires `pip install calab[loaders]`.
 
+`load_minian` reads a Zarr directory and accepts only numeric or boolean arrays stored with
+standard lossless compression (Blosc, Zstd, Zlib, GZip, LZ4, BZ2, LZMA; delta and shuffle filters),
+which covers what Minian writes (Blosc). It raises `ValueError` for anything else, such as object arrays or the
+pickle codec, because those could run code from a folder you did not write.
+
 ### Saving for CaTune
 
 ```python

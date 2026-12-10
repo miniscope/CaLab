@@ -70,6 +70,8 @@ Override the trace key if needed:
 traces, meta = calab.load_minian("minian_output/", trace_key="C", fs=30.0)
 ```
 
+The loader accepts only numeric or boolean arrays stored with standard lossless compression (Blosc, Zstd, Zlib, GZip, LZ4, BZ2, LZMA; delta and shuffle filters), which covers what Minian writes (Blosc). Anything else, such as object arrays or the pickle codec, raises `ValueError` before any data is decoded: a Zarr folder chooses its own decoders, and some of them run code from the data.
+
 ## Metadata dict
 
 Both loaders return a metadata dict with the same structure:

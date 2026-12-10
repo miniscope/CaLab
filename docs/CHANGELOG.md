@@ -7,6 +7,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Fixed
 
+- Python: **`load_minian` refuses Zarr folders that could run code.** A Zarr folder names the codecs that decode it, and zarr's pickle codec runs code taken from the data, so a folder from someone else could execute code in `calab.load_minian` or `calab convert --format minian` (with older numcodecs releases, or with the pickle switch of newer ones turned on). The loader now reads only numeric or boolean arrays stored with blosc, zstd, zlib, gzip, lz4, bz2 or lzma compression and the delta and shuffle filters, and raises `ValueError` naming the dtype or codec for anything else, before it decodes any data. The path must be a directory. Minian's own output (Blosc) loads as before.
 - Cala: **View results opens runs that downloaded as a zip** (Safari, Firefox): the export of such a run is also kept in browser storage (newest first, up to 2 GB over every project).
 
 ## [2.26.0] - 2026-12-10
