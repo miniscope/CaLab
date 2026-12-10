@@ -15,7 +15,6 @@ import {
   type StageName,
 } from '../lib/run-stages.ts';
 import { StepClock } from '../lib/step-view.ts';
-import { visitHoldText } from '../lib/visit-rate.ts';
 import type { HistoryUi } from './HistoryPanel.tsx';
 import { FACTORS_LIVE_NOTE } from '../lib/factor-run.ts';
 import { SidePanel } from './SidePanel.tsx';
@@ -66,7 +65,7 @@ export interface RunPanelProps {
  * status, its button and the hints), then the time strip (convergence, speed and work on one
  * time axis). Extract follows Discover only if "Extract after Discover" is on (the default).
  * The run's buttons and the export are on the run rail; what the run was asked to do is in the
- * Settings tab; the Speed control and the workers are in the Compute tab.
+ * Settings tab; the workers are in the Compute tab.
  */
 export function RunPanel(props: RunPanelProps): JSX.Element {
   const s = () => props.pipeline;
@@ -220,9 +219,6 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
   };
 
   const shown = () => props.visible !== false;
-  /** Discover runs held below the user's speed by the visit rate (its note is a warning). */
-  const visitHeld = () =>
-    s().visitMode() === 'on' && visitHoldText(s().visitHold(), s().paceTarget()) !== null;
 
   return (
     <SidePanel id="run" title="Run" class="cala-run cala-run--tab">
@@ -280,7 +276,6 @@ export function RunPanel(props: RunPanelProps): JSX.Element {
             step={step('discover')}
             facts={discoverFacts()}
             seconds={seconds('discover')}
-            warn={visitHeld()}
             body={
               <DiscoverBody pipeline={s()} cells={c()} step={step('discover')} fps={props.fps} />
             }

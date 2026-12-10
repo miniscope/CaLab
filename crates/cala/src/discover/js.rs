@@ -252,10 +252,21 @@ impl JsSlowLoop {
 
     /// Run the Discover visit cap from the params' schedule
     /// (`discover.visit`: fixed or Auto, and its target). Without this call
-    /// there is no schedule.
+    /// there is no schedule. `cap_at_target`: the cap is the target in force
+    /// (cap ratio 1, as `qc_eval` runs it), for a driver that delivers every
+    /// visit the credit allows (the app's frame-indexed schedule of a
+    /// recording); otherwise the schedule's own ratio (4/3, a live stream).
     #[wasm_bindgen(js_name = setVisitSchedule)]
-    pub fn set_visit_schedule(&mut self) {
-        self.inner.set_visit_schedule(self.visit);
+    pub fn set_visit_schedule(&mut self, cap_at_target: bool) {
+        let s = if cap_at_target {
+            VisitSchedule {
+                cap_ratio: 1.0,
+                ..self.visit
+            }
+        } else {
+            self.visit
+        };
+        self.inner.set_visit_schedule(s);
     }
 
     /// The schedule in force (empty: none): `[auto, target, steps,

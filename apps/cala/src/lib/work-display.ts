@@ -6,7 +6,6 @@
  * Every range is fixed (no auto-scaling): the work plot runs 0 to the number of workers, the
  * speed plot over the Speed track's 10 to 500 fps log scale, the squares 0 to 100 %.
  */
-import { SPEED_SCALE } from './speed-track.ts';
 import {
   FAST_STAGE_NAMES,
   IDLE_COLOR,
@@ -28,31 +27,14 @@ export { IDLE_COLOR, KIND_COLOR };
 /** Where the Final settle segment sits: a fixed quarter of the strip's width (PI decision Q8). */
 export const FINAL_SEGMENT_SHARE = 0.25;
 
+/** The speed plots' fixed range: 10 to 500 fps on a log scale, the same on every machine. */
+export const SPEED_SCALE = { lo: 10, hi: 500 } as const;
+
 /** Position 0..1 of `fps` on the log scale (clamped; 0 or less sits at the bottom). */
 export function speedPos(fps: number, scale: { lo: number; hi: number } = SPEED_SCALE): number {
   if (!(fps > scale.lo)) return 0;
   if (fps >= scale.hi) return 1;
   return Math.log(fps / scale.lo) / Math.log(scale.hi / scale.lo);
-}
-
-/**
- * A speed curve's plan as one step line over a strip segment: `plan` is `planLine`'s `{ x, fps }`
- * (x a share 0..1 of the segment, fps 0 for Max, which sits at the top), `yTop` and `yBot` the
- * speed plot's rows. Steps draw flat with a vertical jump between them.
- */
-export function planPath(
-  plan: readonly { x: number; fps: number }[],
-  seg: { x0: number; x1: number },
-  yTop: number,
-  yBot: number,
-): string {
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (const p of plan) {
-    xs.push(seg.x0 + (seg.x1 - seg.x0) * p.x);
-    ys.push(yBot - (yBot - yTop) * speedPos(p.fps > 0 ? p.fps : Infinity));
-  }
-  return linePath(xs, ys);
 }
 
 /** A kind's share in a row's shares or totals (an absent side kind: 0). */

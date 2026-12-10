@@ -389,14 +389,10 @@ describe('App', () => {
     expect(root.querySelectorAll('.cala-flow-arrow')).toHaveLength(2);
     expect(root.querySelector('[data-testid="work-per-frame"]')).toBeNull();
     expect(
-      root.querySelector('[data-testid="params-advanced"] [data-testid="setup-speed"]'),
+      root.querySelector('[data-testid="params-advanced"] [data-testid="params-playback"]'),
     ).not.toBeNull();
-    // Repeatable sits under Speed, off by default (the schema's default), with its note.
-    const repeatable = root.querySelector<HTMLInputElement>('[data-testid="repeatable-toggle"]');
-    expect(repeatable?.checked).toBe(false);
-    expect(root.querySelector('[data-testid="repeatable-note"]')?.textContent).toContain(
-      'No effect at Max',
-    );
+    // A recording always runs on the frame-indexed schedule: there is no Repeatable switch.
+    expect(root.querySelector('[data-testid="repeatable-toggle"]')).toBeNull();
     // Run opens the run page, which starts at once.
     run(root);
     await vi.waitFor(() => expect(fake.startPipeline).toHaveBeenCalledTimes(1));

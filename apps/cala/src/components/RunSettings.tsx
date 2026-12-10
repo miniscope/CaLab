@@ -1,6 +1,6 @@
 /**
  * The run's settings. The setup page (`SetupSettings`) edits them before Run: one schema-rendered
- * form per section (`SettingsForm`), Spatial binning, Repeatable and config files; the microscope
+ * form per section (`SettingsForm`), Spatial binning and config files; the microscope
  * and cell size card is `MicroscopeCard`. The Run tab shows what the run started with, read-only
  * (`SettingsSummary`): one line of chips that opens to each value asked for and where it came from.
  */
@@ -351,45 +351,6 @@ export function FpsOverrideField(props: {
   );
 }
 
-const REPEATABLE = '/compute/repeatable';
-
-/**
- * Repeatable (`compute.repeatable`, off by default), rendered from the schema under the Speed
- * block: saved and loaded with config files and project defaults like every other field.
- */
-export function RepeatableField(props: { pipeline: PipelineStore; live?: boolean }): JSX.Element {
-  const params = () => props.pipeline.params;
-  return (
-    <section class="cala-sheet__slot" aria-label="Repeatable runs" data-slot="repeatable">
-      <ParamForm
-        schema={PARAMS_SCHEMA}
-        level="main"
-        value={(ptr) => params().value(ptr)}
-        source={(ptr) => params().source(ptr)}
-        onChange={(ptr, v) => params().set(ptr, v)}
-        onReset={(ptr) => params().reset(ptr)}
-        include={(f) => f.pointer === REPEATABLE}
-        groupTitles={{ compute: 'Repeatable runs' }}
-        extras={(f) =>
-          f.pointer === REPEATABLE
-            ? {
-                testid: 'repeatable-toggle',
-                disabled: props.live ? 'A live stream is never repeatable.' : null,
-                note: (
-                  <span data-testid="repeatable-note">
-                    Identical results run to run at a target speed. The Final settle can be
-                    noticeably slower on long recordings. No effect at Max or on a live stream.
-                  </span>
-                ),
-              }
-            : undefined
-        }
-        testid="params-repeatable"
-      />
-    </section>
-  );
-}
-
 const SPATIAL_BINNING = '/input/spatial_binning';
 
 /**
@@ -468,6 +429,45 @@ export function SpatialBinningField(props: {
             : undefined
         }
         testid="params-spatial-binning"
+      />
+    </section>
+  );
+}
+
+const PLAYBACK = '/compute/playback';
+
+/**
+ * The playback speed (`compute.playback`): play a recording at 1×, 2× or 4× its frame rate to
+ * watch a run as it goes (training, demos); Off, the default, runs at full speed. It paces the
+ * frames read only, so a recording's results are the same at any playback speed.
+ */
+export function PlaybackField(props: { pipeline: PipelineStore }): JSX.Element {
+  const params = () => props.pipeline.params;
+  return (
+    <section class="cala-sheet__slot" aria-label="Playback speed" data-slot="playback">
+      <ParamForm
+        schema={PARAMS_SCHEMA}
+        level="advanced"
+        value={(ptr) => params().value(ptr)}
+        source={(ptr) => params().source(ptr)}
+        onChange={(ptr, v) => params().set(ptr, v)}
+        onReset={(ptr) => params().reset(ptr)}
+        include={(f) => f.pointer === PLAYBACK}
+        groupTitles={{ compute: 'Playback' }}
+        extras={(f) =>
+          f.pointer === PLAYBACK
+            ? {
+                testid: 'playback-speed',
+                note: (
+                  <span data-testid="playback-note">
+                    Watch a run at the recording's own pace or a multiple of it. Results are the
+                    same at any playback speed; Off runs as fast as the machine goes.
+                  </span>
+                ),
+              }
+            : undefined
+        }
+        testid="params-playback"
       />
     </section>
   );

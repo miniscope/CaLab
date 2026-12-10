@@ -76,6 +76,40 @@ describe('ForwardPool (the dropping policy)', () => {
   });
 });
 
+describe('ForwardPool (the waiting policy)', () => {
+  it('room is null while a buffer is free; else it waits for a release, oldest first, and counts', async () => {
+    let t = 0;
+    const pool = new ForwardPool(1, 10, () => t);
+    expect(pool.room()).toBeNull();
+    const a = pool.acquire(8)!;
+    const order: string[] = [];
+    const w1 = pool.room()!.then(() => order.push('w1'));
+    const w2 = pool.room()!.then(() => order.push('w2'));
+    t = 40;
+    pool.release(a);
+    await w1;
+    expect(order).toEqual(['w1']);
+    // The first waiter took the buffer: the second still waits.
+    pool.acquire(8);
+    t = 100;
+    pool.release(null);
+    await w2;
+    expect(order).toEqual(['w1', 'w2']);
+    expect(pool.waits).toBe(2);
+    expect(pool.waitMs).toBe(40 + 100);
+    expect(pool.droppedFrames).toBe(0);
+  });
+
+  it('releaseWaits resolves every wait, and later calls do not wait', async () => {
+    const pool = new ForwardPool(1, 10, () => 0);
+    pool.acquire(8);
+    const w = pool.room()!;
+    pool.releaseWaits();
+    await w;
+    expect(pool.room()).toBeNull();
+  });
+});
+
 describe('TraceHistory', () => {
   it('keeps the last `capacity` frames per cell, oldest first', () => {
     const h = new TraceHistory(5);

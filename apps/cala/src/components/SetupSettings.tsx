@@ -2,32 +2,27 @@
 import { createMemo, Show, type JSX } from 'solid-js';
 import { Meter, SettingsSection } from '@calab/ui';
 import { schemaFields } from '@calab/core';
-import type { CellStore } from '../lib/cell-store.ts';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import { sectionOfBlock, type StagePlan } from '../lib/setup-view.ts';
 import {
   ConfigBar,
+  PlaybackField,
   SpatialBinningField,
-  RepeatableField,
   SettingsForm,
   SheetSlot,
   type ProjectParams,
 } from './RunSettings.tsx';
 import { MicroscopeCard } from './MicroscopeCard.tsx';
 import { FINAL_SETTLE_LEVELS } from '../lib/settle.ts';
-import { SpeedControl } from './SpeedControl.tsx';
 import { SeedPicker, type SeedPickerSource } from './SeedPicker.tsx';
 
 export interface SetupSettingsProps {
   pipeline: PipelineStore;
-  cells: CellStore;
   /** Saving the values into the open project (absent: none can be saved). */
   projectParams?: ProjectParams;
   /** Width of the sessions' frames, px (0: unknown or not the same in all); the optics' binning may follow it. */
   frameWidth: number;
-  /** Frame rate of the sessions, Hz (0: unknown or not the same in all). */
-  fps: number;
   /** The project is a live stream. */
   live?: boolean;
   /** The stages a run started now would have. */
@@ -53,11 +48,11 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
   };
   /** How many values of each section are not at their default. */
   const changed = createMemo(() => {
-    const n = { scope: 0, run: 0, speed: 0, advanced: 0, binning: 0 };
+    const n = { scope: 0, run: 0, playback: 0, advanced: 0, binning: 0 };
     for (const ptr of Object.keys(props.pipeline.params.sources())) {
       const f = FIELDS.get(ptr);
       if (!f) continue;
-      if (f.block === 'compute') n.speed++;
+      if (f.block === 'compute') n.playback++;
       else if (ptr === SPATIAL_BINNING) n.binning++;
       else if (f.level === 'advanced') n.advanced++;
       else if (f.level === 'main') n[sectionOfBlock(f.block)]++;
@@ -208,25 +203,16 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
         summary={
           props.live
             ? 'Resolution, detection and merging'
-            : 'Speed, resolution, repeatability, detection and merging'
+            : 'Resolution, playback speed, detection and merging'
         }
-        changed={changed().advanced + changed().binning + (props.live ? 0 : changed().speed)}
+        changed={changed().advanced + changed().binning + (props.live ? 0 : changed().playback)}
         collapsible
         testid="params-advanced"
       >
-        <Show when={!props.live}>
-          <section class="cala-setup__speed" aria-label="Speed" data-testid="setup-speed">
-            <SpeedControl
-              pipeline={props.pipeline}
-              cells={props.cells}
-              live={props.live}
-              fps={props.fps}
-              setup={true}
-            />
-          </section>
-          <RepeatableField pipeline={props.pipeline} live={props.live} />
-        </Show>
         <SpatialBinningField pipeline={props.pipeline} frameWidth={props.frameWidth} />
+        <Show when={!props.live}>
+          <PlaybackField pipeline={props.pipeline} />
+        </Show>
         {form('advanced', 'params-advanced-form')}
       </SettingsSection>
     </section>

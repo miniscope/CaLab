@@ -22,8 +22,10 @@
  *   Discover), and stops once Discover has settled (the final library); it samples the look-back
  *   counters (`__cala.lookback()`) and fails unless frames were re-read and the
  *   settle pass fed its whole plan (or was stopped). `--toggle`: first load a config file with
- *   `lookback.enabled` false (the Look-back level Off), so picking Standard turns it on. `--extract`:
- *   then press Extract once and wait for it.
+ *   `lookback.enabled` false (the Look-back level Off), so picking Standard turns it on. `--extract`
+ *   (with `--single`, at any Look-back level): once Discover has settled, press Extract once and wait
+ *   for it. Every `--single` run writes the QC it ends with as `<tag>-cellqc.json` (`saveQc`), on
+ *   Extract's basis after `--extract`.
  *   `--csettle`, `--csettle-yield N`, `--csrate R`, `--csettle-off` and `--needfirst` add
  *   `&csettle`, `&csettle=yieldN`, `&csrate=R`, `&csettle=0` and `&needfirst`: the app records
  *   them and they change nothing (they set older builds' Background settle; kept so old command
@@ -64,7 +66,9 @@
  *   names need a WASM build that keeps its name section: add `-g` to the `wasm-opt` list in
  *   `crates/cala/Cargo.toml` locally and rebuild; release builds strip it.
  *   At Extract's end every run logs `EXTRACT_INFO` (seconds, cells, route) and writes the final
- *   library (`<tag>-library.bin`) and the motion and flicker record (`<tag>-record.json`).
+ *   library (`<tag>-library.bin`) and the motion and flicker record (`<tag>-record.json`). Every
+ *   run writes its run record at the end (`<tag>-runrecord.json`, as `__cala.runRecord()` gives
+ *   it), and `--detlog` saves the determinism log at Look-back Off too, once the Final settle ends.
  *
  * Opens `<folder>` through the folder input with `?debug`. With `--single` it is one recording
  * folder. Otherwise (`--project`, the default) it is a parent of several session folders: the
@@ -237,8 +241,8 @@ if (burners.length) L(`BURN ${burners.length} nice ${burnNice}`);
 process.on('exit', () => burners.forEach((b) => b.kill()));
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
 await page.addInitScript(() => {
-  // The Speed block saves its target and cap in the browser and applies them at page load: a
-  // measurement run takes its speed from the URL (`--pacefps`, `--csrate`) only.
+  // Builds with a Speed block save its target and cap in the browser and apply them at page load:
+  // a measurement run takes its speed from the URL (`--pacefps`, `--csrate`) or `--params` only.
   try {
     localStorage.removeItem('cala.speed.v1');
   } catch {
@@ -677,7 +681,8 @@ await page.evaluate((withRelease) => {
         p.lastFrameAt = now;
       }
       p.frames = n;
-      // The Discover visit rate's hold (null: not held), its time and lowest value.
+      // The Discover visit rate's hold, in builds that have one (null: not held), its time and
+      // lowest value.
       const hold = c.pipeline.visitHold?.() ?? null;
       if (hold !== null) {
         p.heldMs = (p.heldMs ?? 0) + 100;
@@ -943,6 +948,50 @@ async function saveExtractDigest(kind) {
   if (d) writeFileSync(join(out, `${tag}-${kind}.json`), JSON.stringify(d));
 }
 
+/**
+ * The QC snapshot the page holds (`__cala.cells.qc()`), summed up as `<tag>-cellqc.json`: its basis
+ * (`provisional`, `discover` or `extract`), the cells measured and passing, the flag counts and the
+ * peak SNR quartiles of the passing cells, and per cell `[id, pass, flags, peak SNR]`. With `extract`, waits up to 60 s for Extract's QC.
+ */
+async function saveQc(extract = false) {
+  if (extract)
+    await page
+      .waitForFunction(() => window.__cala.cells.qcBasis?.() === 'extract', null, {
+        timeout: 60_000,
+        polling: 500,
+      })
+      .catch(() => L('QC extract basis not reached'));
+  const q = await page
+    .evaluate(() => {
+      const c = window.__cala.cells;
+      const s = c.qc?.();
+      if (!s) return null;
+      const q = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : null);
+      const measured = s.rows.filter((r) => !(r.flags & 8));
+      const pass = measured.filter((r) => r.pass);
+      const snr = pass.map((r) => r.peakSnr).sort((a, b) => a - b);
+      const bit = (b) => measured.filter((r) => r.flags & b).length;
+      return {
+        basis: c.qcBasis?.() ?? null,
+        frame: s.frame,
+        cells: s.rows.length,
+        measured: measured.length,
+        pass: pass.length,
+        low_snr: bit(1),
+        correlated_pair: bit(2),
+        likely_duplicate: bit(4),
+        pass_snr_q25: q(snr, 0.25),
+        pass_snr_median: q(snr, 0.5),
+        pass_snr_q75: q(snr, 0.75),
+        global: s.global,
+        rows: s.rows.map((r) => [r.id, r.pass ? 1 : 0, r.flags, Math.round(r.peakSnr * 100) / 100]),
+      };
+    })
+    .catch((e) => (L(`QC failed: ${e.message}`), null));
+  L(`CELL_QC ${JSON.stringify({ ...q, rows: q?.rows.length })}`);
+  if (q) writeFileSync(join(out, `${tag}-cellqc.json`), JSON.stringify(q));
+}
+
 /** The work readings of the page, saved (also when a run stops without settling). */
 async function saveWork() {
   const w = await page.evaluate(() => window.__calaWork).catch(() => null);
@@ -1142,8 +1191,8 @@ while (!stop) {
   const key = `${r.st?.pst}|${r.st?.extract}`;
   if (key !== lastKey) lastKey = key;
   const run = r.st?.run ?? '';
-  if (single && lookback) {
-    // Discover runs look-back alongside and settles after its last frame.
+  if (single && (lookback || extract)) {
+    // Discover (with look-back alongside, if on) settles after its last frame; then Extract.
     if (r.st?.pst === 'done' && framesDoneAt === null) {
       framesDoneAt = r.t;
       L(`DISCOVER_FRAMES_DONE ${r.t.toFixed(1)}s`);
@@ -1187,6 +1236,7 @@ while (!stop) {
     if (extractClicked && r.st?.extract === 'done') {
       L(`EXTRACT_DONE ${r.t.toFixed(1)}s`);
       await saveExtractDigest(round === 1 ? 'extract' : 'extract2');
+      if (single && round === 1) await saveQc(true);
       if (reextract && round === 1) {
         // Extract once more with the same library (its helpers were ended after the first).
         round = 2;
@@ -1226,6 +1276,8 @@ while (!stop) {
       L(`DISCOVER_DONE ${r.t.toFixed(1)}s`);
       await saveLibrary('live');
       await saveLibrary('final');
+      await saveQc();
+      if (detlog) await saveDetlog();
       stop = 'done';
     }
     if (r.st?.pst === 'error') stop = 'error';
@@ -1273,6 +1325,9 @@ while (!stop) {
 }
 L('STOP ' + stop);
 await saveWork();
+// The run record as an export would write it (`__cala.runRecord`), as `<tag>-runrecord.json`.
+const record = await page.evaluate(() => window.__cala.runRecord?.() ?? null).catch(() => null);
+if (record) writeFileSync(join(out, `${tag}-runrecord.json`), JSON.stringify(record));
 const readouts = await page
   .$$eval('.cala-readout', (els) => els.map((e) => e.textContent?.trim()).filter(Boolean))
   .catch(() => []);
