@@ -310,10 +310,7 @@ ${designTokens()}
       display: flex; flex-direction: column; align-items: center; text-align: center;
       gap: var(--space-sm);
     }
-    .share__picture {
-      width: 100%; aspect-ratio: 16 / 9; object-fit: cover; margin-bottom: var(--space-xs);
-      border: 1px solid var(--share-border); border-radius: var(--radius-md);
-    }
+    .share__picture { width: 100%; height: auto; margin-bottom: var(--space-xs); }
     .share__icon {
       width: 56px; height: 56px; margin-bottom: var(--space-xs);
       fill: none; stroke: var(--share-ink); stroke-width: 2.2;
