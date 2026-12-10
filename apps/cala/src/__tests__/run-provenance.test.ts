@@ -445,7 +445,7 @@ describe('gatherRunRecord', () => {
       visits: 3,
       cappedFrames: 0,
       target: 0.0375,
-      scheduleParams: [0, 0.0375, 4, 0.2, 64, 24, 2, 1, 0.0375, 2 / 3, 0.25],
+      scheduleParams: [0, 0.0375, 4, 0.2, 64, 24, 2, 1, 0.0375, 0.25],
     });
     const trace = new RunTrace();
     trace.noteVisitRate(tracker.summary());

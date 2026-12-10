@@ -330,13 +330,13 @@ describe('SlowRunner and the Discover visit cap', () => {
     const fov = new Uint8Array(n).fill(1);
     const noise = new Float32Array(n).fill(1);
     const s = new SlowLoop(64, 64, fov, noise, paramsHandle(DEFAULT_PARAMS));
-    expect(Array.from(s.visitRateStats())).toEqual(new Array(16).fill(0));
+    expect(Array.from(s.visitRateStats())).toEqual(new Array(15).fill(0));
     expect(Array.from(s.visitSchedule())).toEqual([]);
     s.setVisitRate(0.5);
     expect(s.visitRateStats()[0]).toBe(0.5);
     // A bare cap: its target is the cap, no schedule.
     expect(s.visitRateStats()[7]).toBe(0.5);
-    // Auto (opt-in, `discover.visit.mode`): the cap at 4/3 of the 0.15 target, the hold's floor at 2/3.
+    // Auto (opt-in, `discover.visit.mode`): the cap at 4/3 of the 0.15 target.
     // The target is per 600 x 600 native px: this 64 x 64 field earns its share of it.
     const area = n / (600 * 600);
     const auto = new SlowLoop(
@@ -351,12 +351,11 @@ describe('SlowRunner and the Discover visit cap', () => {
     const c = visitRateCounters(auto.visitRateStats(), auto.visitSchedule());
     expect(c.rate).toBeCloseTo(0.2 * area, 12);
     expect(c.target).toBeCloseTo(VISIT_RATE.target * area, 12);
-    expect(c.holdFloor).toBeCloseTo((VISIT_RATE.target * area * 2) / 3, 12);
     expect(c.auto).toBe(true);
     expect(c.rung).toBe(0);
     expect(c.schedule?.[0]).toBe(1);
     // The TS mirror of the engine's constants agrees with the engine.
-    expect(c.schedule?.[10]).toBeCloseTo(area, 12);
+    expect(c.schedule?.[9]).toBeCloseTo(area, 12);
     expect(c.schedule?.[1]).toBeCloseTo(VISIT_RATE.target * area, 12);
     expect(c.schedule?.[8]).toBeCloseTo(VISIT_RATE.autoFloor * area, 12);
     expect((c.schedule?.[1] ?? 0) * (c.schedule?.[7] ?? 0)).toBeCloseTo(VISIT_RATE.cap * area, 12);
