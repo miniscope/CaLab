@@ -131,17 +131,30 @@ describe('a params version 10 config', () => {
     expect(b.run.fingerprint).toBe(a.run.fingerprint);
   });
 
-  it('loads at version 10 and 11 without lookback.enabled; its rate is read', async () => {
+  it('loads at version 10 and 11 with lookback.enabled false as look-back Off (rate 0)', async () => {
     for (const version of [10, 11]) {
       const cfg = readConfigJson(
-        v10({ lookback: { enabled: false, rate: 2 } }, version),
+        v10({ lookback: { enabled: false, rate: 0.5 } }, version),
         'old.json',
       );
       if (isRefusal(cfg)) throw new Error(cfg.message);
-      expect(cfg.layer).toEqual({ lookback: { rate: 2 } });
+      expect(cfg.layer).toEqual({ lookback: { rate: 0 } });
       expect(cfg.unknown).toEqual([]);
       const run = await started((s) => s.params.load(cfg));
-      expect(run.run.params.lookback.rate).toBe(2);
+      expect(run.run.params.lookback.rate).toBe(0);
+    }
+  });
+
+  it('loads at version 10 and 11 with lookback.enabled true keeping its rate', async () => {
+    for (const version of [10, 11]) {
+      const cfg = readConfigJson(
+        v10({ lookback: { enabled: true, rate: 0.5 } }, version),
+        'old.json',
+      );
+      if (isRefusal(cfg)) throw new Error(cfg.message);
+      expect(cfg.layer).toEqual({ lookback: { rate: 0.5 } });
+      const run = await started((s) => s.params.load(cfg));
+      expect(run.run.params.lookback.rate).toBe(0.5);
     }
   });
 

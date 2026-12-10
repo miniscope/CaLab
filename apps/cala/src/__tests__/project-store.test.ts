@@ -926,7 +926,7 @@ describe('settings layers', () => {
     expect(baseLayers(v1, null, [])).toEqual([]);
     expect(layerWarnings(v1)[0]).toContain('params version 1');
     // Defaults of params version 10 are read without its Speed block, Repeatable switch and
-    // `lookback.enabled`; version 11's without `lookback.enabled`.
+    // `lookback.enabled`; version 11's without it. With it false they read as `lookback.rate` 0.
     for (const version of [10, 11]) {
       const old: ProjectFile = {
         ...proj,
@@ -937,7 +937,7 @@ describe('settings layers', () => {
               ...(version === 10
                 ? { compute: { repeatable: true, speed: { mode: 'fixed', fps: 45 } } }
                 : {}),
-              lookback: { enabled: false, rate: 2 },
+              lookback: { enabled: false, rate: 0.5 },
               motion: { template_tau_s: 30 },
             },
           },
@@ -945,7 +945,7 @@ describe('settings layers', () => {
       };
       expect(layerWarnings(old)).toEqual([]);
       expect(baseLayers(old, null, []).map((l) => l.layer)).toEqual([
-        { lookback: { rate: 2 }, motion: { template_tau_s: 30 } },
+        { lookback: { rate: 0 }, motion: { template_tau_s: 30 } },
       ]);
     }
     // Defaults that set a removed field keep the rest; the field is named as unknown.
