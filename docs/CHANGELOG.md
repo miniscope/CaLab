@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Changed
+
+- Storage: narrowed the accepted share file types — dropped `.pdf`, `.yaml`, `.abf`, `.rhd` and `.smr` from the "other" kind. They have no calcium-imaging use and carried parser-exploit or (for `.rhd`/`.smr`) unvalidated-content risk; every accepted type now has a content-sniff rule. See `docs/share-downstream-safe-handling.md` for how a share's bytes should be opened.
+
 ### Fixed
 
 - Cala: **View results opens runs that downloaded as a zip** (Safari, Firefox): the export of such a run is also kept in browser storage (newest first, up to 2 GB over every project).

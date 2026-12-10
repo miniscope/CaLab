@@ -289,7 +289,7 @@ export const KIND_EXTENSIONS: Record<ShareKind, string[]> = {
   ],
   traces: DATA_EXTENSIONS,
   results: DATA_EXTENSIONS,
-  other: ['.txt', '.md', '.pdf', '.yaml', '.abf', '.mat', '.nwb', '.h5', '.rhd', '.smr'],
+  other: ['.txt', '.md', '.mat', '.nwb', '.h5'],
 };
 
 /**
@@ -998,9 +998,9 @@ const expect =
 /**
  * What the first SNIFF_BYTES of a stored file must look like, by file name
  * ending (lower case): each rule returns why the content is refused, or null.
- * An accepted extension without a rule (`.rhd`, `.smr`) is taken on its name
- * and size alone. A matching start does not make a file safe to open: it
- * keeps out content that is plainly something else than its name says.
+ * Every accepted extension has a rule (a test asserts this). A matching start
+ * does not make a file safe to open: it keeps out content that is plainly
+ * something else than its name says.
  */
 export const CONTENT_RULES: [ending: string, problem: (head: Uint8Array) => string | null][] = [
   ['.calaraw.gz', expect('a gzip file', (b) => hasBytes(b, 0, [0x1f, 0x8b]))],
@@ -1018,27 +1018,17 @@ export const CONTENT_RULES: [ending: string, problem: (head: Uint8Array) => stri
   ['.slp', expect('a SLEAP file (HDF5)', isHdf5)],
   // MAT-file level 5 and 7.3 both open with a text header; 7.3 is HDF5 from byte 512.
   ['.mat', expect('a MAT-file (version 5 or 7.3)', (b) => hasBytes(b, 0, 'MATLAB ') || isHdf5(b))],
-  ['.pdf', expect('a PDF', isPdf)],
-  ['.abf', expect('an ABF recording', (b) => hasBytes(b, 0, 'ABF ') || hasBytes(b, 0, 'ABF2'))],
   ['.json', expect('a JSON file', isJson)],
   ['.boris', expect('a BORIS project (JSON)', isJson)],
   ['.csv', expect('a text file', isText)],
   ['.tsv', expect('a text file', isText)],
   ['.txt', expect('a text file', isText)],
   ['.md', expect('a text file', isText)],
-  ['.yaml', expect('a text file', isText)],
 ];
 
 /** Classic TIFF (42) or BigTIFF (43), little or big endian. */
 function isTiff(b: Uint8Array): boolean {
   return ['II*\0', 'MM\0*', 'II+\0', 'MM\0+'].some((sig) => hasBytes(b, 0, sig));
-}
-
-/** `%PDF-` within the first 1024 bytes (readers accept leading bytes). */
-function isPdf(b: Uint8Array): boolean {
-  const limit = Math.min(b.length, 1024) - 5;
-  for (let i = 0; i <= limit; i++) if (hasBytes(b, i, '%PDF-')) return true;
-  return false;
 }
 
 /**
