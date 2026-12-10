@@ -49,21 +49,22 @@ import type { ScopeDetection } from './scope-detect.ts';
 export interface BoundSetting {
   get(): unknown;
   set(value: unknown): void;
+  /**
+   * A setting with a default of its own in place of the schema's (the Look-back level's, by
+   * source kind). It holds a value only when one is set (`set`, from a layer or elsewhere in the
+   * app); unset, `get` gives `default()`, the field reads as a default, and no save writes it.
+   * Wherever nothing sets the field any more, the layers call `unset` (not `set` of the schema's
+   * default).
+   */
+  own?: {
+    default(): unknown;
+    isSet(): boolean;
+    unset(): void;
+  };
 }
 
 /** JSON pointer → the app setting that holds that field. */
 export type Bindings = Record<string, BoundSetting>;
-
-/** How `createParamLayers` treats its bound settings. */
-export interface ParamLayersOptions {
-  /**
-   * Blocks of bound fields that act as one setting (pointer prefixes ending in `/`, e.g. the
-   * Speed block). A loaded file that sets any field of a block sets the block's other bound
-   * fields to their fallback (the project's value, else the default), as a file's missing keys
-   * take their defaults; a file that sets none leaves the block as it is.
-   */
-  groups?: readonly string[];
-}
 
 /** Where a value comes from, as the form shows it. */
 export type ParamSource = 'default' | RequestSource;
@@ -161,6 +162,9 @@ export function umToPx(um: number, scale: PixelScale): number {
   return Math.round((um / scale.umPerPx) * 1e6) / 1e6;
 }
 
+/** How a frame's width relates to the sensor's (`DiameterPlan.frameFit`). */
+export type FrameFit = 'binned' | 'cropped' | 'unsure';
+
 /** How the run's footprint diameter in pixels is found from a requested layer. */
 export interface DiameterPlan {
   /**
@@ -185,6 +189,12 @@ export interface DiameterPlan {
    * is not known).
    */
   binningNote: string | null;
+  /**
+   * The frame against the known sensor width, as `binningNote` says (null when it has no note):
+   * `binned` (binning taken from the width), `cropped` (binning 1, the frame narrower than the
+   * sensor) or `unsure` (binning 1 given on a frame that is a whole fraction of the sensor).
+   */
+  frameFit: FrameFit | null;
   /**
    * The optics are assumed and the frame width does not fit the assumed microscope's sensor: the
    * frame looks binned, or is wider than the sensor (null: it fits, or the width is not known).
@@ -245,8 +255,10 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
       o.magnification != null ||
       o.binning != null ||
       o.sensor_width_px != null);
+  const fit = per !== null ? frameVsSensor(o, frameWidth) : null;
   const notes = {
-    binningNote: per !== null ? binningNote(o, frameWidth) : null,
+    binningNote: fit?.note ?? null,
+    frameFit: fit?.fit ?? null,
     sensorMismatch: per === null ? sensorMismatch(frameWidth) : null,
   };
   const issues: ParamIssue[] = [];
@@ -309,24 +321,37 @@ export function diameterPlan(requested: ParamsLayer, frameWidth: number): Diamet
 }
 
 /**
- * `DiameterPlan.binningNote` of known optics on frames `frameWidth` px wide. Binning 1 given (a
- * detected microscope gives it) on a frame that is a whole fraction of the sensor gets a note too:
- * the frame may be binned or subsampled at acquisition, which the width alone cannot tell from a crop.
+ * `DiameterPlan.binningNote` and `frameFit` of known optics on frames `frameWidth` px wide. Binning
+ * 1 given (a detected microscope gives it) on a frame that is a whole fraction of the sensor gets
+ * a note too: the frame may be binned or subsampled at acquisition, which the width alone cannot
+ * tell from a crop.
  */
-function binningNote(optics: CalaParams['optics'], frameWidth: number): string | null {
+function frameVsSensor(
+  optics: CalaParams['optics'],
+  frameWidth: number,
+): { note: string; fit: FrameFit } | null {
   const sensor = optics.sensor_width_px;
   if (sensor == null || !(frameWidth > 0) || frameWidth === sensor) return null;
   if (optics.binning === 1) {
     const n = binnedFraction(sensor, frameWidth);
     return n === null
       ? null
-      : `binning 1: the ${frameWidth} px frame is 1/${n} of the ${sensor} px sensor, taken as a crop; set Sensor binning to ${n} if the sensor was binned or subsampled`;
+      : {
+          note: `binning 1: the ${frameWidth} px frame is 1/${n} of the ${sensor} px sensor, taken as a crop; set Sensor binning to ${n} if the sensor was binned or subsampled`,
+          fit: 'unsure',
+        };
   }
   if (optics.binning != null) return null;
   const b = binningOf(optics, frameWidth).value;
   return b > 1
-    ? `binning ${b}: the ${frameWidth} px frame is 1/${b} of the ${sensor} px sensor`
-    : `binning 1: the ${frameWidth} px frame is taken as a crop of the ${sensor} px sensor`;
+    ? {
+        note: `binning ${b}: the ${frameWidth} px frame is 1/${b} of the ${sensor} px sensor`,
+        fit: 'binned',
+      }
+    : {
+        note: `binning 1: the ${frameWidth} px frame is taken as a crop of the ${sensor} px sensor`,
+        fit: 'cropped',
+      };
 }
 
 /** `DiameterPlan.sensorMismatch` on frames `frameWidth` px wide. */
@@ -424,7 +449,7 @@ export function assumedScopeLabel(): string {
  * edit (`set`) stays whatever arrives later. The same rule holds for the text of a field being
  * typed (`ParamForm`).
  */
-export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOptions = {}) {
+export function createParamLayers(bindings: Bindings = {}) {
   const [file, setFile] = createSignal<LoadedConfig | null>(null);
   const [ui, setUi] = createSignal<ParamsLayer>({});
   const [base, setBaseSig] = createSignal<readonly BaseLayer[]>([]);
@@ -448,6 +473,18 @@ export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOpti
   const fallback = (ptr: string, layers: readonly BaseLayer[] = base()): unknown => {
     const b = baseAt(ptr, layers);
     return b ? b.value : defaultAt(ptr);
+  };
+  /** A bound setting back to its fallback: its base value, else its default (unset, for `own`). */
+  const follow = (ptr: string, b: BoundSetting, layers: readonly BaseLayer[] = base()): void => {
+    const v = baseAt(ptr, layers);
+    if (v) b.set(v.value);
+    else if (b.own) b.own.unset();
+    else b.set(defaultAt(ptr));
+  };
+  /** A field's default: a bound setting's own (`BoundSetting.own`), else the schema's. */
+  const defaultOf = (ptr: string): unknown => {
+    const own = bindings[ptr]?.own;
+    return own ? own.default() : defaultAt(ptr);
   };
   /** The file's or the edits' value at `ptr` (undefined: neither sets it). */
   const edited = (ptr: string): unknown => {
@@ -508,6 +545,7 @@ export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOpti
     if (b) {
       const v = b.get();
       if (l && same(l.value, v)) return l.tag;
+      if (b.own) return b.own.isSet() ? 'ui' : 'default';
       return same(v, defaultAt(ptr)) ? 'default' : 'ui';
     }
     return l ? l.tag : 'default';
@@ -534,11 +572,12 @@ export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOpti
     const dv = d ? getAt(d.layer, ptr) : undefined;
     const b =
       pv !== undefined ? { value: pv } : (baseAt(ptr) ?? (dv !== undefined ? { value: dv } : null));
-    if (b && !same(b.value, defaultAt(ptr))) {
-      set(ptr, defaultAt(ptr));
+    if (b && !same(b.value, defaultOf(ptr))) {
+      set(ptr, defaultOf(ptr));
       return;
     }
-    bindings[ptr]?.set(defaultAt(ptr));
+    const bound = bindings[ptr];
+    if (bound) follow(ptr, bound);
   }
 
   /** Use a loaded file: its values replace earlier edits of the same fields. */
@@ -549,19 +588,7 @@ export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOpti
     if (prev) {
       for (const ptr of layerEntries(PARAMS_SCHEMA, prev.layer).keys()) {
         if (bindings[ptr] && getAt(cfg.layer, ptr) === undefined && getAt(ui(), ptr) === undefined)
-          bindings[ptr].set(fallback(ptr));
-      }
-    }
-    const set = [...layerEntries(PARAMS_SCHEMA, cfg.layer).keys()];
-    for (const g of opts.groups ?? []) {
-      if (!set.some((ptr) => ptr.startsWith(g))) continue;
-      for (const [ptr, b] of Object.entries(bindings)) {
-        if (
-          ptr.startsWith(g) &&
-          getAt(cfg.layer, ptr) === undefined &&
-          getAt(ui(), ptr) === undefined
-        )
-          b.set(fallback(ptr));
+          follow(ptr, bindings[ptr]);
       }
     }
     let u = ui() as Record<string, unknown>;
@@ -598,7 +625,7 @@ export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOpti
     setPresetSig(null);
     setFile(null);
     setUi({});
-    for (const [ptr, b] of Object.entries(bindings)) b.set(fallback(ptr));
+    for (const [ptr, b] of Object.entries(bindings)) follow(ptr, b);
   }
 
   /**
@@ -609,6 +636,15 @@ export function createParamLayers(bindings: Bindings = {}, opts: ParamLayersOpti
     const before = base();
     for (const [ptr, b] of Object.entries(bindings)) {
       if (edited(ptr) !== undefined) continue;
+      if (b.own) {
+        // An own-default setting follows whether a layer sets it, not only the value.
+        const was = baseAt(ptr, before);
+        const now = baseAt(ptr, layers);
+        const changed = was ? !now || !same(was.value, now.value) : now !== null;
+        const atWas = was ? b.own.isSet() && same(b.get(), was.value) : !b.own.isSet();
+        if (changed && atWas) follow(ptr, b, layers);
+        continue;
+      }
       const was = fallback(ptr, before);
       const now = fallback(ptr, layers);
       // Unchanged layers leave the setting alone (a remembered value it does not show stays).

@@ -252,10 +252,17 @@ test("Cala: a recording's Discover look-back reads closed windows' factors and t
   test.setTimeout(300_000);
   // 20-frame windows, so many close during Discover; Discover only (an Extract would start a
   // new slow-loop run); paced, so the slow loop births cells before the last frame in every browser.
+  // Look-back Standard (`lookback.rate` 1): a recording's default level, Off, reads nothing in Discover.
   const config = join(mkdtempSync(join(tmpdir(), 'cala-lookback-factors-e2e-')), 'lbf.json');
   writeFileSync(
     config,
-    JSON.stringify({ params: { factors: { window_frames: 20 }, stages: { extract: false } } }),
+    JSON.stringify({
+      params: {
+        factors: { window_frames: 20 },
+        stages: { extract: false },
+        lookback: { rate: 1 },
+      },
+    }),
   );
   await page.addInitScript(() => {
     delete (window as { showSaveFilePicker?: unknown }).showSaveFilePicker;

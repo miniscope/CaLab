@@ -26,7 +26,7 @@ export interface PlaybackDeps {
   paused: () => boolean;
   /** The run's frame gate is paced (`paceFps` applies). */
   paceRun: () => boolean;
-  /** The target speed, frames per second. */
+  /** The gate's target, frames per second (`lib/pace-store.ts`). */
   paceFps: () => number;
   /** The current processing rate, frames per second. */
   rate: () => number;

@@ -12,7 +12,6 @@
  * carries the pipeline `session`; stale ones are dropped.
  */
 import type { FlatFieldMap } from '../lib/flat-field.ts';
-import type { GovernorStatus } from '../lib/settle-governor.ts';
 import type { LookbackTiming } from '../lib/work-meter.ts';
 import type { FolderEntry, SessionInput } from '../lib/frame-source.ts';
 import type { SessionTransform } from '../lib/session-boundary.ts';
@@ -46,12 +45,6 @@ export type SlowToLookback =
       session: number;
       id: number;
       items: Float64Array;
-      /**
-       * Per frame, 1: preprocess it (the block's preprocessor runs on) but do
-       * not solve it (a held-out frame of the settle during Discover, which
-       * never reaches fitting). Absent: solve every frame.
-       */
-      skip?: Uint8Array;
       /**
        * The end settle: read nothing before the main thread's `final` (the
        * last back state and flat-field map are in), so every settle frame is
@@ -290,6 +283,12 @@ export interface LookbackStatus {
   pushed: number;
   heldOut: number;
   dropped: number;
+  /**
+   * Look-back frames Discover's observed frames earned at the look-back rate (`lookback.rate` per
+   * frame; absent: not counted). Idle budget is not banked, so `earned - requested` is what no cell
+   * needed (plus less than one frame of credit in hand).
+   */
+  earned?: number;
   /** Cell births noted, and cells that still need look-back frames. */
   births: number;
   inNeed: number;
@@ -306,8 +305,6 @@ export interface LookbackStatus {
   capped: boolean;
   /** The settle pass (absent until it starts). */
   settle?: SettleStatus;
-  /** Settle during Discover (absent: off for this run). */
-  csettle?: BgSettleStatus;
   /** Look-back stopped by an error (Discover goes on without it). */
   error?: string;
   /**
@@ -324,42 +321,6 @@ export interface LookbackSourceCounts {
   file: number;
   /** Discover's look-back was to read the factors and reads the file instead: why. */
   fileReason?: string;
-}
-
-/**
- * Settle during Discover (frames only; `SlowRunner`): saved
- * frames re-read while Discover runs, spread over the history seen so far.
- */
-export interface BgSettleStatus {
-  /** The ceiling: re-read frames per live frame the slow loop observes. */
-  rate: number;
-  /** Frames asked of the look-back worker. */
-  requested: number;
-  /** Frames that came back and went into the footprint statistics. */
-  fit: number;
-  /** Held-out frames (re-read, never solved or fitted). */
-  heldOut: number;
-  /** Frames dropped (their library version was gone, or none was published yet). */
-  dropped: number;
-  /** Live frames the slow loop observed in Discover (what the ceiling is counted against). */
-  live: number;
-  /** Answers handled, and the slow worker's time on them, ms (in all, and the longest stretch without giving way). */
-  answers: number;
-  answerMs: number;
-  maxBlockMs: number;
-  /** Frames per piece when the slow worker gives way inside an answer (0: whole answers). */
-  yieldFrames: number;
-  /** Pool look-back workers serving the settle now (0: it takes turns on worker 0). Absent: not reported. */
-  settleWorkers?: number;
-  /**
-   * Why the settle stopped: on worker 0 it is off for the rest of Discover; for a pool worker
-   * (see `workersLost`) it is the cause of the latest one lost. Absent: nothing stopped.
-   */
-  error?: string;
-  /** Pool workers left out of the settle after a failed request (absent: none). */
-  workersLost?: number;
-  /** The settle governor's state (absent: governor off, the per-live-frame dose). */
-  governor?: GovernorStatus;
 }
 
 /**

@@ -3,14 +3,14 @@
  * the Run tab's step list share one view (`lib/step-view.ts`), so they always agree. In the
  * list the running step is a panel with its meter rows; every other step is one line.
  */
-import { Icon, MeterRow } from '@calab/ui';
+import { Icon, MeterRow, Sparkline } from '@calab/ui';
 import { formatElapsed } from '@calab/ui/chart';
-import { fmtVisitRate, visitHoldText, visitRateText } from '../lib/visit-rate.ts';
-import { createEffect, createSignal, For, on, Show, type JSX } from 'solid-js';
+import { fmtVisitRate, visitRateText } from '../lib/visit-rate.ts';
+import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from 'solid-js';
 import type { CellStore } from '../lib/cell-store.ts';
 import type { Pass2Store } from '../lib/pass2-store.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { BG_SETTLE, SETTLE } from '../lib/settle.ts';
+import { SETTLE } from '../lib/settle.ts';
 import {
   lookbackFacts,
   movingMeasured,
@@ -18,7 +18,7 @@ import {
   settleNote,
   type LookbackFacts,
 } from '../lib/lookback-text.ts';
-import { RAIL_VISIT_RANGE, VISIT_BAND } from '../lib/rail-view.ts';
+import { RAIL_SPEED_RANGE, RAIL_VISIT_RANGE } from '../lib/rail-view.ts';
 import { createSampled } from '../lib/sampled.ts';
 import {
   STATE_WORD,
@@ -40,9 +40,6 @@ const SAMPLE_MS = 500;
 
 /** The Final settle's visits-per-frame row (the frame engine): declared range. */
 const SETTLE_VISIT_RANGE = { min: 0, max: 1 } as const;
-
-/** The Background settle row: re-read frames per live frame, up to the highest ceiling a user can pick. */
-const CSETTLE_RANGE = { min: 0, max: Math.max(...BG_SETTLE.rates) } as const;
 
 const n0 = (v: number): string => Math.round(v).toLocaleString('en-US');
 
@@ -72,7 +69,7 @@ export function createSteps(src: () => StepSources): () => StepView[] {
       processed: s.processed(),
       total,
       discoverFps: s.fps(),
-      lookback: s.lookback() && s.lookbackBlocked() === null,
+      lookback: s.lookbackBlocked() === null,
       lookbackRun: s.lookbackRun(),
       settling: lb?.settling === true,
       settleFed: lb?.settle?.fed ?? 0,
@@ -85,8 +82,6 @@ export function createSteps(src: () => StepSources): () => StepView[] {
       extractFps: p.fps(),
       autoExtract: s.extractRun(),
       factorRun: s.factorRun(),
-      // The visit hold, only while it binds (below the user's target, or any hold at Max).
-      visitHold: visitHoldText(s.visitHold(), s.paceTarget()) !== null ? s.visitHold() : null,
     });
   };
 }
@@ -127,11 +122,12 @@ function FactRow(props: {
   value: number | null;
   unit?: string;
   title?: string;
+  children?: JSX.Element;
 }): JSX.Element {
   return (
     <div class="meter-row cala-fact-row" title={props.title}>
       <span class="meter-row__label">{props.label}</span>
-      <span aria-hidden="true" />
+      {props.children ?? <span aria-hidden="true" />}
       <span class="meter-row__value num">
         <Show when={props.value !== null} fallback={<span class="meter-row__dash">–</span>}>
           {n0(props.value!)}
@@ -305,7 +301,7 @@ export const LAG_RANGE_S = 60;
 
 /**
  * Discover's rows: the visit rate (with the visit rate on), then on a look-back run the cells
- * waiting for data, the frames re-read and Background settle, then the lag behind reading.
+ * waiting for data and the frames re-read, then the lag behind reading.
  */
 export function DiscoverBody(props: {
   pipeline: PipelineStore;
@@ -324,11 +320,11 @@ export function DiscoverBody(props: {
       const visitOn = s.visitMode() === 'on';
       const target = visitOn ? s.visitTarget() : null;
       return {
+        rereadFps: s.work()?.lookback.kinds.need.framesPerS ?? Number.NaN,
         visits: visitOn
           ? {
               achieved: s.visitAchieved(),
               target,
-              hold: visitHoldText(s.visitHold(), s.paceTarget(), target ?? undefined),
               text: visitRateText(s.visitMode(), s.visitSchedule(), target, s.visitYield()),
             }
           : null,
@@ -340,6 +336,12 @@ export function DiscoverBody(props: {
     () => props.step.state,
     SAMPLE_MS,
   );
+  const rereadHistory = createMemo<number[]>((last) => {
+    const sample = snap();
+    if (!props.pipeline.lookbackRun() || props.pipeline.runLookbackRate() === 0) return [];
+    if (props.step.state === 'paused') return last;
+    return [...last.slice(-39), sample.rereadFps];
+  }, []);
   const cellCount = () => snap().cells;
   /** The run's frame rate, Hz; unset before the run's params are resolved. */
   const fps = (): number | undefined =>
@@ -352,27 +354,20 @@ export function DiscoverBody(props: {
     >
       <Show when={snap().visits}>
         {(v) => (
-          <div title={[v().text, v().hold].filter(Boolean).join('. ')}>
+          <div title={v().text ?? undefined}>
             <MeterRow
               label="Visit rate"
               value={v().achieved}
               min={RAIL_VISIT_RANGE.min}
               max={RAIL_VISIT_RANGE.max}
               target={v().target ?? undefined}
-              band={
-                v().target !== null
-                  ? [v().target! * VISIT_BAND[0], v().target! * VISIT_BAND[1]]
-                  : undefined
-              }
-              tone={v().hold ? 'warning' : 'discover'}
+              tone="discover"
               size="sm"
               display={v().achieved !== null ? v().achieved!.toFixed(2) : undefined}
               unit="/frame"
               format={(x) =>
                 `${fmtVisitRate(x)} visits per frame` +
-                (v().target !== null
-                  ? `, target ${fmtVisitRate(v().target!)} (tick), allowed ${fmtVisitRate(v().target! * VISIT_BAND[0])} to ${fmtVisitRate(v().target! * VISIT_BAND[1])} (shaded)`
-                  : '') +
+                (v().target !== null ? `, target ${fmtVisitRate(v().target!)} (tick)` : '') +
                 `; fixed range ${RAIL_VISIT_RANGE.min} to ${RAIL_VISIT_RANGE.max}`
               }
               testid="discover-visit-rate"
@@ -383,39 +378,35 @@ export function DiscoverBody(props: {
       <Show when={shown()}>
         {(f) => (
           <>
-            <MeterRow
-              label="Cells waiting for data"
-              value={f().inNeed}
-              min={0}
-              max={Math.max(1, cellCount(), f().inNeed)}
-              display={`${n0(f().inNeed)} / ${n0(Math.max(cellCount(), f().inNeed))}`}
-              tone="discover"
-              size="sm"
-              format={(v) => `${n0(v)} of ${n0(cellCount())} cells waiting for look-back data`}
-            />
-            <FactRow
-              label="Look-back re-read"
-              value={f().reread}
-              unit="frames"
-              title={`${n0(f().reread)} past frames re-read for ${n0(f().births)} new cells`}
-            />
-            <Show when={f().csettle}>
-              {(cs) => (
-                <MeterRow
-                  label="Background settle"
-                  value={cs().perLive}
-                  min={CSETTLE_RANGE.min}
-                  max={CSETTLE_RANGE.max}
-                  target={cs().ceiling}
-                  tone="settle"
-                  size="sm"
-                  display={cs().perLive !== null ? cs().perLive!.toFixed(2) : undefined}
-                  unit="/ live frame"
-                  format={(v) =>
-                    `${v.toFixed(2)} saved frames re-read per live frame, ceiling ${cs().ceiling}`
-                  }
+            <Show when={props.pipeline.runLookbackRate() > 0}>
+              <MeterRow
+                label="Cells waiting for data"
+                value={f().inNeed}
+                min={0}
+                max={Math.max(1, cellCount(), f().inNeed)}
+                display={`${n0(f().inNeed)} / ${n0(Math.max(cellCount(), f().inNeed))}`}
+                tone="discover"
+                size="sm"
+                format={(v) => `${n0(v)} of ${n0(cellCount())} cells waiting for look-back data`}
+              />
+              <FactRow
+                label="Look-back re-read"
+                value={f().reread}
+                unit="frames"
+                title={`${n0(f().reread)} past frames re-read for ${n0(f().births)} new cells`}
+              >
+                <Sparkline
+                  class="cala-reread-trace"
+                  testid="discover-reread-trace"
+                  label={`Look-back frames per second, range 0 to ${RAIL_SPEED_RANGE.max}`}
+                  values={rereadHistory()}
+                  range={[0, RAIL_SPEED_RANGE.max]}
+                  width={110}
+                  height={18}
+                  color="var(--stage-discover)"
+                  format={(v) => `${n0(v)} fps`}
                 />
-              )}
+              </FactRow>
             </Show>
             <Show when={settleNote(f())}>{(note) => <p class="cala-step__note">{note()}</p>}</Show>
           </>

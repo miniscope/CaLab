@@ -1,43 +1,30 @@
-/**
- * The setup page's settings (`ProjectView`): what every run started from this page reads when
- * its Discover starts. Config files in the header, then one card per section: Microscope and
- * cell size (the preset, the footprint it gives, the optics), Stages (the stages in order and
- * the fields that switch them), Speed (with Repeatable), and Advanced, folded. Every field is
- * rendered from the params schema (`SettingsForm`). Run is the page's action bar (`SetupRunBar`).
- */
-import { createMemo, type JSX } from 'solid-js';
-import { SettingsSection, StageTrack } from '@calab/ui';
+/** Settings for the next run. Each main field belongs to a stage or the microscope. */
+import { createMemo, Show, type JSX } from 'solid-js';
+import { Meter, SettingsSection } from '@calab/ui';
 import { schemaFields } from '@calab/core';
-import type { CellStore } from '../lib/cell-store.ts';
 import { PARAMS_SCHEMA } from '../lib/config-file.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
-import { sectionOfBlock, stagePreview, stageWords, type StagePlan } from '../lib/setup-view.ts';
+import { sectionOfBlock, type StagePlan } from '../lib/setup-view.ts';
 import {
   ConfigBar,
-  FootprintGauge,
+  PlaybackField,
   SpatialBinningField,
-  RepeatableField,
-  ScopePresetPicker,
   SettingsForm,
   SheetSlot,
   type ProjectParams,
 } from './RunSettings.tsx';
-import { SpeedControl } from './SpeedControl.tsx';
+import { MicroscopeCard } from './MicroscopeCard.tsx';
+import { FINAL_SETTLE_LEVELS } from '../lib/settle.ts';
 import { SeedPicker, type SeedPickerSource } from './SeedPicker.tsx';
 
 export interface SetupSettingsProps {
   pipeline: PipelineStore;
-  cells: CellStore;
   /** Saving the values into the open project (absent: none can be saved). */
   projectParams?: ProjectParams;
   /** Width of the sessions' frames, px (0: unknown or not the same in all); the optics' binning may follow it. */
   frameWidth: number;
-  /** Frame rate of the sessions, Hz (0: unknown or not the same in all). */
-  fps: number;
   /** The project is a live stream. */
   live?: boolean;
-  /** How many sessions the project has (the wording only). */
-  sessions: number;
   /** The stages a run started now would have. */
   stages: StagePlan;
   /** A field starts or stops holding text that is not a valid value. */
@@ -47,25 +34,40 @@ export interface SetupSettingsProps {
 }
 
 const FIELDS = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
+const SPATIAL_BINNING = '/input/spatial_binning';
 
 /** The settings of the setup page, as one card per section. */
 export function SetupSettings(props: SetupSettingsProps): JSX.Element {
+  const canSettle = createMemo(() => props.stages.finalSettle);
+  const hasSeed = () => {
+    const source = props.pipeline.params.value('/seed/from') as {
+      run?: string;
+      file?: string;
+    } | null;
+    return !props.live && !!(source?.run || source?.file);
+  };
   /** How many values of each section are not at their default. */
   const changed = createMemo(() => {
-    const n = { scope: 0, run: 0, speed: 0, advanced: 0 };
+    const n = { scope: 0, run: 0, playback: 0, advanced: 0, binning: 0 };
     for (const ptr of Object.keys(props.pipeline.params.sources())) {
       const f = FIELDS.get(ptr);
       if (!f) continue;
-      if (f.block === 'compute') n.speed++;
+      if (f.block === 'compute') n.playback++;
+      else if (ptr === SPATIAL_BINNING) n.binning++;
       else if (f.level === 'advanced') n.advanced++;
       else if (f.level === 'main') n[sectionOfBlock(f.block)]++;
     }
     return n;
   });
-  const form = (section: 'scope' | 'run' | 'advanced', testid: string) => (
+  const form = (
+    section: 'scope' | 'run' | 'advanced',
+    testid: string,
+    stage?: 'discover' | 'settle' | 'extract',
+  ) => (
     <SettingsForm
       pipeline={props.pipeline}
       context="setup"
+      stage={stage}
       frameWidth={props.frameWidth}
       projectParams={props.projectParams}
       section={section}
@@ -81,68 +83,138 @@ export function SetupSettings(props: SetupSettingsProps): JSX.Element {
     >
       <header class="cala-setup__head">
         <h2 id="setup-settings-title" class="cala-setup__title">
-          Settings
+          Run settings
         </h2>
-        <p class="cala-sheet__lede">
-          {props.sessions > 1
-            ? 'Every run started here reads them when its Discover starts.'
-            : 'The run reads them when its Discover starts.'}
-        </p>
+        <ConfigBar pipeline={props.pipeline} projectParams={props.projectParams} />
       </header>
-      <ConfigBar pipeline={props.pipeline} projectParams={props.projectParams} />
       <div class="settings-grid" data-testid="params-main">
         <SettingsSection
-          title="Microscope and cell size"
-          summary="How large a cell is in the recording's pixels."
-          changed={changed().scope}
+          title="Processing stages"
+          class="cala-stage-sheet"
+          changed={changed().run}
+          summary={
+            props.live && canSettle()
+              ? 'Final settle and Extract start after the last frame.'
+              : undefined
+          }
         >
-          <ScopePresetPicker pipeline={props.pipeline} />
-          <FootprintGauge pipeline={props.pipeline} frameWidth={props.frameWidth} />
-          <SpatialBinningField pipeline={props.pipeline} frameWidth={props.frameWidth} />
-          {form('scope', 'params-scope')}
-        </SettingsSection>
-        <div class="settings-grid__stack">
-          <SettingsSection
-            title="Stages"
-            summary={stageWords(props.stages)}
-            changed={changed().run}
-          >
-            <StageTrack stages={stagePreview(props.stages)} label="Stages of the run, in order" />
-            {form('run', 'params-run')}
-            <SheetSlot id="seed" title="Start from footprints of a past run">
-              {props.seeds && !props.live ? (
-                <SeedPicker pipeline={props.pipeline} source={props.seeds} />
-              ) : undefined}
-            </SheetSlot>
-          </SettingsSection>
-          <SettingsSection
-            title="Speed"
-            summary="How fast Discover reads, and whether runs repeat exactly."
-            changed={changed().speed}
-          >
-            <section class="cala-setup__speed" aria-label="Speed" data-testid="setup-speed">
-              <SpeedControl
-                pipeline={props.pipeline}
-                cells={props.cells}
-                live={props.live}
-                fps={props.fps}
-                setup={true}
-              />
+          <div class="cala-stages" data-testid="params-run">
+            <section class="cala-setup-step cala-setup-step--discover">
+              <h3>
+                Discover
+                <svg viewBox="0 0 84 30" aria-hidden="true">
+                  <g stroke-dasharray="3 2">
+                    <circle cx="16" cy="15" r="11" />
+                    <circle cx="43" cy="10" r="7" />
+                    <circle cx="66" cy="19" r="9" />
+                  </g>
+                  <g fill="currentColor">
+                    <circle cx="16" cy="15" r="3" />
+                    <circle cx="43" cy="10" r="2" />
+                    <circle cx="66" cy="19" r="3" />
+                  </g>
+                </svg>
+              </h3>
+
+              {form('run', 'params-discover', 'discover')}
+              <Show when={!props.pipeline.discover() && !hasSeed()}>
+                <p class="cala-no-cells" role="status">
+                  No starting footprints. Turn on Find new cells to detect cells.
+                </p>
+              </Show>
+              <Show when={!props.live && props.seeds}>
+                {(source) => (
+                  <SheetSlot id="seed" title="Starting footprints">
+                    <SeedPicker pipeline={props.pipeline} source={source()} />
+                  </SheetSlot>
+                )}
+              </Show>
             </section>
-            <RepeatableField pipeline={props.pipeline} live={props.live} />
-          </SettingsSection>
-        </div>
+            <svg class="cala-flow-arrow" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 12h19m-7-7 7 7-7 7" />
+            </svg>
+            <section
+              class="cala-setup-step cala-setup-step--settle"
+              data-off={!props.stages.finalSettle}
+            >
+              <h3>
+                Final settle
+                <svg viewBox="0 0 84 30" aria-hidden="true">
+                  <g fill="currentColor" fill-opacity=".16">
+                    <path d="M4 16C0 4 22 0 26 11S19 28 12 26Q5 24 4 16ZM36 9C35 1 52 1 51 11S37 19 36 9ZM57 17Q63 4 73 12T70 28Q53 28 57 17Z" />
+                    <circle cx="16" cy="15" r="6" />
+                    <circle cx="43" cy="10" r="4" />
+                    <circle cx="66" cy="19" r="5" />
+                  </g>
+                </svg>
+              </h3>
+              <Show when={props.stages.finalSettle} fallback={<p>Skipped for this run.</p>}>
+                {form('run', 'params-settle', 'settle')}
+                <Meter
+                  label="Fraction of Final settle"
+                  class="cala-pass"
+                  min={0}
+                  max={1}
+                  tone="settle"
+                  value={FINAL_SETTLE_LEVELS[props.pipeline.finalSettleLevel()].fraction}
+                  format={(v) => Math.round(v * 100) + '%'}
+                />
+                <span class="cala-help">
+                  {FINAL_SETTLE_LEVELS[props.pipeline.finalSettleLevel()].help}
+                </span>
+              </Show>
+            </section>
+            <svg class="cala-flow-arrow" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M2 12h19m-7-7 7 7-7 7" />
+            </svg>
+            <section
+              class="cala-setup-step cala-setup-step--extract"
+              data-off={!props.stages.extract}
+            >
+              <h3>
+                Extract
+                <svg viewBox="0 0 84 30" aria-hidden="true">
+                  <path d="M0 10h7l3-8 3 6 6 2h25l3-6 4 5 7 1h22M0 19h21l4-11 3 7 6 4h30l3-8 4 6 5 2h5M0 28h12l4-6 4 5 10 1h16l3-9 4 6 5 3h23" />
+                </svg>
+              </h3>
+              <Show when={!props.live}>{form('run', 'params-extract', 'extract')}</Show>
+              <p>
+                {props.live
+                  ? props.stages.extract
+                    ? 'Solve traces from saved factors when the stream ends.'
+                    : 'Keep the live traces.'
+                  : props.stages.extract
+                    ? 'Full traces from the first frame using the final footprints.'
+                    : 'Keep traces from Discover.'}
+              </p>
+            </section>
+          </div>
+        </SettingsSection>
+        <MicroscopeCard
+          pipeline={props.pipeline}
+          frameWidth={props.frameWidth}
+          projectParams={props.projectParams}
+          changed={changed().scope}
+          onInvalid={props.onInvalid}
+        />
       </div>
       <SettingsSection
         title="Advanced"
-        summary="Detection, merging and look-back details. The defaults suit most recordings."
-        changed={changed().advanced}
+        summary={
+          props.live
+            ? 'Resolution, detection and merging'
+            : 'Resolution, playback speed, detection and merging'
+        }
+        changed={changed().advanced + changed().binning + (props.live ? 0 : changed().playback)}
         collapsible
         testid="params-advanced"
       >
+        <SpatialBinningField pipeline={props.pipeline} frameWidth={props.frameWidth} />
+        <Show when={!props.live}>
+          <PlaybackField pipeline={props.pipeline} />
+        </Show>
         {form('advanced', 'params-advanced-form')}
       </SettingsSection>
-      <SheetSlot id="crop" title="Crop region" />
     </section>
   );
 }

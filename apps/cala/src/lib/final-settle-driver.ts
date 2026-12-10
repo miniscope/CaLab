@@ -39,9 +39,9 @@
  *    request goes to a fixed worker, and so does every later one.
  *  - Visits go out between pieces and their results are applied in hand-out
  *    order at a fixed number of settle frames later (`settleVisitLag`), waiting
- *    there for a late one (`ApplyBarrier`, clocked in frames fed). Each visit
- *    worker has `SETTLE_VISIT_DEPTH` slots, so its next visit waits in its queue
- *    rather than for the apply. The hold for
+ *    there for a late one (`ApplyBarrier`, clocked in frames fed). The settle uses
+ *    Discover's `VISIT_SLOTS` logical slots; with fewer visit workers than slots a
+ *    worker's next visit waits in its queue rather than for the apply. The hold for
  *    visits owed applies the oldest visit out instead of the first back. The
  *    pay-at-end, the last round and a Stop apply a round once all of it is back.
  *
@@ -151,8 +151,6 @@ export interface FinalSettleHost {
   finish(): void;
   housekeep(): void;
   dispatch(limit?: number): number;
-  /** `depth` visit slots per visit worker from now on (see `SETTLE_VISIT_DEPTH`). */
-  setVisitDepth(depth: number): void;
   /** A visit result held by the settle's barrier: slot `i` is free again and the result applied. */
   applyVisit(i: number, msg: VisitToOwner): void;
   /** Determinism log (`?debug&detlog`): a settle answer is taken up. */
@@ -163,7 +161,6 @@ export interface FinalSettleHost {
     kind: LookbackReq['kind'],
     flat: Float64Array,
     items: LookbackItem[],
-    skip?: Uint8Array,
     hold?: boolean,
   ): void;
   /** The window engine: factor window `w` to look-back worker `port` (a request out, kind `end`). */
@@ -172,8 +169,6 @@ export interface FinalSettleHost {
   dropHeld(): void;
   cancelRequests(): void;
   releaseFrames(msg: Extract<LookbackToSlow, { type: 'frames' }>, port: number): void;
-  /** Background settle: answers still being fed in pieces are dropped. */
-  bgSettleStop(): void;
   settleView(d: Settle, done: boolean): SettleStatus;
 }
 
@@ -257,14 +252,6 @@ export interface SettleAnswer {
 }
 
 /**
- * Visit slots per visit worker in a repeatable Final settle (`Settle.bar`): a worker has up to this
- * many visits queued, so a result is applied a longer lag after its hand-out (`settleVisitLag`)
- * while the worker starts its next queued visit as soon as one is done (with one slot it would idle
- * from its result's arrival to the apply). See tools/cala-eval/results/2026-11-28-repeatable-pins-and-slots.md.
- */
-export const SETTLE_VISIT_DEPTH = 2;
-
-/**
  * The visit slots' capacity over the settle's visit rate that `settleVisitLag` keeps: a slot applied
  * at its due point goes out again at once, so with no margin every late result would push the
  * visits owed up for the rest of the pass; with it, the slots catch up after one.
@@ -289,11 +276,13 @@ export class FinalSettleDriver {
   state: Settle | null = null;
 
   /**
-   * The look-back workers the Final settle asks: worker 0, and on a recording's
-   * factors every pool worker in the settle that was switched to them.
+   * The look-back workers the Final settle asks: worker 0, and on factors every pool worker in the
+   * settle that was switched to them, except on the frame-indexed schedule: there worker 0 alone,
+   * so which worker solves which request (its trace solve warm-starts from the request before) never
+   * depends on the pool size or on when a pool worker joined.
    */
   private finalSettlePorts(): number[] {
-    if (!this.r.factorSource) return [0];
+    if (!this.r.factorSource || this.r.init?.repeatable === true) return [0];
     return [0, ...this.r.settlePorts().filter((i) => this.r.lbFactors[i])];
   }
 
@@ -330,7 +319,6 @@ export class FinalSettleDriver {
     const loop = this.r.loop!;
     loop.setEditScope('refine');
     this.r.scope = 'refine';
-    this.r.bgSettleStop();
     // Requests of Discover's look-back still out are dropped (their late answers are ignored).
     this.r.cancelRequests();
     // The frames Discover read: the recording (stream index = file frame).
@@ -407,7 +395,6 @@ export class FinalSettleDriver {
         : null,
     };
     if (this.r.repeatable && this.r.parallel) {
-      this.r.setVisitDepth(SETTLE_VISIT_DEPTH);
       this.state.bar = new ApplyBarrier<VisitToOwner>(
         settleVisitLag(this.r.busy.length, this.r.settleRate),
       );
@@ -966,7 +953,7 @@ export class FinalSettleDriver {
       flat[3 * i + 1] = f.block;
     });
     const items = frames.map((f) => ({ frame: f.frame, ids: new Float64Array(0) }));
-    this.r.sendRequest(port, 'end', flat, items, undefined, hold);
+    this.r.sendRequest(port, 'end', flat, items, hold);
   }
 
   /**
@@ -1107,8 +1094,6 @@ export class FinalSettleDriver {
     const d = this.state;
     if (d) this.r.settleStatus = this.r.settleView(d, true);
     if (d?.win) this.r.loop?.holdLibrary(0);
-    // Every visit is back and applied (`drained`): one slot per worker again.
-    if (d?.bar) this.r.setVisitDepth(1);
     this.state = null;
     this.r.finish();
   }

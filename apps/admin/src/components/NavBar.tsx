@@ -1,6 +1,6 @@
 import type { JSX } from 'solid-js';
 import { For } from 'solid-js';
-import { activeView, setActiveView } from '../lib/admin-store.ts';
+import { activeView, allowedViews, setActiveView } from '../lib/admin-store.ts';
 import type { AdminView } from '../lib/types.ts';
 
 const TABS: { id: AdminView; label: string }[] = [
@@ -10,14 +10,15 @@ const TABS: { id: AdminView; label: string }[] = [
   { id: 'geography', label: 'Geography' },
   { id: 'usage', label: 'Usage' },
   { id: 'submissions', label: 'Submissions' },
-  { id: 'donations', label: 'Donations' },
+  { id: 'shares', label: 'Shares' },
+  { id: 'donations', label: 'Legacy donations' },
   { id: 'export', label: 'Export' },
 ];
 
 export function NavBar(): JSX.Element {
   return (
     <nav class="admin-nav" aria-label="Sections">
-      <For each={TABS}>
+      <For each={TABS.filter((tab) => allowedViews().includes(tab.id))}>
         {(tab) => (
           <button
             class={`admin-nav__tab${activeView() === tab.id ? ' admin-nav__tab--active' : ''}`}

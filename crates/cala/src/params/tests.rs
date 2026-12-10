@@ -204,10 +204,6 @@ fn compute_only_fields_are_in_the_compute_block() {
             assert!(ptr.starts_with("/compute/"), "{ptr}");
         }
     }
-    let rep = leaves()
-        .into_iter()
-        .find(|(p, _)| p == "/compute/repeatable");
-    assert_eq!(rep.unwrap().1["x-affects"], "results");
 }
 
 #[test]
@@ -941,7 +937,8 @@ fn engine_params_build_the_engines_configs() {
         assert_eq!(e.qc, QcConfig::for_fps(fps), "{fps}");
         assert_eq!(e.solver, SolverConfig::default());
         assert_eq!(e.visit, VisitSchedule::fixed());
-        assert!(e.lookback.is_none());
+        // `lookback.enabled` off: rate 0, the rest as the defaults.
+        assert_eq!(e.lookback.rate, 0.0, "{fps}");
         assert_ne!(e.slow_loop.fingerprint, 0);
     }
     let e = engine_at(&engine_params(), 20.0);
@@ -967,7 +964,7 @@ fn engine_params_build_the_engines_configs() {
             ..MotionConfig::default()
         }
     );
-    let lb = e.lookback.unwrap();
+    let lb = e.lookback;
     let d = LookbackConfig::default();
     assert_eq!(
         (lb.rate, lb.max_frames, lb.order, lb.target),
@@ -992,7 +989,7 @@ fn default_params_are_the_engine_params_plus_the_apps_look_back() {
             ..SlowLoopConfig::default()
         }
     );
-    let lb = e.lookback.unwrap();
+    let lb = e.lookback;
     assert_eq!((lb.rate, lb.max_frames), (1.0, 3000));
 }
 
@@ -1093,26 +1090,11 @@ fn the_fingerprint_follows_the_results_fields_only() {
     let mut b = a.clone();
     b.discover.merge.guard_min_sep_d = None;
     assert_ne!(fingerprint(&a), fingerprint(&b));
-    let mut c = a.clone();
-    c.compute.repeatable = !c.compute.repeatable;
-    assert_ne!(fingerprint(&a), fingerprint(&c));
-    // The target speed decides whether Background settle runs.
-    let mut fixed = a.clone();
-    fixed.compute.speed.mode = SpeedMode::Fixed;
-    assert_ne!(fingerprint(&a), fingerprint(&fixed));
-    let mut faster = fixed.clone();
-    faster.compute.speed.fps += 10.0;
-    assert_ne!(fingerprint(&fixed), fingerprint(&faster));
-    // What the chosen mode does not read and the worker count leave it alone.
+    // The compute block (playback speed, visit workers) leaves it alone.
     let mut d = a.clone();
-    d.compute.speed.fps += 10.0;
-    d.compute.speed.curve = SpeedCurve::StepDown;
-    d.compute.speed.auto_budget = 2.0;
+    d.compute.playback = Playback::X2;
     d.compute.visit_workers = Some(3);
     assert_eq!(fingerprint(&a), fingerprint(&d));
-    let mut fixed_other = fixed.clone();
-    fixed_other.compute.speed.curve = SpeedCurve::StepDown;
-    assert_eq!(fingerprint(&fixed), fingerprint(&fixed_other));
 }
 
 // ---- the app's configurations (the wasm bindings) ----
@@ -1122,9 +1104,12 @@ fn the_fingerprint_follows_the_results_fields_only() {
 // builds, at 20 fps, the configs the engine's own `Default` and `for_fps`
 // give, plus the options of that shape.
 
-/// The layers the app sends: look-back on (the defaults), look-back off,
-/// and a live stream with factors (the Final settle on factors).
+/// The layers the app sends: look-back on (the defaults), the user's
+/// `lookback.enabled` off (as rate 0), no look-back (an Apply run, a source
+/// that cannot be re-read), and a live stream with factors (the Final
+/// settle on factors).
 const APP_LOOKBACK_ON: &str = "{}";
+const APP_LOOKBACK_DISABLED: &str = r#"{"lookback": {"enabled": false, "rate": 2}}"#;
 const APP_LOOKBACK_OFF: &str = r#"{"lookback": {"enabled": false},
     "discover": {"cluster": {"update": "off"}, "merge": {"guard_min_sep_d": null}}}"#;
 const APP_FACTOR_SETTLE: &str = r#"{"lookback": {"enabled": false},
@@ -1141,10 +1126,11 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
     // At 20 fps, where the engine's frame counts and rates are its defaults.
     {
         let fps = 20.0f32;
-        for (layer, update, guard, lookback) in [
-            (APP_LOOKBACK_ON, JointUpdate::All, 0.6, true),
-            (APP_LOOKBACK_OFF, JointUpdate::Off, f32::INFINITY, false),
-            (APP_FACTOR_SETTLE, JointUpdate::Refine, f32::INFINITY, false),
+        for (layer, update, guard, rate) in [
+            (APP_LOOKBACK_ON, JointUpdate::All, 0.6, 1.0),
+            (APP_LOOKBACK_DISABLED, JointUpdate::All, 0.6, 0.0),
+            (APP_LOOKBACK_OFF, JointUpdate::Off, f32::INFINITY, 0.0),
+            (APP_FACTOR_SETTLE, JointUpdate::Refine, f32::INFINITY, 0.0),
         ] {
             let e = engine_at(&app_params(layer), fps);
             assert_eq!(
@@ -1165,8 +1151,11 @@ fn the_apps_slow_loop_shapes_build_the_engines_configs() {
                     ..FlattenConfig::default()
                 }
             );
-            let lb = e.lookback.map(|l| (l.rate, l.max_frames));
-            assert_eq!(lb, lookback.then_some((1.0, 3000)), "{layer}");
+            assert_eq!(
+                (e.lookback.rate, e.lookback.max_frames),
+                (rate, 3000),
+                "{layer}"
+            );
         }
     }
 }
@@ -1257,13 +1246,6 @@ fn resolve_refuses_values_outside_the_schema_ranges() {
     assert_eq!(
         refused(json!({"compute": {"visit_workers": 65}})).0,
         "/compute/visit_workers"
-    );
-    assert_eq!(
-        refused(json!({"settle": {"background": {"cap": 0.667}}})),
-        (
-            "/settle/background/cap".into(),
-            "must be one of 0, 0.5, 1, 2".into()
-        )
     );
     assert!(
         params_from_layer(&json!({"compute": {"visit_workers": null}}))

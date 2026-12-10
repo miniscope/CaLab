@@ -1,13 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import {
-  bgSettleReread,
-  lookbackFacts,
-  movingMeasured,
-  notSettled,
-  settleNote,
-} from '../lib/lookback-text.ts';
+import { lookbackFacts, movingMeasured, notSettled, settleNote } from '../lib/lookback-text.ts';
 import { resultAtRisk } from '../lib/export-state.ts';
-import type { BgSettleStatus, LookbackStatus } from '../workers/lookback-types.ts';
+import type { LookbackStatus } from '../workers/lookback-types.ts';
 
 const base: LookbackStatus = {
   requested: 10,
@@ -39,7 +33,6 @@ describe('lookbackFacts', () => {
     const f = lookbackFacts(base, false);
     expect(f).toMatchObject({ phase: 'discover', reread: 9000, births: 700, inNeed: 40 });
     expect(f.settle).toBeNull();
-    expect(f.csettle).toBeNull();
     expect(settleNote(f)).toBe('');
   });
 
@@ -171,35 +164,6 @@ describe('lookbackFacts', () => {
   });
 });
 
-describe('Background settle', () => {
-  const cs: BgSettleStatus = {
-    rate: 2,
-    requested: 4816,
-    fit: 3200,
-    heldOut: 1584,
-    dropped: 16,
-    live: 12_000,
-    answers: 300,
-    answerMs: 9000,
-    maxBlockMs: 61,
-    yieldFrames: 0,
-  };
-
-  it('frames re-read so far, per live frame, against the ceiling', () => {
-    expect(bgSettleReread(cs)).toBe(4800);
-    expect(lookbackFacts({ ...base, csettle: cs }, false).csettle).toEqual({
-      reread: 4800,
-      perLive: 0.4,
-      ceiling: 2,
-      stopped: null,
-    });
-    expect(
-      lookbackFacts({ ...base, csettle: { ...cs, live: 0, fit: 0, heldOut: 0, dropped: 0 } }, false)
-        .csettle,
-    ).toEqual({ reread: 0, perLive: null, ceiling: 2, stopped: null });
-  });
-});
-
 describe('leaving a result', () => {
   it('counts a started run as at risk until its result is exported or written', () => {
     const o = { started: true, exported: false, written: false };
@@ -215,30 +179,5 @@ describe('movingMeasured', () => {
     expect(movingMeasured({ cells: 0 })).toBe(false);
     expect(movingMeasured(null)).toBe(false);
     expect(movingMeasured({ cells: 3 })).toBe(true);
-  });
-});
-
-describe('Background settle stopped', () => {
-  const cs: BgSettleStatus = {
-    rate: 2,
-    requested: 10,
-    fit: 4,
-    heldOut: 2,
-    dropped: 4,
-    live: 100,
-    answers: 3,
-    answerMs: 10,
-    maxBlockMs: 5,
-    yieldFrames: 0,
-  };
-
-  it('its cause is in the note beside the look-back figures', () => {
-    expect(lookbackFacts({ ...base, csettle: cs }, false).csettle?.stopped).toBeNull();
-    const stopped = lookbackFacts(
-      { ...base, csettle: { ...cs, error: 'no answer within 60 s' } },
-      false,
-    );
-    expect(stopped.csettle?.stopped).toBe('no answer within 60 s');
-    expect(settleNote(stopped)).toBe('Background settle stopped: no answer within 60 s');
   });
 });

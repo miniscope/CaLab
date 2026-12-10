@@ -259,7 +259,6 @@ pub struct LookbackView {
 /// The settle settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SettleView {
-    pub background_cap: f64,
     pub final_level: FinalSettleLevel,
     pub final_max_frames: u64,
     pub on_factors_joint_update: ClusterUpdate,
@@ -758,7 +757,6 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
             max_frames: lf(p.lookback.horizon_s),
         },
         settle: SettleView {
-            background_cap: p.settle.background.cap,
             final_level: p.settle.final_.level,
             final_max_frames: lf(p.settle.final_.max_s.unwrap_or(3.0 * dis.stats_half_life_s)),
             on_factors_joint_update: p.settle.on_factors.cluster_update,

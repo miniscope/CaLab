@@ -8,41 +8,40 @@ The engine is `crates/cala` (its own `CLAUDE.md`); the only WASM import point is
 
 ## Glossary (one term each; use it in code, UI and docs)
 
-| Term                  | Meaning                                                                                                                                                                                                                 | Not                                                                                                   |
-| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| **Discover**          | Stage 1: finds cells and builds footprints from an empty library, with live traces                                                                                                                                      | pass 1                                                                                                |
-| **Final settle**      | End of Discover: footprints converge with the cell set frozen; levels Thorough/Standard/Quick                                                                                                                           | drain, end settle                                                                                     |
-| **Extract**           | Stage 2: final traces of every frame with footprints frozen                                                                                                                                                             | pass 2 (`pass2` survives in identifiers and keys only)                                                |
-| **Refine**            | an edit inside Discover's slow loop. There is no Refine stage                                                                                                                                                           | a stage name                                                                                          |
-| **fast loop**         | per-frame trace solve against the current library (`FastLoop`, trace worker; in Extract the solve worker)                                                                                                               |                                                                                                       |
-| **slow loop**         | cell discovery: add, merge, refine; publishes library versions (`SlowLoop`, slow worker)                                                                                                                                |                                                                                                       |
-| **visit**             | one slow-loop pass over a tile; the visit rate is visits per Discover frame (`VISIT_RATE`)                                                                                                                              |                                                                                                       |
-| **look-back**         | re-reading past frames for the slow loop (look-back workers): from the file or the factors; a live stream's from its factors                                                                                            | reservoir replay                                                                                      |
-| **Background settle** | look-back that settles footprints during Discover when the target speed is below Max. Identifiers: `bgSettle`                                                                                                           | concurrent settle, `csettle` (the URL flag, record key and wire fields `csettle*` keep that spelling) |
-| **footprint**         | a cell's spatial weight map: one contiguous, single-peaked somatic blob                                                                                                                                                 | ROI, mask                                                                                             |
-| **library**           | the immutable, versioned set of footprints the fast loop solves against                                                                                                                                                 |                                                                                                       |
-| **factors**           | windowed low-rank compression of preprocessed frames, kept in OPFS so past frames can be rebuilt                                                                                                                        | SVD files                                                                                             |
-| **spatial binning**   | K × K raw pixels averaged into one as frames are read, before every stage (`input.spatial_binning`)                                                                                                                     | binning (that is `optics.binning`, at acquisition)                                                    |
-| **run record**        | the reproducibility block folded into `calab-run.json` (`src/lib/run-provenance.ts`, `apps/cala/docs/run-record.md`)                                                                                                    | provenance blob                                                                                       |
-| **session**           | one recording (a stream) of a project; a plan step runs **Joint** (one run, one library) or **Separate** (one run each); a single recording or a live stream is a project of one session (`apps/cala/docs/projects.md`) |                                                                                                       |
-| **Speed / target**    | the user-set target fps; **Max** = unpaced                                                                                                                                                                              |                                                                                                       |
+| Term                | Meaning                                                                                                                                                                                                                 | Not                                                    |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| **Discover**        | Stage 1: finds cells and builds footprints from an empty library, with live traces                                                                                                                                      | pass 1                                                 |
+| **Final settle**    | End of Discover: footprints converge with the cell set frozen; levels Thorough/Standard/Quick                                                                                                                           | drain, end settle                                      |
+| **Extract**         | Stage 2: final traces of every frame with footprints frozen                                                                                                                                                             | pass 2 (`pass2` survives in identifiers and keys only) |
+| **Refine**          | an edit inside Discover's slow loop. There is no Refine stage                                                                                                                                                           | a stage name                                           |
+| **fast loop**       | per-frame trace solve against the current library (`FastLoop`, trace worker; in Extract the solve worker)                                                                                                               |                                                        |
+| **slow loop**       | cell discovery: add, merge, refine; publishes library versions (`SlowLoop`, slow worker)                                                                                                                                |                                                        |
+| **visit**           | one slow-loop pass over a tile; the visit rate is visits per Discover frame (`VISIT_RATE`)                                                                                                                              |                                                        |
+| **look-back**       | re-reading past frames for the slow loop (look-back workers): from the file or the factors; a live stream's from its factors; levels Off/Light/Standard/Thorough (`lookback.rate`)                                      | reservoir replay                                       |
+| **footprint**       | a cell's spatial weight map: one contiguous, single-peaked somatic blob                                                                                                                                                 | ROI, mask                                              |
+| **library**         | the immutable, versioned set of footprints the fast loop solves against                                                                                                                                                 |                                                        |
+| **factors**         | windowed low-rank compression of preprocessed frames, kept in OPFS so past frames can be rebuilt                                                                                                                        | SVD files                                              |
+| **spatial binning** | K × K raw pixels averaged into one as frames are read, before every stage (`input.spatial_binning`)                                                                                                                     | binning (that is `optics.binning`, at acquisition)     |
+| **run record**      | the reproducibility block folded into `calab-run.json` (`src/lib/run-provenance.ts`, `apps/cala/docs/run-record.md`)                                                                                                    | provenance blob                                        |
+| **session**         | one recording (a stream) of a project; a plan step runs **Joint** (one run, one library) or **Separate** (one run each); a single recording or a live stream is a project of one session (`apps/cala/docs/projects.md`) |                                                        |
+| **playback speed**  | a recording's pace to watch it, 1×/2×/4× its fps (`compute.playback`); **Off** = full speed, the default; never changes results                                                                                         | Speed control, Max                                     |
 
 ## Workers (`src/workers`, one owner per job)
 
-| Worker                                                          | Owns                                                                                            |
-| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
-| `frame-worker`                                                  | stage A: file reads, AVI decode, preprocess front half, flat-field apply                        |
-| `motion-worker`                                                 | stage B: motion correction                                                                      |
-| `trace-worker`                                                  | stage C: preprocess back half, the fast loop, QC, feed to the slow worker                       |
-| `solve-worker`                                                  | Extract on the file: the trace solve, fed by the trace worker (which keeps the back half)       |
-| `front-helper-worker`                                           | Extract on the file: read and front half of every other batch, for the frame worker             |
-| `slow-worker`                                                   | the slow loop (`SlowLoop` via `SlowRunner`); hands tile visits to visit workers                 |
-| `visit-worker`                                                  | tile visits; no state between visits besides the noise map                                      |
-| `lookback-worker`                                               | look-back reads for the slow loop, incl. Background settle and Final settle (`LookbackService`) |
-| `flat-field-worker`                                             | the sensor flat field (`FlatFieldEstimator`)                                                    |
-| `compress-worker` (+ `compress-helper-worker`)                  | factors: compression, factor files, a live stream's Extract on factors                          |
-| `replay-frame-worker`                                           | the factors inspector's Raw view: single frames re-read and preprocessed by the replay path     |
-| `corr-distance-worker`, `opfs-writer-worker`, `donation-worker` | one job each                                                                                    |
+| Worker                                                       | Owns                                                                                        |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `frame-worker`                                               | stage A: file reads, AVI decode, preprocess front half, flat-field apply                    |
+| `motion-worker`                                              | stage B: motion correction                                                                  |
+| `trace-worker`                                               | stage C: preprocess back half, the fast loop, QC, feed to the slow worker                   |
+| `solve-worker`                                               | Extract on the file: the trace solve, fed by the trace worker (which keeps the back half)   |
+| `front-helper-worker`                                        | Extract on the file: read and front half of every other batch, for the frame worker         |
+| `slow-worker`                                                | the slow loop (`SlowLoop` via `SlowRunner`); hands tile visits to visit workers             |
+| `visit-worker`                                               | tile visits; no state between visits besides the noise map                                  |
+| `lookback-worker`                                            | look-back reads for the slow loop, incl. the Final settle's (`LookbackService`)             |
+| `flat-field-worker`                                          | the sensor flat field (`FlatFieldEstimator`)                                                |
+| `compress-worker` (+ `compress-helper-worker`)               | factors: compression, factor files, a live stream's Extract on factors                      |
+| `replay-frame-worker`                                        | the factors inspector's Raw view: single frames re-read and preprocessed by the replay path |
+| `corr-distance-worker`, `opfs-writer-worker`, `share-worker` | one job each                                                                                |
 
 Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
 
@@ -52,22 +51,27 @@ Pipeline wiring: `src/lib/pipeline-stages.ts`. Message conventions:
   dropped; keep that when adding messages.
 - Large buffers are transferred, and pooled buffers come back as `free` acks; never read a buffer
   after transferring it.
-- Workers talk over `MessagePort`s the main thread wires; the fast loop never waits for the slow loop.
+- Workers talk over `MessagePort`s the main thread wires. A recording runs on the frame-indexed
+  schedule (`RunCells.repeatable`): the fast loop waits for a free forward buffer, the slow worker
+  waits at its apply barrier and stage A waits for the flat-field map due, so every result depends
+  on the data only. A live stream never waits for the slow loop: it drops batches instead.
 
 ## Rules the code must respect
 
 - **Fixed display ranges, no auto-contrast.** Images and charts use declared ranges; re-fit is a
   user action. A change in contrast or amplitude must stay visible.
-- **Results never silently depend on machine speed.** Any compute budget (target speed, settle
-  cap, visit rate, pool sizes) is user-visible or a fixed constant, and is recorded in the run
-  record. Schedules key on frames or data (e.g. new cells per visit), never wall time.
+- **Results never silently depend on machine speed.** Any compute budget (visit rate, pool
+  sizes) is user-visible or a fixed constant, and is recorded in the run record. Schedules key
+  on frames or data (e.g. new cells per visit), never wall time; a recording's pace (the playback
+  speed) only paces the frames read.
 - **Real fps for time-based parameters.** Convert seconds to frames with the recording's fps;
   a recording with no fps fails to resolve unless `time.fps_override` gives the rate; there is no
   assumed rate.
 - **Footprints have no size caps, spatial penalties or sparsity penalties.** A footprint is a
   contiguous single-peaked somatic blob by definition, not by penalty.
-- **Converge, don't gate.** Early false cells are tolerated and pruned with accumulating evidence;
-  the fast loop is never blocked by the slow loop.
+- **Converge, don't gate.** Early false cells are tolerated and pruned with accumulating evidence.
+  On a live stream the fast loop is never blocked by the slow loop; on a recording the frame loop
+  runs at the pace of its slowest consumer, so a slow machine takes longer but finds the same cells.
 - **Reproducibility record in every export.** A new setting, tunable or URL flag that changes
   results is added to the run record (`src/lib/run-provenance.ts`) and `apps/cala/docs/run-record.md`.
 - **Raw data is read-only.** Results go to the project's `calab-project/` tree, never into raw folders.

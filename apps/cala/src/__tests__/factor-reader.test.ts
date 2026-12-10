@@ -117,12 +117,6 @@ describe('FactorReader', () => {
     expect(FACTOR_CACHE).toBe(2);
     expect(t.freed).toEqual([0, 1]);
   });
-  it('a held-out frame (skip) is rebuilt but not solved', async () => {
-    const t = setup();
-    t.r.setLibrary(1, Uint8Array.of(1));
-    const s = await t.r.serve([F(0), F(1)], new Float32Array(2 * PX), Uint8Array.of(0, 1));
-    expect([...s.traces]).toEqual([1000, 0]);
-  });
   it('refuses a frame no compressed window holds, and a file that is not the window listed', async () => {
     const t = setup();
     await expect(t.r.serve([F(30)], new Float32Array(PX))).rejects.toThrow('frame 30');

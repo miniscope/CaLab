@@ -1,14 +1,21 @@
 /**
  * The fast loop, inside the trace worker (in Extract, the solve worker): solves every preprocessed,
  * motion-corrected frame for the traces of the current footprint library,
- * forwards frames to the slow worker (cell discovery) without ever waiting
- * for it, and swaps in the libraries it publishes between batches.
+ * forwards frames to the slow worker (cell discovery), and swaps in the
+ * libraries it publishes between batches.
  *
- * The slow worker answers on its own schedule. `handleSlow` only records what
- * arrived (a returned buffer, the newest library's bytes); the library is
- * read back and swapped at the start of the next `process` call, so a swap
- * always happens between frames, and warm starts follow cell ids. The bytes
- * carry the solver's precomputed terms, so the swap is a copy, not a rebuild.
+ * How it waits for the slow worker depends on the source (`ForwardPool`): a
+ * recording runs on the frame-indexed schedule (`RunCells.repeatable`), where the
+ * caller awaits `forwardRoom` before each batch, so every batch is forwarded and
+ * each library is adopted at the frame it is stamped with (`adoptFrame`); a live
+ * stream never waits, drops a batch when no buffer is free and adopts the newest
+ * library as it arrives.
+ *
+ * `handleSlow` only records what arrived (a returned buffer, a library's
+ * bytes); the library is read back and swapped at the start of the next
+ * `process` call, so a swap always happens between frames, and warm starts
+ * follow cell ids. The bytes carry the solver's precomputed terms, so the swap
+ * is a copy, not a rebuild.
  */
 import type { CompressToFast } from '../workers/compress-types.ts';
 import type { FastToSlow, PortLike, SlowToFast } from '../workers/slow-types.ts';
@@ -220,6 +227,9 @@ export interface CellsBatch {
   /** Totals since the start: frames forwarded and dropped for the slow loop. */
   forwardedFrames: number;
   droppedFrames: number;
+  /** Totals since the start: batches that waited for a free forward buffer, and the wait, ms. */
+  forwardWaits: number;
+  forwardWaitMs: number;
   /** Stream frame up to which the slow loop has consumed batches. */
   slowFrame: number;
   /** QC is observing the traces (its cost is part of `solveMs`). */
@@ -276,7 +286,7 @@ export class FastLoop {
   private qcRefreshDeferred = false;
   private pendingLibrary: Uint8Array | null = null;
   /**
-   * A repeatable run: stamped libraries waiting for their adoption frame (`adoptFrame`), oldest
+   * The frame-indexed schedule: stamped libraries waiting for their adoption frame (`adoptFrame`), oldest
    * first. An unstamped one goes to `pendingLibrary`.
    */
   private stamped: { version: number; bytes: Uint8Array; at: number }[] = [];
@@ -285,6 +295,8 @@ export class FastLoop {
   /** Stamped libraries that came after their adoption frame had been solved. */
   private lateLibraries = 0;
   private initSent = false;
+  /** The calibration of the last batch solved (null: none yet), for an init sent at the end. */
+  private calibration: CalibrationSource | null = null;
   /**
    * `seedMoving`: the sum of every frame before the back half (non-finite as 0) and their
    * count, from the run's first frame until a batch is forwarded.
@@ -389,9 +401,23 @@ export class FastLoop {
     this.feed?.answer?.(msg);
   }
 
-  /** The run is stopped or replaced: a batch waiting for the GPU's ring goes on, without the run's factors. */
-  releaseCompress(): void {
+  /**
+   * The frame-indexed schedule: resolves when a forward buffer is free for the next batch (null: one
+   * is, or no wait applies). Awaited before `process`, so no batch is dropped for the slow loop. A
+   * live stream, a run without discovery and Extract never wait.
+   */
+  forwardRoom(): Promise<void> | null {
+    if (this.run.repeatable !== true || !this.discovering || this.disposed) return null;
+    return this.pool.room();
+  }
+
+  /**
+   * The run is stopped or replaced: a batch waiting for the GPU's ring goes on, without the run's
+   * factors, and one waiting for a forward buffer goes on (and is dropped for the slow loop).
+   */
+  releaseWaits(): void {
     this.feed?.release?.();
+    this.pool.releaseWaits();
   }
 
   /** A message from the slow worker. Records it; never calls into WASM. */
@@ -417,10 +443,11 @@ export class FastLoop {
   }
 
   /**
-   * A repeatable run: the first stream frame solved with a library published at the batch that
-   * ended at stream frame `frame`. One batch more than the forward buffers can hold: while no
-   * batch is dropped the fast loop has not started that batch when the library arrives, as the
-   * slow worker sends it before the ack that frees a buffer.
+   * The frame-indexed schedule: the first stream frame solved with a library published at the batch
+   * that ended at stream frame `frame`. One batch more than the forward buffers can hold: the fast
+   * loop starts that batch only once a buffer is free (`forwardRoom`), which needs the ack of the
+   * batch that published the library, and the slow worker sends the library before that ack on the
+   * same port. So a library is never late.
    */
   adoptFrame(frame: number): number {
     return frame + (this.o.poolSize + 1) * this.o.batchSize;
@@ -449,6 +476,7 @@ export class FastLoop {
     this.takeStamped(start);
     this.applyPendingLibrary();
     this.nextStart = start + count;
+    this.calibration = calibration;
     const t1 = now();
     const n = count * this.px;
     const batch = frames.subarray(0, n);
@@ -515,6 +543,8 @@ export class FastLoop {
       discovering: this.discovering,
       forwardedFrames: this.pool.forwardedFrames,
       droppedFrames: this.pool.droppedFrames,
+      forwardWaits: this.pool.waits,
+      forwardWaitMs: this.pool.waitMs,
       slowFrame: this.slowFrame,
       qcOn,
       ...(qc ? { qc } : {}),
@@ -599,10 +629,16 @@ export class FastLoop {
     };
   }
 
-  /** The recording ended: let the slow loop publish what it has. */
+  /**
+   * The recording ended: let the slow loop publish what it has. A slow loop that was never sent a
+   * batch (Find new cells off with no seed, or no frame past `startFrame`) is initialised now, so
+   * it publishes its final library (no cells) like any other run.
+   */
   end(): void {
+    const port = this.port;
+    if (port && !this.initSent && this.calibration) this.sendInit(port, this.calibration);
     if (this.initSent)
-      this.port?.postMessage({ type: 'end', session: this.o.session, frames: this.nextStart });
+      port?.postMessage({ type: 'end', session: this.o.session, frames: this.nextStart });
     this.feed?.end();
   }
 
@@ -614,6 +650,7 @@ export class FastLoop {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.pool.releaseWaits();
     this.port?.postMessage({ type: 'reset', session: this.o.session });
     this.feed?.reset();
     this.qc?.free();
@@ -703,6 +740,26 @@ export class FastLoop {
     return mean;
   }
 
+  /** Start the slow loop's session with this run's geometry, calibration and options. */
+  private sendInit(port: PortLike<FastToSlow>, calibration: CalibrationSource): void {
+    port.postMessage(
+      {
+        type: 'init',
+        session: this.o.session,
+        width: this.o.width,
+        height: this.o.height,
+        fov: this.keep?.mask.slice() ?? calibration.fovMask(),
+        ...(this.keep ? { keepVersion: this.keep.version } : {}),
+        noise: calibration.noiseSigma(),
+        params: this.o.params,
+        budget: this.budget,
+        ...this.run,
+      },
+      [],
+    );
+    this.initSent = true;
+  }
+
   private forward(
     batch: Float32Array,
     start: number,
@@ -716,23 +773,8 @@ export class FastLoop {
     const session = this.o.session;
     if (!this.initSent) {
       if (start + count < this.o.startFrame) return;
-      port.postMessage(
-        {
-          type: 'init',
-          session,
-          width: this.o.width,
-          height: this.o.height,
-          fov: this.keep?.mask.slice() ?? calibration.fovMask(),
-          ...(this.keep ? { keepVersion: this.keep.version } : {}),
-          noise: calibration.noiseSigma(),
-          params: this.o.params,
-          budget: this.budget,
-          ...this.run,
-        },
-        [],
-      );
+      this.sendInit(port, calibration);
       this.feed?.noise?.(start, calibration.noiseSigma());
-      this.initSent = true;
       this.lastNoise = start;
     }
     const buf = this.pool.acquire(count);

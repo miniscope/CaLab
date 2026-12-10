@@ -8,16 +8,11 @@ import { createClient } from 'npm:@supabase/supabase-js@2.103.3';
 import { isIP } from 'node:net';
 
 /**
- * Origins allowed to call this function. Additional origins (e.g. preview
- * deploys) can be added via the `GEO_SESSION_EXTRA_ORIGINS` env var as a
- * comma-separated list.
+ * Origins allowed to call this function: the deployed sites only. Other
+ * origins (a preview deploy, or localhost for a function served locally)
+ * come from the `GEO_SESSION_EXTRA_ORIGINS` env var, a comma-separated list.
  */
-const DEFAULT_ALLOWED_ORIGINS = [
-  'https://miniscope.github.io',
-  'https://calab.miniscope.org',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-];
+const DEFAULT_ALLOWED_ORIGINS = ['https://miniscope.github.io', 'https://calab.miniscope.org'];
 
 function allowedOrigins(): Set<string> {
   const extra = Deno.env.get('GEO_SESSION_EXTRA_ORIGINS') ?? '';
@@ -171,21 +166,18 @@ interface ResolvedUser {
 }
 
 /**
- * Resolve the authenticated user via a verified Supabase session, not by
- * parsing the JWT payload directly. The previous implementation did
- * `JSON.parse(atob(...))` on the bearer token body — if the gateway ever
- * shipped with verify_jwt disabled (or a future config flip), `sub` could
- * be forged by any caller.
+ * Resolve the caller through Supabase Auth (the function is deployed without
+ * gateway JWT verification, so the token body alone proves nothing).
  *
- * Returns both the user id and whether the account is anonymous (Supabase
- * sets `is_anonymous: true` on accounts created via `signInAnonymously`).
- * The flag is stored on the session row so the admin UI can distinguish
- * anonymous visitors from logged-in users even though both now carry a
- * non-null `user_id`.
+ * Returns the user id and whether the caller is anonymous. Fails closed: a
+ * caller counts as signed in only when Auth returns the user with
+ * `is_anonymous: false`; no token, a rejected token or a missing flag is
+ * anonymous. The flag is stored on the session row, where the admin UI tells
+ * anonymous visitors from signed-in users (both can carry a `user_id`).
  */
 async function resolveUser(authHeader: string | null): Promise<ResolvedUser> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return { id: null, isAnonymous: false };
+    return { id: null, isAnonymous: true };
   }
   const token = authHeader.slice('Bearer '.length);
   try {
@@ -197,10 +189,10 @@ async function resolveUser(authHeader: string | null): Promise<ResolvedUser> {
     const { data } = await userClient.auth.getUser();
     return {
       id: data.user?.id ?? null,
-      isAnonymous: data.user?.is_anonymous ?? false,
+      isAnonymous: data.user?.is_anonymous !== false,
     };
   } catch {
-    return { id: null, isAnonymous: false };
+    return { id: null, isAnonymous: true };
   }
 }
 

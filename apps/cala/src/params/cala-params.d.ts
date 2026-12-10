@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 9;
+export type CalaParamsVersion = 11;
 
 /**
  * All run parameters of cala.
@@ -53,7 +53,7 @@ export interface CalaParams {
    */
   lookback: Lookback;
   /**
-   * Background settle and Final settle.
+   * The Final settle.
    */
   settle: Settle;
   /**
@@ -707,7 +707,7 @@ export interface Churn {
  */
 export interface Lookback {
   /**
-   * Re-read earlier frames for each new cell (a live stream reads them from its factors).
+   * Re-read earlier frames for each new cell (a live stream reads them from its factors). Off reads none, as `rate` 0; the Final settle runs either way.
    */
   enabled: boolean;
   /**
@@ -723,13 +723,9 @@ export interface Lookback {
 }
 
 /**
- * Background settle and Final settle.
+ * The Final settle.
  */
 export interface Settle {
-  /**
-   * Background settle during Discover.
-   */
-  background: BackgroundSettle;
   /**
    * The Final settle at the end of Discover.
    */
@@ -738,17 +734,6 @@ export interface Settle {
    * The slow-loop options of a Final settle on factors.
    */
   on_factors: OnFactors;
-}
-
-/**
- * Background settle during Discover.
- */
-export interface BackgroundSettle {
-  /**
-   * Most frames re-read per live frame to settle footprints. 0: off.
-   * Unit: ratio.
-   */
-  cap: 0 | 0.5 | 1 | 2;
 }
 
 /**
@@ -863,17 +848,13 @@ export interface Factors {
 }
 
 /**
- * How much compute the run uses.
+ * How much compute the run uses. Nothing here changes results.
  */
 export interface Compute {
   /**
-   * Identical results run to run at a target speed: results apply at fixed points in the frames, and the run waits there for a late one. The Final settle can be noticeably slower on long recordings. No effect at Max or on a live stream.
+   * Play a recording at a multiple of its frame rate, to watch a run as it goes (training, demos). Off: as fast as the machine goes. It paces the frames read and nothing else: a recording's results are the same at any playback speed. No effect on a live stream.
    */
-  repeatable: boolean;
-  /**
-   * The target processing speed.
-   */
-  speed: Speed;
+  playback: Playback;
   /**
    * Visit workers. `null`: from the machine's core count.
    * Unit: count.
@@ -882,35 +863,6 @@ export interface Compute {
 }
 
 /**
- * The target processing speed.
+ * How fast a recording is played: off (as fast as the machine goes) or a multiple of the recording's frame rate.
  */
-export interface Speed {
-  /**
-   * Max: as fast as the machine goes. Fixed: a target frame rate. Curve: a target that follows a preset curve. Auto: a time budget over Max.
-   */
-  mode: SpeedMode;
-  /**
-   * The target in Fixed mode.
-   * Unit: Hz.
-   */
-  fps: number;
-  /**
-   * The preset curve of Curve mode.
-   */
-  curve: SpeedCurve;
-  /**
-   * Auto's time budget: extra time over a Max run, as a share of it.
-   * Unit: ratio.
-   */
-  auto_budget: 0.5 | 1 | 2;
-}
-
-/**
- * The speed mode.
- */
-export type SpeedMode = 'max' | 'fixed' | 'curve' | 'auto';
-
-/**
- * The preset curves of Curve mode.
- */
-export type SpeedCurve = 'find-fast' | 'step-down';
+export type Playback = 'off' | '1x' | '2x' | '4x';

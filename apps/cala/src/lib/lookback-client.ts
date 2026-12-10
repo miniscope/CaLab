@@ -9,17 +9,16 @@
  * Look-back pool (`pool` = S, from the core count, `settlePoolSize`): S more
  * look-back workers, each with its own channel to the slow worker (index 0
  * need-driven look-back and the Final settle, 1..S the settle's chunks). They
- * start only when a run first goes below Max (`startPool`, possibly mid-run;
- * a run at Max never starts them) and then get their own copy of everything
- * above: what the run recorded so far (`begin`, every row, the newest flat
+ * start with Discover only under `?debug&lbpoolmax` (`startPool`) and then get
+ * their own copy of everything above: what the run recorded so far (`begin`, every row, the newest flat
  * field) at once, the back half's state from its next snapshot. Only after
  * that snapshot does the slow worker hear of them (`settlePool`), so no
  * request reaches a worker that cannot serve it; it sends them its current
  * library then. A run's `reset` ends them (worker 0 stays until `release`), so a
- * run at Max after a paced one holds no pool workers.
+ * later run holds no pool workers.
  *
- * A run at Max (or one whose pool never started) gets the pool at Discover's
- * end when its Final settle reads the recording's factors
+ * A run whose pool never started gets the pool at Discover's end when its Final settle reads the
+ * recording's factors
  * (`startFactorPool`): those workers open the factors with the run's params,
  * need nothing Discover recorded, and are announced to the slow worker at once.
  *
@@ -92,19 +91,14 @@ export interface LookbackFeed {
   final?(session: number): void;
   /** The run stopped. */
   reset(session: number): void;
-  /** The pacer's target live fps (0: Max) and pause, for the settle governor (`SlowRunner.setPace`). */
-  pace?(fps: number, paused: boolean): void;
-  /** The settle's cap, re-read frames per live frame (0 = Off; `SlowRunner.setCap`), during a run too. */
-  cap?(cap: number): void;
   /**
-   * `session`'s run went below Max: start the settle pool for it (once per
+   * Start the settle pool for `session`'s run during Discover (`?debug&lbpoolmax`; once per
    * run; nothing when the pool size is 0). Returns the pool workers in the run.
    */
   startPool?(session: number): number;
   /**
    * `session`'s Discover ended and its Final settle reads the recording's factors: start the
-   * settle pool for that settle if it is not running (a run at Max, or one whose Background
-   * settle was off). Its workers open the factors themselves, need nothing Discover recorded,
+   * settle pool for that settle if it is not running. Its workers open the factors themselves, need nothing Discover recorded,
    * and are announced to the slow worker at once. Returns the pool workers in the run.
    */
   startFactorPool?(session: number, factors: FactorSource['factors']): number;
@@ -133,7 +127,7 @@ export type LookbackWorkerLike = Pick<
 /** What the look-back client is built from. */
 export interface LookbackClientOptions {
   slow: Pick<SlowClient, 'connectLookback'> &
-    Partial<Pick<SlowClient, 'settlePace' | 'settleCap' | 'settlePool' | 'lookbackFailed'>>;
+    Partial<Pick<SlowClient, 'settlePool' | 'lookbackFailed'>>;
   /** The settle pool's size S: look-back workers besides worker 0 (default 0; `settlePoolSize`). */
   pool?: number;
   /** The open recording's files (null: none, or a live source). */
@@ -422,15 +416,9 @@ export function createLookbackClient(o: LookbackClientOptions): LookbackFeed & {
       run = null;
       workers[0]?.postMessage({ type: 'reset', session } satisfies MainToLookback);
       // The pool ends with the run (its workers hold a reader, a frame pool and a library each):
-      // a later run at Max holds none, and a later paced run starts fresh ones.
+      // a later run holds none.
       for (const w of workers.slice(1)) w.terminate();
       workers = workers.slice(0, 1);
-    },
-    pace(fps, paused) {
-      o.slow.settlePace?.(fps, paused);
-    },
-    cap(cap) {
-      o.slow.settleCap?.(cap);
     },
     startPool(session) {
       const r = run;

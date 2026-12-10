@@ -76,6 +76,40 @@ describe('ForwardPool (the dropping policy)', () => {
   });
 });
 
+describe('ForwardPool (the waiting policy)', () => {
+  it('room is null while a buffer is free; else it waits for a release, oldest first, and counts', async () => {
+    let t = 0;
+    const pool = new ForwardPool(1, 10, () => t);
+    expect(pool.room()).toBeNull();
+    const a = pool.acquire(8)!;
+    const order: string[] = [];
+    const w1 = pool.room()!.then(() => order.push('w1'));
+    const w2 = pool.room()!.then(() => order.push('w2'));
+    t = 40;
+    pool.release(a);
+    await w1;
+    expect(order).toEqual(['w1']);
+    // The first waiter took the buffer: the second still waits.
+    pool.acquire(8);
+    t = 100;
+    pool.release(null);
+    await w2;
+    expect(order).toEqual(['w1', 'w2']);
+    expect(pool.waits).toBe(2);
+    expect(pool.waitMs).toBe(40 + 100);
+    expect(pool.droppedFrames).toBe(0);
+  });
+
+  it('releaseWaits resolves every wait, and later calls do not wait', async () => {
+    const pool = new ForwardPool(1, 10, () => 0);
+    pool.acquire(8);
+    const w = pool.room()!;
+    pool.releaseWaits();
+    await w;
+    expect(pool.room()).toBeNull();
+  });
+});
+
 describe('TraceHistory', () => {
   it('keeps the last `capacity` frames per cell, oldest first', () => {
     const h = new TraceHistory(5);
@@ -807,6 +841,21 @@ describe('SlowRunner (slow worker side of the hand-off)', () => {
     t.r.handle({ ...INIT, session: 1 });
     expect(t.toFast.of('library')).toHaveLength(1);
     expect(t.create).toHaveBeenCalledOnce();
+  });
+
+  it('publishes a final library for a run that forwarded no batch (Find new cells off, no seed; or no frame past startFrame)', () => {
+    for (const discover of [false, true]) {
+      const port = recorder<FastToSlow>();
+      const fl = fastLoop(port, fakeBackend().backend, { discover, session: 2 });
+      // Frames 0-2 end before startFrame 6: nothing is forwarded either way.
+      fl.process(new Float32Array(12), 0, 3, calibration);
+      expect(port.of('frames')).toHaveLength(0);
+      fl.end();
+      const t = runner(new Set());
+      for (const { msg } of port.sent) t.r.handle(msg);
+      expect(port.of('end')).toEqual([{ type: 'end', session: 2, frames: 3 }]);
+      expect(t.toMain.of('status').at(-1)?.status.final).toBe(true);
+    }
   });
 });
 

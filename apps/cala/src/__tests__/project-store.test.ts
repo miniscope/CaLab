@@ -863,7 +863,7 @@ describe('settings layers', () => {
     expect(await store.saveParams('stream', { motion: { template_tau_s: 40 } })).toBe(true);
     const saved = savedProject(root);
     expect(saved.defaults.cala).toEqual({
-      params_version: 9,
+      params_version: CALA_PARAMS_VERSION,
       params: { scales: { cell_diameter_px: 16 } },
     });
     expect(saved.sessions[0].streams[0].overrides).toEqual({
@@ -905,14 +905,18 @@ describe('settings layers', () => {
     };
     expect(baseLayers(bad, null, [])).toEqual([]);
     expect(layerWarnings(bad).join(' ')).toContain('/scales/cell_diameter_px');
-    const newer: ProjectFile = { ...proj, defaults: { cala: { params_version: 10, params: {} } } };
-    expect(layerWarnings(newer)[0]).toContain('params version 10');
+    const newerVersion = CALA_PARAMS_VERSION + 1;
+    const newer: ProjectFile = {
+      ...proj,
+      defaults: { cala: { params_version: newerVersion, params: {} } },
+    };
+    expect(layerWarnings(newer)[0]).toContain(`params version ${newerVersion}`);
     const unknown: ProjectFile = {
       ...proj,
       defaults: { cala: { params_version: CALA_PARAMS_VERSION, params: { zz: 1 } } },
     };
     expect(layerWarnings(unknown)[0]).toContain('/zz is not a cala setting');
-    // Defaults of an older params version are never migrated: none of them is used.
+    // Defaults of a params version this build does not read: none of them is used.
     const v1: ProjectFile = {
       ...proj,
       defaults: {
@@ -921,6 +925,23 @@ describe('settings layers', () => {
     };
     expect(baseLayers(v1, null, [])).toEqual([]);
     expect(layerWarnings(v1)[0]).toContain('params version 1');
+    // Defaults of params version 10 are read without its Speed block and Repeatable switch.
+    const v10: ProjectFile = {
+      ...proj,
+      defaults: {
+        cala: {
+          params_version: CALA_PARAMS_VERSION - 1,
+          params: {
+            compute: { repeatable: true, speed: { mode: 'fixed', fps: 45 } },
+            motion: { template_tau_s: 30 },
+          },
+        },
+      },
+    };
+    expect(layerWarnings(v10)).toEqual([]);
+    expect(baseLayers(v10, null, []).map((l) => l.layer)).toEqual([
+      { motion: { template_tau_s: 30 } },
+    ]);
     // Defaults that set a removed field keep the rest; the field is named as unknown.
     const removed: ProjectFile = {
       ...proj,

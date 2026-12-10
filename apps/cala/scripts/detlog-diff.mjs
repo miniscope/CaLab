@@ -18,8 +18,6 @@
  * ordinal; without repeatable they are in arrival order.
  *
  * Reading it (mechanisms as in the cala repeatability diagnosis):
- * - `req csettle` first: Background settle asked for other frames or at another frame
- *   (its dose or schedule);
  * - `take`/`apply` first by `observed`: a visit was handed out or applied at another frame
  *   (visit results applied on arrival); by `hash` with the same `observed`: the state it was
  *   taken from already differed;

@@ -22,7 +22,6 @@ use sha2::{Digest, Sha256};
 use super::resolve::{pixel_scale, resolve, Context, EngineView, PixelScale, ResolveError};
 use super::{
     BackgroundModel, CalaParams, ClusterSign, ClusterUpdate, Flicker, Lines, MergeRule, RefineGate,
-    SpeedMode,
 };
 use crate::discover::{
     JointSign, JointUpdate, LookbackConfig, MergeRule as EMergeRule, RefineGate as ERefineGate,
@@ -53,8 +52,10 @@ pub struct Engine {
     pub flat_field: OnlineFlatFieldConfig,
     pub slow_loop: SlowLoopConfig,
     pub visit: VisitSchedule,
-    /// `None`: look-back off.
-    pub lookback: Option<LookbackConfig>,
+    /// Look-back, always present so the slow loop keeps the record its
+    /// settle needs: `lookback.enabled` off is rate 0 (Discover's
+    /// look-back hands out no frame).
+    pub lookback: LookbackConfig,
     pub solver: SolverConfig,
     /// The QC at the recording's frame rate.
     pub qc: QcConfig,
@@ -96,11 +97,15 @@ impl Engine {
             flat_field: flat_field(&view, fps),
             slow_loop: slow_loop(&view, &fingerprint),
             visit: visit(&view),
-            lookback: view.lookback.enabled.then(|| LookbackConfig {
-                rate: view.lookback.rate,
+            lookback: LookbackConfig {
+                rate: if view.lookback.enabled {
+                    view.lookback.rate
+                } else {
+                    0.0
+                },
                 max_frames: view.lookback.max_frames as usize,
                 ..LookbackConfig::default()
-            }),
+            },
             solver: SolverConfig {
                 tol: view.trace.tol as f32,
                 max_sweeps: view.trace.max_sweeps,
@@ -301,27 +306,14 @@ fn qc(v: &EngineView, fps: f32) -> QcConfig {
 }
 
 /// The params' fingerprint: SHA-256 of their canonical JSON (keys sorted,
-/// no whitespace), over the fields that may change results. Of `compute`
-/// it keeps `repeatable` and the target speed (`speed.mode` and the one field
-/// that mode reads: below Max, Background settle runs and the visit rate
-/// holds the speed). The visit worker count is left out (results never
-/// depend on it). Two runs with the same fingerprint were asked for the same
+/// no whitespace), over the fields that may change results: every block but
+/// `compute` (the playback speed and the visit worker count never change
+/// results). Two runs with the same fingerprint were asked for the same
 /// results.
 pub fn fingerprint(p: &CalaParams) -> [u8; 32] {
     let mut v = serde_json::to_value(p).expect("params serialise");
     if let Value::Object(m) = &mut v {
-        if let Some(Value::Object(c)) = m.get_mut("compute") {
-            c.retain(|k, _| matches!(k.as_str(), "repeatable" | "speed"));
-            if let Some(Value::Object(speed)) = c.get_mut("speed") {
-                let read = match p.compute.speed.mode {
-                    SpeedMode::Max => None,
-                    SpeedMode::Fixed => Some("fps"),
-                    SpeedMode::Curve => Some("curve"),
-                    SpeedMode::Auto => Some("auto_budget"),
-                };
-                speed.retain(|k, _| k == "mode" || Some(k.as_str()) == read);
-            }
-        }
+        m.remove("compute");
     }
     let mut s = String::new();
     canonical(&v, &mut s);

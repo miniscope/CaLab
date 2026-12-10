@@ -1,8 +1,7 @@
 //! Look-back scheduler (concurrent Refine inside Discover).
 //!
-//! Discover's slow loop is also fed *past* frames, re-read from the saved
-//! recording (raw is always saved), preprocessed as the live pipeline did,
-//! solved with a separate trace engine on the *current* library, and pushed
+//! Discover's slow loop is also fed *past* frames, rebuilt as the live
+//! pipeline preprocessed them (in the app, from the factors), solved with a separate trace engine on the *current* library, and pushed
 //! into the running footprint statistics and cluster stores only
 //! ([`SlowLoop::observe_lookback`]). The live fast loop and the slow loop's
 //! clocks are never touched.
@@ -12,8 +11,9 @@
 //! next frame, supplies it preprocessed (with its traces) to
 //! [`SlowLoop::observe_lookback`], and reports back with
 //! [`LookBack::frame_done`]. So the same scheduler serves `qc_eval` (frames
-//! from the recording on disk) and the app (frames from the loaded file, or a
-//! history store for a live stream).
+//! re-read from the recording on disk) and the app (frames rebuilt from the
+//! factors; a recording's frames are re-read from the file when its factors
+//! cannot serve them).
 //!
 //! * Need-driven (the design): a cell born at frame `b` (a new id in the
 //!   published library; a merge or split result is new too), and every cell
@@ -545,8 +545,8 @@ impl LookBack {
     }
 }
 
-/// The scheduler of the concurrent settle: how much settle
-/// work is due and which saved frames it re-reads.
+/// The scheduler of the concurrent settle (`qc_eval --csettle`; the app has
+/// none): how much settle work is due and which saved frames it re-reads.
 ///
 /// The settle gets a share of the slow loop's compute. Where the credit
 /// comes from is the only thing that differs between the two modes: on a

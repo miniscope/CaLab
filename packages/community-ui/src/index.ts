@@ -9,7 +9,13 @@ export { AuthMenuWrapper, CommunityAuthMenu } from './AuthMenuWrapper.tsx';
 export type { AuthMenuWrapperProps } from './AuthMenuWrapper.tsx';
 export { AuthGate } from './AuthGate.tsx';
 export type { AuthGateProps } from './AuthGate.tsx';
+export { TurnstileWidget } from './TurnstileWidget.tsx';
+export type { TurnstileApi, TurnstileWidgetProps } from './TurnstileWidget.tsx';
 export { isAuthCallback } from './auth-utils.ts';
+
+// Data sharing
+export { SHARE_TERMS_ID, ShareTerms } from './ShareTerms.tsx';
+export type { ShareTermsProps } from './ShareTerms.tsx';
 
 // Community browser and submission widgets
 export { CommunityBrowserShell } from './CommunityBrowserShell.tsx';
