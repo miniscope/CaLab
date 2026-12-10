@@ -23,8 +23,14 @@ concurrency:
 # Third-party actions pinned to SHAs; see ci.yml header for the procedure
 # to update a pin.
 
+# Two jobs, so that no code from the repository or its dependencies runs on a
+# machine that holds the deploy key: `build-dev` installs and builds, and
+# `deploy-dev` checks out nothing and uploads the built site. `build-dev` must
+# not name a deploy secret in any step: a secret a job names is within reach of
+# every process on that job's runner.
+
 jobs:
-  deploy-dev:
+  build-dev:
     # Only CI runs of pushes to main (a pull request from a branch named main
     # has event pull_request), or a manual run on main.
     if: >-
@@ -36,20 +42,11 @@ jobs:
     permissions:
       contents: read
     env:
-      DEPLOY_HOST: '172.233.157.81'
-      DEPLOY_USER: 'calab-deploy'
       SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    outputs:
+      # 'true' when SHA is the tip of main and the site artifact was uploaded.
+      deploy: ${{ steps.tip.outputs.deploy }}
     steps:
-      - name: Check deploy secrets
-        env:
-          CALAB_DEV_DEPLOY_KEY: ${{ secrets.CALAB_DEV_DEPLOY_KEY }}
-          CALAB_DEPLOY_KNOWN_HOSTS: ${{ secrets.CALAB_DEPLOY_KNOWN_HOSTS }}
-        run: |
-          if [ -z "$CALAB_DEV_DEPLOY_KEY" ] || [ -z "$CALAB_DEPLOY_KNOWN_HOSTS" ]; then
-            echo "::error::Secrets CALAB_DEV_DEPLOY_KEY and CALAB_DEPLOY_KNOWN_HOSTS must be set."
-            exit 1
-          fi
-
       - uses: actions/checkout@v7
         with:
           ref: ${{ env.SHA }}
@@ -111,8 +108,54 @@ jobs:
           VITE_CALA_EXAMPLE_URL: ${{ vars.CALA_EXAMPLE_URL || 'https://pub-aa4fdf1d296542d09b15cebb96a04da3.r2.dev/ucla-v4-ca1/' }}
           VITE_APP_VERSION: dev
 
-      - name: Set up SSH
+      # A tar keeps the site as built (dotfiles, file modes, empty folders),
+      # which a plain artifact upload does not.
+      - name: Pack the site
         if: steps.tip.outputs.deploy == 'true'
+        run: tar -C "dist/${{ github.event.repository.name }}" -cf "$RUNNER_TEMP/site.tar" .
+
+      - uses: actions/upload-artifact@v7
+        if: steps.tip.outputs.deploy == 'true'
+        with:
+          name: dev-site
+          path: ${{ runner.temp }}/site.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy-dev:
+    needs: build-dev
+    if: needs.build-dev.outputs.deploy == 'true'
+    runs-on: ubuntu-latest
+    # No repository access: the job checks out nothing, and the artifact of its
+    # own run needs no token permission.
+    permissions: {}
+    env:
+      DEPLOY_HOST: '172.233.157.81'
+      DEPLOY_USER: 'calab-deploy'
+      SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+    steps:
+      - name: Check deploy secrets
+        env:
+          CALAB_DEV_DEPLOY_KEY: ${{ secrets.CALAB_DEV_DEPLOY_KEY }}
+          CALAB_DEPLOY_KNOWN_HOSTS: ${{ secrets.CALAB_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          if [ -z "$CALAB_DEV_DEPLOY_KEY" ] || [ -z "$CALAB_DEPLOY_KNOWN_HOSTS" ]; then
+            echo "::error::Secrets CALAB_DEV_DEPLOY_KEY and CALAB_DEPLOY_KNOWN_HOSTS must be set."
+            exit 1
+          fi
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: dev-site
+          path: ${{ runner.temp }}/site-artifact
+
+      # tar's defaults keep every member inside the target folder.
+      - name: Unpack the site
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          tar -C "$RUNNER_TEMP/site" -xf "$RUNNER_TEMP/site-artifact/site.tar"
+
+      - name: Set up SSH
         env:
           CALAB_DEV_DEPLOY_KEY: ${{ secrets.CALAB_DEV_DEPLOY_KEY }}
           CALAB_DEPLOY_KNOWN_HOSTS: ${{ secrets.CALAB_DEPLOY_KNOWN_HOSTS }}
@@ -129,9 +172,8 @@ jobs:
       # no-delete refuses to replace a file named as the destination) that the server's weekly
       # calab-dev-cleanup uses to remove older builds' files.
       - name: Upload to dev.calab.miniscope.org
-        if: steps.tip.outputs.deploy == 'true'
         run: |
-          site="dist/${{ github.event.repository.name }}"
+          site="$RUNNER_TEMP/site"
           ssh_cmd="ssh -i $HOME/.ssh/calab_dev_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/calab_known_hosts -o BatchMode=yes"
           dest="$DEPLOY_USER@$DEPLOY_HOST"
 
@@ -150,5 +192,4 @@ jobs:
           rsync -rlz --checksum -e "$ssh_cmd" "$list/" "$dest:"
 
       - name: Summary
-        if: steps.tip.outputs.deploy == 'true'
         run: echo "### Deployed main ($SHA) to https://dev.calab.miniscope.org/" >> "$GITHUB_STEP_SUMMARY"

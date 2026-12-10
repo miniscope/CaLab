@@ -5,7 +5,7 @@ on:
     tags: ['v*']
   workflow_dispatch:
 
-# Read-only by default; only the deploy job gets the Pages/OIDC grants.
+# Read-only by default; only the `deploy` job gets the Pages/OIDC grants.
 permissions:
   contents: read
 
@@ -347,16 +347,14 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  deploy:
+  # The Pages site is built here, without the Pages and OIDC grants, and handed
+  # to `deploy` as the Pages artifact: no code from the repository or its
+  # dependencies runs in the job that can publish.
+  build-pages:
     needs: [check, rust, python, supabase, e2e]
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
 
@@ -398,12 +396,23 @@ jobs:
           VITE_CALA_EXAMPLE_URL: ${{ vars.CALA_EXAMPLE_URL || 'https://pub-aa4fdf1d296542d09b15cebb96a04da3.r2.dev/ucla-v4-ca1/' }}
           VITE_APP_VERSION: ${{ github.ref_name }}
 
-      - uses: actions/configure-pages@v6
-
       # combine-dist writes the site to dist/<repo name> (see scripts/lib/apps.mjs).
       - uses: actions/upload-pages-artifact@v5
         with:
           path: './dist/${{ github.event.repository.name }}'
+
+  deploy:
+    needs: [check, rust, python, supabase, e2e, build-pages]
+    # The job checks out nothing, so it gets no `contents` grant.
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/configure-pages@v6
 
       - id: deployment
         uses: actions/deploy-pages@v5
@@ -411,52 +420,27 @@ jobs:
   # The same release on the lab's own server, https://calab.miniscope.org.
   # Caddy there serves /srv/calab/releases read-only: /<App>/v<version>/... from
   # v<version>/<App>/... and everything else from latest/, so every release
-  # stays reachable at its versioned URL. This job uploads the combined site to
-  # v<version>/ and then to latest/. It never deletes anything: the deploy key
-  # is forced to `rrsync -wo -no-del /srv/calab/releases` on the server, and the
-  # rsync calls below pass no --delete. See docs/CONTRIBUTING.md "Releases and
-  # hosting".
+  # stays reachable at its versioned URL. `deploy-vps` uploads the combined site
+  # to v<version>/ and then to latest/. It never deletes anything: the deploy
+  # key is forced to `rrsync -wo -no-del -munge /srv/calab/releases` on the
+  # server, and the rsync calls below pass no --delete. See docs/CONTRIBUTING.md
+  # "Releases and hosting".
   #
-  # It builds the site separately from `deploy` (relative asset base, `npm run
-  # build:site`) so the GitHub Pages build stays exactly as it was. Runs on `v*`
-  # tag pushes only (python's `py/v*` tags don't match the trigger), never on a
-  # manual run from a branch.
-  deploy-vps:
+  # `build-vps` builds the site a second time, with a relative asset base (`npm
+  # run build:site`; `build-pages` uses the absolute Pages base), and hands it
+  # to `deploy-vps` as an artifact: no code from the repository or its
+  # dependencies runs on a machine that holds the deploy key. `build-vps` must
+  # not name a deploy secret in any step: a secret a job names is within reach
+  # of every process on that job's runner. Both jobs run on `v*` tag pushes only
+  # (python's `py/v*` tags don't match the trigger), never on a manual run from
+  # a branch.
+  build-vps:
     needs: [check, rust, python, supabase, e2e]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: read
-    concurrency:
-      group: 'calab-vps'
-      cancel-in-progress: false
-    env:
-      DEPLOY_HOST: '172.233.157.81'
-      DEPLOY_USER: 'calab-deploy'
     steps:
-      - name: Check deploy secrets and release tag
-        env:
-          CALAB_DEPLOY_KEY: ${{ secrets.CALAB_DEPLOY_KEY }}
-          CALAB_DEPLOY_KNOWN_HOSTS: ${{ secrets.CALAB_DEPLOY_KNOWN_HOSTS }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          fail=0
-          if [ -z "$CALAB_DEPLOY_KEY" ]; then
-            echo "::error::Secret CALAB_DEPLOY_KEY is not set; cannot deploy to calab.miniscope.org."
-            fail=1
-          fi
-          if [ -z "$CALAB_DEPLOY_KNOWN_HOSTS" ]; then
-            echo "::error::Secret CALAB_DEPLOY_KNOWN_HOSTS is not set; cannot deploy to calab.miniscope.org."
-            fail=1
-          fi
-          # The folder name becomes part of the URL (/<App>/<tag>/), which the
-          # server matches as v[0-9][^/]*.
-          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
-            echo "::error::Tag '$TAG' is not a release version like v2.23.1."
-            fail=1
-          fi
-          exit $fail
-
       - uses: actions/checkout@v7
 
       - uses: actions/setup-node@v7
@@ -513,6 +497,66 @@ jobs:
             fi
           done
 
+      # A tar keeps the site as built (dotfiles, file modes, empty folders),
+      # which a plain artifact upload does not.
+      - name: Pack the site
+        run: tar -C "dist/${{ github.event.repository.name }}" -cf "$RUNNER_TEMP/site.tar" .
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vps-site
+          path: ${{ runner.temp }}/site.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy-vps:
+    needs: [check, rust, python, supabase, e2e, build-vps]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    # No repository access: the job checks out nothing, and the artifact of its
+    # own run needs no token permission.
+    permissions: {}
+    concurrency:
+      group: 'calab-vps'
+      cancel-in-progress: false
+    env:
+      DEPLOY_HOST: '172.233.157.81'
+      DEPLOY_USER: 'calab-deploy'
+    steps:
+      - name: Check deploy secrets and release tag
+        env:
+          CALAB_DEPLOY_KEY: ${{ secrets.CALAB_DEPLOY_KEY }}
+          CALAB_DEPLOY_KNOWN_HOSTS: ${{ secrets.CALAB_DEPLOY_KNOWN_HOSTS }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          fail=0
+          if [ -z "$CALAB_DEPLOY_KEY" ]; then
+            echo "::error::Secret CALAB_DEPLOY_KEY is not set; cannot deploy to calab.miniscope.org."
+            fail=1
+          fi
+          if [ -z "$CALAB_DEPLOY_KNOWN_HOSTS" ]; then
+            echo "::error::Secret CALAB_DEPLOY_KNOWN_HOSTS is not set; cannot deploy to calab.miniscope.org."
+            fail=1
+          fi
+          # The folder name becomes part of the URL (/<App>/<tag>/), which the
+          # server matches as v[0-9][^/]*.
+          if ! [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::Tag '$TAG' is not a release version like v2.23.1."
+            fail=1
+          fi
+          exit $fail
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vps-site
+          path: ${{ runner.temp }}/site-artifact
+
+      # tar's defaults keep every member inside the target folder.
+      - name: Unpack the site
+        run: |
+          mkdir "$RUNNER_TEMP/site"
+          tar -C "$RUNNER_TEMP/site" -xf "$RUNNER_TEMP/site-artifact/site.tar"
+
       - name: Set up SSH
         env:
           CALAB_DEPLOY_KEY: ${{ secrets.CALAB_DEPLOY_KEY }}
@@ -534,7 +578,7 @@ jobs:
         env:
           VERSION: ${{ github.ref_name }}
         run: |
-          site="dist/${{ github.event.repository.name }}"
+          site="$RUNNER_TEMP/site"
           ssh_cmd="ssh -i $HOME/.ssh/calab_deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$HOME/.ssh/calab_known_hosts -o BatchMode=yes"
           dest="$DEPLOY_USER@$DEPLOY_HOST"
 
