@@ -761,7 +761,7 @@ export function SpeedControl(props: {
           <p
             class="cala-speed__line cala-muted"
             data-testid="speed-visit-live"
-            title={`On a recording, Discover keeps cell refinement at its target (${VISIT_RATE.target} visits per frame while new cells turn up, lower once they stop) and slows down when the workers fall behind. A live stream cannot slow down, so it keeps only the cap of 4/3 of the target: on a slow machine it may refine less than a recording would.`}
+            title={`On a recording, Discover keeps cell refinement at its target (${VISIT_RATE.target} visits per frame while new cells turn up, lower once they stop) and waits for the workers when they fall behind. A live stream cannot wait, so it keeps only the cap of 4/3 of the target: on a slow machine it may refine less than a recording would.`}
           >
             Visit rate capped at{' '}
             {fmtVisitRate((visitTarget() * VISIT_RATE.cap) / VISIT_RATE.target)} visits/frame (no
