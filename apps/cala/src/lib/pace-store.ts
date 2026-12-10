@@ -118,6 +118,7 @@ export function createPaceControl(deps: PaceControlDeps) {
   const [visitMode, setVisitMode] = createSignal<VisitRateMode | null>(null);
   const [visitTarget, setVisitTarget] = createSignal<number | null>(null);
   const [visitYield, setVisitYield] = createSignal<number | null>(null);
+  const [visitTop, setVisitTop] = createSignal<number | null>(null);
   const [visitAchieved, setVisitAchieved] = createSignal<number | null>(null);
   const visitListeners: ((s: VisitRateSummary) => void)[] = [];
   function tellVisitRate(): void {
@@ -168,6 +169,7 @@ export function createPaceControl(deps: PaceControlDeps) {
       tellVisitRate();
     }
     setVisitYield(v.yieldSlow);
+    setVisitTop(v.top);
   }
 
   return {
@@ -193,6 +195,7 @@ export function createPaceControl(deps: PaceControlDeps) {
       setVisitAchieved(null);
       setVisitTarget(null);
       setVisitYield(null);
+      setVisitTop(null);
       const vs = untrack(visitRateSetting);
       visit = o.discover
         ? new VisitRateTracker(vs === 'off' ? 'off' : 'on', vs === 'off' ? null : vs)
@@ -263,6 +266,8 @@ export function createPaceControl(deps: PaceControlDeps) {
     },
     visitTarget,
     visitYield,
+    /** The schedule's top target in force (the setting times the area factor; null: not reported yet). */
+    visitTop,
     /** Called with the visit-rate summary as it changes and when Discover ends. */
     onVisitRate: (cb: (s: VisitRateSummary) => void) => {
       visitListeners.push(cb);

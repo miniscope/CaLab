@@ -108,6 +108,24 @@ describe('VisitRateTracker', () => {
     expect(new VisitRateTracker('on').summary().area_factor).toBeNull();
   });
 
+  it('says Auto is at its top against the area-scaled target, not the unscaled 0.15', () => {
+    const t = new VisitRateTracker('on', 'auto');
+    expect(t.top).toBeNull();
+    t.update({
+      now: 1000,
+      framesRead: 100,
+      observed: 100,
+      visits: 4,
+      cappedFrames: 0,
+      target: 0.0375,
+      scheduleParams: [1, 0.0375, 4, 0.2, 64, 24, 2, 4 / 3, 0.0094, 2 / 3, 0.25],
+    });
+    expect(t.top).toBe(0.0375);
+    // A 300 x 300 field at its top: 0.0375 is the top, not "fewer new cells lately".
+    expect(visitRateText('on', 'auto', 0.0375, 0.4, t.top!)).toContain('still turning up');
+    expect(visitRateText('on', 'auto', 0.0265, 0.01, t.top!)).toContain('fewer new cells');
+  });
+
   it('has no schedule with the visit rate off', () => {
     const s = new VisitRateTracker('off').summary();
     expect(s.mode).toBe('off');

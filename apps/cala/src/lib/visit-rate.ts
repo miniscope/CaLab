@@ -183,6 +183,14 @@ export class VisitRateTracker {
     readonly schedule: VisitSchedule | null = mode === 'off' ? null : 'fixed',
   ) {}
 
+  /**
+   * The schedule's top target in force, visits per frame: the params' target times the area factor
+   * (null: not reported yet).
+   */
+  get top(): number | null {
+    return visitScheduleParams(this.last?.scheduleParams)?.target ?? null;
+  }
+
   /** The newest window's visits per frame read (null before the first window). */
   achieved: number | null = null;
 
@@ -276,13 +284,15 @@ export function fmtVisitRate(r: number): string {
 
 /**
  * The gauge's line on the visit rate in force during Discover (null: off). Auto says whether new
- * cells are still turning up (the target at its top) or not (below it).
+ * cells are still turning up (the target at its top) or not (below it). `top` is the schedule's
+ * top target (`VisitRateTracker.top`; default the fixed rate on a 600 x 600 native-px field).
  */
 export function visitRateText(
   mode: VisitRateMode | null,
   schedule: VisitSchedule | null,
   target: number | null,
   yieldSlow: number | null,
+  top: number = VISIT_RATE.target,
 ): string | null {
   if (mode === null || mode === 'off') return null;
   const t = target ?? VISIT_RATE.target;
@@ -291,7 +301,7 @@ export function visitRateText(
   const per = yieldSlow !== null && Number.isFinite(yieldSlow) ? yieldSlow : null;
   const found =
     per === null ? '' : `, ${fmtVisitRate(Math.max(per, 0) * 100)} new cells per 100 visits`;
-  return t >= VISIT_RATE.target * (1 - 1e-6)
+  return t >= top * (1 - 1e-6)
     ? `${rate} (Auto: new cells still turning up${found})`
     : `${rate} (Auto: fewer new cells lately${found}; back up when they turn up)`;
 }
