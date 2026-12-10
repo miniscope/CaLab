@@ -2,8 +2,13 @@
 export { getSupabase, supabaseEnabled } from './supabase.ts';
 
 // Auth
-export { subscribeAuth, signInWithEmail, signOut, isAuthReturnFragment } from './auth.ts';
+export { subscribeAuth, signInWithEmail, signOut } from './auth.ts';
 export type { User, AuthState } from './auth.ts';
+
+// Sign-in links (signin-link.ts): the page a link opens, and its prompt
+export { communitySignInLink } from './supabase.ts';
+export { isAuthCallback, linkError, tokensFromHash } from './signin-link.ts';
+export type { PendingSignIn, SignInLink } from './signin-link.ts';
 
 // CRUD factory
 export { createSubmissionService } from './submission-service.ts';
@@ -67,23 +72,19 @@ export {
   TESTER_TAG_MAX,
 } from './tester-tag.ts';
 
-// Data donation (apps/cala/docs/data-donation.md)
+// Data donation (apps/cala/docs/data-sharing.md)
 export {
-  donationAuthError,
   donationAuthLoading,
   donationEnabled,
-  donationReturnUrl,
+  donationSignInLink,
   donationUser,
   getDonationSupabase,
   initDonationAuth,
   isDonationAuthReturn,
-  linkError,
   separateDonationProject,
   donationCaptchaSiteKey,
   signInForDonation,
   signOutDonation,
-  tokensFromHash,
-  urlWithoutDonationReturn,
 } from './donation-auth.ts';
 export {
   DONATION_CHUNK_NAME,

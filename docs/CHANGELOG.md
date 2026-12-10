@@ -7,6 +7,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Fixed
 
+- All apps (security): **a sign-in link no longer signs a browser in by itself.** A link opened in the browser that asked for it signs in as before. Any other link (opened in another browser, or sent by someone else) first shows the account it signs in to, and which sign-in it would replace, and signs in only on **Continue**; before, any address carrying sign-in tokens silently replaced the browser's sign-in, so a prepared link could make someone share data into another person's account. The link's tokens leave the address bar as the page loads. Sign-in links now return with a nonce in the query (`?signin=…`, `?donation_auth=…` for the sharing project), so Supabase's redirect allowlist entries must accept a query (`/**`).
 - Cala: **View results opens runs that downloaded as a zip** (Safari, Firefox): the export of such a run is also kept in browser storage (newest first, up to 2 GB over every project).
 
 ## [2.26.0] - 2026-12-10

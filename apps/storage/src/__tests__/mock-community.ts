@@ -23,7 +23,6 @@ export const mocks = {
   donationEnabled: true,
   donationUser: () => auth.user,
   donationAuthLoading: () => false,
-  donationAuthError: () => null,
   isDonationAuthReturn: () => false,
   initDonationAuth: vi.fn(),
   signInForDonation: vi.fn(async () => ({ error: null })),

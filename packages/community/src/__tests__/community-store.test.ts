@@ -21,7 +21,7 @@ vi.mock('../supabase.ts', () => ({
   separateDonationProject: false,
   donationSupabaseUrl: undefined,
   donationSupabaseAnonKey: undefined,
-  DONATION_AUTH_PARAM: 'donation_auth',
+  communitySignInLink: {},
   isDonationAuthReturn: () => false,
 }));
 

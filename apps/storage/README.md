@@ -24,7 +24,8 @@ create or list shares. To work against a real backend, serve the function
 locally with `SHARE_EXTRA_ORIGINS=http://localhost:5173` (see
 `supabase/README.md`).
 
-- `src/App.tsx`: sign-in link return, header, signed-out page or the signed-in view.
+- `src/App.tsx`: sign-in link return (its outcome, or the prompt of a link this browser did
+  not ask for), header, signed-out page or the signed-in view.
 - `src/lib/api.ts`: every backend call in one object (fixture mode swaps it).
 - `src/lib/staged.ts`: picked and dropped files, names, kinds, validation and limits.
 - `src/lib/upload-job.ts`: hash → create → upload (pause, resume, resume after reload) → finish.

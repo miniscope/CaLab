@@ -179,8 +179,9 @@ and `CALAB_DEPLOY_KNOWN_HOSTS` (the server's `ssh-keyscan` line) and fails if ei
 missing. Pages deploys independently of it. Only per-app URLs are versioned: an old
 release's landing page and `apps.json` are not reachable; `/` is always the newest landing
 page. Sign-in links return to the page they were requested from,
-versioned or not (Supabase's redirect allowlist must include
-`https://calab.miniscope.org/**`).
+versioned or not, with a nonce in the query (`?signin=…`, or `?donation_auth=…` for the
+sharing project), so Supabase's redirect allowlist must include
+`https://calab.miniscope.org/**` (a glob, which also accepts the query).
 
 ### Dev site
 
@@ -203,6 +204,16 @@ that folder; the release key is never exposed to runs of `main`.
   server, next to `scripts/hosting/calab-dev-cleanup.sh`) creates the folder, authorises the dev
   key, adds the Caddy site and installs the timer. The DNS record for `dev.calab.miniscope.org` must exist first. Sign-in on
   the dev site needs `https://dev.calab.miniscope.org/**` in Supabase's redirect allowlist.
+
+### Sign-in links
+
+A sign-in link opens `<page>?signin=<nonce>#access_token=…` (`packages/community/src/signin-link.ts`).
+The nonce is stored in the browser that asks for the link. A link that returns the stored nonce
+signs in at once. Any other link (opened in another browser, an older link, or one sent by someone
+else) signs in only after the page has shown the account's email and the user chose **Continue**;
+the Supabase SDK never takes a session from the URL (`detectSessionInUrl: false`). The tokens leave
+the address bar as the page loads. Where the allowlist drops the return address, the link lands on
+the Site URL without its nonce and asks before signing in.
 
 ## Commit Conventions
 
