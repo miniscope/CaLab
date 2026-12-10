@@ -180,9 +180,7 @@ Discover 26 s left · whole run about 2 min`; a live stream has no "/"). Times l
 - **Speed**: the running stage's speed now (Discover's frames per second, the Final
   settle's re-read rate, Extract's rate), on a fixed log scale from 10 to 500 fps. The
   black tick is the target (none at Max), the grey tick the floor (the slowest speed that
-  still gains anything). It turns amber with ⚠ while Discover is held slower than your
-  Speed setting to keep its visit rate up. A grey dash while paused and once the run is
-  done.
+  still gains anything). A grey dash while paused and once the run is done.
 - **CPU**: one square per CPU thread the browser reports (a meter above 32 threads), as
   many filled, in the running stage's colour, as cala's workers kept busy over the last
   second, and the figure ("5.8 of 18 busy", or "idle"). A browser cannot read other

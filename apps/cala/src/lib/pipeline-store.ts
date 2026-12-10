@@ -1020,7 +1020,7 @@ export function createPipelineStore(
       setStatus('running');
       syncFramePreview(0);
       // An Apply run makes no visits: the speed control treats it as a run without Discover.
-      speed.startRun(discover() && !applyRun, flat.identity?.()?.live === true);
+      speed.startRun(discover() && !applyRun, flat.identity?.()?.live === true, rep);
       pump();
     } catch (err) {
       if (gen !== generation) return;

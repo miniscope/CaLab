@@ -87,10 +87,9 @@ export const MAX_VISIT_WORKERS = 4;
 /**
  * The fewest visit workers cala starts, on any machine. Without visit workers the slow
  * worker visits tiles itself against a fixed work budget per frame, which gives
- * fewer visits per frame than the visit rate's target whatever the speed; the
- * visit-rate governor (`visit-rate.ts`) then slows Discover window after window
- * to its 2 fps floor. With one visit worker the visits are limited by time, as on
- * larger machines, and slowing down lets them keep up.
+ * fewer visits per frame than the visit rate's target whatever the speed (on the
+ * on-arrival path the visit-rate governor, `visit-rate.ts`, then slows Discover
+ * window after window to its 2 fps floor).
  */
 export const MIN_VISIT_WORKERS = 1;
 
