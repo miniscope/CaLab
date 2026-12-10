@@ -131,7 +131,7 @@ run record ([run-record.md](run-record.md)).
   runs at the pace of its slowest consumer; the Speed control still caps it from above.
 - **Visits per frame.** The visit cap is the target (`visit_cap_ratio` 1, 0.15 visits per
   frame): each observed frame earns exactly its share, so a held or a fast run makes the same
-  visits. Visits go out on 4 fixed logical slots (`VISIT_SLOTS`), whatever the machine's
+  visits. Visits go out on 8 fixed logical slots (`VISIT_SLOTS`), whatever the machine's
   visit-worker count; slot `i` runs on worker `i % workers`, and a machine with fewer workers
   queues the rest (each worker answers in order).
 - **Look-back per frame.** At a non-Off Look-back level every Discover frame earns the level's
@@ -167,12 +167,11 @@ look-back worker's trace solve warm-starts from the frame it solved last, so wit
 in arrival order the next request went to whichever worker answered first, and the same
 request came back with different traces; on one worker in request order, each request
 follows the same one. Its visits go out between pieces of 4 settle frames and are applied in
-hand-out order a fixed number of settle frames later, waiting there for a late one. Each of
-the 4 logical visit slots has `SETTLE_VISIT_DEPTH` (2) settle slots, 8 in all whatever the
-visit-worker count: a slot's second visit waits in its worker's queue, so it starts work as
-soon as the first is done instead of when the first is applied. The lag (`settleVisitLag`) is
-whole pieces, as many as let the slots make 1.25 x the settle's visit rate (16 frames, 8
-slots). When too many visits are owed, the oldest out
+hand-out order a fixed number of settle frames later, waiting there for a late one. It uses
+Discover's 8 logical visit slots: with 4 visit workers each has two, so its second visit waits
+in its queue and it starts work as soon as the first is done instead of when the first is
+applied. The lag (`settleVisitLag`) is whole pieces, as many as let the slots make 1.25 x the
+settle's visit rate (16 frames with 8 slots at 0.4 visits per settle frame). When too many visits are owed, the oldest out
 is applied before the next piece instead of the first back. The pay-at-end, the last round
 and a Stop apply a round once all of it is back. The waits are counted in the settle's
 `visits.holds` / `heldMs`.

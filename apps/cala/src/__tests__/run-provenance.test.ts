@@ -403,7 +403,7 @@ describe('gatherRunRecord', () => {
     expect(work.per_frame).toEqual({
       visit_rate: DEFAULT_RUN.params.discover.visit.target,
       visit_cap_ratio: 1,
-      visit_slots: 4,
+      visit_slots: 8,
       lookback_rate: 2,
       lookback_lanes: 1,
       apply_lag_frames: 16,

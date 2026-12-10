@@ -219,6 +219,8 @@ function setup(
 }
 
 const pause = () => Promise.resolve();
+/** `[p1, p2, ..., pn]`. */
+const seq = (p: string, n: number) => Array.from({ length: n }, (_, k) => `${p}${k + 1}`);
 const tick = () => new Promise<void>((res) => setTimeout(res, 0));
 
 /**
@@ -259,9 +261,8 @@ describe('SlowRunner apply barrier', () => {
     const t = setup();
     await t.r.handleAsync(frames(48), pause);
     // Every logical slot gets a visit, two per worker on two workers.
-    expect(VISIT_SLOTS).toBe(4);
-    expect(t.calls.filter((c) => c.startsWith('t'))).toEqual(['t1', 't2', 't3', 't4']);
-    expect(t.sentVisits.map((v) => v.slot)).toEqual([0, 1, 0, 1]);
+    expect(t.calls.filter((c) => c.startsWith('t'))).toEqual(seq('t', VISIT_SLOTS));
+    expect(t.sentVisits.map((v) => v.slot)).toEqual(seq('', VISIT_SLOTS).map((_, i) => i % 2));
     t.deliver('sent');
     expect(t.calls.some((c) => c.startsWith('a') || c.startsWith('l'))).toBe(false);
     // One batch later: not due yet (the lag is two batches).
@@ -272,7 +273,12 @@ describe('SlowRunner apply barrier', () => {
     expect(t.calls.filter((c) => c === 'k')).toHaveLength(2);
     await t.r.handleAsync(frames(64), pause);
     const i = t.calls.lastIndexOf('o71');
-    expect(t.calls.slice(i + 1, i + 8)).toEqual(['a1', 'a2', 'a3', 'a4', 'l4', 'p1', 't5']);
+    expect(t.calls.slice(i + 1, i + VISIT_SLOTS + 4)).toEqual([
+      ...seq('a', VISIT_SLOTS),
+      `l${VISIT_SLOTS}`,
+      'p1',
+      `t${VISIT_SLOTS + 1}`,
+    ]);
   });
 
   it('makes the same slow-loop calls on 1, 2 or 4 visit workers (fixed logical slots)', async () => {
@@ -323,7 +329,7 @@ describe('SlowRunner apply barrier', () => {
     t.deliver('reverse');
     await end;
     const fin = t.calls.length;
-    expect(t.calls.slice(fin - VISIT_SLOTS)).toEqual(['a1', 'a2', 'a3', 'a4']);
+    expect(t.calls.slice(fin - VISIT_SLOTS)).toEqual(seq('a', VISIT_SLOTS));
     const libs = t.toFast.filter((m) => m.type === 'library');
     // The final library is not stamped (the fast loop is done with Discover).
     expect(libs.at(-1)).not.toHaveProperty('frame');
@@ -337,19 +343,10 @@ describe('SlowRunner apply barrier', () => {
     await tick();
     t.deliver('sent');
     await p;
-    expect(t.calls.filter((c) => c.startsWith('a'))).toEqual(['a1', 'a2', 'a3', 'a4']);
+    expect(t.calls.filter((c) => c.startsWith('a'))).toEqual(seq('a', VISIT_SLOTS));
     t.deliver('sent');
     // Applied on arrival now.
-    expect(t.calls.filter((c) => c.startsWith('a'))).toEqual([
-      'a1',
-      'a2',
-      'a3',
-      'a4',
-      'a5',
-      'a6',
-      'a7',
-      'a8',
-    ]);
+    expect(t.calls.filter((c) => c.startsWith('a'))).toEqual(seq('a', 2 * VISIT_SLOTS));
     const status = t.toMain.filter((m) => m.type === 'status').at(-1);
     expect(status?.type === 'status' && status.status.repeatable?.lostAt).toBe(56);
   });
@@ -406,13 +403,13 @@ describe('SlowRunner apply barrier: look-back requests', () => {
     expect(seen()).toEqual([]);
     t.deliver('sent');
     await t.r.handleAsync(frames(64), pause);
-    expect(seen()).toEqual(['l4']);
+    expect(seen()).toEqual([`l${VISIT_SLOTS}`]);
     expect(t.released).toHaveLength(1);
     const sent = t.sentLb.splice(0);
     t.deliver('sent');
     t.sentLb.push(...sent);
     await t.r.handleAsync(frames(72), pause);
-    expect(seen()).toEqual(['l4', 'l4']);
+    expect(seen()).toEqual([`l${VISIT_SLOTS}`, `l${VISIT_SLOTS}`]);
     expect(t.released).toHaveLength(2);
     // Two out on the worker again (the ones sent at 64 and 72, after library 1 at 64).
     expect(t.sentLb.map((q) => [q.id, q.version])).toEqual([
@@ -483,7 +480,10 @@ describe('SlowRunner apply barrier: look-back requests', () => {
     t.deliver('sent');
     await end;
     // Both observed, in request order, and both buffers back.
-    expect(t.calls.filter((c) => c.startsWith('l'))).toEqual(['l4', 'l4']);
+    expect(t.calls.filter((c) => c.startsWith('l'))).toEqual([
+      `l${VISIT_SLOTS}`,
+      `l${VISIT_SLOTS}`,
+    ]);
     expect(t.released).toHaveLength(2);
   });
 });

@@ -437,8 +437,8 @@ export class SlowRunner {
   private statusAt = -Infinity;
   /**
    * Per visit slot: a visit is out. Slot `i` posts to visit worker `i % visits.length`. There is
-   * one slot per worker on a live stream; the frame-indexed schedule has `VISIT_SLOTS` in Discover
-   * and `VISIT_SLOTS * depth` in its Final settle (`setVisitDepth`). A worker with more than one
+   * one slot per worker on a live stream; the frame-indexed schedule has `VISIT_SLOTS`
+   * (`resetVisitSlots`). A worker with more than one
    * slot keeps their jobs in its queue and answers them in the order they were posted (`slotQueue`).
    */
   private busy: boolean[];
@@ -707,7 +707,6 @@ export class SlowRunner {
       finish: () => r.finish(),
       housekeep: () => r.housekeep(),
       dispatch: (limit?: number) => r.dispatch(limit),
-      setVisitDepth: (depth: number) => r.setVisitDepth(depth),
       applyVisit: (i: number, msg: VisitToOwner) => {
         r.busy[i] = false;
         if (msg.type === 'result') r.applyVisit(i, msg);
@@ -999,7 +998,7 @@ export class SlowRunner {
           ...(run.repeatable ? { repeatable: true } : {}),
         };
         // The frame-indexed schedule's fixed logical slots (`VISIT_SLOTS`).
-        this.setVisitDepth(1);
+        this.resetVisitSlots();
         this.loop = this.clock.span('setup', () => this.deps.create(this.init!));
         this.seedDue = this.seed?.session === msg.session;
         this.applyRun = this.seedDue && this.seed!.wire.apply;
@@ -1174,21 +1173,17 @@ export class SlowRunner {
   }
 
   /**
-   * Visit slots per visit worker on a live stream, `VISIT_SLOTS` on the frame-indexed schedule:
-   * the slots `setVisitDepth` multiplies.
+   * The visit slots (`busy`) as a run starts: one per visit worker on a live stream, `VISIT_SLOTS`
+   * on the frame-indexed schedule (its Discover and its Final settle). Throws with a visit out (the
+   * slots would lose track of it).
    */
-  private get visitSlotBase(): number {
-    return this.init?.repeatable === true ? VISIT_SLOTS : this.visits.length;
-  }
-
-  /**
-   * `depth` times `visitSlotBase` visit slots (`busy`): depth 1 as a run starts, `depth` as a
-   * frame-indexed Final settle starts (a worker then has more jobs queued) and 1 again as it ends.
-   * Throws with a visit out (the slots would lose track of it).
-   */
-  private setVisitDepth(depth: number): void {
+  private resetVisitSlots(): void {
     if (this.busy.some((b) => b)) throw new Error('visit slots changed with a visit out');
-    const n = this.parallel ? this.visitSlotBase * Math.max(1, Math.floor(depth)) : 0;
+    const n = !this.parallel
+      ? 0
+      : this.init?.repeatable === true
+        ? VISIT_SLOTS
+        : this.visits.length;
     this.busy = new Array<boolean>(n).fill(false);
     this.jobSettle = new Array<boolean>(n).fill(false);
     this.slotQueue = [];

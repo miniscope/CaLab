@@ -25,7 +25,6 @@
  */
 import { binnedSize, psfRecord, spatialBinningOf, type RunParams } from './run-params.ts';
 import { APPLY_LAG_FRAMES, FLAT_APPLY_LAG, VISIT_SLOTS } from './apply-barrier.ts';
-import { SETTLE_VISIT_DEPTH } from './final-settle-driver.ts';
 import type { VisitRateSummary } from './visit-rate.ts';
 import type {
   LookbackSourceCounts,
@@ -613,7 +612,7 @@ export function perFrameWork(visitRate: number | null, lookbackRate: number): Pe
     lookback_lanes: 1,
     apply_lag_frames: APPLY_LAG_FRAMES,
     flat_apply_lag_frames: FLAT_APPLY_LAG,
-    settle_visit_slots: VISIT_SLOTS * SETTLE_VISIT_DEPTH,
+    settle_visit_slots: VISIT_SLOTS,
   };
 }
 

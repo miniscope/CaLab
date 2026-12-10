@@ -26,11 +26,13 @@ export const APPLY_LAG_FRAMES = APPLY_LAG_BATCHES * PACE_BATCH;
 /**
  * Visit slots of the frame-indexed schedule: fixed, so which visits are out together never depends
  * on the machine. Slot `i` posts to visit worker `i % workers`; a machine with fewer workers than
- * slots queues the rest on its workers (each answers in order). Equal to the most visit workers a
- * machine starts (`MAX_VISIT_WORKERS`), where every slot has a worker of its own. With
- * `APPLY_LAG_BATCHES` they allow `VISIT_SLOTS / APPLY_LAG_FRAMES` visits per frame.
+ * slots queues the rest on its workers (each answers in order), slower with the same results. Twice
+ * the most visit workers a machine starts (`MAX_VISIT_WORKERS`), so the slot count never limits a
+ * large machine: with `APPLY_LAG_BATCHES` they allow `VISIT_SLOTS / APPLY_LAG_FRAMES` (0.5) visits
+ * per frame, above any visit target, and every worker can have a visit queued behind the one it is
+ * making.
  */
-export const VISIT_SLOTS = 4;
+export const VISIT_SLOTS = 8;
 
 /**
  * The frame-indexed schedule: frames from the end of the batch whose push made a flat-field map to
