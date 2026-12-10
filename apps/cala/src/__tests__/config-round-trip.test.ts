@@ -4,7 +4,6 @@
  * and fingerprint, and the playback speed the run started at, whatever the loading page held.
  */
 import { beforeAll, describe, expect, it } from 'vitest';
-import { CALA_PARAMS_VERSION } from '../params/schema.ts';
 import { isRefusal, readConfigJson } from '../lib/config-file.ts';
 import { resolveRunParams } from '../lib/params-handle.ts';
 import type { PipelineOptions } from '../lib/pipeline-plan.ts';
@@ -93,10 +92,10 @@ describe('export, then Load config', () => {
 });
 
 describe('a params version 10 config', () => {
-  const v10 = (params: Record<string, unknown>) => ({
+  const v10 = (params: Record<string, unknown>, version = 10) => ({
     format: 'calab-config',
     app: 'cala',
-    params_version: CALA_PARAMS_VERSION - 1,
+    params_version: version,
     params,
   });
 
@@ -122,7 +121,7 @@ describe('a params version 10 config', () => {
     const file = exportedRunFile(a.store, a.run) as {
       config: { params_version: number; requested: Record<string, unknown> };
     };
-    file.config.params_version = CALA_PARAMS_VERSION - 1;
+    file.config.params_version = 10;
     file.config.requested.compute = { repeatable: true, speed: { mode: 'auto', auto_budget: 1 } };
     const cfg = readConfigJson(file, 'cala-export.npz');
     if (isRefusal(cfg)) throw new Error(cfg.message);
@@ -132,8 +131,22 @@ describe('a params version 10 config', () => {
     expect(b.run.fingerprint).toBe(a.run.fingerprint);
   });
 
+  it('loads at version 10 and 11 without lookback.enabled; its rate is read', async () => {
+    for (const version of [10, 11]) {
+      const cfg = readConfigJson(
+        v10({ lookback: { enabled: false, rate: 2 } }, version),
+        'old.json',
+      );
+      if (isRefusal(cfg)) throw new Error(cfg.message);
+      expect(cfg.layer).toEqual({ lookback: { rate: 2 } });
+      expect(cfg.unknown).toEqual([]);
+      const run = await started((s) => s.params.load(cfg));
+      expect(run.run.params.lookback.rate).toBe(2);
+    }
+  });
+
   it('is refused at any other old version', () => {
-    const cfg = readConfigJson({ ...v10({}), params_version: CALA_PARAMS_VERSION - 2 }, 'x.json');
+    const cfg = readConfigJson({ ...v10({}), params_version: 9 }, 'x.json');
     expect(isRefusal(cfg)).toBe(true);
   });
 });

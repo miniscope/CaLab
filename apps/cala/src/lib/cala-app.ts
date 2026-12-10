@@ -60,8 +60,12 @@ export const CALA_SPEC = registerApp({
     schemaName: CALA_PARAMS_SCHEMA_NAME,
     schema: CALA_PARAMS_SCHEMA as unknown as ParamSchema,
     // Version 10's Speed block and Repeatable switch: a recording runs on the frame-indexed
-    // schedule at any pace, so neither changes results and both read as absent.
-    dropped: { 10: ['/compute/repeatable', '/compute/speed'] },
+    // schedule at any pace, so neither changes results and both read as absent. Versions 10 and
+    // 11's `lookback.enabled` switch: the Look-back level is `lookback.rate`, whose 0 is Off.
+    dropped: {
+      10: ['/compute/repeatable', '/compute/speed', '/lookback/enabled'],
+      11: ['/lookback/enabled'],
+    },
   },
   stepKinds: CALA_STEP_KINDS,
   artifacts: [{ name: CALA_EXPORT, file: CALA_EXPORT_FILE, scope: 'stream' }],

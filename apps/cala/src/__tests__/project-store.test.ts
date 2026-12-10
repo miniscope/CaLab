@@ -925,23 +925,29 @@ describe('settings layers', () => {
     };
     expect(baseLayers(v1, null, [])).toEqual([]);
     expect(layerWarnings(v1)[0]).toContain('params version 1');
-    // Defaults of params version 10 are read without its Speed block and Repeatable switch.
-    const v10: ProjectFile = {
-      ...proj,
-      defaults: {
-        cala: {
-          params_version: CALA_PARAMS_VERSION - 1,
-          params: {
-            compute: { repeatable: true, speed: { mode: 'fixed', fps: 45 } },
-            motion: { template_tau_s: 30 },
+    // Defaults of params version 10 are read without its Speed block, Repeatable switch and
+    // `lookback.enabled`; version 11's without `lookback.enabled`.
+    for (const version of [10, 11]) {
+      const old: ProjectFile = {
+        ...proj,
+        defaults: {
+          cala: {
+            params_version: version,
+            params: {
+              ...(version === 10
+                ? { compute: { repeatable: true, speed: { mode: 'fixed', fps: 45 } } }
+                : {}),
+              lookback: { enabled: false, rate: 2 },
+              motion: { template_tau_s: 30 },
+            },
           },
         },
-      },
-    };
-    expect(layerWarnings(v10)).toEqual([]);
-    expect(baseLayers(v10, null, []).map((l) => l.layer)).toEqual([
-      { motion: { template_tau_s: 30 } },
-    ]);
+      };
+      expect(layerWarnings(old)).toEqual([]);
+      expect(baseLayers(old, null, []).map((l) => l.layer)).toEqual([
+        { lookback: { rate: 2 }, motion: { template_tau_s: 30 } },
+      ]);
+    }
     // Defaults that set a removed field keep the rest; the field is named as unknown.
     const removed: ProjectFile = {
       ...proj,

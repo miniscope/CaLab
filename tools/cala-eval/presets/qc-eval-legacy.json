@@ -1,9 +1,9 @@
 {
-  "params_version": 11,
+  "params_version": 12,
   "discover": {
     "cluster": { "update": "off" },
     "merge": { "guard_min_sep_d": null }
   },
-  "lookback": { "enabled": false },
+  "lookback": { "rate": 0 },
   "motion": { "nonrigid": { "enabled": true } }
 }

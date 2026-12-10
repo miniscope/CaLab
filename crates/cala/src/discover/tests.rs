@@ -3319,7 +3319,7 @@ fn lookback_2_3000() -> super::LookbackConfig {
     }
 }
 
-/// The app's Look-back level Off (`lookback.enabled` with rate 0): cells are
+/// The app's Look-back level Off (`lookback.rate` 0): cells are
 /// born and wait for frames, but Discover hands out no look-back frame.
 #[cfg(feature = "jsbindings")]
 #[test]

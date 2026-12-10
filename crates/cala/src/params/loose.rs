@@ -4,7 +4,7 @@
 //! A flag leaves every value it does not set at the engine's own value,
 //! which differs from the [`CalaParams`] default in three places: the
 //! cluster replay and the merge guard are off, and so is Discover's
-//! look-back (`lookback.enabled` off, which runs as rate 0). The
+//! look-back (`lookback.rate` 0). The
 //! ring and the margin of the slow loop are absolute pixel sizes there,
 //! whatever the cell diameter and the optics. [`engine_params`] gives that
 //! configuration.
@@ -22,7 +22,7 @@ pub fn engine_params() -> CalaParams {
     let mut p = CalaParams::default();
     p.discover.cluster.update = ClusterUpdate::Off;
     p.discover.merge.guard_min_sep_d = None;
-    p.lookback.enabled = false;
+    p.lookback.rate = 0.0;
     p
 }
 

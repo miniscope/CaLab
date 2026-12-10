@@ -246,7 +246,7 @@ const gatherSources = (): RunRecordSources => ({
     flatEnabled: () => true,
     discover: () => true,
     residual: () => false,
-    lookback: () => true,
+    lookbackRun: () => true,
     finalSettleLevel: () => 'standard',
     lookbackLevel: () => 'thorough',
     lookbackRate: () => 2,
@@ -323,15 +323,15 @@ describe('gatherRunRecord', () => {
   it('records whether look-back actually ran, not only the setting', () => {
     const blocked = {
       ...gatherSources(),
-      pipeline: { ...gatherSources().pipeline, lookback: () => true, lookbackRun: () => false },
+      pipeline: { ...gatherSources().pipeline, lookbackRun: () => false },
     };
     const r = gatherRunRecord(blocked as never) as Rec;
-    expect(r.settings).toMatchObject({ lookback: true, lookback_ran: false });
+    expect(r.settings).toMatchObject({ lookback_ran: false });
     const ran = gatherRunRecord({
       ...gatherSources(),
       pipeline: { ...gatherSources().pipeline, lookbackRun: () => true },
     } as never) as Rec;
-    expect(ran.settings).toMatchObject({ lookback: true, lookback_ran: true });
+    expect(ran.settings).toMatchObject({ lookback_ran: true });
   });
 
   it("records the Look-back level and rate the run resolved, the source kind's default included", () => {
@@ -340,22 +340,9 @@ describe('gatherRunRecord', () => {
       ...gatherSources(),
       pipeline: { ...gatherSources().pipeline, lookbackLevel: () => 'off', lookbackRate: () => 0 },
     } as never) as Rec;
-    expect(off.settings).toMatchObject({ lookback: true, lookback_level: 'off', lookback_rate: 0 });
-    const disabled = gatherRunRecord({
-      ...gatherSources(),
-      pipeline: {
-        ...gatherSources().pipeline,
-        lookback: () => false,
-        lookbackLevel: () => 'off',
-        lookbackRate: () => 0,
-      },
-    } as never) as Rec;
-    // `lookback` off reads as the level Off, at the rate 0 it ran at.
-    expect(disabled.settings).toMatchObject({
-      lookback: false,
-      lookback_level: 'off',
-      lookback_rate: 0,
-    });
+    expect(off.settings).toMatchObject({ lookback_level: 'off', lookback_rate: 0 });
+    // The look-back switch of older records is not written.
+    expect(off.settings).not.toHaveProperty('lookback');
   });
 
   it('a frame-indexed run records its schedule, its fixed work per frame, and whether it stayed repeatable', () => {
@@ -795,7 +782,6 @@ describe('settingsFromRecord', () => {
     expect(settingsFromRecord(JSON.parse(JSON.stringify(rec)))).toEqual({
       finalSettleLevel: 'quick',
       flatField: false,
-      lookback: true,
       lookbackPoolPlanned: 1,
       smoothPlayback: false,
     });
@@ -804,7 +790,7 @@ describe('settingsFromRecord', () => {
       input({ settings: { final_settle_level: 'turbo', lookback_level: 'turbo' } }),
     );
     expect(settingsFromRecord(JSON.parse(JSON.stringify(odd)))).toEqual({});
-    // A Look-back level is restored as itself; a custom one as look-back on at its rate.
+    // A Look-back level is restored as itself; a custom one at its rate.
     const level = (lookback_level: string, lookback_rate: number | null) =>
       settingsFromRecord(
         JSON.parse(
@@ -813,7 +799,7 @@ describe('settingsFromRecord', () => {
       );
     expect(level('light', 0.5)).toEqual({ lookbackLevel: 'light' });
     expect(level('off', 0)).toEqual({ lookbackLevel: 'off' });
-    expect(level('custom', 3)).toEqual({ lookback: true, lookbackRate: 3 });
+    expect(level('custom', 3)).toEqual({ lookbackRate: 3 });
     expect(settingsFromRecord(null)).toBeNull();
     expect(settingsFromRecord({ format: 'other' })).toBeNull();
     // A whole run file carries the record inside.
@@ -833,9 +819,13 @@ describe('settingsFromRecord', () => {
       config: { resolved: { lookback: { rate } } },
       record: noLevel,
     });
-    expect(settingsFromRecord(runFile(1))).toMatchObject({ lookback: true, lookbackRate: 1 });
+    expect(settingsFromRecord(runFile(1))).toMatchObject({ lookbackRate: 1 });
     expect(settingsFromRecord(runFile('x'))).not.toHaveProperty('lookbackRate');
     expect(settingsFromRecord(noLevel)).not.toHaveProperty('lookbackRate');
+    // An older record with its look-back switch off and no level ran at rate 0: the level Off.
+    const switchOff = JSON.parse(JSON.stringify(noLevel));
+    switchOff.settings.lookback = false;
+    expect(settingsFromRecord(switchOff)).toMatchObject({ lookbackLevel: 'off' });
   });
 
   it('flags a record that ran Refine (a removed stage) without failing', () => {
@@ -843,8 +833,6 @@ describe('settingsFromRecord', () => {
     const rec = JSON.parse(JSON.stringify(base));
     const a = settingsFromRecord(rec)!;
     expect(a.refineUsed).toBe(true);
-    // Look-back was off in that run, but is kept on: it replaces Refine.
-    expect(a.lookback).toBe(true);
     // Also when only the stage list says so (a record with `refine_runs: 0` and a Refine run).
     const viaStages = settingsFromRecord({
       ...rec,
@@ -878,7 +866,7 @@ describe('settingsFromRecord', () => {
           settle_yield_frames: 0,
         }),
       ),
-    ).toEqual({ lookback: true });
+    ).toEqual({});
     // A Curve or Auto run of an older build restores its other settings and no pace.
     const curve = {
       record_version: 2,
@@ -886,7 +874,7 @@ describe('settingsFromRecord', () => {
       target_speed: { changes: [{ at: 't', frame: 0, fps: 100, source: 'auto' }] },
       slots: { curve_schedule: null, auto_decisions: [], auto_extra_time_share: 1 },
     };
-    expect(settingsFromRecord(curve)).toEqual({ lookback: true });
+    expect(settingsFromRecord(curve)).toEqual({});
     expect(settingsFromRecord({ ...v1({}), record_version: 0 })).toBeNull();
   });
 });

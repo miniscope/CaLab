@@ -2,7 +2,7 @@
 // Do not edit: change the Rust structs in crates/cala/src/params and regenerate.
 
 /** The params layout version this file describes. */
-export type CalaParamsVersion = 11;
+export type CalaParamsVersion = 12;
 
 /**
  * All run parameters of cala.
@@ -707,16 +707,12 @@ export interface Churn {
  */
 export interface Lookback {
   /**
-   * Re-read earlier frames for each new cell (a live stream reads them from its factors). Off reads none, as `rate` 0; the Final settle runs either way.
-   */
-  enabled: boolean;
-  /**
    * How far before a cell's birth its frames are re-read.
    * Unit: s.
    */
   horizon_s: number;
   /**
-   * Look-back frames read per Discover frame.
+   * Look-back frames read per Discover frame: re-reads of earlier frames for each new cell (a live stream reads them from its factors). 0 reads none; the Final settle runs at any rate.
    * Unit: ratio.
    */
   rate: number;
