@@ -262,6 +262,16 @@ impl PlaceCells {
         }
         out
     }
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    #[wasm_bindgen(getter, js_name = minShiftS)]
+    pub fn min_shift_s(&self) -> f64 {
+        self.0.min_shift_s
+    }
+    /// How the smallest shift was set.
+    #[wasm_bindgen(getter, js_name = minShiftNote)]
+    pub fn min_shift_note(&self) -> String {
+        self.0.min_shift_note.clone()
+    }
     /// Smallest shift of the null plan, frames.
     #[wasm_bindgen(getter, js_name = minShiftFrames)]
     pub fn min_shift_frames(&self) -> u32 {

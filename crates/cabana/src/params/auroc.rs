@@ -100,6 +100,13 @@ pub struct Auroc {
         extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub label_max_gap_s: f64,
+    /// The correction of the p-values. The CaBaNA framework uses the
+    /// max-statistic across the behaviours within each cell.
+    #[schemars(
+        title = "Correction",
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
+    )]
+    pub correction: super::Correction,
 }
 
 impl Default for Auroc {
@@ -116,6 +123,7 @@ impl Default for Auroc {
             time_bin_s: 0.0,
             mixed_bins: MixedBinsPolicy::DropMixed,
             label_max_gap_s: 0.5,
+            correction: super::Correction::MaxStat,
         }
     }
 }

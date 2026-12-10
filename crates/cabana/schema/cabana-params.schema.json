@@ -8,7 +8,11 @@
       "default": {
         "seed": 0,
         "n_shuffles": 1000,
+        "min_shift_rule": "autocorrelation",
         "min_shift_s": 20.0,
+        "min_shift_multiple": 3.0,
+        "min_shift_floor_s": 5.0,
+        "min_shift_max_fraction": 0.25,
         "quick_look_shuffles": 50
       }
     },
@@ -18,7 +22,6 @@
       "description": "How p-values are read.",
       "default": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg",
         "short_session_s": 600.0
       }
     },
@@ -79,6 +82,7 @@
         "stability_split": "first_second_half",
         "stability_block_s": 30.0,
         "rule": "information_and_stability",
+        "correction": "none",
         "field_threshold": 0.5,
         "min_field_area_cm2": 12.5
       }
@@ -98,7 +102,8 @@
         "speed_confound_ks": 0.1,
         "time_bin_s": 0.0,
         "mixed_bins": "drop_mixed",
-        "label_max_gap_s": 0.5
+        "label_max_gap_s": 0.5,
+        "correction": "max_stat"
       }
     },
     "peth": {
@@ -117,7 +122,8 @@
         "min_events": 3,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 1.5
+        "min_epoch_s": 1.5,
+        "correction": "none"
       }
     }
   },
@@ -150,14 +156,57 @@
           "x-unit": "count",
           "x-level": "main"
         },
+        "min_shift_rule": {
+          "$ref": "#/$defs/MinShiftRule",
+          "title": "Smallest shift rule",
+          "description": "How the smallest circular shift of the neural signal against the behaviour is set. It must exceed the slowest autocorrelation in either, or shifted copies overlap the real alignment.",
+          "default": "autocorrelation",
+          "x-unit": "none",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
         "min_shift_s": {
           "type": "number",
           "format": "double",
-          "title": "Smallest shift",
-          "description": "The smallest circular shift of the activity against the behaviour. It must exceed the slowest autocorrelation worth preserving.",
+          "title": "Fixed smallest shift",
+          "description": "The smallest shift under the fixed rule, and under the autocorrelation rule when neither the neural signal nor the behaviour has an autocorrelation time.",
           "minimum": 0.0,
           "default": 20.0,
           "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_shift_multiple": {
+          "type": "number",
+          "format": "double",
+          "title": "Shift per autocorrelation time",
+          "description": "Autocorrelation rule: the smallest shift is this many times the longer autocorrelation time of the neural signal and the behaviour.",
+          "minimum": 0.0,
+          "default": 3.0,
+          "x-unit": "ratio",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_shift_floor_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Shift floor",
+          "description": "Autocorrelation rule: the smallest shift is at least this long.",
+          "minimum": 0.0,
+          "default": 5.0,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_shift_max_fraction": {
+          "type": "number",
+          "format": "double",
+          "title": "Shift cap",
+          "description": "Autocorrelation rule: the smallest shift is at most this fraction of the session, so enough shifts remain.",
+          "minimum": 0.0,
+          "maximum": 0.5,
+          "default": 0.25,
+          "x-unit": "ratio",
           "x-level": "advanced",
           "x-changes-test": true
         },
@@ -175,6 +224,23 @@
       },
       "description": "How null values are drawn."
     },
+    "MinShiftRule": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "autocorrelation",
+          "title": "From the autocorrelation",
+          "description": "From the data, as the CaBaNA framework does: `min_shift_multiple` × the longer autocorrelation time of the neural signal (median over cells) and the behaviour, between `min_shift_floor_s` and `min_shift_max_fraction` of the session. The results report the chosen shift."
+        },
+        {
+          "type": "string",
+          "const": "fixed",
+          "title": "Fixed",
+          "description": "`min_shift_s` for every session."
+        }
+      ],
+      "description": "How the smallest circular shift is set."
+    },
     "Inference": {
       "type": "object",
       "properties": {
@@ -189,15 +255,6 @@
           "x-unit": "ratio",
           "x-level": "main"
         },
-        "correction": {
-          "$ref": "#/$defs/Correction",
-          "title": "Correction across cells",
-          "description": "The correction across cells applied to each statistic's p-values before a cell is classified.",
-          "default": "benjamini_hochberg",
-          "x-unit": "none",
-          "x-level": "main",
-          "x-changes-test": true
-        },
         "short_session_s": {
           "type": "number",
           "format": "double",
@@ -210,29 +267,6 @@
         }
       },
       "description": "How p-values are read."
-    },
-    "Correction": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "none",
-          "title": "None",
-          "description": "No correction: each cell is tested at the significance level."
-        },
-        {
-          "type": "string",
-          "const": "bonferroni",
-          "title": "Bonferroni",
-          "description": "Bonferroni: controls the chance of any false positive among the cells."
-        },
-        {
-          "type": "string",
-          "const": "benjamini_hochberg",
-          "title": "Benjamini-Hochberg (false discovery rate)",
-          "description": "Benjamini-Hochberg: controls the expected fraction of false positives among the cells called significant."
-        }
-      ],
-      "description": "A correction of p-values across the cells of a session."
     },
     "Preprocess": {
       "type": "object",
@@ -632,6 +666,15 @@
           "x-level": "main",
           "x-changes-test": true
         },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction",
+          "description": "The correction of the information and stability p-values. The CaBaNA framework uses none, the usual practice for place cells.",
+          "default": "none",
+          "x-unit": "none",
+          "x-level": "main",
+          "x-changes-test": true
+        },
         "field_threshold": {
           "type": "number",
           "format": "double",
@@ -689,6 +732,35 @@
         }
       ],
       "description": "Which tests a place cell must pass, each on its corrected p-value."
+    },
+    "Correction": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "title": "None",
+          "description": "No correction: each test is read at the significance level."
+        },
+        {
+          "type": "string",
+          "const": "max_stat",
+          "title": "Max-statistic across behaviours, within each cell",
+          "description": "Max-statistic (Westfall–Young) across the behaviours tested within each cell: controls the chance that a cell is called responsive to any behaviour by chance. No correction across cells. auROC only."
+        },
+        {
+          "type": "string",
+          "const": "bonferroni",
+          "title": "Bonferroni across cells",
+          "description": "Bonferroni across cells, for each behaviour or statistic: controls the chance of any false positive among the cells."
+        },
+        {
+          "type": "string",
+          "const": "benjamini_hochberg",
+          "title": "Benjamini-Hochberg across cells (false discovery rate)",
+          "description": "Benjamini-Hochberg across cells, for each behaviour or statistic: controls the expected fraction of false positives among the cells called significant."
+        }
+      ],
+      "description": "A correction of p-values for the many tests of a session."
     },
     "Auroc": {
       "type": "object",
@@ -808,6 +880,15 @@
           "default": 0.5,
           "x-unit": "s",
           "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction",
+          "description": "The correction of the p-values. The CaBaNA framework uses the max-statistic across the behaviours within each cell.",
+          "default": "max_stat",
+          "x-unit": "none",
+          "x-level": "main",
           "x-changes-test": true
         }
       },
@@ -997,6 +1078,15 @@
           "default": 1.5,
           "x-unit": "s",
           "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction",
+          "description": "The correction of the response p-values across cells. A PETH run tests one behaviour, so there is no family within a cell; the CaBaNA framework uses none.",
+          "default": "none",
+          "x-unit": "none",
+          "x-level": "main",
           "x-changes-test": true
         }
       },

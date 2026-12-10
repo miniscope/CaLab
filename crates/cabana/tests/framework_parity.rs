@@ -41,15 +41,9 @@ fn assert_close(what: &str, got: &[f64], want: &[f64]) {
 }
 
 /// Framework defaults the port does not have yet, with where they are due.
-const PENDING: [&str; 6] = [
+const PENDING: [&str; 1] = [
     // Minimum spacing of PETH bouts: the event selection of gap 13, a later PR.
     "peth.min_gap_s",
-    // The smallest-shift rule and the per-analysis corrections: the next commit.
-    "null.min_shift_multiple",
-    "null.min_shift_floor_s",
-    "null.min_shift_max_fraction",
-    "place.correction",
-    "auroc.correction",
 ];
 
 #[test]

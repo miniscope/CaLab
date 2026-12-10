@@ -93,14 +93,46 @@ pub struct Null {
         extend("x-unit" = "count", "x-level" = "main")
     )]
     pub n_shuffles: u32,
-    /// The smallest circular shift of the activity against the behaviour.
-    /// It must exceed the slowest autocorrelation worth preserving.
+    /// How the smallest circular shift of the neural signal against the
+    /// behaviour is set. It must exceed the slowest autocorrelation in either,
+    /// or shifted copies overlap the real alignment.
     #[schemars(
-        title = "Smallest shift",
+        title = "Smallest shift rule",
+        extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub min_shift_rule: MinShiftRule,
+    /// The smallest shift under the fixed rule, and under the
+    /// autocorrelation rule when neither the neural signal nor the behaviour
+    /// has an autocorrelation time.
+    #[schemars(
+        title = "Fixed smallest shift",
         range(min = 0.0),
         extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub min_shift_s: f64,
+    /// Autocorrelation rule: the smallest shift is this many times the longer
+    /// autocorrelation time of the neural signal and the behaviour.
+    #[schemars(
+        title = "Shift per autocorrelation time",
+        range(min = 0.0),
+        extend("x-unit" = "ratio", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub min_shift_multiple: f64,
+    /// Autocorrelation rule: the smallest shift is at least this long.
+    #[schemars(
+        title = "Shift floor",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub min_shift_floor_s: f64,
+    /// Autocorrelation rule: the smallest shift is at most this fraction of
+    /// the session, so enough shifts remain.
+    #[schemars(
+        title = "Shift cap",
+        range(min = 0.0, max = 0.5),
+        extend("x-unit" = "ratio", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub min_shift_max_fraction: f64,
     /// Shuffles of a quick look: a run the app shows but never saves, to
     /// check the inputs and settings before the full run. Its p-values are
     /// coarser than a full run's (the smallest is `1 / (shuffles + 1)`).
@@ -117,7 +149,11 @@ impl Default for Null {
         Self {
             seed: 0,
             n_shuffles: 1000,
+            min_shift_rule: MinShiftRule::Autocorrelation,
             min_shift_s: 20.0,
+            min_shift_multiple: 3.0,
+            min_shift_floor_s: 5.0,
+            min_shift_max_fraction: 0.25,
             quick_look_shuffles: 50,
         }
     }
@@ -134,13 +170,6 @@ pub struct Inference {
         extend("x-unit" = "ratio", "x-level" = "main")
     )]
     pub alpha: f64,
-    /// The correction across cells applied to each statistic's p-values
-    /// before a cell is classified.
-    #[schemars(
-        title = "Correction across cells",
-        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
-    )]
-    pub correction: Correction,
     /// The auROC and PETH workspaces warn when the session is shorter than
     /// this: Benjamini-Hochberg discoveries are unreliable in short sessions
     /// where every cell may be untuned. A display setting: no statistic reads
@@ -157,7 +186,6 @@ impl Default for Inference {
     fn default() -> Self {
         Self {
             alpha: 0.05,
-            correction: Correction::BenjaminiHochberg,
             short_session_s: 600.0,
         }
     }
@@ -173,20 +201,55 @@ impl Inference {
     }
 }
 
-/// A correction of p-values across the cells of a session.
+/// How the smallest circular shift is set.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum MinShiftRule {
+    /// From the data, as the CaBaNA framework does: `min_shift_multiple` ×
+    /// the longer autocorrelation time of the neural signal (median over
+    /// cells) and the behaviour, between `min_shift_floor_s` and
+    /// `min_shift_max_fraction` of the session. The results report the
+    /// chosen shift.
+    #[schemars(title = "From the autocorrelation")]
+    Autocorrelation,
+    /// `min_shift_s` for every session.
+    #[schemars(title = "Fixed")]
+    Fixed,
+}
+
+/// A correction of p-values for the many tests of a session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Correction {
-    /// No correction: each cell is tested at the significance level.
+    /// No correction: each test is read at the significance level.
     #[schemars(title = "None")]
     None,
-    /// Bonferroni: controls the chance of any false positive among the cells.
-    #[schemars(title = "Bonferroni")]
+    /// Max-statistic (Westfall–Young) across the behaviours tested within
+    /// each cell: controls the chance that a cell is called responsive to
+    /// any behaviour by chance. No correction across cells. auROC only.
+    #[schemars(title = "Max-statistic across behaviours, within each cell")]
+    MaxStat,
+    /// Bonferroni across cells, for each behaviour or statistic: controls the
+    /// chance of any false positive among the cells.
+    #[schemars(title = "Bonferroni across cells")]
     Bonferroni,
-    /// Benjamini-Hochberg: controls the expected fraction of false positives
-    /// among the cells called significant.
-    #[schemars(title = "Benjamini-Hochberg (false discovery rate)")]
+    /// Benjamini-Hochberg across cells, for each behaviour or statistic:
+    /// controls the expected fraction of false positives among the cells
+    /// called significant.
+    #[schemars(title = "Benjamini-Hochberg across cells (false discovery rate)")]
     BenjaminiHochberg,
+}
+
+impl Correction {
+    /// `p`, one per cell, corrected across the cells. The max-statistic works
+    /// within a cell, so across cells it leaves `p` as it is.
+    pub fn across_cells(self, p: &[f64]) -> Vec<f64> {
+        match self {
+            Self::None | Self::MaxStat => p.to_vec(),
+            Self::Bonferroni => crate::stats::bonferroni(p),
+            Self::BenjaminiHochberg => crate::stats::benjamini_hochberg(p),
+        }
+    }
 }
 
 /// The place-cell analysis: spatial information and map stability, each
@@ -231,6 +294,13 @@ pub struct Place {
         extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub rule: PlaceRule,
+    /// The correction of the information and stability p-values. The CaBaNA
+    /// framework uses none, the usual practice for place cells.
+    #[schemars(
+        title = "Correction",
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
+    )]
+    pub correction: Correction,
     /// A place field is a connected set of bins at or above this fraction of
     /// the map's peak rate.
     #[schemars(
@@ -256,6 +326,7 @@ impl Default for Place {
             stability_split: StabilitySplit::FirstSecondHalf,
             stability_block_s: 30.0,
             rule: PlaceRule::InformationAndStability,
+            correction: Correction::None,
             field_threshold: 0.5,
             min_field_area_cm2: 12.5,
         }

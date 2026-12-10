@@ -155,6 +155,7 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
         "info_only" => p.place.rule = PlaceRule::Information,
         "null_seed" => p.null.seed = 1,
         v if v.starts_with("shift") => {
+            p.null.min_shift_rule = calab_cabana::params::MinShiftRule::Fixed;
             p.null.min_shift_s = v[5..].parse().map_err(|e| format!("{v}: {e}"))?
         }
         v if v.starts_with("block") => {

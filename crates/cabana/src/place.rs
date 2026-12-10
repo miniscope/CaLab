@@ -29,11 +29,12 @@ use crate::kernels::smooth::Kernel;
 use crate::kernels::sums::{shifted_binned_sums, SparseTrace};
 use crate::metrics::fields::{place_fields, PlaceField};
 use crate::metrics::{map_correlation, skaggs_information};
+use crate::nullplan::timescale::{min_shift, neural_time, state_time, MinShift};
 use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
 use crate::params::{CabanaParams, Correction, Place, PlaceRule, StabilitySplit};
 use crate::rng::{stream, StreamKind};
 use crate::shuffle::{run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic};
-use crate::stats::{benjamini_hochberg, bonferroni, Tail};
+use crate::stats::Tail;
 
 /// The analysis id that keys the place-cell null plan. The browser app, Python
 /// and native code all run the place analysis under this id, so they draw the
@@ -356,6 +357,10 @@ pub struct PlaceResult {
     pub rate_maps_b: Vec<f64>,
     /// Smallest shift of the null plan, frames.
     pub min_shift_frames: u32,
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    pub min_shift_s: f64,
+    /// How the smallest shift was set.
+    pub min_shift_note: String,
     /// Shuffles run.
     pub n_shuffles: u32,
     /// Hash of the null plan (`nullplan::plan_hash`).
@@ -378,13 +383,21 @@ pub struct PlaceResult {
     pub fields: Vec<Vec<PlaceField>>,
 }
 
-/// `p` corrected across its cells by `correction`.
-fn correct(correction: Correction, p: &[f64]) -> Vec<f64> {
-    match correction {
-        Correction::None => p.to_vec(),
-        Correction::Bonferroni => bonferroni(p),
-        Correction::BenjaminiHochberg => benjamini_hochberg(p),
-    }
+/// The smallest shift of the place-cell null. The autocorrelation rule reads
+/// the frames that count (moving, inside the grid), the neural signal of every
+/// cell and the indicator of every bin, as the CaBaNA framework's place-cell
+/// recipe does.
+fn place_min_shift(input: &PlaceInput<'_>, params: &CabanaParams, grid: &Grid) -> MinShift {
+    let labels = frame_labels(grid, input.x_cm, input.y_cm, input.moving);
+    let counted: Vec<bool> = labels.iter().map(|&l| l != NO_BIN).collect();
+    let fs = input.fs_hz;
+    min_shift(
+        &params.null,
+        fs,
+        input.n_frames() as f64 / fs,
+        || neural_time(input.activity, input.n_cells, &counted, fs),
+        || state_time(grid.n_bins(), |b, t| labels[t] == b as i32, &counted, fs),
+    )
 }
 
 /// Runs the place-cell analysis of `input` under `params`. `analysis` is the
@@ -401,7 +414,15 @@ pub fn analyze(
     let sigma_cm = place.smooth_sigma_cm;
     let bin_cm = params.preprocess.grid.bin_cm;
     let stat = PlaceStatistic::new(input, place, bin_cm, sigma_cm)?;
-    let min_shift_frames = (params.null.min_shift_s * input.fs_hz).round().max(0.0) as u32;
+    if place.correction == Correction::MaxStat {
+        return Err(PlaceError::Input(
+            "place.correction: the max-statistic corrects across behaviours, and place cells \
+             test none"
+                .into(),
+        ));
+    }
+    let shift = place_min_shift(input, params, stat.grid());
+    let min_shift_frames = shift.frames;
     let spec = CircularSpec {
         n_frames: input.n_frames() as u32,
         min_shift: min_shift_frames,
@@ -412,7 +433,7 @@ pub fn analyze(
         &spec,
     )
     .map_err(PlaceError::Plan)?;
-    let correction = params.inference.correction;
+    let correction = place.correction;
     let shuffled = run(
         &stat,
         0..input.n_cells,
@@ -429,8 +450,8 @@ pub fn analyze(
     .map_err(|_| PlaceError::Cancelled)?;
     let information_p = shuffled.p_values(STAT_INFORMATION, TAIL);
     let stability_p = shuffled.p_values(STAT_STABILITY, TAIL);
-    let information_p_adj = correct(correction, &information_p);
-    let stability_p_adj = correct(correction, &stability_p);
+    let information_p_adj = correction.across_cells(&information_p);
+    let stability_p_adj = correction.across_cells(&stability_p);
     let alpha = params.inference.alpha;
     let is_place = (0..input.n_cells)
         .map(|c| {
@@ -476,6 +497,8 @@ pub fn analyze(
         rate_maps_a,
         rate_maps_b,
         min_shift_frames: min_shift_frames.max(1),
+        min_shift_s: shift.s,
+        min_shift_note: shift.note,
         n_shuffles: params.null.n_shuffles,
         plan_hash: plan.hash(),
         information: shuffled.observed_of(STAT_INFORMATION),
@@ -492,6 +515,7 @@ pub fn analyze(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::params::MinShiftRule;
     use crate::simulate::{simulate, CellGroup, SimSession, SimSpec};
     use proptest::prelude::*;
 
@@ -520,6 +544,7 @@ mod tests {
     fn params(n_shuffles: u32) -> CabanaParams {
         let mut p = CabanaParams::default();
         p.null.n_shuffles = n_shuffles;
+        p.null.min_shift_rule = MinShiftRule::Fixed;
         p.null.min_shift_s = 10.0;
         p.preprocess.grid.bin_cm = 5.0;
         p.place.stability_block_s = 20.0;
@@ -645,7 +670,7 @@ mod tests {
             Correction::BenjaminiHochberg,
             Correction::Bonferroni,
         ] {
-            p.inference.correction = c;
+            p.place.correction = c;
             let r = go(&s, &p);
             assert_eq!(r.information_p_adj.len(), 10);
             adj.push(r);
@@ -674,6 +699,7 @@ mod tests {
             Err(PlaceError::Input(_))
         ));
         let mut p = params(19);
+        p.null.min_shift_rule = MinShiftRule::Fixed;
         p.null.min_shift_s = 1000.0;
         assert!(matches!(
             analyze(&input(&s), &p, 1, &mut |_| Control::Continue),

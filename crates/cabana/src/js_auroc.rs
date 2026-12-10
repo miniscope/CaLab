@@ -146,6 +146,16 @@ impl AurocCells {
     pub fn n_mixed_dropped(&self) -> u32 {
         self.0.n_mixed_dropped
     }
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    #[wasm_bindgen(getter, js_name = minShiftS)]
+    pub fn min_shift_s(&self) -> f64 {
+        self.0.min_shift_s
+    }
+    /// How the smallest shift was set.
+    #[wasm_bindgen(getter, js_name = minShiftNote)]
+    pub fn min_shift_note(&self) -> String {
+        self.0.min_shift_note.clone()
+    }
     /// Smallest shift of the null plans, samples.
     #[wasm_bindgen(getter, js_name = minShiftSamples)]
     pub fn min_shift_samples(&self) -> u32 {

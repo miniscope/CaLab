@@ -178,6 +178,16 @@ impl AurocCells {
     fn n_mixed_dropped(&self) -> u32 {
         self.0.n_mixed_dropped
     }
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    #[getter]
+    fn min_shift_s(&self) -> f64 {
+        self.0.min_shift_s
+    }
+    /// How the smallest shift was set.
+    #[getter]
+    fn min_shift_note(&self) -> String {
+        self.0.min_shift_note.clone()
+    }
     /// Smallest shift of the null plans, samples.
     #[getter]
     fn min_shift_samples(&self) -> u32 {

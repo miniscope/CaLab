@@ -91,6 +91,14 @@ pub struct Peth {
         extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub min_epoch_s: f64,
+    /// The correction of the response p-values across cells. A PETH run
+    /// tests one behaviour, so there is no family within a cell; the CaBaNA
+    /// framework uses none.
+    #[schemars(
+        title = "Correction",
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
+    )]
+    pub correction: super::Correction,
 }
 
 impl Default for Peth {
@@ -108,6 +116,7 @@ impl Default for Peth {
             overlap: Overlap::Drop,
             latency_hold_s: 0.2,
             min_epoch_s: 1.5,
+            correction: super::Correction::None,
         }
     }
 }

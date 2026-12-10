@@ -23,6 +23,8 @@
 
 use serde::Serialize;
 
+use crate::params::{MinShiftRule, Null};
+
 /// The longest lag searched, s.
 pub const MAX_LAG_S: f64 = 60.0;
 /// Lags with fewer valid pairs are not trusted.
@@ -199,6 +201,80 @@ pub fn auto_shift(
         min_shift_s: (v * 1000.0).round() / 1000.0,
         bound,
     })
+}
+
+/// The smallest shift of a run, in frames and seconds, with how it was set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MinShift {
+    /// Frames, `round(s × fs)`.
+    pub frames: u32,
+    /// Seconds.
+    pub s: f64,
+    /// What the autocorrelation rule found; `None` under the fixed rule or
+    /// when it fell back to the fixed value.
+    pub auto: Option<AutoShift>,
+    /// One line on how the shift was set, for the results.
+    pub note: String,
+}
+
+/// The smallest shift of a run under `null`. `neural` and `behavior` give the
+/// autocorrelation times and are called only under the autocorrelation rule;
+/// `duration_s` is the whole session.
+pub fn min_shift(
+    null: &Null,
+    fs: f64,
+    duration_s: f64,
+    neural: impl FnOnce() -> Option<Tau>,
+    behavior: impl FnOnce() -> Option<Tau>,
+) -> MinShift {
+    let fixed = |note: String| MinShift {
+        frames: (null.min_shift_s * fs).round().max(0.0) as u32,
+        s: null.min_shift_s,
+        auto: None,
+        note,
+    };
+    if null.min_shift_rule == MinShiftRule::Fixed {
+        return fixed(format!("{} s, fixed", null.min_shift_s));
+    }
+    let Some(a) = auto_shift(
+        neural(),
+        behavior(),
+        null.min_shift_multiple,
+        null.min_shift_floor_s,
+        null.min_shift_max_fraction,
+        duration_s,
+    ) else {
+        return fixed(format!(
+            "{} s, fixed: neither the neural signal nor the behaviour has an \
+             autocorrelation time",
+            null.min_shift_s
+        ));
+    };
+    let taus = [("neural", a.tau_neural_s), ("behaviour", a.tau_behavior_s)]
+        .iter()
+        .filter(|(_, t)| t.is_finite())
+        .map(|(w, t)| format!("{w} {t:.3} s"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let bound = match a.bound {
+        Bound::None => String::new(),
+        Bound::Floor => format!(", raised to the {} s floor", null.min_shift_floor_s),
+        Bound::Cap => format!(", capped at {} of the session", null.min_shift_max_fraction),
+    };
+    let capped = if a.tau_capped {
+        format!("; an autocorrelation did not fall below 1/e within {MAX_LAG_S} s")
+    } else {
+        String::new()
+    };
+    MinShift {
+        frames: (a.min_shift_s * fs).round() as u32,
+        s: a.min_shift_s,
+        auto: Some(a),
+        note: format!(
+            "{} s: {} × the longer autocorrelation time ({taus}){bound}{capped}",
+            a.min_shift_s, null.min_shift_multiple
+        ),
+    }
 }
 
 #[cfg(test)]

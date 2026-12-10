@@ -80,6 +80,7 @@
 
 use std::fmt;
 
+use crate::nullplan::timescale::{min_shift, neural_time};
 use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
 use crate::params::peth::{Direction, Overlap, Peth};
 use crate::params::{CabanaParams, Correction};
@@ -88,7 +89,7 @@ use crate::rng::{stream, StreamKind};
 use crate::shuffle::{
     run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic, ShuffleRun,
 };
-use crate::stats::{benjamini_hochberg, bonferroni, Tail};
+use crate::stats::Tail;
 
 /// The analysis id that keys the PETH null plan. Every event set of a session
 /// shares the plan (the same shifts), so onsets and offsets of one epoch set
@@ -765,6 +766,10 @@ pub struct PethResult {
     pub enough_events: bool,
     /// Smallest shift of the null plan, frames.
     pub min_shift_frames: u32,
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    pub min_shift_s: f64,
+    /// How the smallest shift was set.
+    pub min_shift_note: String,
     /// Shuffles run.
     pub n_shuffles: u32,
     /// Hash of the null plan (`nullplan::plan_hash`); 0 when none was run.
@@ -933,15 +938,6 @@ fn band(
     }
 }
 
-/// `p` corrected across its cells.
-fn correct(correction: Correction, p: &[f64]) -> Vec<f64> {
-    match correction {
-        Correction::None => p.to_vec(),
-        Correction::Bonferroni => bonferroni(p),
-        Correction::BenjaminiHochberg => benjamini_hochberg(p),
-    }
-}
-
 /// Runs the PETH analysis of one event set under `params` (`params.peth`,
 /// the null, the inference). `analysis` keys the null plan
 /// ([`PETH_ANALYSIS_ID`] for the app and Python). `on_batch` is called
@@ -971,7 +967,35 @@ pub fn analyze(
             "inference.alpha: must lie in (0, 1)".to_string(),
         ));
     }
-    let min_shift_frames = (params.null.min_shift_s * fs).round().max(1.0) as u32;
+    if p.correction == Correction::MaxStat {
+        return Err(PethError::Params(
+            "peth.correction: the max-statistic corrects across behaviours, and a PETH run \
+             tests one"
+                .into(),
+        ));
+    }
+    // The autocorrelation rule reads the neural signal of every cell over the
+    // whole session; the events are onsets, with no behaviour series. The
+    // CaBaNA framework's PETH has no shift test, so this follows its rule for
+    // the other analyses. The shift is then raised to the event window.
+    let all = vec![true; n];
+    let mut shift = min_shift(
+        &params.null,
+        fs,
+        n as f64 / fs,
+        || neural_time(input.activity, input.n_cells, &all, fs),
+        || None,
+    );
+    shift.frames = shift.frames.max(1);
+    if shift.auto.is_some() && (shift.frames as usize) < geom.len() {
+        shift.frames = geom.len() as u32;
+        shift.s = geom.len() as f64 / fs;
+        shift.note = format!(
+            "{}; raised to the event window, {:.3} s",
+            shift.note, shift.s
+        );
+    }
+    let min_shift_frames = shift.frames;
     if (min_shift_frames as usize) < geom.len() {
         return Err(PethError::Params(format!(
             "null.min_shift_s ({} s) must be at least the event window ({} frames, {:.3} s): \
@@ -1005,6 +1029,8 @@ pub fn analyze(
         baseline_gap_s: p.baseline_gap_s(),
         enough_events: enough,
         min_shift_frames,
+        min_shift_s: shift.s,
+        min_shift_note: shift.note,
         n_shuffles: params.null.n_shuffles,
         plan_hash: 0,
         response: nan(n_cells),
@@ -1103,7 +1129,7 @@ pub fn analyze(
     let all = ShuffleRun::concat_cells(parts).map_err(|e| PethError::Input(e.to_string()))?;
     out.response_t = all.observed_of(0);
     out.response_p = all.p_values(0, tail);
-    out.response_p_adj = correct(params.inference.correction, &out.response_p);
+    out.response_p_adj = p.correction.across_cells(&out.response_p);
     out.responsive = out.response_p_adj.iter().map(|&q| q < alpha).collect();
     Ok(out)
 }
