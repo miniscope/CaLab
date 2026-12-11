@@ -492,7 +492,7 @@ export interface Peth {
    */
   min_epoch_s: number;
   /**
-   * Epochs that start less than this after the previous epoch of the same behaviour ended give no event, so each event follows a quiet period; 0 keeps them. Marker events are not filtered.
+   * Epochs that start less than this after the previous epoch of the same behavior ended give no time marker, so each time marker follows a quiet period; 0 keeps them. Time markers of a marker set are not filtered.
    * Unit: s.
    */
   min_gap_s: number;
@@ -519,4 +519,4 @@ export type Overlap = 'drop' | 'keep';
 /**
  * The value the PETH tests against the shift null.
  */
-export type PethStatistic = 'studentised' | 'difference';
+export type PethStatistic = 'studentized' | 'difference';

@@ -92,8 +92,8 @@ pub struct Peth {
     )]
     pub min_epoch_s: f64,
     /// Epochs that start less than this after the previous epoch of the same
-    /// behaviour ended give no event, so each event follows a quiet period;
-    /// 0 keeps them. Marker events are not filtered.
+    /// behavior ended give no time marker, so each time marker follows a quiet
+    /// period; 0 keeps them. Time markers of a marker set are not filtered.
     #[schemars(
         title = "Shortest gap before an epoch",
         range(min = 0.0),
@@ -132,7 +132,7 @@ impl Default for Peth {
             latency_hold_s: 0.2,
             min_epoch_s: 1.5,
             min_gap_s: 1.0,
-            statistic: PethStatistic::Studentised,
+            statistic: PethStatistic::Studentized,
             correction: super::Correction::None,
         }
     }
@@ -157,13 +157,14 @@ pub enum Direction {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PethStatistic {
-    /// The mean over events of response minus baseline, over its standard
-    /// error across events: consistent responses count more than a few large
-    /// ones.
+    /// The mean over time markers of response minus baseline, over its
+    /// standard error across time markers: consistent responses count more
+    /// than a few large ones.
     #[schemars(title = "Response over its standard error")]
-    Studentised,
-    /// The mean over events of response minus baseline, in activity units:
-    /// the CaBaNA framework's default, for comparison with older results.
+    Studentized,
+    /// The mean over time markers of response minus baseline, in neural
+    /// signal units: the CaBaNA framework's default, for comparison with older
+    /// results.
     #[schemars(title = "Response minus baseline")]
     Difference,
 }

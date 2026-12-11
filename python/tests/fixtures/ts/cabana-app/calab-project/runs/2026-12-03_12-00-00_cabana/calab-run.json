@@ -132,7 +132,7 @@
         "latency_hold_s": 0.2,
         "min_epoch_s": 1.5,
         "min_gap_s": 1,
-        "statistic": "studentised",
+        "statistic": "studentized",
         "correction": "none"
       }
     },
@@ -230,7 +230,7 @@
         "latency_hold_s": 0.2,
         "min_epoch_s": 1.5,
         "min_gap_s": 1,
-        "statistic": "studentised",
+        "statistic": "studentized",
         "correction": "none"
       }
     },

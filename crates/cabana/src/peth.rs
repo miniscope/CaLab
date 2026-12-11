@@ -1112,7 +1112,7 @@ pub fn analyze(
     let stat = PethStatistic::new(input.activity, n_cells, sel.frames, geom)?;
     let tail = tail_of(p.direction);
     let tested = match p.statistic {
-        crate::params::peth::PethStatistic::Studentised => STAT_STUDENT,
+        crate::params::peth::PethStatistic::Studentized => STAT_STUDENT,
         crate::params::peth::PethStatistic::Difference => STAT_RESPONSE,
     };
     let n_sur = plan.shifts.len();

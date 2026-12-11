@@ -126,7 +126,7 @@
         "latency_hold_s": 0.2,
         "min_epoch_s": 1.5,
         "min_gap_s": 1.0,
-        "statistic": "studentised",
+        "statistic": "studentized",
         "correction": "none"
       }
     }
@@ -1125,7 +1125,7 @@
           "type": "number",
           "format": "double",
           "title": "Shortest gap before an epoch",
-          "description": "Epochs that start less than this after the previous epoch of the same behaviour ended give no event, so each event follows a quiet period; 0 keeps them. Marker events are not filtered.",
+          "description": "Epochs that start less than this after the previous epoch of the same behavior ended give no time marker, so each time marker follows a quiet period; 0 keeps them. Time markers of a marker set are not filtered.",
           "minimum": 0.0,
           "default": 1.0,
           "x-unit": "s",
@@ -1136,7 +1136,7 @@
           "$ref": "#/$defs/PethStatistic",
           "title": "Tested statistic",
           "description": "The value tested against the shift null for each cell.",
-          "default": "studentised",
+          "default": "studentized",
           "x-unit": "none",
           "x-level": "advanced",
           "x-changes-test": true
@@ -1197,15 +1197,15 @@
       "oneOf": [
         {
           "type": "string",
-          "const": "studentised",
+          "const": "studentized",
           "title": "Response over its standard error",
-          "description": "The mean over events of response minus baseline, over its standard error across events: consistent responses count more than a few large ones."
+          "description": "The mean over time markers of response minus baseline, over its standard error across time markers: consistent responses count more than a few large ones."
         },
         {
           "type": "string",
           "const": "difference",
           "title": "Response minus baseline",
-          "description": "The mean over events of response minus baseline, in activity units: the CaBaNA framework's default, for comparison with older results."
+          "description": "The mean over time markers of response minus baseline, in neural signal units: the CaBaNA framework's default, for comparison with older results."
         }
       ],
       "description": "The value the PETH tests against the shift null."

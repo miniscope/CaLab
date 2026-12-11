@@ -144,8 +144,8 @@ const EventSummary: Component<{ name: string; c: PethEventCount; prm: CabanaPara
   return (
     <div class="peth-event-summary" data-testid="peth-event-summary">
       <p>
-        <strong>{p.name}</strong>: {p.c.given + p.c.short + p.c.close} events, {p.c.kept.length}{' '}
-        analysed, {dropped(p.c) + p.c.short + p.c.close} left out.
+        <strong>{p.name}</strong>: {p.c.given + p.c.short + p.c.close} time markers,{' '}
+        {p.c.kept.length} analyzed, {dropped(p.c) + p.c.short + p.c.close} left out.
       </p>
       <Show when={reasons().length > 0}>
         <ul>
@@ -249,8 +249,8 @@ const EventTimeline: Component<{
         One lane per label, over the whole session ({end().toFixed(0)} s, a fixed axis). Filled dots
         are the events a run analyses; hollow dots are events dropped because their window runs past
         the recording's edge or overlaps the previous analysed event. Bars are the bouts of an epoch
-        set: a bout with no dot is too short, or starts too soon after the previous bout, to give an
-        event. Counts follow the settings in this window, saved or not.
+        set: a bout with no dot is too short, or starts too soon after the previous bout, to give a
+        time marker. Counts follow the settings in this window, saved or not.
       </HowToRead>
     </figure>
   );
