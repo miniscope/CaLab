@@ -10,8 +10,11 @@ use calab_cabana::kernels::grid::{Arena, Grid};
 use calab_cabana::kernels::ratemap::OccupancyMap;
 use calab_cabana::kernels::smooth::Kernel;
 use calab_cabana::nullplan::timescale::{autocorrelation_time, neural_time, state_time};
+use calab_cabana::params::peth::Peth;
 use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
-use calab_cabana::peth::{label_events, Edge};
+use calab_cabana::peth::{
+    band, label_events, Edge, Geometry, PethStatistic, STAT_CURVE, STAT_STUDENT,
+};
 use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_FIELDS, STAT_STABILITY};
 use calab_cabana::shuffle::ShiftStatistic;
 use calab_cabana::smoothing::{heldout_scores, CANDIDATES_BINS};
@@ -417,5 +420,84 @@ fn event_onsets_reproduce_the_framework() {
             ints(&c["onsets"]),
             "min_epoch_s {min_epoch_s}, min_gap_s {min_gap_s}"
         );
+    }
+}
+
+/// The studentised response under each of the framework's shifts, and the
+/// simultaneous band's threshold and latency from them.
+#[test]
+fn peth_statistic_and_simultaneous_band_reproduce_the_framework() {
+    let f = fixture();
+    let c = &f["peth_band"];
+    let fs = c["fs_hz"].as_f64().unwrap();
+    let rows: Vec<Vec<f64>> = c["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(floats)
+        .collect();
+    let activity = rows.concat();
+    let p = Peth {
+        bin_s: c["bin_s"].as_f64().unwrap(),
+        latency_hold_s: c["latency_hold_s"].as_f64().unwrap(),
+        ..Peth::default()
+    };
+    let geom = Geometry::new(&p, fs).unwrap();
+    let onsets: Vec<u32> = ints(&c["onsets"]).iter().map(|&v| v as u32).collect();
+    let shifts: Vec<u32> = ints(&c["shifts"]).iter().map(|&v| v as u32).collect();
+    let stat = PethStatistic::new(&activity, rows.len(), onsets, geom).unwrap();
+    let (nb, mut s) = (geom.n_bins(), stat.scratch());
+    let mut eval = |cell: usize, shift: u32| {
+        let mut out = vec![0.0; STAT_CURVE + 2 * nb];
+        stat.eval(cell, shift, &mut s, &mut out);
+        out
+    };
+    let null_t_want: Vec<Vec<f64>> = c["null_t"].as_array().unwrap().iter().map(floats).collect();
+    let (t_want, q_want) = (floats(&c["t"]), floats(&c["sim_threshold"]));
+    let latency_want: Vec<Option<f64>> = c["latency_s"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(Value::as_f64)
+        .collect();
+    for cell in 0..rows.len() {
+        let observed = eval(cell, 0);
+        let nulls: Vec<Vec<f64>> = shifts.iter().map(|&k| eval(cell, k)).collect();
+        let null_t: Vec<f64> = nulls.iter().map(|o| o[STAT_STUDENT]).collect();
+        assert_close(
+            &format!("cell {cell} t"),
+            &[observed[STAT_STUDENT]],
+            &[t_want[cell]],
+        );
+        assert_close(
+            &format!("cell {cell} shifted t"),
+            &null_t,
+            &null_t_want[cell],
+        );
+        let per_bin = |k: usize| -> Vec<f64> { nulls.iter().map(|o| o[k]).collect() };
+        let null_curve: Vec<Vec<f64>> = (0..nb).map(|b| per_bin(STAT_CURVE + b)).collect();
+        let null_bt: Vec<Vec<f64>> = (0..nb).map(|b| per_bin(STAT_CURVE + nb + b)).collect();
+        let bs = band(
+            &observed[STAT_CURVE + nb..],
+            &null_curve.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+            &null_bt.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+            &geom,
+            fs,
+            &p,
+            0.05,
+        );
+        assert_close(&format!("cell {cell} threshold"), &[bs.q], &[q_want[cell]]);
+        match latency_want[cell] {
+            Some(l) => assert!(
+                (bs.latency_s - l).abs() < 1e-9,
+                "cell {cell}: latency {} s, framework {l} s",
+                bs.latency_s
+            ),
+            None => assert!(
+                bs.latency_s.is_nan(),
+                "cell {cell}: latency {} s, framework none",
+                bs.latency_s
+            ),
+        }
     }
 }

@@ -853,14 +853,22 @@ pub struct PethResult {
     pub latency_sign: Vec<i8>,
 }
 
-/// Per-bin null summaries and the latency of one cell.
-struct BandSummary {
-    mean: Vec<f64>,
-    lo: Vec<f64>,
-    hi: Vec<f64>,
-    q: f64,
-    latency_s: f64,
-    sign: i8,
+/// Per-bin null summaries and the latency of one cell ([`band`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BandSummary {
+    /// Null mean of the curve per bin.
+    pub mean: Vec<f64>,
+    /// Pointwise band per bin: the α/2 and 1 − α/2 quantiles of the null curve.
+    pub lo: Vec<f64>,
+    /// See `lo`.
+    pub hi: Vec<f64>,
+    /// Simultaneous threshold on the studentised curve (`inf` with too few
+    /// surrogates).
+    pub q: f64,
+    /// Latency, s; `NaN` for none.
+    pub latency_s: f64,
+    /// Sign of the excursion that set the latency: 1 above, −1 below, 0 none.
+    pub sign: i8,
 }
 
 /// Mean and sample standard deviation of the finite values.
@@ -891,7 +899,7 @@ fn score(t: f64, direction: Direction) -> f64 {
 
 /// The bands and latency of one cell. `curve_t` holds the studentised curve
 /// per bin; `null_curve[b]` and `null_t[b]` the surrogate values of bin `b`.
-fn band(
+pub fn band(
     curve_t: &[f64],
     null_curve: &[&[f64]],
     null_t: &[&[f64]],
