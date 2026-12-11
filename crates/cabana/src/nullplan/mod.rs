@@ -3,9 +3,11 @@
 //! hash it and another implementation can replay it.
 
 pub mod circular;
+pub mod matched;
 pub mod timescale;
 
 pub use circular::{circular_shift_plan, CircularPlan, CircularSpec, PlanError};
+pub use matched::{matched_shift_plan, Balance, MatchSpec, MatchedPlan};
 
 /// FNV-1a (64 bit) over the little-endian bytes of `plan`: the hash a run
 /// record keeps for a plan, equal on every target.
