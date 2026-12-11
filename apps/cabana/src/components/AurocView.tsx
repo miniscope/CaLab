@@ -447,7 +447,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
     ['Speed bands', prm().auroc.speed_strata ? `${prm().auroc.speed_stratum_cm_s} cm/s` : 'off'],
     ['Samples', String(rec().n_samples)],
     ['Mixed bins left out', String(rec().n_mixed_dropped)],
-    ['Neural signal', signalText(rec().activity_source)],
+    ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Frames', String(rec().frames)],
     ['Core version', rec().core_version],

@@ -500,7 +500,7 @@ export const PethDetails: Component<{ run: PethRunView }> = (props) => {
       'Strict period',
       rec().period_s === null ? 'none' : `${(rec().period_s as number).toFixed(2)} s`,
     ],
-    ['Neural signal', signalText(rec().activity_source)],
+    ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Responsive cells', String(rec().responsive_cells)],
     ['Run', props.run.savedAs ?? 'not saved into the project'],

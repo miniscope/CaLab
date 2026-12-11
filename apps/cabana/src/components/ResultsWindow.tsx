@@ -187,7 +187,7 @@ function runSettings(id: AnalysisId, run: ShownRun): Record<string, unknown> {
 const Summary: Component<{ id: AnalysisId; run: ShownRun; parts: Parts }> = (p) => {
   const rows = (): [string, string][] => [
     ['Run type', runTypeText(p.run.record.n_shuffles, p.run.quickLook === true)],
-    ['Neural signal', signalText(p.run.record.activity_source)],
+    ['Neural data', signalText(p.run.record.activity_source)],
     ['Cells', String(p.run.record.cells)],
     ['Ran', runTime(p.run.started)],
     ['Run', p.run.savedAs ?? 'not saved into the project'],

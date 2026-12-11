@@ -539,11 +539,11 @@ def analyze_session(
     """Preprocess the session's behaviour and run the place-cell analysis.
 
     The position's clock maps to the neural clock by :func:`clock_params`. Place cells need
-    deconvolved events: a session whose activity is cala's traces raises ``ValueError``.
+    deconvolved events: a session whose neural data is cala's traces raises ``ValueError``.
     """
     if session.activity_source != "cadecon":
         raise ValueError(
-            f"session {session.session!r}: place cells need deconvolved events, and the activity "
+            f"session {session.session!r}: place cells need deconvolved events, and the neural data "
             f"is {session.activity_source}: run CaDecon on the stream first"
         )
     full = resolve_params(params)

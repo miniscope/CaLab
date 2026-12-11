@@ -5,7 +5,7 @@
 //! Inputs are per frame: activity (cells × frames, cell-major), position
 //! (cm) and a moving mask (the preprocessing speed mask, `preprocess::speed_mask`),
 //! with a uniform frame rate. Frames that are not moving or are off the grid
-//! are in no bin. The activity must be deconvolved events: spatial
+//! are in no bin. The neural data must be deconvolved events: spatial
 //! information is per event, so a fluorescence trace measures a different
 //! quantity. Events are never negative, so a negative sample refuses the run
 //! (as in the CaBaNA framework) instead of being read as 0. A cell with any
@@ -143,7 +143,7 @@ pub fn negative_samples(activity: &[f64], n_frames: usize) -> (u64, u32) {
     (samples, cells)
 }
 
-/// The cell's activity as the analysis reads it; `None` when a sample is not
+/// The cell's neural data as the analysis reads it; `None` when a sample is not
 /// finite.
 fn read_cell(x: &[f64]) -> Option<SparseTrace> {
     x.iter()
