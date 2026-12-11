@@ -101,7 +101,7 @@ pub struct Auroc {
     )]
     pub label_max_gap_s: f64,
     /// The correction of the p-values. The CaBaNA framework uses the
-    /// max-statistic across the behaviours within each cell.
+    /// max-statistic across the behaviors within each cell.
     #[schemars(
         title = "Correction",
         extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)

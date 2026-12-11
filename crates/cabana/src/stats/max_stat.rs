@@ -1,13 +1,13 @@
-//! The max-statistic correction across the behaviours tested within one cell
+//! The max-statistic correction across the behaviors tested within one cell
 //! (Westfall–Young single-step min-p), as the CaBaNA framework does
 //! (`_max_stat_p` in `cabana/_shuffle.py`). It controls the chance that a cell
-//! is called responsive to any behaviour by chance, and is exact under the
-//! shift null because every behaviour of a cell sees the same shifts.
+//! is called responsive to any behavior by chance, and is exact under the
+//! shift null because every behavior of a cell sees the same shifts.
 //!
 //! Each null value becomes a p-value within its own null (same tail rule, ties
 //! counted on both sides, non-finite values dropped); a shuffle's family
-//! statistic is the smallest of these over the behaviours. The adjusted
-//! p-value of a behaviour is `(#{shuffles: family min ≤ its raw p} + 1) /
+//! statistic is the smallest of these over the behaviors. The adjusted
+//! p-value of a behavior is `(#{shuffles: family min ≤ its raw p} + 1) /
 //! (#{shuffles with a family min} + 1)`, never below its raw p.
 
 use super::pvalue::Tail;
@@ -38,8 +38,8 @@ fn within_null_p(null: &[f64], tail: Tail) -> Vec<f64> {
         .collect()
 }
 
-/// The adjusted p-values of one cell's behaviours. `nulls[j]` holds the null
-/// values of behaviour `j`, one per shuffle in plan order; `raw_p[j]` is its
+/// The adjusted p-values of one cell's behaviors. `nulls[j]` holds the null
+/// values of behavior `j`, one per shuffle in plan order; `raw_p[j]` is its
 /// raw p-value (`NaN` where it has no observed value: it gets `NaN`, and its
 /// null values still count in the family, as in the framework).
 pub fn max_stat_p(nulls: &[&[f64]], raw_p: &[f64], tail: Tail) -> Vec<f64> {
@@ -71,7 +71,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_behaviour_is_its_raw_p() {
+    fn one_behavior_is_its_raw_p() {
         // Upper tail, observed 7 against 1..9: raw p = 4/10; the family is the
         // null's own p-values k/9, of which 3 (1/9, 2/9, 3/9) are ≤ 0.4.
         let null: Vec<f64> = (1..=9).map(f64::from).collect();
@@ -80,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn more_behaviours_raise_the_p_value() {
+    fn more_behaviors_raise_the_p_value() {
         let a: Vec<f64> = (1..=9).map(f64::from).collect();
         let b: Vec<f64> = (1..=9).rev().map(f64::from).collect();
         let adj = max_stat_p(&[&a, &b], &[0.4, f64::NAN], Tail::Upper);

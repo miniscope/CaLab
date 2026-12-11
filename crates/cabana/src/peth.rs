@@ -969,15 +969,15 @@ pub fn analyze(
     }
     if p.correction == Correction::MaxStat {
         return Err(PethError::Params(
-            "peth.correction: the max-statistic corrects across behaviours, and a PETH run \
+            "peth.correction: the max-statistic corrects across behaviors, and a PETH run \
              tests one"
                 .into(),
         ));
     }
     // The autocorrelation rule reads the neural signal of every cell over the
-    // whole session; the events are onsets, with no behaviour series. The
+    // whole session; the events are onsets, with no behavior series. The
     // CaBaNA framework's PETH has no shift test, so this follows its rule for
-    // the other analyses. The shift is then raised to the event window.
+    // the other analyses. The shift is then raised to the time-marker window.
     let all = vec![true; n];
     let mut shift = min_shift(
         &params.null,
@@ -991,7 +991,7 @@ pub fn analyze(
         shift.frames = geom.len() as u32;
         shift.s = geom.len() as f64 / fs;
         shift.note = format!(
-            "{}; raised to the event window, {:.3} s",
+            "{}; raised to the time-marker window, {:.3} s",
             shift.note, shift.s
         );
     }

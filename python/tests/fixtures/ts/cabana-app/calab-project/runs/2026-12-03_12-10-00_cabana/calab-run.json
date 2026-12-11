@@ -255,7 +255,7 @@
     "n_shuffles": 199,
     "min_shift_samples": 254,
     "min_shift_s": 8.464,
-    "min_shift_note": "8.464 s: 3 × the longer autocorrelation time (neural 0.033 s, behaviour 2.821 s)",
+    "min_shift_note": "8.464 s: 3 × the longer autocorrelation time (neural 0.033 s, behavior 2.821 s)",
     "frames_per_bin": 1,
     "n_samples": 3600,
     "n_mixed_dropped": 0,

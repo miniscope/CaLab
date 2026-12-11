@@ -94,7 +94,7 @@ pub struct Null {
     )]
     pub n_shuffles: u32,
     /// How the smallest circular shift of the neural signal against the
-    /// behaviour is set. It must exceed the slowest autocorrelation in either,
+    /// behavior is set. It must exceed the slowest autocorrelation in either,
     /// or shifted copies overlap the real alignment.
     #[schemars(
         title = "Smallest shift rule",
@@ -102,7 +102,7 @@ pub struct Null {
     )]
     pub min_shift_rule: MinShiftRule,
     /// The smallest shift under the fixed rule, and under the
-    /// autocorrelation rule when neither the neural signal nor the behaviour
+    /// autocorrelation rule when neither the neural signal nor the behavior
     /// has an autocorrelation time.
     #[schemars(
         title = "Fixed smallest shift",
@@ -111,7 +111,7 @@ pub struct Null {
     )]
     pub min_shift_s: f64,
     /// Autocorrelation rule: the smallest shift is this many times the longer
-    /// autocorrelation time of the neural signal and the behaviour.
+    /// autocorrelation time of the neural signal and the behavior.
     #[schemars(
         title = "Shift per autocorrelation time",
         range(min = 0.0),
@@ -207,7 +207,7 @@ impl Inference {
 pub enum MinShiftRule {
     /// From the data, as the CaBaNA framework does: `min_shift_multiple` ×
     /// the longer autocorrelation time of the neural signal (median over
-    /// cells) and the behaviour, between `min_shift_floor_s` and
+    /// cells) and the behavior, between `min_shift_floor_s` and
     /// `min_shift_max_fraction` of the session. The results report the
     /// chosen shift.
     #[schemars(title = "From the autocorrelation")]
@@ -224,16 +224,16 @@ pub enum Correction {
     /// No correction: each test is read at the significance level.
     #[schemars(title = "None")]
     None,
-    /// Max-statistic (Westfall–Young) across the behaviours tested within
+    /// Max-statistic (Westfall–Young) across the behaviors tested within
     /// each cell: controls the chance that a cell is called responsive to
-    /// any behaviour by chance. No correction across cells. auROC only.
-    #[schemars(title = "Max-statistic across behaviours, within each cell")]
+    /// any behavior by chance. No correction across cells. auROC only.
+    #[schemars(title = "Max-statistic across behaviors, within each cell")]
     MaxStat,
-    /// Bonferroni across cells, for each behaviour or statistic: controls the
+    /// Bonferroni across cells, for each behavior or statistic: controls the
     /// chance of any false positive among the cells.
     #[schemars(title = "Bonferroni across cells")]
     Bonferroni,
-    /// Benjamini-Hochberg across cells, for each behaviour or statistic:
+    /// Benjamini-Hochberg across cells, for each behavior or statistic:
     /// controls the expected fraction of false positives among the cells
     /// called significant.
     #[schemars(title = "Benjamini-Hochberg across cells (false discovery rate)")]

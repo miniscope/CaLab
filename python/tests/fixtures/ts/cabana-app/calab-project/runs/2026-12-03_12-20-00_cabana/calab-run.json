@@ -256,7 +256,7 @@
     "fs_hz": 30.303030303029153,
     "min_shift_frames": 182,
     "min_shift_s": 6.006000000000228,
-    "min_shift_note": "5 s: 3 × the longer autocorrelation time (neural 0.033 s), raised to the 5 s floor; raised to the event window, 6.006 s",
+    "min_shift_note": "5 s: 3 × the longer autocorrelation time (neural 0.033 s), raised to the 5 s floor; raised to the time-marker window, 6.006 s",
     "activity_source": "cadecon",
     "cells": 24,
     "frames": 3600,

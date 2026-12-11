@@ -255,7 +255,7 @@
     "n_shuffles": 199,
     "min_shift_frames": 150,
     "min_shift_s": 5,
-    "min_shift_note": "5 s: 3 × the longer autocorrelation time (neural 0.033 s, behaviour 0.552 s), raised to the 5 s floor",
+    "min_shift_note": "5 s: 3 × the longer autocorrelation time (neural 0.033 s, behavior 0.552 s), raised to the 5 s floor",
     "sigma_cm": 3,
     "bin_cm": 3,
     "activity_source": "cadecon",

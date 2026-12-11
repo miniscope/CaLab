@@ -159,7 +159,7 @@
         "min_shift_rule": {
           "$ref": "#/$defs/MinShiftRule",
           "title": "Smallest shift rule",
-          "description": "How the smallest circular shift of the neural signal against the behaviour is set. It must exceed the slowest autocorrelation in either, or shifted copies overlap the real alignment.",
+          "description": "How the smallest circular shift of the neural signal against the behavior is set. It must exceed the slowest autocorrelation in either, or shifted copies overlap the real alignment.",
           "default": "autocorrelation",
           "x-unit": "none",
           "x-level": "advanced",
@@ -169,7 +169,7 @@
           "type": "number",
           "format": "double",
           "title": "Fixed smallest shift",
-          "description": "The smallest shift under the fixed rule, and under the autocorrelation rule when neither the neural signal nor the behaviour has an autocorrelation time.",
+          "description": "The smallest shift under the fixed rule, and under the autocorrelation rule when neither the neural signal nor the behavior has an autocorrelation time.",
           "minimum": 0.0,
           "default": 20.0,
           "x-unit": "s",
@@ -180,7 +180,7 @@
           "type": "number",
           "format": "double",
           "title": "Shift per autocorrelation time",
-          "description": "Autocorrelation rule: the smallest shift is this many times the longer autocorrelation time of the neural signal and the behaviour.",
+          "description": "Autocorrelation rule: the smallest shift is this many times the longer autocorrelation time of the neural signal and the behavior.",
           "minimum": 0.0,
           "default": 3.0,
           "x-unit": "ratio",
@@ -230,7 +230,7 @@
           "type": "string",
           "const": "autocorrelation",
           "title": "From the autocorrelation",
-          "description": "From the data, as the CaBaNA framework does: `min_shift_multiple` × the longer autocorrelation time of the neural signal (median over cells) and the behaviour, between `min_shift_floor_s` and `min_shift_max_fraction` of the session. The results report the chosen shift."
+          "description": "From the data, as the CaBaNA framework does: `min_shift_multiple` × the longer autocorrelation time of the neural signal (median over cells) and the behavior, between `min_shift_floor_s` and `min_shift_max_fraction` of the session. The results report the chosen shift."
         },
         {
           "type": "string",
@@ -744,20 +744,20 @@
         {
           "type": "string",
           "const": "max_stat",
-          "title": "Max-statistic across behaviours, within each cell",
-          "description": "Max-statistic (Westfall–Young) across the behaviours tested within each cell: controls the chance that a cell is called responsive to any behaviour by chance. No correction across cells. auROC only."
+          "title": "Max-statistic across behaviors, within each cell",
+          "description": "Max-statistic (Westfall–Young) across the behaviors tested within each cell: controls the chance that a cell is called responsive to any behavior by chance. No correction across cells. auROC only."
         },
         {
           "type": "string",
           "const": "bonferroni",
           "title": "Bonferroni across cells",
-          "description": "Bonferroni across cells, for each behaviour or statistic: controls the chance of any false positive among the cells."
+          "description": "Bonferroni across cells, for each behavior or statistic: controls the chance of any false positive among the cells."
         },
         {
           "type": "string",
           "const": "benjamini_hochberg",
           "title": "Benjamini-Hochberg across cells (false discovery rate)",
-          "description": "Benjamini-Hochberg across cells, for each behaviour or statistic: controls the expected fraction of false positives among the cells called significant."
+          "description": "Benjamini-Hochberg across cells, for each behavior or statistic: controls the expected fraction of false positives among the cells called significant."
         }
       ],
       "description": "A correction of p-values for the many tests of a session."
@@ -885,7 +885,7 @@
         "correction": {
           "$ref": "#/$defs/Correction",
           "title": "Correction",
-          "description": "The correction of the p-values. The CaBaNA framework uses the max-statistic across the behaviours within each cell.",
+          "description": "The correction of the p-values. The CaBaNA framework uses the max-statistic across the behaviors within each cell.",
           "default": "max_stat",
           "x-unit": "none",
           "x-level": "main",
@@ -1083,7 +1083,7 @@
         "correction": {
           "$ref": "#/$defs/Correction",
           "title": "Correction",
-          "description": "The correction of the response p-values across cells. A PETH run tests one behaviour, so there is no family within a cell; the CaBaNA framework uses none.",
+          "description": "The correction of the response p-values across cells. A PETH run tests one behavior, so there is no family within a cell; the CaBaNA framework uses none.",
           "default": "none",
           "x-unit": "none",
           "x-level": "main",

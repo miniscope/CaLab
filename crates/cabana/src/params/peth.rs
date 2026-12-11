@@ -92,7 +92,7 @@ pub struct Peth {
     )]
     pub min_epoch_s: f64,
     /// The correction of the response p-values across cells. A PETH run
-    /// tests one behaviour, so there is no family within a cell; the CaBaNA
+    /// tests one behavior, so there is no family within a cell; the CaBaNA
     /// framework uses none.
     #[schemars(
         title = "Correction",

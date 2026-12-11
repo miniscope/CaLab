@@ -416,7 +416,7 @@ pub fn analyze(
     let stat = PlaceStatistic::new(input, place, bin_cm, sigma_cm)?;
     if place.correction == Correction::MaxStat {
         return Err(PlaceError::Input(
-            "place.correction: the max-statistic corrects across behaviours, and place cells \
+            "place.correction: the max-statistic corrects across behaviors, and place cells \
              test none"
                 .into(),
         ));

@@ -1,20 +1,20 @@
 //! The minimum circular shift chosen from the data, as the CaBaNA framework
 //! does (`AutoNullTimescale` in `cabana/_selectors_null.py`): a shift shorter
-//! than the slowest structure in the neural signal or the behaviour leaves
+//! than the slowest structure in the neural signal or the behavior leaves
 //! shifted copies overlapping the real alignment, so the null sits too close to
 //! the observed value.
 //!
 //! The autocorrelation time of a series is the first lag `k ≥ 1` at which its
-//! normalised autocorrelation falls below `1/e`, over the frames where it is
+//! normalized autocorrelation falls below `1/e`, over the frames where it is
 //! valid: the series is demeaned with its valid mean, the autocovariance at
 //! lag `k` is the sum of `x[t]·x[t+k]` over valid pairs divided by their
 //! number, and lags with fewer than 10 valid pairs are not trusted. If it never
 //! falls below `1/e` within [`MAX_LAG_S`] the time is `MAX_LAG_S`.
 //!
-//! The minimum shift is `multiple × max(τ_neural, τ_behaviour)`, raised to
+//! The minimum shift is `multiple × max(τ_neural, τ_behavior)`, raised to
 //! `floor_s` and capped at `max_fraction` of the session, rounded to 1 ms.
-//! `τ_neural` is the median over cells; `τ_behaviour` the occupancy-weighted
-//! mean over the states (behaviours, or position bins).
+//! `τ_neural` is the median over cells; `τ_behavior` the occupancy-weighted
+//! mean over the states (behaviors, or position bins).
 //!
 //! Differences from the framework: the sums are taken directly rather than by
 //! FFT, stopping at the first lag below `1/e`, so the cost grows with the
@@ -155,7 +155,7 @@ pub enum Bound {
 pub struct AutoShift {
     /// Neural autocorrelation time, s; `NaN` when no cell has one.
     pub tau_neural_s: f64,
-    /// Behaviour autocorrelation time, s; `NaN` when not used or no state has one.
+    /// Behavior autocorrelation time, s; `NaN` when not used or no state has one.
     pub tau_behavior_s: f64,
     /// True when an autocorrelation time stopped at [`MAX_LAG_S`].
     pub tau_capped: bool,
@@ -245,12 +245,12 @@ pub fn min_shift(
         duration_s,
     ) else {
         return fixed(format!(
-            "{} s, fixed: neither the neural signal nor the behaviour has an \
+            "{} s, fixed: neither the neural signal nor the behavior has an \
              autocorrelation time",
             null.min_shift_s
         ));
     };
-    let taus = [("neural", a.tau_neural_s), ("behaviour", a.tau_behavior_s)]
+    let taus = [("neural", a.tau_neural_s), ("behavior", a.tau_behavior_s)]
         .iter()
         .filter(|(_, t)| t.is_finite())
         .map(|(w, t)| format!("{w} {t:.3} s"))

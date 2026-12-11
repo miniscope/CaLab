@@ -112,7 +112,7 @@ How far to trust the p-values of short sessions is in `crates/cabana/src/peth.rs
 that are at least a minimum shift away from the observed alignment. By default (`null.min_shift_rule` "autocorrelation") the shift is chosen
 per session from the data, and the run record keeps it (`min_shift_s`) with a one-line reason (`min_shift_note`); "fixed" uses `null.min_shift_s`.
 Leaving the near shifts out makes the raw p-value run low in short sessions, so the shift test calls slightly more untuned cells
-significant than the significance level; calcium traces are worse than spike events. The auROC and PETH cards therefore warn for a session
+significant than the significance level; calcium traces are worse than deconvolved events. The auROC and PETH cards therefore warn for a session
 shorter than `inference.short_session_s` (600 s, a setting). Each analysis has its own `correction`: auROC uses the max-statistic across
 behaviors within each cell by default; place cells and PETH use none.
 Measured false-positive rates by session length and activity: `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md` and
