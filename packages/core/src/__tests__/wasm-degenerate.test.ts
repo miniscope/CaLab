@@ -402,7 +402,21 @@ describe.skipIf(!pkgPresent)('WASM exports reject degenerate input without trapp
 
   describe('indeca_fit_biexponential', () => {
     const call = (h: Float32Array, fs = FS, warm = false, wTauRise = TAU_R, residual = Infinity) =>
-      indeca_fit_biexponential(h, fs, true, 0, wTauRise, TAU_D, 0, 0, 1, 0, residual, warm) as {
+      indeca_fit_biexponential(
+        h,
+        fs,
+        true,
+        0,
+        wTauRise,
+        TAU_D,
+        0,
+        0,
+        1,
+        0,
+        residual,
+        warm,
+        false,
+      ) as {
         tau_rise: number;
         tau_decay: number;
         fit_mode: string;

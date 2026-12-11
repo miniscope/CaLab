@@ -111,7 +111,7 @@ def _build_cadecon_result(
         "beta_fast": beta_fast,
     }
     for key in (
-        "residual", "h_free", "num_iterations", "num_subsets", "converged",
+        "residual", "h_free", "num_iterations", "num_subsets", "count_shift_frames", "converged",
         "converged_at_iteration", "schema_version", "calab_version",
         "solver_version", "export_date", "skipped_reason",
     ):

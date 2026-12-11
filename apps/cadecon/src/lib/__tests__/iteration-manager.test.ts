@@ -94,6 +94,8 @@ let jobBehavior: ((job: DispatchedJob, index: number) => JobBehavior) | null = n
  */
 let kernelResultOverride: ((callIndex: number) => Partial<KernelResult>) | null = null;
 let kernelCallCount = 0;
+/** Kernel-fit result by route (plain fit = false, realigned = true); null = the default. */
+let kernelByRealign: ((realign: boolean) => Partial<KernelResult>) | null = null;
 
 function createFakePool(): FakePool {
   const pool: FakePool = {
@@ -152,6 +154,12 @@ function fakeTrace(trace: Float32Array): TraceResult {
   };
 }
 
+/** What the fake trace-kernel job returns; reset before each test. */
+let traceKernelResult: { kernel: [number, number] | null; brackets: boolean } = {
+  kernel: null,
+  brackets: false,
+};
+
 function completeJob(job: DispatchedJob): void {
   if (job.kind === 'segments') {
     // Like the Rust solver: a segment with a non-finite sample is skipped (null).
@@ -189,7 +197,10 @@ function completeJob(job: DispatchedJob): void {
   } else if (job.kind === 'kernel') {
     const hFree = new Float32Array(job.kernelLength);
     hFree[1] = 1;
-    const override = kernelResultOverride?.(kernelCallCount++) ?? {};
+    const override = {
+      ...(kernelResultOverride?.(kernelCallCount++) ?? {}),
+      ...(kernelByRealign?.(job.realign ?? true) ?? {}),
+    };
     job.onComplete({
       hFree,
       tauRise: 0.05,
@@ -207,18 +218,34 @@ function completeJob(job: DispatchedJob): void {
     const sCounts = new Float32Array(n);
     sCounts[1] = 1;
     job.onComplete({ sCounts, alpha: 1, baseline: 0 });
+  } else if (job.kind === 'trace-kernel') {
+    // No trace-only kernel unless a test supplies one: the plain loop's kernel then stands.
+    job.onComplete(traceKernelResult);
   }
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
-function seedMinimalRun(opts?: { numCells?: number; numTimepoints?: number; fs?: number }): void {
+function seedMinimalRun(opts?: {
+  numCells?: number;
+  numTimepoints?: number;
+  fs?: number;
+  /** Independent noise per frame in place of the smooth bump pattern. */
+  frameNoise?: boolean;
+}): void {
   const numCells = opts?.numCells ?? 2;
   const numTimepoints = opts?.numTimepoints ?? 60;
   const fs = opts?.fs ?? 30;
   const data = new Float64Array(numCells * numTimepoints);
   // Simple bump pattern so the fake pool sees non-trivial input
   for (let i = 0; i < data.length; i++) data[i] = Math.sin(i * 0.1);
+  if (opts?.frameNoise) {
+    let x = 12345;
+    for (let i = 0; i < data.length; i++) {
+      x = (x * 1664525 + 1013904223) % 4294967296;
+      data[i] = x / 4294967296;
+    }
+  }
   setParsedData({ data, shape: [numCells, numTimepoints], dtype: '<f8', fortranOrder: false });
   setDimensionsConfirmed(true);
   setSwapped(false);
@@ -846,5 +873,70 @@ describe('iteration-manager: cells with NaN/Inf samples', () => {
       expect(lookup.get(0)?.subsetIdx).toBe(-1);
       expect(lookup.get(2)?.subsetIdx).toBe(-1);
     });
+  });
+});
+
+// ── Median of the three kernel routes ──────────────────────────────────────
+
+describe('iteration-manager: median of the kernel routes', () => {
+  const PLAIN = { tauRise: 0.05, tauDecay: 0.4 };
+  const REALIGNED = { tauRise: 0.3, tauDecay: 4.0 };
+
+  beforeEach(() => {
+    resetIterationState();
+    resetImport();
+    kernelByRealign = (realign) => (realign ? REALIGNED : PLAIN);
+  });
+
+  afterEach(() => {
+    resetRun();
+    resetImport();
+    fakePool = null;
+    kernelByRealign = null;
+    traceKernelResult = { kernel: null, brackets: false };
+  });
+
+  it('runs the plain loop, then the realigned loop, and one trace-kernel job', async () => {
+    seedMinimalRun({ numTimepoints: 400, frameNoise: true });
+    await startRun();
+    expect(runState()).toBe('complete');
+    const jobs = fakePool!.jobs;
+    expect(jobs.filter((j) => j.kind === 'trace-kernel')).toHaveLength(1);
+    const realign = jobs.flatMap((j) => (j.kind === 'kernel' ? [j.realign] : []));
+    expect(realign).toContain(false);
+    expect(realign).toContain(true);
+    // Plain route first, never revisited once the realigned route starts.
+    expect(realign.lastIndexOf(false)).toBeLessThan(realign.indexOf(true));
+  });
+
+  it('lets the trace-only kernel break the tie between the two loops', async () => {
+    seedMinimalRun({ numTimepoints: 400, frameNoise: true });
+    traceKernelResult = { kernel: [0.05, 0.42], brackets: true };
+    await startRun();
+    // Trace kernel agrees with the plain loop: the realigned loop's wide kernel is outvoted.
+    expect(currentTauDecay()!).toBeLessThan(0.5);
+    expect(currentTauRise()!).toBeLessThan(0.1);
+  });
+
+  it('keeps the plain loop kernel when the trace-only kernel may not vote', async () => {
+    // No bracket.
+    seedMinimalRun({ numTimepoints: 400, frameNoise: true });
+    traceKernelResult = { kernel: [0.3, 4.2], brackets: false };
+    await startRun();
+    expect(currentTauDecay()!).toBeCloseTo(PLAIN.tauDecay, 2);
+    resetRun();
+    resetImport();
+    // Frames that share noise (smooth input): the frame-noise test is positive.
+    seedMinimalRun({ numTimepoints: 400 });
+    traceKernelResult = { kernel: [0.3, 4.2], brackets: true };
+    await startRun();
+    expect(currentTauDecay()!).toBeCloseTo(PLAIN.tauDecay, 2);
+  });
+
+  it('follows the realigned loop when the trace-only kernel agrees with it', async () => {
+    seedMinimalRun({ numTimepoints: 400, frameNoise: true });
+    traceKernelResult = { kernel: [0.3, 4.2], brackets: true };
+    await startRun();
+    expect(currentTauDecay()!).toBeGreaterThan(3.5);
   });
 });

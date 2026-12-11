@@ -18,6 +18,7 @@ import {
   indeca_estimate_kernel,
   indeca_estimate_kernel_valid,
   indeca_fit_biexponential,
+  indeca_trace_kernel,
   seed_trace,
   overview_cell,
 } from '@calab/core/wasm';
@@ -236,6 +237,7 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
       w?.betaFast ?? 0,
       w?.residual ?? 0,
       w != null,
+      req.realign ?? true, // realign the counts before the shape fit (fit_biexponential_realigned)
     ) as {
       tau_rise: number;
       tau_decay: number;
@@ -245,6 +247,7 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
       tau_decay_fast: number;
       beta_fast: number;
       fit_mode: string;
+      count_shift: number;
     };
 
     post(
@@ -262,10 +265,30 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
           betaFast: biexpJs.beta_fast,
           fitMode: biexpJs.fit_mode as FitMode,
           validWindowFallback,
+          countShiftFrames: biexpJs.count_shift,
         },
       },
       [hFreeArr.buffer],
     );
+  } catch (err) {
+    post({ type: 'error', jobId: req.jobId, message: String(err) });
+  }
+}
+
+function handleTraceKernelJob(
+  req: Extract<CaDeconWorkerInbound, { type: 'trace-kernel-job' }>,
+): void {
+  try {
+    cancelled = false;
+    const js = indeca_trace_kernel(req.tracesFlat, req.nCells, req.fs) as {
+      kernel: [number, number] | null;
+      brackets: boolean;
+    };
+    post({
+      type: 'trace-kernel-complete',
+      jobId: req.jobId,
+      result: { kernel: js.kernel ?? null, brackets: js.brackets },
+    });
   } catch (err) {
     post({ type: 'error', jobId: req.jobId, message: String(err) });
   }
@@ -341,6 +364,9 @@ onmessage = (e: MessageEvent<CaDeconWorkerInbound>) => {
         break;
       case 'seed-trace-job':
         handleSeedTraceJob(msg);
+        break;
+      case 'trace-kernel-job':
+        handleTraceKernelJob(msg);
         break;
       case 'overview-job':
         handleOverviewJob(msg);

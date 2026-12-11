@@ -85,10 +85,17 @@ export interface KernelResult {
   fitMode: FitMode;
   /** The valid-window kernel fit had fewer valid rows than kernel lags and used the plain fit. */
   validWindowFallback?: boolean;
+  /** Frames the bi-exponential fit moved the counts before fitting the shape
+   *  (`fit_biexponential_realigned`; positive = later, i.e. they were placed early).
+   *  Diagnostic only, never part of the kernel. */
+  countShiftFrames?: number;
 }
 
 /** Previous biexponential result for warm-starting the next fit (fit_mode not needed). */
-export type WarmBiexp = Omit<KernelResult, 'hFree' | 'fitMode' | 'validWindowFallback'>;
+export type WarmBiexp = Omit<
+  KernelResult,
+  'hFree' | 'fitMode' | 'validWindowFallback' | 'countShiftFrames'
+>;
 
 /** Model-free per-cell overview metrics (display only; never fed to the solver). */
 export type { CellOverview } from '@calab/core';
@@ -136,6 +143,8 @@ export type CaDeconWorkerInbound =
       warmBiexp?: WarmBiexp;
       /** tau_decay the trace jobs used; > 0 fits the kernel only on each trace's valid window (frames the counted events fully explain). */
       validTauD?: number;
+      /** false = plain shape fit, without the count realignment. Default true. */
+      realign?: boolean;
     }
   | {
       /** One cell over several segments with one spike size
@@ -167,6 +176,15 @@ export type CaDeconWorkerInbound =
       fs: number;
     }
   | {
+      /** Trace-only kernel estimate of one recording (solver `indeca_trace_kernel`). */
+      type: 'trace-kernel-job';
+      jobId: number;
+      /** nCells traces of equal length, cell-major. */
+      tracesFlat: Float32Array;
+      nCells: number;
+      fs: number;
+    }
+  | {
       /** Dataset overview pass: model-free metrics for a chunk of cells. */
       type: 'overview-job';
       jobId: number;
@@ -188,6 +206,16 @@ export type CaDeconWorkerOutbound =
   | { type: 'segments-complete'; jobId: number; result: SegmentsResult }
   | { type: 'kernel-complete'; jobId: number; result: KernelResult }
   | { type: 'seed-trace-complete'; jobId: number; result: SeedTraceResult }
+  | { type: 'trace-kernel-complete'; jobId: number; result: TraceKernelResult }
   | { type: 'overview-complete'; jobId: number; cells: import('@calab/core').CellOverview[] }
   | { type: 'cancelled'; jobId: number }
   | { type: 'error'; jobId: number; message: string };
+
+/** Result of a `trace-kernel-job`: the kernel read from the traces alone, without counts. */
+export interface TraceKernelResult {
+  /** [tauRise, tauDecay] in seconds, or null when the traces give no estimate. */
+  kernel: [number, number] | null;
+  /** Whether the decay statistic changes sign inside the search window (reads "too
+   *  narrow" at the narrowest candidate and "too wide" at the widest). */
+  brackets: boolean;
+}

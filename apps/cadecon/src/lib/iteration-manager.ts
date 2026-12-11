@@ -26,6 +26,7 @@ import type {
   KernelResult,
   SeedTraceResult,
   SegmentsResult,
+  TraceKernelResult,
   WarmBiexp,
   FitMode,
 } from '../workers/cadecon-types.ts';
@@ -84,6 +85,7 @@ import { sessionKernelCheck, subsetKernelMedians } from './session-check.ts';
 import { spikesPerFrameCap } from './max-firing-rate.ts';
 import { dataIndex } from '@calab/io';
 import { median } from './math-utils.ts';
+import { frameNoiseStat, medianKernel3, type Kernel } from './kernel-median.ts';
 import {
   markRunStopped,
   notifyRunEnded,
@@ -123,6 +125,10 @@ type KernelJobResult = KernelResult & { subsetIdx: number };
  * shifts it. `Empty` is worse than a shift: its infinite residual poisons any
  * mean or median it reaches.
  */
+function fmtKernel(k: Kernel): string {
+  return `${(k.tauRise * 1000).toFixed(0)}/${(k.tauDecay * 1000).toFixed(0)} ms`;
+}
+
 function isTrustworthyFit(r: { fitMode: FitMode }): boolean {
   return r.fitMode !== 'Degenerate' && r.fitMode !== 'Empty';
 }
@@ -460,6 +466,7 @@ async function dispatchKernelJobs(
   prevKernels?: Float32Array[],
   prevBiexpResults?: WarmBiexp[],
   validTauD = 0,
+  realign = true,
 ): Promise<{ results: KernelJobResult[]; outcome: PhaseOutcome }> {
   const kernelResults: KernelJobResult[] = [];
 
@@ -533,6 +540,7 @@ async function dispatchKernelJobs(
       warmKernel,
       warmBiexp,
       validTauD,
+      realign,
       onComplete(result: KernelResult) {
         kernelResults.push({ ...result, subsetIdx: si });
         settle();
@@ -540,6 +548,41 @@ async function dispatchKernelJobs(
     };
   });
   return { results: kernelResults, outcome };
+}
+
+// --- Trace-only kernel (one job for the recording) ---
+
+/**
+ * The kernel read from the traces alone (solver `trace_kernel`): the third of the three
+ * kernel routes. One job over all cells of a single-session recording.
+ */
+async function dispatchTraceKernelJob(
+  runPool: Pool,
+  session: SessionSpan,
+  nCells: number,
+  data: TraceInput,
+  isSwapped: boolean,
+): Promise<{ result: TraceKernelResult | null; outcome: PhaseOutcome }> {
+  const frames = session.frames;
+  const tracesFlat = new Float32Array(nCells * frames);
+  for (let c = 0; c < nCells; c++) {
+    tracesFlat.set(
+      extractCellTrace(c, session.start, session.start + frames, data, isSwapped),
+      c * frames,
+    );
+  }
+  let result: TraceKernelResult | null = null;
+  const outcome = await runJobs(runPool, 1, (_i, settle) => ({
+    kind: 'trace-kernel',
+    tracesFlat,
+    nCells,
+    fs: session.fs,
+    onComplete(r: TraceKernelResult) {
+      result = r;
+      settle();
+    },
+  }));
+  return { result, outcome };
 }
 
 // --- Seed trace dispatch (parallel, Rust WASM via worker pool) ---
@@ -705,468 +748,534 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
   // Use a generous kernel length for the seed phase (~1.5s) since tauD is unknown
   const seedKernelLength = Math.max(10, Math.min(200, Math.ceil(1.5 * fs)));
 
-  setRunPhase('kernel-update');
-  const seedKernels = await dispatchKernelJobs(
-    runPool,
-    solver,
-    rects,
-    seedTraceResults,
-    sessions,
-    data,
-    isSwap,
-    seedKernelLength,
-  );
-  assertCurrent(runId);
-  checkPhase('seed-kernel', seedKernels.outcome);
-  const seedKernelResults = seedKernels.results;
-
-  // Seed only from subsets whose fit resolved a real transient. A degenerate
-  // seed is worse than no seed: it is not merely inaccurate, it points the
-  // first spike solve at a kernel shape derived from noise, and every later
-  // iteration warm-starts from there. When nothing is trustworthy, keep the
-  // generic fallback taus — a known-generic starting point the loop can climb
-  // out of, rather than a specific wrong one it will trust.
-  const trustworthySeeds = seedKernelResults.filter(isTrustworthyFit);
-  if (trustworthySeeds.length > 0) {
-    const seedTauRises: number[] = new Array(trustworthySeeds.length);
-    const seedTauDecays: number[] = new Array(trustworthySeeds.length);
-    for (let i = 0; i < trustworthySeeds.length; i++) {
-      seedTauRises[i] = trustworthySeeds[i].tauRise;
-      seedTauDecays[i] = trustworthySeeds[i].tauDecay;
-    }
-    tauR = median(seedTauRises);
-    tauD = median(seedTauDecays);
-    setCurrentTauRise(tauR);
-    setCurrentTauDecay(tauD);
-    const discarded = seedKernelResults.length - trustworthySeeds.length;
-    console.log(
-      `[CaDecon] Auto-init kernel: τ_rise=${(tauR * 1000).toFixed(1)}ms, τ_decay=${(tauD * 1000).toFixed(1)}ms` +
-        (discarded > 0
-          ? ` (from ${trustworthySeeds.length}/${seedKernelResults.length} subsets; ${discarded} had no resolvable transient)`
-          : ''),
-    );
-  } else if (seedKernelResults.length > 0) {
-    console.warn(
-      `[CaDecon] Seed kernel estimation produced no usable fit across ` +
-        `${seedKernelResults.length} subset(s); starting from fallback ` +
-        `τ_rise=${TAU_RISE_FALLBACK}s, τ_decay=${TAU_DECAY_FALLBACK}s.`,
-    );
-  }
-
-  if (runState() === 'stopping') return;
-
-  // Kernel length: KERNEL_DURATION_MULTIPLE x tau_decay in samples (matches CaTune's computeKernel convention)
-  const kernelLength = Math.max(10, Math.ceil(KERNEL_DURATION_MULTIPLE * tauD * fs));
-
-  // Warm-start state carried between iterations
-  let prevTraceCounts: Map<number, Float32Array> | undefined;
-  let prevKernels: Float32Array[] | undefined;
-  let prevBiexpResults: WarmBiexp[] | undefined;
-
-  // Convergence tracking. We test convergence with the peak-normalized RMSE
-  // between successive iterations' bi-exponential kernels (kernelShapeRmse): an
-  // iteration is "stable" when that whole-waveform change is < convTol, and we
-  // declare convergence after `patience` consecutive stable iterations. RMSE on
-  // the waveform avoids a (tPeak, FWHM) relative delta's over-sensitivity to
-  // t_peak jitter on the poorly-constrained rising edge. (tPeak/FWHM are still
-  // tracked for the Kernel-tab diagnostics and the final-selection step.) The
-  // final kernel is the median of the last `selWindow` iterates' shapes — not the
-  // argmin of the (bouncy, unreliable) bi-exponential residual.
-  let prevShape = tauToShape(tauR, tauD);
-  let prevTauR = tauR;
-  let prevTauD = tauD;
-  let stableCount = 0;
-  let firstStableIter: number | null = null;
-  const shapeTrail: Array<{ tauRise: number; tauDecay: number; tPeak: number; fwhm: number }> = [];
-
-  // Iteration 0: record initial kernel state and alpha=1 baseline
-  batch(() => {
-    addConvergenceSnapshot({
-      iteration: 0,
-      tauRise: tauR,
-      tauDecay: tauD,
-      beta: 0,
-      // No fit has run yet; this snapshot records the seed kernel only.
-      residual: null,
-      tauRiseFast: 0,
-      tauDecayFast: 0,
-      betaFast: 0,
-      fs,
-      tPeak: prevShape?.tPeak ?? null,
-      fwhm: prevShape?.fwhm ?? null,
-      kernelRmse: null,
-      riseUnresolved: false,
-      kernelFitR2: null,
-      medianPve: null,
-      traceStability: null,
-      degenerateSubsets: 0,
-      totalSubsetFits: 0,
-      subsets: [],
-    });
-    const initEntries: Record<string, TraceResultEntry> = {};
-    for (let si = 0; si < rects.length; si++) {
-      const rect = rects[si];
-      for (let c = rect.cellStart; c < rect.cellEnd; c++) {
-        if (!feedsKernel(sessions[rect.session], c)) continue;
-        initEntries[cellSubsetKey(c, si)] = {
-          cellIndex: c,
-          subsetIdx: si,
-          sCounts: new Float32Array(0),
-          alpha: 1,
-          baseline: 0,
-          threshold: 0,
-          pve: 0,
-        };
-      }
-    }
-    bulkUpdateTraceResults(initEntries);
-    snapshotIteration(0, tauR, tauD);
-  });
-
-  for (let iter = 0; iter < maxIter; iter++) {
-    // Check for stop/pause
-    if (runState() === 'stopping') break;
-    if (runState() === 'paused') {
-      await new Promise<void>((resolve) => {
-        pauseResolver = resolve;
-      });
-      assertCurrent(runId);
-      if (runState() === 'stopping') break;
-    }
-
-    setCurrentIteration(iter + 1);
-
-    // Step 1: Per-trace inference (warm-started from previous iteration's s_counts)
-    setRunPhase('inference');
-    const traceJobs = await dispatchTraceJobs(
-      runPool,
-      rects,
-      sessions,
-      data,
-      isSwap,
-      tauR,
-      tauD,
-      maxFiringRateHz,
-      solver.traceMaxIters,
-      solver.traceTol,
-      hpOn,
-      lpOn,
-      sparsityLambda,
-      prevTraceCounts,
-    );
+  // Kernel routes. No single estimate of the kernel can tell from the inside that it has
+  // failed, so a single-session recording gets three that fail for different reasons, and
+  // the kernel used is their median (kernel-median.ts):
+  //   1. this loop with the plain shape fit,
+  //   2. this loop with the count realignment in the shape fit,
+  //   3. the kernel read from the traces alone, which never sees the counts.
+  // The trace-only kernel needs one frame rate, so a multi-session run keeps the realigned
+  // loop alone.
+  const medianOfRoutes = sessions.length === 1;
+  let traceKernel: TraceKernelResult | null = null;
+  if (medianOfRoutes) {
+    const job = await dispatchTraceKernelJob(runPool, sessions[0], nCells, data, isSwap);
     assertCurrent(runId);
-    checkPhase('trace inference', traceJobs.outcome);
-    const traceResults = traceJobs.results;
-
-    if (runState() === 'stopping') break;
-
-    // Collect s_counts for warm-starting next iteration and accumulate batch entries.
-    // Subset traces only cover a time window, so we store the subset-windowed s_counts
-    // keyed by cell and reconstruct full-trace s_counts where available.
-    // Hold onto the previous iteration's stitched activity to measure stability.
-    const prevIterCounts = prevTraceCounts;
-    prevTraceCounts = new Map();
-    // Map cell → latest scalar results from whichever subset last processed it
-    const cellScalars = new Map<
-      number,
-      {
-        alpha: number;
-        baseline: number;
-        threshold: number;
-        pve: number;
-        pveCeiling: number | null;
-        diagnostics: SolveDiagnostics;
-      }
-    >();
-    // Map cell → full-length filtered trace (stitched from subset windows)
-    const cellFiltered = new Map<number, Float32Array>();
-    const batchEntries: Record<string, TraceResultEntry> = {};
-    const lastEntries = perTraceResults();
-    for (let si = 0; si < rects.length; si++) {
-      const rect = rects[si];
-      for (const [cell, result] of traceResults[si]) {
-        // Build a full-length s_counts array, fill the subset window
-        let full = prevTraceCounts.get(cell);
-        if (!full) {
-          full = new Float32Array(nTp);
-          prevTraceCounts.set(cell, full);
-        }
-        full.set(result.sCounts, rect.tStart);
-        // Stitch filtered trace subset windows into full-length arrays
-        if (result.filteredTrace) {
-          let fullFilt = cellFiltered.get(cell);
-          if (!fullFilt) {
-            fullFilt = new Float32Array(nTp);
-            cellFiltered.set(cell, fullFilt);
-          }
-          fullFilt.set(result.filteredTrace, rect.tStart);
-        }
-        const pveCeiling = processedCeiling(result.filteredTrace, result.noiseVarProcessed);
-        cellScalars.set(cell, {
-          alpha: result.alpha,
-          baseline: result.baseline,
-          threshold: result.threshold,
-          pve: result.pve,
-          pveCeiling,
-          diagnostics: solveDiagnostics(result),
-        });
-
-        // Accumulate per cell×subset result for alpha/threshold trends tracking. The working
-        // trace does not depend on the kernel, so an iteration's copy usually equals the last
-        // one: keep the last array then, so the iteration history holds one copy.
-        const key = cellSubsetKey(cell, si);
-        batchEntries[key] = {
-          cellIndex: cell,
-          subsetIdx: si,
-          sCounts: result.sCounts,
-          filteredTrace: sameOrNew(lastEntries[key]?.filteredTrace, result.filteredTrace),
-          alpha: result.alpha,
-          baseline: result.baseline,
-          threshold: result.threshold,
-          pve: result.pve,
-          pveCeiling,
-          ...solveDiagnostics(result),
-        };
-      }
-    }
-
-    // Accumulate stitched full-length results so trace viewer and distributions update correctly.
-    // These use subsetIdx=-1, which cellResultLookup prefers over per-subset entries.
-    for (const [cell, fullCounts] of prevTraceCounts) {
-      const scalars = cellScalars.get(cell)!;
-      const filteredTrace = cellFiltered.get(cell);
-      batchEntries[cellSubsetKey(cell, -1)] = {
-        cellIndex: cell,
-        subsetIdx: -1,
-        sCounts: fullCounts,
-        filteredTrace,
-        alpha: scalars.alpha,
-        baseline: scalars.baseline,
-        threshold: scalars.threshold,
-        pve: scalars.pve,
-        pveCeiling: scalars.pveCeiling,
-        ...scalars.diagnostics,
-      };
-    }
-
-    // Asymptote diagnostics computed from this iteration's activity:
-    //  - stability: how much the deconvolved activity changed vs the last iteration
-    //  - median PVE across the cells processed this iteration
-    const traceStability = computeTraceStability(prevIterCounts, prevTraceCounts);
-    const pveVals: number[] = [];
-    for (const s of cellScalars.values()) pveVals.push(s.pve);
-    const medianPve = pveVals.length > 0 ? median(pveVals) : null;
-
-    // Single batched reactive update: all trace results + snapshot in one traversal
-    batch(() => {
-      bulkUpdateTraceResults(batchEntries);
-      snapshotIteration(iter + 1, tauR, tauD);
-    });
-
-    // Step 2: Per-subset kernel estimation (warm-started from previous iteration's kernels)
+    checkPhase('trace-kernel', job.outcome);
+    traceKernel = job.result;
+    if (runState() === 'stopping') return;
+  }
+  const routeKernels: Kernel[] = [];
+  for (const realign of medianOfRoutes ? [false, true] : [true]) {
+    tauR = TAU_RISE_FALLBACK;
+    tauD = TAU_DECAY_FALLBACK;
     setRunPhase('kernel-update');
-    const kernelJobs = await dispatchKernelJobs(
+    const seedKernels = await dispatchKernelJobs(
       runPool,
       solver,
       rects,
-      traceResults,
+      seedTraceResults,
       sessions,
       data,
       isSwap,
-      kernelLength,
-      prevKernels,
-      prevBiexpResults,
-      tauD,
+      seedKernelLength,
+      undefined,
+      undefined,
+      0,
+      realign,
     );
     assertCurrent(runId);
-    checkPhase('kernel estimation', kernelJobs.outcome);
-    const kernelResults = kernelJobs.results;
+    checkPhase('seed-kernel', seedKernels.outcome);
+    const seedKernelResults = seedKernels.results;
 
-    if (runState() === 'stopping') break;
-
-    if (kernelResults.length === 0) {
-      break;
-    }
-
-    // Store kernels and biexp results for warm-starting next iteration.
-    // dispatchKernelJobs skips subsets with no valid traces and results arrive in
-    // worker-completion order, so index each result by its own subsetIdx rather
-    // than by array position.
-    prevKernels = new Array(rects.length);
-    prevBiexpResults = new Array(rects.length);
-    for (const kr of kernelResults) {
-      const { hFree, subsetIdx, ...warmFields } = kr;
-      prevKernels[subsetIdx] = new Float32Array(hFree);
-      prevBiexpResults[subsetIdx] = warmFields;
-    }
-
-    // Step 3: Merge — median tauRise/tauDecay across subsets.
-    //
-    // Only subsets that actually resolved a transient get a vote. A degenerate
-    // or empty fit is not a noisy measurement the median can absorb; it is not
-    // a measurement at all, and letting it vote is how a preset gets reported
-    // as if it had been measured. `degenerateSubsets` below still counts them
-    // over every subset, so the UI badge and the export keep the full picture.
-    //
-    // If nothing is trustworthy there is no honest kernel to report, but the
-    // loop still has to make progress and the iteration still has to be
-    // recorded — so fall back to all subsets. That case is exactly
-    // `degenerateSubsets === totalSubsetFits` in the snapshot, which is how a
-    // reader tells a measured kernel from a manufactured one.
-    setRunPhase('merge');
-    const trustworthyFits = kernelResults.filter(isTrustworthyFit);
-    const votingFits = trustworthyFits.length > 0 ? trustworthyFits : kernelResults;
-
-    // Extract all scalar fields in a single pass for median computation
-    const tauRises: number[] = [];
-    const tauDecays: number[] = [];
-    const betas: number[] = [];
-    const residuals: number[] = [];
-    const tauRiseFasts: number[] = [];
-    const tauDecayFasts: number[] = [];
-    const betaFasts: number[] = [];
-    for (const r of votingFits) {
-      tauRises.push(r.tauRise);
-      tauDecays.push(r.tauDecay);
-      betas.push(r.beta);
-      residuals.push(r.residual);
-      tauRiseFasts.push(r.tauRiseFast);
-      tauDecayFasts.push(r.tauDecayFast);
-      betaFasts.push(r.betaFast);
-    }
-    tauR = median(tauRises);
-    tauD = median(tauDecays);
-
-    // Convergence metric: peak-normalized RMSE between this iteration's kernel and
-    // the previous one (fraction of peak, → 0 at convergence). A degenerate shape
-    // (current or previous) leaves it null, which resets the stability streak.
-    const shape = tauToShape(tauR, tauD);
-    let kernelRmse: number | null = null;
-    if (shape && prevShape) {
-      kernelRmse = kernelShapeRmse(prevTauR, prevTauD, tauR, tauD, fs);
-    }
-    const riseUnresolved = tauR <= tauRiseFloor * RISE_FLOOR_MARGIN;
-    if (shape) {
-      shapeTrail.push({ tauRise: tauR, tauDecay: tauD, tPeak: shape.tPeak, fwhm: shape.fwhm });
-    }
-
-    // Record convergence history with per-subset data
-    const medBeta = median(betas);
-    const medResidual = median(residuals);
-    const medTauRiseFast = median(tauRiseFasts);
-    const medTauDecayFast = median(tauDecayFasts);
-    const medBetaFast = median(betaFasts);
-
-    // Normalized kernel-fit quality: median over subsets of 1 - SSE/||h_free||².
-    // (Raw SSE scales with kernel amplitude, so it is not comparable across
-    // iterations/cells; the normalized form asymptotes to a stable plateau.)
-    const r2s: number[] = [];
-    for (const r of votingFits) {
-      const hh = sumSq(r.hFree);
-      // An Empty fit carries an infinite residual, which would drag this to
-      // -Infinity; a Degenerate one reports the fit quality of a curve through
-      // noise. Same voting set as the taus, for the same reason.
-      if (hh > 0 && Number.isFinite(r.residual)) r2s.push(1 - r.residual / hh);
-    }
-    const kernelFitR2 = r2s.length > 0 ? median(r2s) : null;
-
-    // Defensibility: count subsets whose bi-exponential fit was untrustworthy
-    // (no positive slow amplitude) or empty, so the UI can flag a suspect kernel.
-    const degenerateSubsets = kernelResults.filter(
-      (r) => r.fitMode === 'Degenerate' || r.fitMode === 'Empty',
-    ).length;
-    // Subsets whose windows left too few frames for the valid-window kernel fit
-    // (shorter than about 2 * pad + kernel length) and fell back to the plain fit.
-    const validWindowFallbacks = kernelResults.filter((r) => r.validWindowFallback).length;
-    if (validWindowFallbacks > 0) {
+    // Seed only from subsets whose fit resolved a real transient. A degenerate
+    // seed is worse than no seed: it is not merely inaccurate, it points the
+    // first spike solve at a kernel shape derived from noise, and every later
+    // iteration warm-starts from there. When nothing is trustworthy, keep the
+    // generic fallback taus — a known-generic starting point the loop can climb
+    // out of, rather than a specific wrong one it will trust.
+    const trustworthySeeds = seedKernelResults.filter(isTrustworthyFit);
+    if (trustworthySeeds.length > 0) {
+      const seedTauRises: number[] = new Array(trustworthySeeds.length);
+      const seedTauDecays: number[] = new Array(trustworthySeeds.length);
+      for (let i = 0; i < trustworthySeeds.length; i++) {
+        seedTauRises[i] = trustworthySeeds[i].tauRise;
+        seedTauDecays[i] = trustworthySeeds[i].tauDecay;
+      }
+      tauR = median(seedTauRises);
+      tauD = median(seedTauDecays);
+      setCurrentTauRise(tauR);
+      setCurrentTauDecay(tauD);
+      const discarded = seedKernelResults.length - trustworthySeeds.length;
+      console.log(
+        `[CaDecon] Auto-init kernel: τ_rise=${(tauR * 1000).toFixed(1)}ms, τ_decay=${(tauD * 1000).toFixed(1)}ms` +
+          (discarded > 0
+            ? ` (from ${trustworthySeeds.length}/${seedKernelResults.length} subsets; ${discarded} had no resolvable transient)`
+            : ''),
+      );
+    } else if (seedKernelResults.length > 0) {
       console.warn(
-        `[CaDecon] iteration ${iter + 1}: ${validWindowFallbacks}/${kernelResults.length} subset kernel fits ` +
-          'had too few valid frames and used the plain fit',
+        `[CaDecon] Seed kernel estimation produced no usable fit across ` +
+          `${seedKernelResults.length} subset(s); starting from fallback ` +
+          `τ_rise=${TAU_RISE_FALLBACK}s, τ_decay=${TAU_DECAY_FALLBACK}s.`,
       );
     }
 
+    if (runState() === 'stopping') return;
+
+    // Kernel length: KERNEL_DURATION_MULTIPLE x tau_decay in samples (matches CaTune's computeKernel convention)
+    const kernelLength = Math.max(10, Math.ceil(KERNEL_DURATION_MULTIPLE * tauD * fs));
+
+    // Warm-start state carried between iterations
+    let prevTraceCounts: Map<number, Float32Array> | undefined;
+    let prevKernels: Float32Array[] | undefined;
+    let prevBiexpResults: WarmBiexp[] | undefined;
+
+    // Convergence tracking. We test convergence with the peak-normalized RMSE
+    // between successive iterations' bi-exponential kernels (kernelShapeRmse): an
+    // iteration is "stable" when that whole-waveform change is < convTol, and we
+    // declare convergence after `patience` consecutive stable iterations. RMSE on
+    // the waveform avoids a (tPeak, FWHM) relative delta's over-sensitivity to
+    // t_peak jitter on the poorly-constrained rising edge. (tPeak/FWHM are still
+    // tracked for the Kernel-tab diagnostics and the final-selection step.) The
+    // final kernel is the median of the last `selWindow` iterates' shapes — not the
+    // argmin of the (bouncy, unreliable) bi-exponential residual.
+    let prevShape = tauToShape(tauR, tauD);
+    let prevTauR = tauR;
+    let prevTauD = tauD;
+    let stableCount = 0;
+    let firstStableIter: number | null = null;
+    const shapeTrail: Array<{ tauRise: number; tauDecay: number; tPeak: number; fwhm: number }> =
+      [];
+
+    // Iteration 0: record initial kernel state and alpha=1 baseline
     batch(() => {
-      setCurrentTauRise(tauR);
-      setCurrentTauDecay(tauD);
       addConvergenceSnapshot({
-        iteration: iter + 1,
+        iteration: 0,
         tauRise: tauR,
         tauDecay: tauD,
-        beta: medBeta,
-        residual: medResidual,
-        tauRiseFast: medTauRiseFast,
-        tauDecayFast: medTauDecayFast,
-        betaFast: medBetaFast,
+        beta: 0,
+        // No fit has run yet; this snapshot records the seed kernel only.
+        residual: null,
+        tauRiseFast: 0,
+        tauDecayFast: 0,
+        betaFast: 0,
         fs,
-        tPeak: shape?.tPeak ?? null,
-        fwhm: shape?.fwhm ?? null,
-        kernelRmse,
-        riseUnresolved,
-        kernelFitR2,
-        medianPve,
-        traceStability,
-        degenerateSubsets,
-        totalSubsetFits: kernelResults.length,
-        validWindowFallbacks,
-        subsets: kernelResults.map((r) => ({
-          subsetIdx: r.subsetIdx,
-          trustworthy: isTrustworthyFit(r),
-          tauRise: r.tauRise,
-          tauDecay: r.tauDecay,
-          beta: r.beta,
-          residual: r.residual,
-          tauRiseFast: r.tauRiseFast,
-          tauDecayFast: r.tauDecayFast,
-          betaFast: r.betaFast,
-          hFree: r.hFree,
-        })),
+        tPeak: prevShape?.tPeak ?? null,
+        fwhm: prevShape?.fwhm ?? null,
+        kernelRmse: null,
+        riseUnresolved: false,
+        kernelFitR2: null,
+        medianPve: null,
+        traceStability: null,
+        degenerateSubsets: 0,
+        totalSubsetFits: 0,
+        subsets: [],
       });
+      const initEntries: Record<string, TraceResultEntry> = {};
+      for (let si = 0; si < rects.length; si++) {
+        const rect = rects[si];
+        for (let c = rect.cellStart; c < rect.cellEnd; c++) {
+          if (!feedsKernel(sessions[rect.session], c)) continue;
+          initEntries[cellSubsetKey(c, si)] = {
+            cellIndex: c,
+            subsetIdx: si,
+            sCounts: new Float32Array(0),
+            alpha: 1,
+            baseline: 0,
+            threshold: 0,
+            pve: 0,
+          };
+        }
+      }
+      bulkUpdateTraceResults(initEntries);
+      snapshotIteration(0, tauR, tauD);
     });
 
-    // Step 4: Convergence check on kernel-shape RMSE. An iteration is "stable"
-    // when the peak-normalized kernel changed less than convTol vs the previous
-    // iteration; convergence is declared after `patience` consecutive stable
-    // iterations, once past `minIters`. A null RMSE (degenerate current/previous
-    // shape) resets the streak — it can never count as stable.
-    if (kernelRmse !== null && iter + 1 >= minIters && kernelRmse < convTol) {
-      if (stableCount === 0) firstStableIter = iter + 1;
-      stableCount++;
-    } else {
-      stableCount = 0;
-      firstStableIter = null;
-    }
-    if (shape) {
-      prevShape = shape;
-      prevTauR = tauR;
-      prevTauD = tauD;
+    for (let iter = 0; iter < maxIter; iter++) {
+      // Check for stop/pause
+      if (runState() === 'stopping') break;
+      if (runState() === 'paused') {
+        await new Promise<void>((resolve) => {
+          pauseResolver = resolve;
+        });
+        assertCurrent(runId);
+        if (runState() === 'stopping') break;
+      }
+
+      setCurrentIteration(iter + 1);
+
+      // Step 1: Per-trace inference (warm-started from previous iteration's s_counts)
+      setRunPhase('inference');
+      const traceJobs = await dispatchTraceJobs(
+        runPool,
+        rects,
+        sessions,
+        data,
+        isSwap,
+        tauR,
+        tauD,
+        maxFiringRateHz,
+        solver.traceMaxIters,
+        solver.traceTol,
+        hpOn,
+        lpOn,
+        sparsityLambda,
+        prevTraceCounts,
+      );
+      assertCurrent(runId);
+      checkPhase('trace inference', traceJobs.outcome);
+      const traceResults = traceJobs.results;
+
+      if (runState() === 'stopping') break;
+
+      // Collect s_counts for warm-starting next iteration and accumulate batch entries.
+      // Subset traces only cover a time window, so we store the subset-windowed s_counts
+      // keyed by cell and reconstruct full-trace s_counts where available.
+      // Hold onto the previous iteration's stitched activity to measure stability.
+      const prevIterCounts = prevTraceCounts;
+      prevTraceCounts = new Map();
+      // Map cell → latest scalar results from whichever subset last processed it
+      const cellScalars = new Map<
+        number,
+        {
+          alpha: number;
+          baseline: number;
+          threshold: number;
+          pve: number;
+          pveCeiling: number | null;
+          diagnostics: SolveDiagnostics;
+        }
+      >();
+      // Map cell → full-length filtered trace (stitched from subset windows)
+      const cellFiltered = new Map<number, Float32Array>();
+      const batchEntries: Record<string, TraceResultEntry> = {};
+      const lastEntries = perTraceResults();
+      for (let si = 0; si < rects.length; si++) {
+        const rect = rects[si];
+        for (const [cell, result] of traceResults[si]) {
+          // Build a full-length s_counts array, fill the subset window
+          let full = prevTraceCounts.get(cell);
+          if (!full) {
+            full = new Float32Array(nTp);
+            prevTraceCounts.set(cell, full);
+          }
+          full.set(result.sCounts, rect.tStart);
+          // Stitch filtered trace subset windows into full-length arrays
+          if (result.filteredTrace) {
+            let fullFilt = cellFiltered.get(cell);
+            if (!fullFilt) {
+              fullFilt = new Float32Array(nTp);
+              cellFiltered.set(cell, fullFilt);
+            }
+            fullFilt.set(result.filteredTrace, rect.tStart);
+          }
+          const pveCeiling = processedCeiling(result.filteredTrace, result.noiseVarProcessed);
+          cellScalars.set(cell, {
+            alpha: result.alpha,
+            baseline: result.baseline,
+            threshold: result.threshold,
+            pve: result.pve,
+            pveCeiling,
+            diagnostics: solveDiagnostics(result),
+          });
+
+          // Accumulate per cell×subset result for alpha/threshold trends tracking. The working
+          // trace does not depend on the kernel, so an iteration's copy usually equals the last
+          // one: keep the last array then, so the iteration history holds one copy.
+          const key = cellSubsetKey(cell, si);
+          batchEntries[key] = {
+            cellIndex: cell,
+            subsetIdx: si,
+            sCounts: result.sCounts,
+            filteredTrace: sameOrNew(lastEntries[key]?.filteredTrace, result.filteredTrace),
+            alpha: result.alpha,
+            baseline: result.baseline,
+            threshold: result.threshold,
+            pve: result.pve,
+            pveCeiling,
+            ...solveDiagnostics(result),
+          };
+        }
+      }
+
+      // Accumulate stitched full-length results so trace viewer and distributions update correctly.
+      // These use subsetIdx=-1, which cellResultLookup prefers over per-subset entries.
+      for (const [cell, fullCounts] of prevTraceCounts) {
+        const scalars = cellScalars.get(cell)!;
+        const filteredTrace = cellFiltered.get(cell);
+        batchEntries[cellSubsetKey(cell, -1)] = {
+          cellIndex: cell,
+          subsetIdx: -1,
+          sCounts: fullCounts,
+          filteredTrace,
+          alpha: scalars.alpha,
+          baseline: scalars.baseline,
+          threshold: scalars.threshold,
+          pve: scalars.pve,
+          pveCeiling: scalars.pveCeiling,
+          ...scalars.diagnostics,
+        };
+      }
+
+      // Asymptote diagnostics computed from this iteration's activity:
+      //  - stability: how much the deconvolved activity changed vs the last iteration
+      //  - median PVE across the cells processed this iteration
+      const traceStability = computeTraceStability(prevIterCounts, prevTraceCounts);
+      const pveVals: number[] = [];
+      for (const s of cellScalars.values()) pveVals.push(s.pve);
+      const medianPve = pveVals.length > 0 ? median(pveVals) : null;
+
+      // Single batched reactive update: all trace results + snapshot in one traversal
+      batch(() => {
+        bulkUpdateTraceResults(batchEntries);
+        snapshotIteration(iter + 1, tauR, tauD);
+      });
+
+      // Step 2: Per-subset kernel estimation (warm-started from previous iteration's kernels)
+      setRunPhase('kernel-update');
+      const kernelJobs = await dispatchKernelJobs(
+        runPool,
+        solver,
+        rects,
+        traceResults,
+        sessions,
+        data,
+        isSwap,
+        kernelLength,
+        prevKernels,
+        prevBiexpResults,
+        tauD,
+        realign,
+      );
+      assertCurrent(runId);
+      checkPhase('kernel estimation', kernelJobs.outcome);
+      const kernelResults = kernelJobs.results;
+
+      if (runState() === 'stopping') break;
+
+      if (kernelResults.length === 0) {
+        break;
+      }
+
+      // Store kernels and biexp results for warm-starting next iteration.
+      // dispatchKernelJobs skips subsets with no valid traces and results arrive in
+      // worker-completion order, so index each result by its own subsetIdx rather
+      // than by array position.
+      prevKernels = new Array(rects.length);
+      prevBiexpResults = new Array(rects.length);
+      for (const kr of kernelResults) {
+        const { hFree, subsetIdx, ...warmFields } = kr;
+        prevKernels[subsetIdx] = new Float32Array(hFree);
+        prevBiexpResults[subsetIdx] = warmFields;
+      }
+
+      // Step 3: Merge — median tauRise/tauDecay across subsets.
+      //
+      // Only subsets that actually resolved a transient get a vote. A degenerate
+      // or empty fit is not a noisy measurement the median can absorb; it is not
+      // a measurement at all, and letting it vote is how a preset gets reported
+      // as if it had been measured. `degenerateSubsets` below still counts them
+      // over every subset, so the UI badge and the export keep the full picture.
+      //
+      // If nothing is trustworthy there is no honest kernel to report, but the
+      // loop still has to make progress and the iteration still has to be
+      // recorded — so fall back to all subsets. That case is exactly
+      // `degenerateSubsets === totalSubsetFits` in the snapshot, which is how a
+      // reader tells a measured kernel from a manufactured one.
+      setRunPhase('merge');
+      const trustworthyFits = kernelResults.filter(isTrustworthyFit);
+      const votingFits = trustworthyFits.length > 0 ? trustworthyFits : kernelResults;
+
+      // Extract all scalar fields in a single pass for median computation
+      const tauRises: number[] = [];
+      const tauDecays: number[] = [];
+      const betas: number[] = [];
+      const residuals: number[] = [];
+      const tauRiseFasts: number[] = [];
+      const tauDecayFasts: number[] = [];
+      const betaFasts: number[] = [];
+      for (const r of votingFits) {
+        tauRises.push(r.tauRise);
+        tauDecays.push(r.tauDecay);
+        betas.push(r.beta);
+        residuals.push(r.residual);
+        tauRiseFasts.push(r.tauRiseFast);
+        tauDecayFasts.push(r.tauDecayFast);
+        betaFasts.push(r.betaFast);
+      }
+      tauR = median(tauRises);
+      tauD = median(tauDecays);
+
+      // Convergence metric: peak-normalized RMSE between this iteration's kernel and
+      // the previous one (fraction of peak, → 0 at convergence). A degenerate shape
+      // (current or previous) leaves it null, which resets the stability streak.
+      const shape = tauToShape(tauR, tauD);
+      let kernelRmse: number | null = null;
+      if (shape && prevShape) {
+        kernelRmse = kernelShapeRmse(prevTauR, prevTauD, tauR, tauD, fs);
+      }
+      const riseUnresolved = tauR <= tauRiseFloor * RISE_FLOOR_MARGIN;
+      if (shape) {
+        shapeTrail.push({ tauRise: tauR, tauDecay: tauD, tPeak: shape.tPeak, fwhm: shape.fwhm });
+      }
+
+      // Record convergence history with per-subset data
+      const medBeta = median(betas);
+      const medResidual = median(residuals);
+      const medTauRiseFast = median(tauRiseFasts);
+      const medTauDecayFast = median(tauDecayFasts);
+      const medBetaFast = median(betaFasts);
+
+      // Normalized kernel-fit quality: median over subsets of 1 - SSE/||h_free||².
+      // (Raw SSE scales with kernel amplitude, so it is not comparable across
+      // iterations/cells; the normalized form asymptotes to a stable plateau.)
+      const r2s: number[] = [];
+      for (const r of votingFits) {
+        const hh = sumSq(r.hFree);
+        // An Empty fit carries an infinite residual, which would drag this to
+        // -Infinity; a Degenerate one reports the fit quality of a curve through
+        // noise. Same voting set as the taus, for the same reason.
+        if (hh > 0 && Number.isFinite(r.residual)) r2s.push(1 - r.residual / hh);
+      }
+      const kernelFitR2 = r2s.length > 0 ? median(r2s) : null;
+
+      // Defensibility: count subsets whose bi-exponential fit was untrustworthy
+      // (no positive slow amplitude) or empty, so the UI can flag a suspect kernel.
+      const degenerateSubsets = kernelResults.filter(
+        (r) => r.fitMode === 'Degenerate' || r.fitMode === 'Empty',
+      ).length;
+      // Subsets whose windows left too few frames for the valid-window kernel fit
+      // (shorter than about 2 * pad + kernel length) and fell back to the plain fit.
+      const validWindowFallbacks = kernelResults.filter((r) => r.validWindowFallback).length;
+      if (validWindowFallbacks > 0) {
+        console.warn(
+          `[CaDecon] iteration ${iter + 1}: ${validWindowFallbacks}/${kernelResults.length} subset kernel fits ` +
+            'had too few valid frames and used the plain fit',
+        );
+      }
+      const shifts = kernelResults
+        .map((r) => r.countShiftFrames)
+        .filter((d): d is number => d !== undefined && Number.isFinite(d));
+      const countShiftFrames = shifts.length > 0 ? median(shifts) : null;
+
+      batch(() => {
+        setCurrentTauRise(tauR);
+        setCurrentTauDecay(tauD);
+        addConvergenceSnapshot({
+          iteration: iter + 1,
+          tauRise: tauR,
+          tauDecay: tauD,
+          beta: medBeta,
+          residual: medResidual,
+          tauRiseFast: medTauRiseFast,
+          tauDecayFast: medTauDecayFast,
+          betaFast: medBetaFast,
+          fs,
+          tPeak: shape?.tPeak ?? null,
+          fwhm: shape?.fwhm ?? null,
+          kernelRmse,
+          riseUnresolved,
+          kernelFitR2,
+          medianPve,
+          traceStability,
+          degenerateSubsets,
+          totalSubsetFits: kernelResults.length,
+          validWindowFallbacks,
+          countShiftFrames,
+          subsets: kernelResults.map((r) => ({
+            subsetIdx: r.subsetIdx,
+            trustworthy: isTrustworthyFit(r),
+            tauRise: r.tauRise,
+            tauDecay: r.tauDecay,
+            beta: r.beta,
+            residual: r.residual,
+            tauRiseFast: r.tauRiseFast,
+            tauDecayFast: r.tauDecayFast,
+            betaFast: r.betaFast,
+            hFree: r.hFree,
+          })),
+        });
+      });
+
+      // Step 4: Convergence check on kernel-shape RMSE. An iteration is "stable"
+      // when the peak-normalized kernel changed less than convTol vs the previous
+      // iteration; convergence is declared after `patience` consecutive stable
+      // iterations, once past `minIters`. A null RMSE (degenerate current/previous
+      // shape) resets the streak — it can never count as stable.
+      if (kernelRmse !== null && iter + 1 >= minIters && kernelRmse < convTol) {
+        if (stableCount === 0) firstStableIter = iter + 1;
+        stableCount++;
+      } else {
+        stableCount = 0;
+        firstStableIter = null;
+      }
+      if (shape) {
+        prevShape = shape;
+        prevTauR = tauR;
+        prevTauD = tauD;
+      }
+
+      if (stableCount >= patience) {
+        setConvergedAtIteration(firstStableIter);
+        break;
+      }
     }
 
-    if (stableCount >= patience) {
-      setConvergedAtIteration(firstStableIter);
-      break;
+    // Final kernel = robust central estimate of the converged tail in shape space:
+    // the median of the last `selWindow` iterates' (tPeak, FWHM). This is stable
+    // against the bi-exponential residual's bounce and against tau_rise <-> tau_decay
+    // anti-correlation, and it operates in the non-degenerate coordinate.
+    if (shapeTrail.length > 0) {
+      const tail = shapeTrail.slice(-Math.max(1, selWindow));
+      const medPeak = median(tail.map((s) => s.tPeak));
+      const medFwhm = median(tail.map((s) => s.fwhm));
+      const tau = shapeToTau(medPeak, medFwhm);
+      if (tau) {
+        tauR = tau.tauRise;
+        tauD = tau.tauDecay;
+      } else {
+        // Shape pair fell outside the k-ratio lookup range — fall back to
+        // tau-space medians of the same tail.
+        tauR = median(tail.map((s) => s.tauRise));
+        tauD = median(tail.map((s) => s.tauDecay));
+      }
+      setCurrentTauRise(tauR);
+      setCurrentTauDecay(tauD);
     }
-  }
+    routeKernels.push({ tauRise: tauR, tauDecay: tauD });
+    if (runState() === 'stopping') break;
+  } // kernel routes
 
-  // Final kernel = robust central estimate of the converged tail in shape space:
-  // the median of the last `selWindow` iterates' (tPeak, FWHM). This is stable
-  // against the bi-exponential residual's bounce and against tau_rise <-> tau_decay
-  // anti-correlation, and it operates in the non-degenerate coordinate.
-  if (shapeTrail.length > 0) {
-    const tail = shapeTrail.slice(-Math.max(1, selWindow));
-    const medPeak = median(tail.map((s) => s.tPeak));
-    const medFwhm = median(tail.map((s) => s.fwhm));
-    const tau = shapeToTau(medPeak, medFwhm);
-    if (tau) {
-      tauR = tau.tauRise;
-      tauD = tau.tauDecay;
-    } else {
-      // Shape pair fell outside the k-ratio lookup range — fall back to
-      // tau-space medians of the same tail.
-      tauR = median(tail.map((s) => s.tauRise));
-      tauD = median(tail.map((s) => s.tauDecay));
+  if (medianOfRoutes && routeKernels.length === 2 && runState() !== 'stopping') {
+    // The trace-only kernel votes only when its premise holds (frame noise independent
+    // between neighbouring frames) and its statistic brackets a kernel. Without it the two
+    // loops cannot break a tie, and the plain loop's kernel stands.
+    const session = sessions[0];
+    const cellTraces: Float32Array[] = [];
+    for (let c = 0; c < nCells; c++) {
+      if (isNonFinitePair(session, c)) continue;
+      cellTraces.push(
+        extractCellTrace(c, session.start, session.start + session.frames, data, isSwap),
+      );
     }
+    const noise = frameNoiseStat(cellTraces);
+    const tk = traceKernel as TraceKernelResult | null;
+    const third: Kernel | null =
+      noise !== null && noise <= 0 && tk && tk.kernel && tk.brackets
+        ? { tauRise: tk.kernel[0], tauDecay: tk.kernel[1] }
+        : null;
+    const med = third ? medianKernel3([routeKernels[0], routeKernels[1], third]) : null;
+    const chosen = med ? med.kernel : routeKernels[0];
+    tauR = chosen.tauRise;
+    tauD = chosen.tauDecay;
     setCurrentTauRise(tauR);
     setCurrentTauDecay(tauD);
+    console.log(
+      `[CaDecon] Kernel routes: plain ${fmtKernel(routeKernels[0])}, realigned ${fmtKernel(routeKernels[1])}, ` +
+        `trace ${third ? fmtKernel(third) : 'none'}` +
+        ` (frame-noise statistic ${noise === null ? 'n/a' : noise.toFixed(2)}) -> ${fmtKernel(chosen)}`,
+    );
   }
 
   // The per-session kernel check reads the fits the loop already made (display and record

@@ -339,8 +339,13 @@ pub fn indeca_estimate_kernel_valid(
 /// grid search. This gives faster convergence when the kernel evolves smoothly.
 /// Pass `use_warm=false` (and any values for warm_* fields) for cold-start only.
 ///
+/// `realign_counts` first realigns the counts behind `h_free` by the shift, in
+/// frames and in either direction, that fits best (see
+/// `biexp_fit::fit_biexponential_realigned`).
+///
 /// Returns a JsValue containing the serialized BiexpResult:
-/// { tau_rise, tau_decay, beta, residual, tau_rise_fast, tau_decay_fast, beta_fast, fit_mode }
+/// { tau_rise, tau_decay, beta, residual, tau_rise_fast, tau_decay_fast, beta_fast, fit_mode,
+///   count_shift } (`count_shift`: frames the counts were moved, positive = later; a diagnostic)
 ///
 /// Throws a JS error if `h_free` contains a non-finite value, `fs <= 0`, or
 /// (with `use_warm`) a warm field is non-finite (`warm_residual` may be +inf)
@@ -359,6 +364,7 @@ pub fn indeca_fit_biexponential(
     warm_beta_fast: f64,
     warm_residual: f64,
     use_warm: bool,
+    realign_counts: bool,
 ) -> Result<JsValue, JsError> {
     const F: &str = "indeca_fit_biexponential";
     let warm_start = validate::biexp_fit_inputs(
@@ -374,8 +380,59 @@ pub fn indeca_fit_biexponential(
         warm_residual,
     )
     .map_err(|e| js_err(F, e))?;
-    let result = biexp_fit::fit_biexponential(h_free, fs, refine, skip, warm_start.as_ref());
+    let result = if realign_counts {
+        biexp_fit::fit_biexponential_realigned(h_free, fs, refine, skip, warm_start.as_ref())
+    } else {
+        biexp_fit::fit_biexponential(h_free, fs, refine, skip, warm_start.as_ref())
+    };
     to_js(F, &result)
+}
+
+/// Kernel of one recording read from its traces alone, without counts
+/// (`trace_kernel::estimate_trace_kernel`). `traces` holds `n_cells` rows of equal
+/// length, row-major, at frame rate `fs`.
+///
+/// Returns `{ kernel: [tau_rise, tau_decay] | null, arc: [r0, d0, r1, d1, ...],
+/// onset: number[], onset_cut, brackets }`. `kernel` is null and `arc` empty when
+/// the traces give no estimate. `arc` is the curve of (rise, decay) pairs at which
+/// the decay statistic changes sign, `onset` the onset statistic at each of its
+/// points, and `brackets` whether the decay statistic changes sign inside the
+/// search window.
+///
+/// Throws when `n_cells` is 0, `fs <= 0` or not finite, or `traces.len()` is not a
+/// multiple of `n_cells`.
+#[wasm_bindgen]
+pub fn indeca_trace_kernel(traces: &[f32], n_cells: usize, fs: f64) -> Result<JsValue, JsError> {
+    const F: &str = "indeca_trace_kernel";
+    if n_cells == 0 || traces.len() % n_cells != 0 {
+        return Err(JsError::new(&format!(
+            "{F}: traces must hold n_cells rows of equal length"
+        )));
+    }
+    if !fs.is_finite() || fs <= 0.0 {
+        return Err(JsError::new(&format!(
+            "{F}: fs must be finite and positive"
+        )));
+    }
+    #[derive(serde::Serialize)]
+    struct Out {
+        kernel: Option<[f64; 2]>,
+        arc: Vec<f64>,
+        onset: Vec<f64>,
+        onset_cut: usize,
+        brackets: bool,
+    }
+    let r = crate::trace_kernel::estimate_trace_kernel(traces, n_cells, fs);
+    to_js(
+        F,
+        &Out {
+            kernel: r.kernel.map(|(a, b)| [a, b]),
+            arc: r.arc.iter().flat_map(|&(a, b)| [a, b]).collect(),
+            onset: r.onset,
+            onset_cut: r.onset_cut,
+            brackets: r.brackets,
+        },
+    )
 }
 
 /// Run peak-seeded spike detection on a single trace.

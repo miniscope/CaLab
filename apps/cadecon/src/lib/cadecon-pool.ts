@@ -10,6 +10,7 @@ import type {
   SegmentsResult,
   KernelResult,
   SeedTraceResult,
+  TraceKernelResult,
   WarmBiexp,
 } from '../workers/cadecon-types.ts';
 import type { OverviewJob } from '@calab/ui/dataset';
@@ -68,6 +69,7 @@ interface KernelJobFields {
   warmKernel?: Float32Array;
   warmBiexp?: WarmBiexp;
   validTauD?: number;
+  realign?: boolean;
   onComplete(result: KernelResult): void;
 }
 
@@ -78,10 +80,25 @@ interface SeedTraceJobFields {
   onComplete(result: SeedTraceResult): void;
 }
 
+interface TraceKernelJobFields {
+  kind: 'trace-kernel';
+  tracesFlat: Float32Array;
+  nCells: number;
+  fs: number;
+  onComplete(result: TraceKernelResult): void;
+}
+
 type OverviewJobFields = Omit<OverviewJob, keyof BaseJob> & { kind: 'overview' };
 
 export type CaDeconPoolJob = BaseJob &
-  (TraceJobFields | SegmentsJobFields | KernelJobFields | SeedTraceJobFields | OverviewJobFields);
+  (
+    | TraceJobFields
+    | SegmentsJobFields
+    | KernelJobFields
+    | SeedTraceJobFields
+    | TraceKernelJobFields
+    | OverviewJobFields
+  );
 
 // --- Message Router ---
 
@@ -112,6 +129,10 @@ const caDeconRouter: MessageRouter<CaDeconPoolJob, CaDeconWorkerOutbound> = {
       case 'seed-trace-complete':
         finish();
         if (job.kind === 'seed-trace') job.onComplete(msg.result);
+        break;
+      case 'trace-kernel-complete':
+        finish();
+        if (job.kind === 'trace-kernel') job.onComplete(msg.result);
         break;
       case 'overview-complete':
         finish();
@@ -169,6 +190,18 @@ const caDeconRouter: MessageRouter<CaDeconPoolJob, CaDeconWorkerOutbound> = {
           lambda: job.lambda,
         },
         [trace.buffer, lengths.buffer, fs.buffer, gains.buffer],
+      ];
+    }
+    if (job.kind === 'trace-kernel') {
+      return [
+        {
+          type: 'trace-kernel-job',
+          jobId: job.jobId,
+          tracesFlat: job.tracesFlat,
+          nCells: job.nCells,
+          fs: job.fs,
+        },
+        [job.tracesFlat.buffer as ArrayBuffer],
       ];
     }
     if (job.kind === 'seed-trace') {
@@ -233,6 +266,7 @@ const caDeconRouter: MessageRouter<CaDeconPoolJob, CaDeconWorkerOutbound> = {
           warmKernel: warmCopy,
           warmBiexp: job.warmBiexp,
           validTauD: job.validTauD,
+          realign: job.realign,
         },
         transfers,
       ];

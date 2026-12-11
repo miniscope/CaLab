@@ -128,6 +128,11 @@ pub struct BiexpResult {
     /// Outcome classification; authoritative only on the value returned by
     /// `fit_biexponential` (intermediate candidates carry a placeholder).
     pub fit_mode: FitMode,
+    /// Frames the counts behind the free kernel were moved before this shape
+    /// was fitted (positive = later, i.e. they were placed early): 0 from
+    /// [`fit_biexponential`]; from [`fit_biexponential_realigned`] the shift it
+    /// picked. A diagnostic of the counts' timing; never part of the kernel.
+    pub count_shift: f64,
 }
 
 impl BiexpResult {
@@ -141,6 +146,7 @@ impl BiexpResult {
             tau_decay_fast: 0.0,
             beta_fast: 0.0,
             fit_mode: FitMode::Empty,
+            count_shift: 0.0,
         }
     }
 
@@ -179,12 +185,147 @@ impl BiexpResult {
 /// - `refine`: whether to apply golden-section refinement after grid search
 /// - `skip`: number of early kernel samples to exclude from the least-squares fit
 /// - `warm_start`: optional previous BiexpResult to warm-start refinement from
+///
+/// The model rises from lag 0. [`fit_biexponential_realigned`] first realigns
+/// the counts the free kernel came from.
 pub fn fit_biexponential(
     h_free: &[f32],
     fs: f64,
     refine: bool,
     skip: usize,
     warm_start: Option<&BiexpResult>,
+) -> BiexpResult {
+    fit_at_delay(h_free, fs, refine, skip, warm_start, 0.0)
+}
+
+/// [`fit_biexponential`] after realigning the counts behind `h_free` by the
+/// shift, in frames and in either direction, that fits best; the shift is in
+/// [`BiexpResult::count_shift`] and is never part of the kernel.
+///
+/// # Why realign
+///
+/// The free kernel is measured from wherever the counts were placed. Counts
+/// moved `s` frames early and a kernel moved `s` frames late explain the trace
+/// equally, so the free kernel step cannot tell them apart:
+///
+/// - counts placed early: the free kernel starts late (a flat or smeared lead);
+/// - counts placed late: the free kernel is cut at lag 0 (its rise is missing).
+///
+/// A bi-exponential that must rise at lag 0 turns the first into a slower rise
+/// and the second into a faster one. The next counting pass then misplaces the
+/// counts the same way, so the loop barely moves along this direction and stops
+/// on the wrong shape from either side. From the peak seed, whose kernel is a
+/// burst response and rises too slowly, the counts land early (simulated rise
+/// 0.10 s / decay 0.60 s at 30 Hz: the loop stops with the peak 2.4 frames late
+/// and the counts 0.5 frame early).
+///
+/// Realigning takes the timing step in the shape fit: the shape is fitted as
+/// if the counts had been `s` frames later, the kernel keeps its rise at the
+/// spike, and the next counting pass places the counts with it.
+///
+/// # How
+///
+/// Moving the counts `s` frames later shifts the free kernel `s` frames
+/// earlier, so shift `s` is scored as the zero-onset model shifted by `s`
+/// against `h_free`. For `s > 0` the frames before the onset still count
+/// against the fit, so a shift that cuts into a real rise fits worse. `s` runs
+/// from minus to plus the free kernel's peak frame (a rise cannot start after
+/// its own peak). A coarse pass scores every whole-frame shift with the
+/// slow-only cold grid; the full fit runs at the best frame and its two
+/// neighbours, and once more at the vertex of the parabola through those three
+/// residuals, so the shift is continuous with no step or cap chosen by hand.
+/// The best of those fits is returned.
+pub fn fit_biexponential_realigned(
+    h_free: &[f32],
+    fs: f64,
+    refine: bool,
+    skip: usize,
+    warm_start: Option<&BiexpResult>,
+) -> BiexpResult {
+    let peak = h_free
+        .iter()
+        .enumerate()
+        .fold((0usize, f32::NEG_INFINITY), |b, (i, &v)| {
+            if v > b.1 {
+                (i, v)
+            } else {
+                b
+            }
+        })
+        .0;
+    if peak == 0 || fs.is_nan() || fs <= 0.0 {
+        return fit_biexponential(h_free, fs, refine, skip, warm_start);
+    }
+    let dt = 1.0 / fs;
+    let sk = skip.min(h_free.len().saturating_sub(1));
+    let p = peak as i64;
+    // Coarse: every whole-frame shift on both sides, slow-only cold grid.
+    let mut coarse = (f64::INFINITY, 0i64);
+    for d in -p..=p {
+        let res = slow_grid_residual(h_free, fs, dt, sk, d as f64 * dt);
+        if res < coarse.0 {
+            coarse = (res, d);
+        }
+    }
+    // Full fits at the best whole frame and its neighbours, then once more at
+    // the vertex of the parabola through those three residuals: the shift is
+    // continuous, with no step chosen by hand.
+    let fit = |shift: f64| {
+        let mut r = fit_at_delay(h_free, fs, refine, skip, warm_start, shift * dt);
+        r.count_shift = shift;
+        r
+    };
+    let d0 = coarse.1;
+    let mid = fit(d0 as f64);
+    let mut best = mid.clone();
+    if d0 > -p && d0 < p {
+        let (lo, hi) = (fit((d0 - 1) as f64), fit((d0 + 1) as f64));
+        let curve = lo.residual - 2.0 * mid.residual + hi.residual;
+        if curve > 0.0 && curve.is_finite() {
+            let v = (0.5 * (lo.residual - hi.residual) / curve).clamp(-1.0, 1.0);
+            if v != 0.0 {
+                let at = fit(d0 as f64 + v);
+                if at.residual < best.residual {
+                    best = at;
+                }
+            }
+        }
+        for r in [lo, hi] {
+            if r.residual < best.residual {
+                best = r;
+            }
+        }
+    }
+    best
+}
+
+/// Best slow-only residual over the cold grid's slow (tau_r, tau_d) points at
+/// one onset delay: the coarse score of [`fit_biexponential_realigned`].
+fn slow_grid_residual(h_free: &[f32], fs: f64, dt: f64, skip: usize, delay: f64) -> f64 {
+    let (lr_lo, lr_hi) = ((1.0 / fs).max(0.005_f64).ln(), TAU_R_HI.ln());
+    let (ld_lo, ld_hi) = (0.05_f64.ln(), TAU_D_HI.ln());
+    let mut best = f64::INFINITY;
+    for a in 0..20 {
+        let tau_r = (lr_lo + (lr_hi - lr_lo) * a as f64 / 19.0).exp();
+        for b in 0..20 {
+            let tau_d = (ld_lo + (ld_hi - ld_lo) * b as f64 / 19.0).exp();
+            if tau_d > tau_r {
+                best =
+                    best.min(eval_two_component(h_free, tau_r, tau_d, 0.0, 0.0, dt, skip, delay).2);
+            }
+        }
+    }
+    best
+}
+
+/// One fit at a fixed onset `delay` (seconds): the body of both entry points.
+fn fit_at_delay(
+    h_free: &[f32],
+    fs: f64,
+    refine: bool,
+    skip: usize,
+    warm_start: Option<&BiexpResult>,
+    delay: f64,
 ) -> BiexpResult {
     let n = h_free.len();
     let skip = skip.min(n.saturating_sub(1));
@@ -197,12 +338,12 @@ pub fn fit_biexponential(
     // Always run cold grid search so the fast component can be discovered
     // at any iteration (the artifact builds up over the spike↔kernel loop).
     // The grid is ~16k O(n) evals — negligible vs kernel FISTA.
-    let (mut best_slow, mut best_two) = cold_grid_search(h_free, fs, dt, skip);
+    let (mut best_slow, mut best_two) = cold_grid_search(h_free, fs, dt, skip, delay);
 
     if refine {
-        refine_candidate(h_free, &mut best_slow, dt, 40, skip);
+        refine_candidate(h_free, &mut best_slow, dt, 40, skip, delay);
         if best_two.residual < f64::INFINITY {
-            refine_candidate(h_free, &mut best_two, dt, 40, skip);
+            refine_candidate(h_free, &mut best_two, dt, 40, skip, delay);
         }
     }
 
@@ -220,13 +361,14 @@ pub fn fit_biexponential(
             warm_candidate.tau_decay_fast,
             dt,
             skip,
+            delay,
         );
         warm_candidate.beta = bs;
         warm_candidate.beta_fast = bf;
         warm_candidate.residual = res;
 
         if refine {
-            refine_candidate(h_free, &mut warm_candidate, dt, 40, skip);
+            refine_candidate(h_free, &mut warm_candidate, dt, 40, skip, delay);
         }
         // Warm candidate competes with the appropriate track
         if warm_candidate.has_fast_component() {
@@ -258,6 +400,7 @@ pub fn fit_biexponential(
             best.tau_decay_fast,
             dt,
             0,
+            delay,
         );
         best.residual = full_residual;
     }
@@ -295,9 +438,10 @@ fn refine_candidate(
     dt: f64,
     max_steps: usize,
     skip: usize,
+    delay: f64,
 ) {
     let (refined_tr, refined_td, refined_trf, refined_tdf) =
-        golden_section_refine(h_free, candidate, dt, max_steps, skip);
+        golden_section_refine(h_free, candidate, dt, max_steps, skip, delay);
     let (beta_s, beta_f, residual) = eval_two_component(
         h_free,
         refined_tr,
@@ -306,6 +450,7 @@ fn refine_candidate(
         refined_tdf,
         dt,
         skip,
+        delay,
     );
     if residual < candidate.residual {
         *candidate = BiexpResult {
@@ -317,6 +462,7 @@ fn refine_candidate(
             tau_decay_fast: refined_tdf,
             beta_fast: beta_f,
             fit_mode: candidate.fit_mode,
+            count_shift: 0.0,
         };
     }
 }
@@ -346,7 +492,13 @@ const TDF_HI_FACTOR: f64 = 8.0; // tau_d_fast absolute ceiling = 8 × dt
 const TDF_REL_CAP: f64 = 0.15; // tau_d_fast ≤ tau_d × 0.15 (relative ceiling)
 
 /// Cold-start grid search. Returns (best_slow_only, best_two_component).
-fn cold_grid_search(h_free: &[f32], fs: f64, dt: f64, skip: usize) -> (BiexpResult, BiexpResult) {
+fn cold_grid_search(
+    h_free: &[f32],
+    fs: f64,
+    dt: f64,
+    skip: usize,
+    delay: f64,
+) -> (BiexpResult, BiexpResult) {
     // Slow component grid ranges (in seconds).
     let tau_r_lo = (1.0 / fs).max(0.005_f64);
     let tau_r_hi = TAU_R_HI;
@@ -417,7 +569,7 @@ fn cold_grid_search(h_free: &[f32], fs: f64, dt: f64, skip: usize) -> (BiexpResu
 
             // Slow-only evaluation at this (tau_r, tau_d) grid point
             let (beta_s, _, residual) =
-                eval_two_component(h_free, tau_r, tau_d, 0.0, 0.0, dt, skip);
+                eval_two_component(h_free, tau_r, tau_d, 0.0, 0.0, dt, skip, delay);
             if residual < best_slow.residual {
                 best_slow = BiexpResult {
                     tau_rise: tau_r,
@@ -428,6 +580,7 @@ fn cold_grid_search(h_free: &[f32], fs: f64, dt: f64, skip: usize) -> (BiexpResu
                     tau_decay_fast: 0.0,
                     beta_fast: 0.0,
                     fit_mode: FitMode::SlowOnly,
+                    count_shift: 0.0,
                 };
             }
 
@@ -454,8 +607,9 @@ fn cold_grid_search(h_free: &[f32], fs: f64, dt: f64, skip: usize) -> (BiexpResu
                         continue;
                     }
 
-                    let (beta_s, beta_f, residual) =
-                        eval_two_component(h_free, tau_r, tau_d, tau_r_fast, tau_d_fast, dt, skip);
+                    let (beta_s, beta_f, residual) = eval_two_component(
+                        h_free, tau_r, tau_d, tau_r_fast, tau_d_fast, dt, skip, delay,
+                    );
                     if residual < best_two.residual {
                         best_two = BiexpResult {
                             tau_rise: tau_r,
@@ -466,6 +620,7 @@ fn cold_grid_search(h_free: &[f32], fs: f64, dt: f64, skip: usize) -> (BiexpResu
                             tau_decay_fast: tau_d_fast,
                             beta_fast: beta_f,
                             fit_mode: FitMode::TwoComponent,
+                            count_shift: 0.0,
                         };
                     }
                 }
@@ -500,7 +655,7 @@ fn counting_evals<T>(f: impl FnOnce() -> T) -> (T, usize) {
 ///              + beta_f * (exp(-t/tau_d_fast) - exp(-t/tau_r_fast))
 ///
 /// The fast component has independent time constants, decoupled from the slow component.
-/// Both are 0 at t=0 by construction.
+/// Both are 0 up to `t = delay` (the model's onset) by construction.
 ///
 /// For fixed time constants, this is a 2-variable non-negative least squares problem.
 /// We enumerate all 4 active sets and pick the one with minimum residual.
@@ -517,6 +672,7 @@ fn eval_two_component(
     tau_d_fast: f64,
     dt: f64,
     skip: usize,
+    delay: f64,
 ) -> (f64, f64, f64) {
     #[cfg(test)]
     EVAL_COUNT.with(|c| c.set(c.get() + 1));
@@ -534,10 +690,15 @@ fn eval_two_component(
     let fast_active = tau_r_fast > 1e-10 && tau_d_fast > tau_r_fast;
 
     for i in skip..n {
-        let t = i as f64 * dt;
-        let ts = (-t / tau_d).exp() - (-t / tau_r).exp();
-        let tf = if fast_active {
-            (-t / tau_d_fast).exp() - (-t / tau_r_fast).exp()
+        // Time since the (possibly delayed) onset; the model is 0 before it.
+        let u = i as f64 * dt - delay;
+        let ts = if u > 0.0 {
+            (-u / tau_d).exp() - (-u / tau_r).exp()
+        } else {
+            0.0
+        };
+        let tf = if fast_active && u > 0.0 {
+            (-u / tau_d_fast).exp() - (-u / tau_r_fast).exp()
         } else {
             0.0
         };
@@ -750,6 +911,7 @@ fn golden_section_refine(
     dt: f64,
     max_steps: usize,
     skip: usize,
+    delay: f64,
 ) -> (f64, f64, f64, f64) {
     let mut tau_r = best.tau_rise;
     let mut tau_d = best.tau_decay;
@@ -776,7 +938,10 @@ fn golden_section_refine(
                 let hi = (tau_r * 2.0).min(tau_d * 0.99).min(TAU_R_HI);
                 if lo < hi {
                     tau_r = golden_bracket(tau_r, lo, hi, |x| {
-                        eval_two_component(h_free, x, tau_d, tau_r_fast, tau_d_fast, dt, skip).2
+                        eval_two_component(
+                            h_free, x, tau_d, tau_r_fast, tau_d_fast, dt, skip, delay,
+                        )
+                        .2
                     });
                 }
             }
@@ -790,7 +955,10 @@ fn golden_section_refine(
                 let hi = (tau_d * 2.0).min(TAU_D_HI);
                 if lo < hi {
                     tau_d = golden_bracket(tau_d, lo, hi, |x| {
-                        eval_two_component(h_free, tau_r, x, tau_r_fast, tau_d_fast, dt, skip).2
+                        eval_two_component(
+                            h_free, tau_r, x, tau_r_fast, tau_d_fast, dt, skip, delay,
+                        )
+                        .2
                     });
                 }
             }
@@ -801,7 +969,7 @@ fn golden_section_refine(
                 let hi = (tau_r_fast * 2.0).min((TRF_HI_FACTOR * dt).min(tau_d_fast * 0.99));
                 if lo < hi {
                     tau_r_fast = golden_bracket(tau_r_fast, lo, hi, |x| {
-                        eval_two_component(h_free, tau_r, tau_d, x, tau_d_fast, dt, skip).2
+                        eval_two_component(h_free, tau_r, tau_d, x, tau_d_fast, dt, skip, delay).2
                     });
                 }
             }
@@ -814,7 +982,7 @@ fn golden_section_refine(
                 let hi = (tau_d_fast * 2.0).min((TDF_HI_FACTOR * dt).min(tau_d * TDF_REL_CAP));
                 if lo < hi {
                     tau_d_fast = golden_bracket(tau_d_fast, lo, hi, |x| {
-                        eval_two_component(h_free, tau_r, tau_d, tau_r_fast, x, dt, skip).2
+                        eval_two_component(h_free, tau_r, tau_d, tau_r_fast, x, dt, skip, delay).2
                     });
                 }
             }
@@ -922,7 +1090,7 @@ mod tests {
         // and a fast component large enough to park the fit near the bs >= bf
         // gate, which is where the objective kinks.
         let h = make_two_component(0.05, 1.5, 1.0, 0.0125, 0.0873, 0.95, fs, 156);
-        let (_, cold) = cold_grid_search(&h, fs, dt, 0);
+        let (_, cold) = cold_grid_search(&h, fs, dt, 0, 0.0);
         assert!(
             cold.residual < f64::INFINITY,
             "no two-component candidate found"
@@ -936,10 +1104,11 @@ mod tests {
             cold.tau_decay_fast,
             dt,
             0,
+            0.0,
         )
         .2;
-        let (tr, td, trf, tdf) = golden_section_refine(&h, &cold, dt, 40, 0);
-        let end = eval_two_component(&h, tr, td, trf, tdf, dt, 0).2;
+        let (tr, td, trf, tdf) = golden_section_refine(&h, &cold, dt, 40, 0, 0.0);
+        let end = eval_two_component(&h, tr, td, trf, tdf, dt, 0, 0.0).2;
 
         assert!(
             end <= start * (1.0 + 1e-12),
@@ -1294,7 +1463,8 @@ mod tests {
 
         // Case 1: Pure slow component — should yield beta_s > 0, beta_f ≈ 0
         let h_slow = make_biexp(0.05, 0.5, 2.0, fs, n);
-        let (bs, bf, _) = eval_two_component(&h_slow, 0.05, 0.5, tau_r_fast, tau_d_fast, dt, 0);
+        let (bs, bf, _) =
+            eval_two_component(&h_slow, 0.05, 0.5, tau_r_fast, tau_d_fast, dt, 0, 0.0);
         assert!(bs > 0.0, "beta_s should be positive for slow-only input");
         assert!(
             bf < 0.1 * bs,
@@ -1312,19 +1482,22 @@ mod tests {
                 (3.0 * ((-t / tau_d_fast).exp() - (-t / tau_r_fast).exp())) as f32
             })
             .collect();
-        let (bs, _bf, _) = eval_two_component(&h_fast, 0.05, 0.5, tau_r_fast, tau_d_fast, dt, 0);
+        let (bs, _bf, _) =
+            eval_two_component(&h_fast, 0.05, 0.5, tau_r_fast, tau_d_fast, dt, 0, 0.0);
         // With no fast-only active set, the slow template absorbs what it can
         assert!(bs >= 0.0, "beta_s should be non-negative for any input");
 
         // Case 3: Both components present
         let h_both = make_two_component(0.05, 0.5, 2.0, tau_r_fast, tau_d_fast, 1.5, fs, n);
-        let (bs, bf, _) = eval_two_component(&h_both, 0.05, 0.5, tau_r_fast, tau_d_fast, dt, 0);
+        let (bs, bf, _) =
+            eval_two_component(&h_both, 0.05, 0.5, tau_r_fast, tau_d_fast, dt, 0, 0.0);
         assert!(bs > 0.0, "beta_s should be positive for mixed input");
         assert!(bf > 0.0, "beta_f should be positive for mixed input");
 
         // Case 4: Zero signal — both should be zero
         let h_zero = vec![0.0_f32; n];
-        let (bs, bf, res) = eval_two_component(&h_zero, 0.05, 0.5, tau_r_fast, tau_d_fast, dt, 0);
+        let (bs, bf, res) =
+            eval_two_component(&h_zero, 0.05, 0.5, tau_r_fast, tau_d_fast, dt, 0, 0.0);
         assert_eq!(bs, 0.0, "beta_s should be zero for zero input");
         assert_eq!(bf, 0.0, "beta_f should be zero for zero input");
         assert!(res < 1e-20, "residual should be ~0 for zero input");
@@ -1508,11 +1681,13 @@ mod tests {
         let fs = 20.0;
         let dt = 1.0 / fs;
         let h = make_two_component(0.05, 2.3, 1.0, 1e-9, 1e-9, 0.0, fs, 160);
-        let (_, cold) = cold_grid_search(&h, fs, dt, 0);
+        let (_, cold) = cold_grid_search(&h, fs, dt, 0, 0.0);
         assert!(cold.residual < f64::INFINITY, "no candidate found");
 
-        let (short, short_evals) = counting_evals(|| golden_section_refine(&h, &cold, dt, 40, 0));
-        let (long, long_evals) = counting_evals(|| golden_section_refine(&h, &cold, dt, 4000, 0));
+        let (short, short_evals) =
+            counting_evals(|| golden_section_refine(&h, &cold, dt, 40, 0, 0.0));
+        let (long, long_evals) =
+            counting_evals(|| golden_section_refine(&h, &cold, dt, 4000, 0, 0.0));
 
         assert_eq!(
             short, long,
@@ -1544,5 +1719,75 @@ mod tests {
              spends {grid_only}); before interior-point reuse and the \
              fixed-point sweep exit it spent ~4084"
         );
+    }
+    /// A free kernel of `n` frames that starts `late` frames late (its counts
+    /// were placed early); negative = its counts were placed late.
+    fn late_kernel(fs: f64, tr: f64, td: f64, late: f64, n: usize) -> Vec<f32> {
+        (0..n)
+            .map(|i| {
+                let u = (i as f64 - late) / fs;
+                if u > 0.0 {
+                    ((-u / td).exp() - (-u / tr).exp()) as f32
+                } else {
+                    0.0
+                }
+            })
+            .collect()
+    }
+
+    /// Counts placed early (3 frames), on time, a fraction of a frame early and
+    /// late (kernel cut at lag 0): realigned, the true time constants and the
+    /// shift to within a fraction of a frame (it is discarded; the shape is
+    /// what counts); fitted as is, the early case is forced to a slow rise.
+    #[test]
+    fn realign_recovers_the_time_constants_and_the_shift() {
+        let (fs, tr, td) = (30.0, 0.10, 0.60);
+        for late in [3.0, 0.0, 0.4, -1.5] {
+            let h = late_kernel(fs, tr, td, late, 120);
+            let r = fit_biexponential_realigned(&h, fs, true, 0, None);
+            assert!(
+                (r.count_shift - late).abs() < 0.6,
+                "late {late}: shift {}",
+                r.count_shift
+            );
+            assert!(
+                (r.tau_rise / tr - 1.0).abs() < 0.1,
+                "late {late}: rise {}",
+                r.tau_rise
+            );
+            assert!(
+                (r.tau_decay / td - 1.0).abs() < 0.1,
+                "late {late}: decay {}",
+                r.tau_decay
+            );
+        }
+        let forced = fit_biexponential(&late_kernel(fs, tr, td, 3.0, 120), fs, true, 0, None);
+        assert!(forced.tau_rise > 1.5 * tr, "rise {}", forced.tau_rise);
+        assert_eq!(forced.count_shift, 0.0);
+    }
+
+    /// A slow indicator placed on time: realigning leaves its rise alone.
+    #[test]
+    fn realign_leaves_a_slow_rise_alone() {
+        let fs = 30.0;
+        for (tr, td) in [(0.2, 1.8), (0.4, 2.5)] {
+            let h = late_kernel(fs, tr, td, 0.0, 300);
+            let r = fit_biexponential_realigned(&h, fs, true, 0, None);
+            assert!(
+                r.count_shift.abs() < 0.25,
+                "{tr}/{td}: shift {}",
+                r.count_shift
+            );
+            assert!(
+                (r.tau_rise / tr - 1.0).abs() < 0.05,
+                "{tr}/{td}: rise {}",
+                r.tau_rise
+            );
+            assert!(
+                (r.tau_decay / td - 1.0).abs() < 0.05,
+                "{tr}/{td}: decay {}",
+                r.tau_decay
+            );
+        }
     }
 }
