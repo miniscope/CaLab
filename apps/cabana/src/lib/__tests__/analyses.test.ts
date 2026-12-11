@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { inputChips, type ChipFacts } from '../analyses.ts';
 
 const all: ChipFacts = {
-  activity: 'CaDecon activity',
+  activity: 'CaDecon deconvolved events',
   position: true,
   arenaScale: true,
   stateSources: 2,
@@ -12,7 +12,7 @@ const all: ChipFacts = {
 describe('inputChips', () => {
   it('lists what each analysis reads, found', () => {
     expect(inputChips('place', all)).toEqual([
-      { label: 'CaDecon activity', ok: true },
+      { label: 'CaDecon deconvolved events', ok: true },
       { label: 'Position', ok: true },
       { label: 'Arena scale', ok: true },
     ]);
@@ -29,10 +29,13 @@ describe('inputChips', () => {
       eventSources: 0,
     };
     expect(inputChips('place', none)).toEqual([
-      { label: 'Neural activity', ok: false },
+      { label: 'Neural data', ok: false },
       { label: 'Position', ok: false },
       { label: 'Arena scale', ok: false },
     ]);
-    expect(inputChips('auroc', none)[1]).toEqual({ label: 'States (epochs or labels)', ok: false });
+    expect(inputChips('auroc', none)[1]).toEqual({
+      label: 'Behaviors (epochs or frame labels)',
+      ok: false,
+    });
   });
 });

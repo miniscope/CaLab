@@ -51,7 +51,7 @@ export const PlaceOverview: Component<{ run: PlaceRunView }> = (props) => {
         <line x1={PAD} y1={H - PAD} x2={W - 8} y2={H - PAD} stroke="var(--border)" />
         <line x1={PAD} y1={8} x2={PAD} y2={H - PAD} stroke="var(--border)" />
         <text x={W / 2} y={H - 6} text-anchor="middle" class="axis-label">
-          spatial information (bits per unit of activity), 0 to {xMax()}
+          spatial information (bits per unit of neural signal), 0 to {xMax()}
         </text>
         <text
           x={12}

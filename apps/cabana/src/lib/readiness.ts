@@ -27,7 +27,7 @@ export function nextStep(s: Step): Step | null {
 /** What the rules read about the selected session. */
 export interface ReadinessFacts {
   session: ResolvedSession | null;
-  /** The position checks of the prepared behaviour; null when there is none yet. */
+  /** The position checks of the prepared behavior; null when there is none yet. */
   qc: QcReport | null;
   /** Boxes of Data visualization marked reviewed, and how many there are. */
   reviewed: number;
@@ -54,10 +54,10 @@ const readable = (s: string) => s === 'ok' || s === 'stale';
 
 /** The Data setup status: "Complete", or the first input that is missing. */
 export function setupStatus(s: ResolvedSession): string {
-  if (!readable(s.activity.status)) return 'Neural activity missing';
+  if (!readable(s.activity.status)) return 'Neural data missing';
   if (!readable(s.footprints.status)) return 'Footprints missing';
-  if (s.behavior.status === 'importable') return 'Behaviour to import';
-  if (s.behavior.status !== 'ok') return 'Behaviour missing';
+  if (s.behavior.status === 'importable') return 'Behavior to import';
+  if (s.behavior.status !== 'ok') return 'Behavior missing';
   if (s.activity.status === 'stale' || s.footprints.status === 'stale') return 'Inputs out of date';
   return 'Complete';
 }

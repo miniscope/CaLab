@@ -18,7 +18,7 @@ export const shortSessionWarning = (durationS: number, limitS: number): string =
 
 /** The warning for strictly periodic events. */
 export const periodicWarning = (periodS: number): string =>
-  `The events are strictly periodic (every ${periodS.toFixed(2)} s): shifts near multiples of the period realign events with responses, so the corrected call loses power.`;
+  `The time markers are strictly periodic (every ${periodS.toFixed(2)} s): shifts near multiples of the period realign time markers with responses, so the corrected call loses power.`;
 
 /** The warning for a baseline window set apart from the response window. */
 export const baselineGapWarning = (gapS: number): string =>

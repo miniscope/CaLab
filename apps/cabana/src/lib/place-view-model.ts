@@ -1,6 +1,6 @@
 /**
  * What the place-cell views show, as pure functions of the results: summaries, the order of the
- * gallery, colour ranges and the frames drawn on a cell's path. Display only: no statistic is
+ * gallery, color ranges and the frames drawn on a cell's path. Display only: no statistic is
  * computed here.
  */
 import { binCount, cellCount, mapOf, type PlaceResults } from './place-results.ts';
@@ -72,10 +72,10 @@ export function peakRate(map: ArrayLike<number>): number {
   return m;
 }
 
-/** How a map's colours are scaled. */
+/** How a map's colors are scaled. */
 export type ColorScale = { mode: 'own' } | { mode: 'fixed'; max: number };
 
-/** The colour range `[0, hi]` of a map under `scale`; `hi` is above 0 so the range is never empty. */
+/** The color range `[0, hi]` of a map under `scale`; `hi` is above 0 so the range is never empty. */
 export function colorRange(map: ArrayLike<number>, scale: ColorScale): [number, number] {
   const hi = scale.mode === 'own' ? peakRate(map) : scale.max;
   return [0, hi > 0 ? hi : 1];
@@ -91,7 +91,7 @@ export function populationPeak(r: PlaceResults): number {
   return m;
 }
 
-/** RGBA pixels of a map (`nx` by `ny`, y up) coloured by `lut` over `[lo, hi]`; invalid bins grey. */
+/** RGBA pixels of a map (`nx` by `ny`, y up) colored by `lut` over `[lo, hi]`; invalid bins gray. */
 export function mapPixels(
   map: ArrayLike<number>,
   nx: number,

@@ -77,7 +77,7 @@ export const Timeline: Component = () => {
   const inputProblem = (): string => {
     const l = load();
     if (l.state === 'loading') return 'Reading the session...';
-    if (l.state === 'ready') return l.activityError ?? 'The session has no neural activity.';
+    if (l.state === 'ready') return l.activityError ?? 'The session has no neural data.';
     return '';
   };
   const span = createMemo(() => {
@@ -326,7 +326,7 @@ export const Timeline: Component = () => {
       ctx.setLineDash([]);
     }
 
-    // Epoch sets: one lane each, a rectangle per bout coloured by label.
+    // Epoch sets: one lane each, a rectangle per bout colored by label.
     epochs().forEach((set, i) => {
       const [y0, y1] = L.sets[i];
       label(set.name, y0, y1);
@@ -529,7 +529,7 @@ export const Timeline: Component = () => {
           </Show>
         </div>
         <Show when={!hasBehavior()}>
-          <Note>No behaviour for this session yet. Import it in the Behaviour tab.</Note>
+          <Note>No behavior for this session yet. Import it in the Behavior tab.</Note>
         </Show>
         <Show when={prepared()?.preError}>
           {(m) => <StatusNote tone="critical">{m()}</StatusNote>}

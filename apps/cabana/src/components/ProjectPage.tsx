@@ -33,9 +33,9 @@ export const ProjectPage: Component = () => (
         <thead>
           <tr>
             <th>Session</th>
-            <th>Activity</th>
+            <th>Neural data</th>
             <th>Footprints</th>
-            <th>Behaviour</th>
+            <th>Behavior</th>
             <th>CaBaNA runs</th>
             <th />
           </tr>

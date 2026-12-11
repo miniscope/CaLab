@@ -34,8 +34,8 @@ import { sha256Hex, ZipArchive } from '@calab/io';
 const NOW = new Date('2026-12-03T10:00:00.000Z');
 const none: Answers = { position_units: null, event_clock: null, camera_timestamps: null };
 
-describe('behaviour import from CSV files', () => {
-  it('recognises the files of session B by their headers and asks the open questions', async () => {
+describe('behavior import from CSV files', () => {
+  it('recognizes the files of session B by their headers and asks the open questions', async () => {
     const found = await findCandidates(await exampleFolder(), SESSION_B);
     const formats = Object.fromEntries(found.map((c) => [c.path.split('/').pop(), c.format]));
     expect(formats).toMatchObject({
@@ -68,7 +68,7 @@ describe('behaviour import from CSV files', () => {
   });
 });
 
-describe("the example project's imported behaviour", () => {
+describe("the example project's imported behavior", () => {
   it("is what the importer writes from session A's files", async () => {
     const files = await exampleAnimalFiles();
     const names = ['behavior_timestamps.csv', 'position.csv', 'zone_annotations.csv', 'tones.csv'];

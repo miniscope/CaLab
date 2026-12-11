@@ -16,7 +16,7 @@ vi.mock('../project-store.ts', () => ({ unsaved: () => imported() }));
 const { appAtRisk, sessionAtRisk } = await import('../leave.ts');
 
 describe('CaBaNA leave guards', () => {
-  it('count a running analysis and unsaved runs; imported behaviour only when leaving the project', () => {
+  it('count a running analysis and unsaved runs; imported behavior only when leaving the project', () => {
     expect(appAtRisk()).toBe(false);
     expect(sessionAtRisk()).toBe(false);
 
@@ -29,7 +29,7 @@ describe('CaBaNA leave guards', () => {
     setPlaceRun({ savedAs: 'r1' });
     expect(sessionAtRisk()).toBe(false);
 
-    // Behaviour imported but not saved stays when going back to the project page.
+    // Behavior imported but not saved stays when going back to the project page.
     setImported(new Map([['s1', {}]]));
     expect(sessionAtRisk()).toBe(false);
     expect(appAtRisk()).toBe(true);

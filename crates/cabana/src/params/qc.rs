@@ -40,10 +40,10 @@ pub struct PositionQc {
         extend("x-unit" = "ratio", "x-level" = "advanced")
     )]
     pub dropped_frame_factor: f64,
-    /// Jumps or outliers closer together than this are one event (a jump out
+    /// Jumps or outliers closer together than this are one problem (a jump out
     /// and the jump back).
     #[schemars(
-        title = "Event merge window",
+        title = "Problem merge window",
         range(min = 0.0),
         extend("x-unit" = "s", "x-level" = "advanced")
     )]

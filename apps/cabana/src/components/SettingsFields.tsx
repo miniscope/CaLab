@@ -7,7 +7,7 @@ import { params, resetParam, setParam, sourceAt } from '../lib/settings-store.ts
 
 /** Block titles in the app's words, shared by every settings form. */
 export const GROUP_TITLES: Record<string, string> = {
-  preprocess: 'Behaviour on the neural frames',
+  preprocess: 'Behavior on the neural frames',
   qc: 'Position checks',
   null: 'Shuffles',
   inference: 'Inference',

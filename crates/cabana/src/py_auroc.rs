@@ -98,7 +98,7 @@ fn states_from_bouts(
         slice(F, "bout_stop_s", &bout_stop_s)?,
     );
     if state.len() != start.len() || state.len() != stop.len() {
-        return Err(value_err(F, "one state, start and stop per bout"));
+        return Err(value_err(F, "one behavior, start and stop per bout"));
     }
     let bouts: Vec<Bout> = (0..state.len())
         .map(|i| Bout {
@@ -322,10 +322,10 @@ fn simulate_state_session(
 ) -> PyResult<SimulatedStateSession> {
     const F: &str = "simulate_state_session";
     if group_sizes.len() != state_gains.len() || group_sizes.len() != speed_gains.len() {
-        return Err(value_err(F, "one state gain and speed gain per group"));
+        return Err(value_err(F, "one behavior gain and speed gain per group"));
     }
     if speed_means.len() < 2 {
-        return Err(value_err(F, "at least two states"));
+        return Err(value_err(F, "at least two behaviors"));
     }
     if !(fs_hz > 0.0 && duration_s > 0.0) {
         return Err(value_err(F, "the frame rate and duration must be positive"));

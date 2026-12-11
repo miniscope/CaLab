@@ -13,7 +13,7 @@ import { ReviewButton } from './ReviewButton.tsx';
 const H = 260;
 
 /**
- * The tracked path in arena cm: the whole session in grey, the timeline's window in blue and the
+ * The tracked path in arena cm: the whole session in gray, the timeline's window in blue and the
  * hovered moment as a red dot. "Edit arena" opens the arena editor (scale, origin, size).
  */
 export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> = (p) => {
@@ -128,7 +128,7 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
           when={prepared()?.pre}
           fallback={
             <StatusNote tone="warning">
-              No position: the path is drawn once behaviour is imported.
+              No position: the path is drawn once behavior is imported.
             </StatusNote>
           }
         >

@@ -4,9 +4,9 @@
  *
  * - `cabana`: the analyses (params schema generated from `crates/cabana`; one `session` step per
  *   session; a session result is `cabana-results.npz` (place cells), `cabana-auroc.npz` or `cabana-peth.npz`, written by the analysis workspaces).
- * - `behavior`: the behaviour import. A run of it reads the files registered on a session and writes
+ * - `behavior`: the behavior import. A run of it reads the files registered on a session and writes
  *   the session's `calab-behavior` artifact. It is its own app so that a newer analysis run never
- *   becomes "the current behaviour" of a session: results are picked per app and target.
+ *   becomes "the current behavior" of a session: results are picked per app and target.
  */
 import { registerApp, BEHAVIOR_FILE, BEHAVIOR_FORMAT } from '@calab/project';
 import type { ParamSchema } from '@calab/core';
@@ -40,7 +40,7 @@ export const CABANA_PETH_FILE = 'cabana-peth.npz';
 /** CaBaNA's plan-step kinds: one analysis run of one session. */
 export const CABANA_STEP_KINDS = ['session'] as const;
 
-/** The plan-step kind of the behaviour import. */
+/** The plan-step kind of the behavior import. */
 export const BEHAVIOR_STEP_KINDS = ['import'] as const;
 
 /**
@@ -49,7 +49,7 @@ export const BEHAVIOR_STEP_KINDS = ['import'] as const;
  */
 export const BEHAVIOR_IMPORT_SCHEMA: ParamSchema = {
   type: 'object',
-  title: 'Behaviour import',
+  title: 'Behavior import',
   properties: {
     position_units: {
       type: ['string', 'null'],
@@ -63,7 +63,7 @@ export const BEHAVIOR_IMPORT_SCHEMA: ParamSchema = {
     event_clock: {
       type: ['string', 'null'],
       enum: ['camera', 'neural', null],
-      title: 'Event clock',
+      title: 'Scoring clock',
       description: 'The clock the epochs and markers were scored on.',
       default: null,
       'x-unit': 'none',
@@ -72,7 +72,7 @@ export const BEHAVIOR_IMPORT_SCHEMA: ParamSchema = {
     camera_timestamps: {
       type: ['string', 'null'],
       title: 'Camera time stamps',
-      description: 'The Miniscope-format time-stamp file that is the behaviour camera’s.',
+      description: 'The Miniscope-format time-stamp file that is the behavior camera’s.',
       default: null,
       'x-unit': 'none',
       'x-level': 'main',
@@ -97,7 +97,7 @@ export const CABANA_SPEC = registerApp({
   ],
 });
 
-/** The behaviour import's registration. */
+/** The behavior import's registration. */
 export const BEHAVIOR_SPEC = registerApp({
   app: BEHAVIOR_APP,
   params: {

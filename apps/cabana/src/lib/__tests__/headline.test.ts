@@ -14,7 +14,7 @@ describe('headline', () => {
         selective_cells: 5,
         comparisons: [{}, {}],
       }),
-    ).toBe('5 of 30 cells differ between states in at least one of 2 comparisons.');
+    ).toBe('5 of 30 cells differ between behaviors in at least one of 2 comparisons.');
     expect(
       headline({
         analysis: 'peth',
@@ -25,7 +25,7 @@ describe('headline', () => {
         enough_events: true,
         events: { source: 'epoch_onsets', set: 'zone', value: 'center' },
       }),
-    ).toBe('1 of 1 cell respond to center (epoch onsets), over 14 events.');
+    ).toBe('1 of 1 cell respond to center (epoch onsets), over 14 time markers.');
   });
 
   it('says when PETH kept too few events to test', () => {
@@ -37,7 +37,7 @@ describe('headline', () => {
         enough_events: false,
         events: { source: 'markers', set: 'tone', value: null },
       }),
-    ).toBe('Too few events of tone (markers) were kept to test: no p-values.');
+    ).toBe('Too few time markers of tone (markers) were kept to test: no p-values.');
   });
 
   it('labels the run type with its shuffle count', () => {

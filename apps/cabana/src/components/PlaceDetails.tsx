@@ -14,7 +14,7 @@ export const PlaceDetails: Component<{ run: PlaceRunView }> = (props) => {
     ['Smallest shift', `${shiftS()} s (${rec().min_shift_frames} frames)`],
     ['Smoothing width', `${rec().sigma_cm} cm`],
     ['Bin size', `${rec().bin_cm} cm`],
-    ['Activity', rec().activity_source],
+    ['Neural data', rec().activity_source],
     ['Cells', String(rec().cells)],
     ['Cells with a non-finite sample', String(rec().cells_nonfinite)],
     ['Frames', String(rec().frames)],

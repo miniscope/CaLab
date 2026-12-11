@@ -52,7 +52,7 @@ import { latestRuns } from '../lib/run-index.ts';
 const HINT: Record<Step, string> = {
   project: 'Open a session to work on it. The four steps act on the open session.',
   setup: 'Check that every input of the session is found.',
-  viz: 'Move the mouse over a plot to read the time, position and behaviour at that moment.',
+  viz: 'Move the mouse over a plot to read the time, position and behavior at that moment.',
   analysis: 'Configure each analysis, check it with a Quick look, then run it.',
   results: 'The latest run of each analysis, and whether it still matches the settings.',
 };

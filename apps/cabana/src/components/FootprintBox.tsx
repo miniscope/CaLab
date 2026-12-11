@@ -9,7 +9,7 @@ import { footprintMap, nearestCell, qcCounts, type FootprintMap } from '../lib/f
 import { Box } from './Box.tsx';
 import { ReviewButton } from './ReviewButton.tsx';
 
-/** The QC labels' colour tokens: cala's own verdicts, shown as read. */
+/** The QC labels' color tokens: cala's own verdicts, shown as read. */
 const QC_COLOR = {
   pass: '--status-ok',
   fail: '--status-warning-mark',
@@ -18,8 +18,8 @@ const QC_COLOR = {
 
 /**
  * The cala footprints of the session on one image (one fixed intensity range for all cells),
- * each cell's centre ringed in the colour of cala's QC label. A click picks the nearest cell for
- * the traces; the picked cells are ringed in the accent colour.
+ * each cell's center ringed in the color of cala's QC label. A click picks the nearest cell for
+ * the traces; the picked cells are ringed in the accent color.
  */
 export const FootprintBox: Component = () => {
   let canvas!: HTMLCanvasElement;
@@ -79,7 +79,7 @@ export const FootprintBox: Component = () => {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(src, 0, 0, cw, ch);
-    // Centres are pixel indices: the pixel's middle is at index + 0.5.
+    // Centers are pixel indices: the pixel's middle is at index + 0.5.
     const at = (c: { x: number; y: number }) => ({ x: (c.x + 0.5) * k, y: (c.y + 0.5) * k });
     const colors = Object.fromEntries(
       Object.entries(QC_COLOR).map(([key, t]) => [key, resolveCssColor(canvas, `var(${t})`)]),
@@ -120,7 +120,7 @@ export const FootprintBox: Component = () => {
   return (
     <Box
       title="Footprints"
-      help="cala's footprints, summed on one image with one fixed range for all cells (black: 0, white: the largest weight of the export). Rings: cala's QC label of each cell (green pass, amber fail, grey not measured); the picked cells are ringed in blue."
+      help="cala's footprints, summed on one image with one fixed range for all cells (black: 0, white: the largest weight of the export). Rings: cala's QC label of each cell (green pass, amber fail, gray not measured); the picked cells are ringed in blue."
       testid="footprint-box"
       actions={<ReviewButton box="footprints" />}
       pills={

@@ -40,7 +40,7 @@ import type {
   PreprocessedArrays,
 } from '../workers/cabana-types.ts';
 
-/** Behaviour onto the neural frames (`preprocessBehavior`). */
+/** Behavior onto the neural frames (`preprocessBehavior`). */
 export function runPreprocess(
   neuralT: Float64Array,
   s: PositionSeries,
