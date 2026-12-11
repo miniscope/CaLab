@@ -102,6 +102,11 @@
         "speed_strata": false,
         "speed_stratum_cm_s": 2.0,
         "speed_confound_ks": 0.1,
+        "null": "circular",
+        "speed_balance": "mean",
+        "speed_balance_tolerance": 0.5,
+        "speed_match_min_samples": 100,
+        "speed_match_max_tries": 100,
         "time_bin_s": 0.0,
         "mixed_bins": "drop_mixed",
         "label_max_gap_s": 0.5,
@@ -419,7 +424,10 @@
       "type": "object",
       "properties": {
         "cm_per_px": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
           "title": "Scale",
           "description": "Centimetres per pixel, for positions in pixels. There is no default scale: positions in pixels without one are an error. Positions already in cm ignore it.",
@@ -484,7 +492,10 @@
           "x-level": "advanced"
         },
         "width_cm": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
           "title": "Arena width",
           "description": "The arena's extent along `x`, from 0. Unset: the range of the tracked positions.",
@@ -494,7 +505,10 @@
           "x-level": "main"
         },
         "height_cm": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
           "title": "Arena height",
           "description": "The arena's extent along `y`, from 0. Unset: the range of the tracked positions.",
@@ -530,7 +544,10 @@
           "x-level": "main"
         },
         "max_cm_s": {
-          "type": ["number", "null"],
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double",
           "title": "Fastest speed",
           "description": "Frames faster than this are not moving (tracking jumps). Unset: no ceiling.",
@@ -892,6 +909,59 @@
           "x-unit": "ratio",
           "x-level": "advanced"
         },
+        "null": {
+          "$ref": "#/$defs/AurocNull",
+          "title": "Null",
+          "description": "The null each auROC is tested against.",
+          "default": "circular",
+          "x-unit": "none",
+          "x-level": "main",
+          "x-changes-test": true
+        },
+        "speed_balance": {
+          "$ref": "#/$defs/SpeedBalance",
+          "title": "Speed balance",
+          "description": "Speed-matched null: how the speed a shift brings to a behavior is compared with the observed speed there.",
+          "default": "mean",
+          "x-unit": "none",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_balance_tolerance": {
+          "type": "number",
+          "format": "double",
+          "title": "Speed balance tolerance",
+          "description": "Speed-matched null: a shift is kept when the speed balance of every matched behavior is at most this (the CaBaNA framework's speed-matched recipe uses 0.5 on the mean difference).",
+          "minimum": 0.0,
+          "default": 0.5,
+          "x-unit": "ratio",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_match_min_samples": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Smallest matched behavior",
+          "description": "Speed-matched null: behaviors with fewer scored samples (frames, or time bins) are not matched.",
+          "maximum": 1000000,
+          "default": 100,
+          "x-unit": "count",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_match_max_tries": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Candidates per shift",
+          "description": "Speed-matched null: candidate shifts examined per shift kept before the search gives up on a behavior.",
+          "maximum": 100000,
+          "default": 100,
+          "x-unit": "count",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
         "time_bin_s": {
           "type": "number",
           "format": "double",
@@ -978,8 +1048,41 @@
           "title": "Lower in the state",
           "description": "Lower activity in the state (the first of a pair)."
         }
+      ]
+    },
+    "AurocNull": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "circular",
+          "title": "Circular shift",
+          "description": "The neural data is shifted in time against the behavior."
+        },
+        {
+          "type": "string",
+          "const": "speed_matched",
+          "title": "Speed-matched shift",
+          "description": "Circular shifts kept only when the speed within every behavior is distributed as observed, so a cell that follows speed cannot beat the null because the behaviors differ in speed (the CaBaNA framework's covariate-matched shift). Needs the speed."
+        }
       ],
-      "description": "Which departures of the auROC from its null count."
+      "description": "Which departures of the auROC from its null count. The null of the auROC test."
+    },
+    "SpeedBalance": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "mean",
+          "title": "Mean difference",
+          "description": "The difference of mean speeds over their pooled standard deviation."
+        },
+        {
+          "type": "string",
+          "const": "ks",
+          "title": "KS distance",
+          "description": "The Kolmogorov-Smirnov distance between the speed distributions."
+        }
+      ],
+      "description": "How the speed-matched null compares speeds."
     },
     "MixedBinsPolicy": {
       "oneOf": [

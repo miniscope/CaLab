@@ -40,7 +40,10 @@ use std::fmt;
 use crate::confound::speed_ks;
 use crate::kernels::rank::{auroc_of, two_u, Grouping, RankScratch, RankedTrace};
 use crate::nullplan::timescale::{min_shift, neural_time, state_time};
-use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
+use crate::nullplan::{
+    circular_shift_plan, matched_shift_plan, Balance, CircularSpec, MatchSpec, PlanError,
+};
+use crate::params::auroc::{AurocNull, SpeedBalance};
 use crate::params::{CabanaParams, Correction};
 use crate::rebin::{bin_states, frames_per_bin, mean_bins, sum_bins, RebinError};
 use crate::rng::{stream, StreamKind};
@@ -198,6 +201,49 @@ pub struct ComparisonResult {
     /// comparison's states differ in speed enough that a cell that follows
     /// speed can look state-selective.
     pub speed_confound_warn: bool,
+    /// Not tested: the speed-matched null could not match the speed of one
+    /// of its behaviors ([`SpeedMatch::unmatched`]); every value is `NaN`.
+    pub speed_unmatched: bool,
+}
+
+/// How the speed-matched null was made.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpeedMatch {
+    /// Shifts kept over candidates examined.
+    pub acceptance_rate: f64,
+    /// Candidates examined.
+    pub n_candidates: u32,
+    /// Distinct shifts kept; below the shuffles they are reused.
+    pub n_distinct: u32,
+    /// The largest and the mean worst-behavior balance over the kept shifts.
+    pub balance_max: f64,
+    /// See `balance_max`.
+    pub balance_mean: f64,
+    /// Behaviors with enough samples to match.
+    pub matched: Vec<String>,
+    /// Behaviors whose speed no shift could match: their comparisons are not
+    /// tested.
+    pub unmatched: Vec<String>,
+}
+
+impl AurocResult {
+    /// [`AurocResult::speed_match`] as a JSON object, or `null` under the
+    /// circular shift (the bindings' `speed_match_json`; a `NaN` is `null`).
+    pub fn speed_match_json(&self) -> String {
+        match &self.speed_match {
+            None => "null".into(),
+            Some(m) => serde_json::json!({
+                "acceptance_rate": m.acceptance_rate,
+                "n_candidates": m.n_candidates,
+                "n_distinct": m.n_distinct,
+                "balance_max": m.balance_max,
+                "balance_mean": m.balance_mean,
+                "matched": m.matched,
+                "unmatched": m.unmatched,
+            })
+            .to_string(),
+        }
+    }
 }
 
 impl ComparisonResult {
@@ -212,6 +258,7 @@ impl ComparisonResult {
             "n_shuffles": self.n_shuffles,
             "speed_ks": self.speed_ks,
             "speed_confound_warn": self.speed_confound_warn,
+            "speed_unmatched": self.speed_unmatched,
         })
         .to_string()
     }
@@ -232,6 +279,8 @@ pub struct AurocResult {
     pub min_shift_s: f64,
     /// How the smallest shift was set.
     pub min_shift_note: String,
+    /// How the speed-matched null was made; `None` under the circular shift.
+    pub speed_match: Option<SpeedMatch>,
     /// One entry per comparison, in the order they were asked for.
     pub comparisons: Vec<ComparisonResult>,
 }
@@ -362,7 +411,7 @@ pub fn analyze(
         (vec![0; ns], 1)
     };
     let mut grouped = Vec::with_capacity(comparisons.len());
-    let mut defined = Vec::with_capacity(comparisons.len());
+    let mut defined: Vec<bool> = Vec::with_capacity(comparisons.len());
     let mut ks = Vec::with_capacity(comparisons.len());
     let min_samples = a.min_group_s * fs;
     for &c in comparisons {
@@ -375,8 +424,6 @@ pub fn analyze(
         );
         grouped.push(g);
     }
-    let stat = AurocStatistic::new(&activity, input.n_cells, grouped, defined.clone());
-
     // The autocorrelation rule reads the scored samples: the neural signal
     // of every cell and the indicator of every state, as the CaBaNA
     // framework's auROC recipe does.
@@ -402,19 +449,42 @@ pub fn analyze(
         min_shift,
         n_shuffles: params.null.n_shuffles,
     };
-    let plan = circular_shift_plan(&st, &spec).map_err(AurocError::Plan)?;
+    let null = match a.null {
+        AurocNull::Circular => {
+            let plan = circular_shift_plan(&st, &spec).map_err(AurocError::Plan)?;
+            NullPlan {
+                hash: plan.hash(),
+                shifts: plan.shifts,
+                speed_match: None,
+                unmatched: Vec::new(),
+            }
+        }
+        AurocNull::SpeedMatched => speed_matched_plan(
+            &st,
+            &spec,
+            speed.as_deref(),
+            &states,
+            &scored,
+            a,
+            input.state_names,
+        )?,
+    };
+    // A comparison of a behavior the null could not match is not tested.
+    for (d, &c) in defined.iter_mut().zip(comparisons) {
+        *d &= !comparison_unmatched(c, &null.unmatched);
+    }
+    let stat = AurocStatistic::new(&activity, input.n_cells, grouped, defined.clone());
     let r = run(
         &stat,
         0..input.n_cells,
         PlanSlice {
-            shifts: &plan.shifts,
+            shifts: &null.shifts,
             first: 0,
         },
         options,
         on_batch,
     )
     .map_err(|_| AurocError::Cancelled)?;
-    let hash = plan.hash();
 
     let alpha = params.inference.alpha;
     let raw: Vec<Vec<f64>> = (0..comparisons.len())
@@ -461,9 +531,10 @@ pub fn analyze(
             p_adj,
             selective,
             n_shuffles: params.null.n_shuffles,
-            plan_hash: hash,
+            plan_hash: null.hash,
             speed_ks: ks[j],
             speed_confound_warn: ks[j].is_some_and(|d| d > a.speed_confound_ks),
+            speed_unmatched: comparison_unmatched(comparisons[j], &null.unmatched),
         });
     }
     Ok(AurocResult {
@@ -473,7 +544,108 @@ pub fn analyze(
         min_shift_samples: min_shift.max(1),
         min_shift_s: shift.s,
         min_shift_note: shift.note,
+        speed_match: null.speed_match.clone(),
         comparisons: out,
+    })
+}
+
+/// Whether comparison `c` involves a state in `unmatched`.
+fn comparison_unmatched(c: Comparison, unmatched: &[usize]) -> bool {
+    unmatched.iter().any(|&s| match c {
+        Comparison::VsRest(x) => x == s,
+        Comparison::Pair(x, y) => x == s || y == s,
+    })
+}
+
+/// The shifts an auROC run tests against, and what the run reports of them.
+struct NullPlan {
+    shifts: Vec<u32>,
+    hash: u64,
+    speed_match: Option<SpeedMatch>,
+    /// States the speed-matched null could not match.
+    unmatched: Vec<usize>,
+}
+
+/// The speed-matched plan. Each state with at least
+/// `speed_match_min_samples` scored samples is matched over those samples;
+/// unknown speeds take the median of the known ones, as in the framework.
+fn speed_matched_plan(
+    st: &crate::rng::Stream,
+    spec: &CircularSpec,
+    speed: Option<&[f64]>,
+    states: &States,
+    scored: &[bool],
+    a: &crate::params::auroc::Auroc,
+    names: &[String],
+) -> Result<NullPlan, AurocError> {
+    let sp =
+        speed.ok_or_else(|| AurocError::Input("the speed-matched null needs the speed".into()))?;
+    let mut known: Vec<f64> = sp.iter().copied().filter(|v| v.is_finite()).collect();
+    if known.is_empty() {
+        return Err(AurocError::Input(
+            "the speed-matched null needs the speed, and no frame has one".into(),
+        ));
+    }
+    known.sort_by(f64::total_cmp);
+    let m = known.len();
+    let median = if m % 2 == 1 {
+        known[m / 2]
+    } else {
+        (known[m / 2 - 1] + known[m / 2]) / 2.0
+    };
+    let filled: Vec<f64> = sp
+        .iter()
+        .map(|&v| if v.is_finite() { v } else { median })
+        .collect();
+    let (ids, groups): (Vec<usize>, Vec<Vec<usize>>) = (0..states.n_states)
+        .filter_map(|s| {
+            let g: Vec<usize> = (0..states.n_frames)
+                .filter(|&t| scored[t] && states.holds(s, t))
+                .collect();
+            (g.len() >= a.speed_match_min_samples as usize).then_some((s, g))
+        })
+        .unzip();
+    let balance = match a.speed_balance {
+        SpeedBalance::Mean => Balance::Mean,
+        SpeedBalance::Ks => Balance::Ks,
+    };
+    let plan = matched_shift_plan(
+        st,
+        spec,
+        &filled,
+        &groups,
+        &MatchSpec {
+            balance,
+            tolerance: a.speed_balance_tolerance,
+            max_tries: a.speed_match_max_tries,
+        },
+    )
+    .map_err(AurocError::Plan)?;
+    let unmatched: Vec<usize> = plan.unmatched.iter().map(|&g| ids[g]).collect();
+    let name = |s: &usize| {
+        names
+            .get(*s)
+            .cloned()
+            .unwrap_or_else(|| format!("state {s}"))
+    };
+    let summary = SpeedMatch {
+        acceptance_rate: plan.acceptance_rate,
+        n_candidates: plan.n_candidates,
+        n_distinct: plan.n_distinct,
+        balance_max: plan.balance_max,
+        balance_mean: plan.balance_mean,
+        matched: ids
+            .iter()
+            .filter(|s| !unmatched.contains(s))
+            .map(name)
+            .collect(),
+        unmatched: unmatched.iter().map(name).collect(),
+    };
+    Ok(NullPlan {
+        hash: plan.hash(),
+        shifts: plan.shifts,
+        speed_match: Some(summary),
+        unmatched,
     })
 }
 
