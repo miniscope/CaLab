@@ -2,10 +2,12 @@
 //! A plan is data, never a surrogate series, so a run record can store or
 //! hash it and another implementation can replay it.
 
+pub mod bouts;
 pub mod circular;
 pub mod matched;
 pub mod timescale;
 
+pub use bouts::{BoutPlan, BoutRun};
 pub use circular::{circular_shift_plan, CircularPlan, CircularSpec, PlanError};
 pub use matched::{matched_shift_plan, Balance, MatchSpec, MatchedPlan};
 
