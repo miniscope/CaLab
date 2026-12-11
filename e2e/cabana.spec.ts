@@ -459,7 +459,7 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
     await expect(rows).toHaveCount(3);
     await expect(rows.filter({ hasText: 'center' })).toHaveClass(/is-selected/);
     await expect(rows.filter({ hasText: 'center' })).toContainText(/Ready|Too few/);
-    await expect(page.getByTestId('peth-event-summary')).toContainText('analysed');
+    await expect(page.getByTestId('peth-event-summary')).toContainText('analyzed');
     await expect(page.getByTestId('peth-events-timeline').locator('circle').first()).toBeVisible();
     await rows.filter({ hasText: 'periphery' }).click();
     await expect(page.getByTestId('peth-value')).toHaveValue('periphery');
