@@ -162,6 +162,12 @@ impl AurocCells {
     pub fn speed_match_json(&self) -> String {
         self.0.speed_match_json()
     }
+    /// How the bout shuffle moved the bouts, as JSON; `null` under the shift
+    /// nulls.
+    #[wasm_bindgen(getter, js_name = boutShuffleJson)]
+    pub fn bout_shuffle_json(&self) -> String {
+        self.0.bout_shuffle_json()
+    }
     /// Smallest shift of the null plans, samples.
     #[wasm_bindgen(getter, js_name = minShiftSamples)]
     pub fn min_shift_samples(&self) -> u32 {
