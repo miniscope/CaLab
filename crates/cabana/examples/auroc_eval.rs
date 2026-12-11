@@ -23,7 +23,8 @@
 //! `seed<N>` another null seed, `z<S>` a fixed smallest shift of S seconds
 //! (the default is the autocorrelation rule), `m<T>` the speed-matched null
 //! with a mean-difference tolerance of T, `k<T>` the same with a KS-distance
-//! tolerance of T, `d<N>` its fewest distinct shifts. Every other setting is the default. A comparison the
+//! tolerance of T, `d<N>` its fewest distinct shifts, `bs<G>` the bout
+//! shuffle with a gap of G seconds between moved bouts. Every other setting is the default. A comparison the
 //! speed-matched null could not match has `NaN` p-values (not tested).
 
 use std::io::Write;
@@ -162,6 +163,9 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
         } else if let Some(v) = tok.strip_prefix('z') {
             p.null.min_shift_rule = MinShiftRule::Fixed;
             p.null.min_shift_s = num(v)?;
+        } else if let Some(v) = tok.strip_prefix("bs") {
+            p.auroc.null = AurocNull::BoutShuffle;
+            p.auroc.bout_gap_s = num(v)?;
         } else if let Some(v) = tok.strip_prefix("bm") {
             p.auroc.time_bin_s = num(v)?;
             p.auroc.mixed_bins = MixedBinsPolicy::Majority;
