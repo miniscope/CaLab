@@ -2,7 +2,7 @@
 //!
 //! The kernel is separable, truncated at four standard deviations (radius
 //! `floor(4σ + 0.5)` bins, as `scipy.ndimage.gaussian_filter`, which the
-//! CaBaNA framework uses), and not normalised: rate maps divide one smoothed map by another made with the same
+//! CaBaNA framework uses), and not normalized: rate maps divide one smoothed map by another made with the same
 //! weights, so the scale cancels. Outside the grid counts as zero. Rows are
 //! smoothed first, then columns, always in index order, so the result has the
 //! same bits on every target. The weights come from `libm::exp`.
