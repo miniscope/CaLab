@@ -113,6 +113,11 @@
         "speed_strata": false,
         "speed_stratum_cm_s": 2,
         "speed_confound_ks": 0.1,
+        "null": "circular",
+        "speed_balance": "mean",
+        "speed_balance_tolerance": 0.5,
+        "speed_match_min_samples": 100,
+        "speed_match_max_tries": 100,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
         "label_max_gap_s": 0.5,
@@ -211,6 +216,11 @@
         "speed_strata": false,
         "speed_stratum_cm_s": 2,
         "speed_confound_ks": 0.1,
+        "null": "circular",
+        "speed_balance": "mean",
+        "speed_balance_tolerance": 0.5,
+        "speed_match_min_samples": 100,
+        "speed_match_max_tries": 100,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
         "label_max_gap_s": 0.5,
@@ -264,6 +274,7 @@
     "min_shift_samples": 254,
     "min_shift_s": 8.464,
     "min_shift_note": "8.464 s: 3 × the longer autocorrelation time (neural 0.033 s, behavior 2.821 s)",
+    "speed_match": null,
     "frames_per_bin": 1,
     "n_samples": 3600,
     "n_mixed_dropped": 0,
@@ -288,7 +299,8 @@
         "defined": true,
         "n_shuffles": 199,
         "speed_ks": 0.07130830409765009,
-        "speed_confound_warn": false
+        "speed_confound_warn": false,
+        "speed_unmatched": false
       },
       {
         "name": "periphery vs rest",
@@ -299,7 +311,8 @@
         "defined": true,
         "n_shuffles": 199,
         "speed_ks": 0.04808543357539513,
-        "speed_confound_warn": false
+        "speed_confound_warn": false,
+        "speed_unmatched": false
       }
     ],
     "selective_cells": 0,

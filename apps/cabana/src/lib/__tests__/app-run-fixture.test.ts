@@ -161,6 +161,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         min_shift_samples: auroc.minShiftSamples,
         min_shift_s: auroc.minShiftS,
         min_shift_note: auroc.minShiftNote,
+        speed_match: auroc.speedMatch,
         frames_per_bin: auroc.framesPerBin,
         n_samples: auroc.nSamples,
         n_mixed_dropped: auroc.nMixedDropped,

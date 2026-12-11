@@ -10,7 +10,7 @@ const SHIFT_NOTE = 'tools/cabana-eval/results/2026-12-01-shift-null-bursts.md';
 
 /** The speed-confound warning of one comparison. */
 export const speedConfoundWarning = (name: string, ks: number): string =>
-  `${name}: the two groups' speeds differ (KS distance ${ks.toFixed(2)}); a cell that follows speed can look selective. Compare within speed bands.`;
+  `${name}: the two groups' speeds differ (KS distance ${ks.toFixed(2)}); a cell that follows speed can look selective. Compare within speed bands; the speed-matched null is the other control.`;
 
 /** The warning for a session shorter than `inference.short_session_s`. */
 export const shortSessionWarning = (durationS: number, limitS: number): string =>

@@ -843,7 +843,7 @@ def analyze_auroc_session(
     except ValueError:
         # No speed (no position, or one the settings cannot preprocess): the speed bands cannot
         # run and no confound is reported.
-        if full["auroc"]["speed_strata"]:
+        if full["auroc"]["speed_strata"] or full["auroc"]["null"] == "speed_matched":
             raise
     res = auroc(session.activity, session.fs_hz, st, speed, full, analysis)
     warnings = []
@@ -852,7 +852,7 @@ def analyze_auroc_session(
             ks = c.speed_ks if c.speed_ks is not None else float("nan")
             warnings.append(
                 f"{c.name}: the two groups' speeds differ (KS distance {ks:.2f}); a cell that "
-                "follows speed can look selective. Compare within speed bands."
+                "follows speed can look selective. Compare within speed bands; the speed-matched null is the other control."
             )
     warnings += _short_session_warning(session, full)
     act = session.activity
@@ -865,6 +865,7 @@ def analyze_auroc_session(
         "plan_hash": str(res.comparisons[0].plan_hash) if res.comparisons else "0",
         "min_shift_s": res.min_shift_s,
         "min_shift_note": res.min_shift_note,
+        "speed_match": res.speed_match,
         "comparisons": [
             {
                 "name": c.name,
@@ -874,6 +875,7 @@ def analyze_auroc_session(
                 "defined": c.defined,
                 "speed_ks": _json_float(c.speed_ks),
                 "speed_confound_warn": c.speed_confound_warn,
+                "speed_unmatched": c.speed_unmatched,
             }
             for c in res.comparisons
         ],

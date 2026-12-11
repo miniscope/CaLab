@@ -121,6 +121,9 @@ class AurocComparison:
     #: Whether ``speed_ks`` exceeds ``params["auroc"]["speed_confound_ks"]``: a cell that
     #: follows speed can then look state-selective; set ``params["auroc"]["speed_strata"]``.
     speed_confound_warn: bool
+    #: True when the speed-matched null could not match a group's speed: the comparison is not
+    #: tested (``defined`` is False and every value ``NaN``).
+    speed_unmatched: bool
 
 
 @dataclass
@@ -137,6 +140,9 @@ class AurocResult:
     #: The shift in seconds and the reason it was chosen.
     min_shift_s: float
     min_shift_note: str
+    #: What the speed-matched null kept (``acceptance_rate``, ``n_candidates``, ``n_distinct``,
+    #: ``balance_max``, ``balance_mean``, ``matched``, ``unmatched``); ``None`` under the circular shift.
+    speed_match: dict[str, Any] | None
     #: In the order ``auroc.each_vs_rest`` then ``auroc.pairs`` ask for them.
     comparisons: list[AurocComparison]
 
@@ -187,6 +193,7 @@ def auroc(
                 n_shuffles=info["n_shuffles"],
                 speed_ks=info["speed_ks"],
                 speed_confound_warn=info["speed_confound_warn"],
+                speed_unmatched=info.get("speed_unmatched", False),
             )
         )
     return AurocResult(
@@ -196,5 +203,6 @@ def auroc(
         min_shift_samples=r.min_shift_samples,
         min_shift_s=r.min_shift_s,
         min_shift_note=r.min_shift_note,
+        speed_match=json.loads(r.speed_match_json),
         comparisons=comparisons,
     )

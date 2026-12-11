@@ -6,6 +6,19 @@
 import { parseNpz } from '@calab/io';
 import { arraysNpz, csvNum, type NpzArray } from './npz-write.ts';
 
+/** What the speed-matched null kept (`null` under the circular shift). */
+export interface SpeedMatch {
+  acceptance_rate: number;
+  n_candidates: number;
+  n_distinct: number;
+  /** Null when no behavior was matched. */
+  balance_max: number | null;
+  balance_mean: number | null;
+  /** Behaviors whose speed the kept shifts match, and those no shift could match. */
+  matched: string[];
+  unmatched: string[];
+}
+
 /** One comparison's results, per cell in the row order of the activity. */
 export interface AurocComparisonResult {
   /** `"<state> vs rest"` or `"<a> vs <b>"`. */
@@ -21,6 +34,8 @@ export interface AurocComparisonResult {
   /** KS distance between the two groups' speeds, null when no speed was given. */
   speedKs: number | null;
   speedConfoundWarn: boolean;
+  /** True when the speed-matched null could not match a group's speed: not tested. */
+  speedUnmatched: boolean;
   auroc: Float64Array;
   p: Float64Array;
   pAdj: Float64Array;
@@ -43,6 +58,8 @@ export interface AurocResults {
   /** The smallest shift the run used, s, and why. */
   minShiftS: number;
   minShiftNote: string;
+  /** The speed-matched null's summary; null under the circular shift. */
+  speedMatch: SpeedMatch | null;
   comparisons: AurocComparisonResult[];
   /** State names, in state order. */
   stateNames: string[];
@@ -68,6 +85,8 @@ export interface AurocComparisonRecord {
   n_shuffles: number;
   speed_ks: number | null;
   speed_confound_warn: boolean;
+  /** Absent in records written before the speed-matched null existed. */
+  speed_unmatched?: boolean;
 }
 
 /** What a written run's record gives back to its results (see {@link readAurocNpz}). */
@@ -82,6 +101,8 @@ export interface AurocRecordFields {
   /** Absent in records written before the shift rule existed. */
   min_shift_s?: number;
   min_shift_note?: string;
+  /** Absent in records written before the speed-matched null existed. */
+  speed_match?: SpeedMatch | null;
   comparisons: AurocComparisonRecord[];
   states: { values: string[] };
 }
@@ -98,6 +119,7 @@ export function comparisonRecords(r: AurocResults): AurocComparisonRecord[] {
     n_shuffles: c.nShuffles,
     speed_ks: c.speedKs,
     speed_confound_warn: c.speedConfoundWarn,
+    speed_unmatched: c.speedUnmatched,
   }));
 }
 
@@ -178,6 +200,7 @@ export function readAurocNpz(
       minShiftSamples: record.min_shift_samples,
       minShiftS: record.min_shift_s ?? Number.NaN,
       minShiftNote: record.min_shift_note ?? '',
+      speedMatch: record.speed_match ?? null,
       stateNames: record.states.values,
       nFrames: Array.from(get('scored')).length,
       member: Uint8Array.from(get('state_member')),
@@ -192,6 +215,7 @@ export function readAurocNpz(
         planHash: c.plan_hash,
         speedKs: c.speed_ks,
         speedConfoundWarn: c.speed_confound_warn,
+        speedUnmatched: c.speed_unmatched ?? false,
         auroc: Float64Array.from(Array.from(auroc).slice(j * n, (j + 1) * n)),
         p: Float64Array.from(Array.from(p).slice(j * n, (j + 1) * n)),
         pAdj: Float64Array.from(Array.from(pAdj).slice(j * n, (j + 1) * n)),

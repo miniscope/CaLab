@@ -32,6 +32,7 @@ import {
   type AurocComparisonRecord,
   type AurocRecordFields,
   type AurocResults,
+  type SpeedMatch,
 } from './auroc-results.ts';
 import { CALCIUM_BANDS_NOTE, aurocWarnings, shortSessionWarning } from './run-warnings.ts';
 
@@ -41,6 +42,8 @@ export interface AurocRecord extends AurocRecordFields {
   seed: number;
   min_shift_s: number;
   min_shift_note: string;
+  /** The speed-matched null's summary; null under the circular shift. */
+  speed_match: SpeedMatch | null;
   plan_hash: string;
   n_shuffles: number;
   activity_source: string;
@@ -243,6 +246,7 @@ export async function startAurocRun(opts: RunOptions = {}): Promise<void> {
         min_shift_samples: results.minShiftSamples,
         min_shift_s: results.minShiftS,
         min_shift_note: results.minShiftNote,
+        speed_match: results.speedMatch,
         frames_per_bin: results.framesPerBin,
         n_samples: results.nSamples,
         n_mixed_dropped: results.nMixedDropped,
