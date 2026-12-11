@@ -173,9 +173,11 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
                     when={c.defined}
                     fallback={
                       <td colSpan={3}>
-                        {c.speedUnmatched
-                          ? 'not tested: speed could not be matched'
-                          : 'a group is too short: no auROC'}
+                        {!c.speedUnmatched
+                          ? 'a group is too short: no auROC'
+                          : r().speedMatch?.too_few_shifts
+                            ? 'not tested: too few speed-matched shifts'
+                            : 'not tested: speed could not be matched'}
                       </td>
                     }
                   >
@@ -443,6 +445,11 @@ export function speedMatchRows(m: SpeedMatch | null, nShuffles: number): [string
     ['Speed balance', `worst ≤ ${fixed(m.balance_max)} (mean ${fixed(m.balance_mean)})`],
   ];
   if (m.unmatched.length) rows.push(['Not matched', m.unmatched.join(', ')]);
+  if (m.too_few_shifts)
+    rows.push([
+      'Not tested',
+      `${m.n_distinct} distinct shifts kept, ${m.min_distinct} needed: reusing shifts makes the p-values unreliable`,
+    ]);
   return rows;
 }
 

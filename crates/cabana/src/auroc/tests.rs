@@ -512,6 +512,17 @@ fn the_speed_matched_null_keeps_balanced_shifts_and_skips_what_it_cannot_match()
     for c in &m.comparisons {
         assert!(c.speed_unmatched && !c.defined && c.p.iter().all(|v| v.is_nan()));
     }
+    // Between them: some shifts pass, but fewer distinct ones than the
+    // shuffles, so nothing is tested; a floor of 1 tests it.
+    p.auroc.speed_balance_tolerance = 0.35;
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    let sm = m.speed_match.unwrap();
+    assert!(sm.too_few_shifts && sm.n_distinct > 0 && sm.n_distinct < sm.min_distinct);
+    assert!(m.comparisons[0].speed_unmatched && !m.comparisons[0].defined);
+    p.auroc.speed_match_min_distinct = 1;
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    assert!(!m.speed_match.unwrap().too_few_shifts && m.comparisons[0].defined);
+    p.auroc.speed_match_min_distinct = 1000;
     // Without the speed there is nothing to match.
     let nm = names(s.states.n_states);
     let input = AurocInput {

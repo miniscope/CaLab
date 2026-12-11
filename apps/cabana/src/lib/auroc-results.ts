@@ -17,6 +17,9 @@ export interface SpeedMatch {
   /** Behaviors whose speed the kept shifts match, and those no shift could match. */
   matched: string[];
   unmatched: string[];
+  /** The fewest distinct shifts allowed; below it nothing is tested (absent in older records). */
+  min_distinct?: number;
+  too_few_shifts?: boolean;
 }
 
 /** One comparison's results, per cell in the row order of the activity. */

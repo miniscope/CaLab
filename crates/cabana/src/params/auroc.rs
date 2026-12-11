@@ -116,6 +116,17 @@ pub struct Auroc {
         extend("x-unit" = "count", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub speed_match_max_tries: u32,
+    /// Speed-matched null: fewer distinct shifts kept than this (or than the
+    /// shuffles, if fewer) and no comparison is tested. Kept shifts are
+    /// reused to fill the shuffles, and in simulations any reuse let untuned
+    /// cells pass the test 3 to 5 times as often as the significance level;
+    /// the default, the default number of shuffles, allows none.
+    #[schemars(
+        title = "Fewest distinct shifts",
+        range(min = 1, max = 1000000),
+        extend("x-unit" = "count", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_match_min_distinct: u32,
     /// Activity is summed over bins of this length before the auROC, and
     /// states are read per bin; 0 keeps the frames.
     #[schemars(
@@ -163,6 +174,7 @@ impl Default for Auroc {
             speed_balance_tolerance: 0.5,
             speed_match_min_samples: 100,
             speed_match_max_tries: 100,
+            speed_match_min_distinct: 1000,
             time_bin_s: 0.0,
             mixed_bins: MixedBinsPolicy::DropMixed,
             label_max_gap_s: 0.5,
@@ -200,10 +212,13 @@ impl Auroc {
                 self.speed_balance_tolerance
             ));
         }
-        if self.speed_match_min_samples == 0 || self.speed_match_max_tries == 0 {
-            return Err(
-                "auroc.speed_match_min_samples and speed_match_max_tries must be at least 1".into(),
-            );
+        if self.speed_match_min_samples == 0
+            || self.speed_match_max_tries == 0
+            || self.speed_match_min_distinct == 0
+        {
+            return Err("auroc.speed_match_min_samples, speed_match_max_tries and \
+                 speed_match_min_distinct must be at least 1"
+                .into());
         }
         if !nonneg(self.time_bin_s) {
             return Err(format!(

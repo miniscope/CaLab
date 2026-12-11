@@ -395,6 +395,34 @@ export interface Auroc {
    */
   speed_confound_ks: number;
   /**
+   * The null each auROC is tested against.
+   */
+  null: AurocNull;
+  /**
+   * Speed-matched null: how the speed a shift brings to a behavior is compared with the observed speed there.
+   */
+  speed_balance: SpeedBalance;
+  /**
+   * Speed-matched null: a shift is kept when the speed balance of every matched behavior is at most this (the CaBaNA framework's speed-matched recipe uses 0.5 on the mean difference).
+   * Unit: ratio.
+   */
+  speed_balance_tolerance: number;
+  /**
+   * Speed-matched null: behaviors with fewer scored samples (frames, or time bins) are not matched.
+   * Unit: count.
+   */
+  speed_match_min_samples: number;
+  /**
+   * Speed-matched null: candidate shifts examined per shift kept before the search gives up on a behavior.
+   * Unit: count.
+   */
+  speed_match_max_tries: number;
+  /**
+   * Speed-matched null: fewer distinct shifts kept than this (or than the shuffles, if fewer) and no comparison is tested. Kept shifts are reused to fill the shuffles, and in simulations any reuse let untuned cells pass the test 3 to 5 times as often as the significance level; the default, the default number of shuffles, allows none.
+   * Unit: count.
+   */
+  speed_match_min_distinct: number;
+  /**
    * Activity is summed over bins of this length before the auROC, and states are read per bin; 0 keeps the frames.
    * Unit: s.
    */
@@ -419,10 +447,17 @@ export interface Auroc {
  */
 export type OverlapPolicy = 'allow' | 'exclude' | 'error';
 
-/**
- * Which departures of the auROC from its null count.
- */
 export type AurocTail = 'two_sided' | 'higher' | 'lower';
+
+/**
+ * Which departures of the auROC from its null count. The null of the auROC test.
+ */
+export type AurocNull = 'circular' | 'speed_matched';
+
+/**
+ * How the speed-matched null compares speeds.
+ */
+export type SpeedBalance = 'mean' | 'ks';
 
 /**
  * What a time bin partly in a state becomes.

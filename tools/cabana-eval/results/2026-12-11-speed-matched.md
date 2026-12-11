@@ -48,3 +48,26 @@ Runs: `auroc_eval --seeds 0-19 --shuffles 1000 --duration-s 1200 --regime markov
 --groups 0:0:30,0:10:60,1:10:20,2:10:20 --speeds {5,5|4,6|3,7}` with `--activity events
 --variants plain,s2,m0.5,m0.35,m0.25,m0.15,k0.15,k0.1,k0.05` and `--activity calcium
 --variants b2,b2_s2,b2_m0.5,b2_m0.25,b2_m0.15,b2_k0.1`.
+
+## With no shift reused
+
+The tolerances that went wrong above kept 130 to 430 distinct shifts per seed and reused them to
+fill 1000 shuffles; a seed whose kept shifts filled the shuffles without reuse called untuned
+cells at 0.07. The same runs with no reuse allowed (`d1000`: fewer distinct shifts than the
+shuffles and nothing is tested):
+
+| Data | Speeds | Null | Tested | FPR speed-only | FPR untuned | Power, gain 1 |
+|---|---|---|---|---|---|---|
+| events | 4/6 | m0.35_d1000 | 20/20 | 0.208 | 0.078 | 0.948 |
+| events | 4/6 | m0.25_d1000 | 19/20 | 0.179 | 0.088 | 0.934 |
+| events | 4/6 | m0.15_d1000 | 3/20 | 0.144 | 0.189 | 0.833 |
+| events | 4/6 | k0.1_d1000 | 20/20 | 0.182 | 0.093 | 0.930 |
+| events | 4/6 | k0.05_d1000 | 0/20 | | | |
+| events | 3/7 | m0.35_d1000 | 6/20 | 0.422 | 0.122 | 0.975 |
+| events | 3/7 | m0.25 or tighter, any k | 0/20 | | | |
+| calcium | 4/6 and 3/7 | b2 with m0.25, m0.15, k0.1 | 0/20 | | | |
+
+Without reuse the untuned FPR stays near the plain shift's (0.075) except where only a few
+seeds pass (0.19 on 3 seeds, 0.12 on 6), where the kept shifts are likely close to one another.
+`speed_match_min_distinct` therefore defaults to 1000, the default number of shuffles: no shift
+is reused. The speed-only FPR is still not controlled.

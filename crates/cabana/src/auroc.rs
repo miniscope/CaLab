@@ -202,7 +202,8 @@ pub struct ComparisonResult {
     /// speed can look state-selective.
     pub speed_confound_warn: bool,
     /// Not tested: the speed-matched null could not match the speed of one
-    /// of its behaviors ([`SpeedMatch::unmatched`]); every value is `NaN`.
+    /// of its behaviors ([`SpeedMatch::unmatched`]), or kept too few distinct
+    /// shifts ([`SpeedMatch::too_few_shifts`]); every value is `NaN`.
     pub speed_unmatched: bool,
 }
 
@@ -224,6 +225,12 @@ pub struct SpeedMatch {
     /// Behaviors whose speed no shift could match: their comparisons are not
     /// tested.
     pub unmatched: Vec<String>,
+    /// The fewest distinct shifts the null may keep: `speed_match_min_distinct`,
+    /// or the shuffles if fewer.
+    pub min_distinct: u32,
+    /// Fewer distinct shifts than `min_distinct` were kept: no comparison is
+    /// tested.
+    pub too_few_shifts: bool,
 }
 
 impl AurocResult {
@@ -240,6 +247,8 @@ impl AurocResult {
                 "balance_mean": m.balance_mean,
                 "matched": m.matched,
                 "unmatched": m.unmatched,
+                "min_distinct": m.min_distinct,
+                "too_few_shifts": m.too_few_shifts,
             })
             .to_string(),
         }
@@ -471,7 +480,7 @@ pub fn analyze(
     };
     // A comparison of a behavior the null could not match is not tested.
     for (d, &c) in defined.iter_mut().zip(comparisons) {
-        *d &= !comparison_unmatched(c, &null.unmatched);
+        *d &= !null.untested(c);
     }
     let stat = AurocStatistic::new(&activity, input.n_cells, grouped, defined.clone());
     let r = run(
@@ -534,7 +543,7 @@ pub fn analyze(
             plan_hash: null.hash,
             speed_ks: ks[j],
             speed_confound_warn: ks[j].is_some_and(|d| d > a.speed_confound_ks),
-            speed_unmatched: comparison_unmatched(comparisons[j], &null.unmatched),
+            speed_unmatched: null.untested(comparisons[j]),
         });
     }
     Ok(AurocResult {
@@ -564,6 +573,14 @@ struct NullPlan {
     speed_match: Option<SpeedMatch>,
     /// States the speed-matched null could not match.
     unmatched: Vec<usize>,
+}
+
+impl NullPlan {
+    /// Whether comparison `c` is left untested by the speed-matched null.
+    fn untested(&self, c: Comparison) -> bool {
+        self.speed_match.as_ref().is_some_and(|m| m.too_few_shifts)
+            || comparison_unmatched(c, &self.unmatched)
+    }
 }
 
 /// The speed-matched plan. Each state with at least
@@ -622,6 +639,7 @@ fn speed_matched_plan(
     )
     .map_err(AurocError::Plan)?;
     let unmatched: Vec<usize> = plan.unmatched.iter().map(|&g| ids[g]).collect();
+    let min_distinct = a.speed_match_min_distinct.min(spec.n_shuffles);
     let name = |s: &usize| {
         names
             .get(*s)
@@ -640,6 +658,8 @@ fn speed_matched_plan(
             .map(name)
             .collect(),
         unmatched: unmatched.iter().map(name).collect(),
+        min_distinct,
+        too_few_shifts: plan.n_distinct < min_distinct,
     };
     Ok(NullPlan {
         hash: plan.hash(),

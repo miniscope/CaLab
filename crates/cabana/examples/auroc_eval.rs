@@ -23,7 +23,7 @@
 //! `seed<N>` another null seed, `z<S>` a fixed smallest shift of S seconds
 //! (the default is the autocorrelation rule), `m<T>` the speed-matched null
 //! with a mean-difference tolerance of T, `k<T>` the same with a KS-distance
-//! tolerance of T. Every other setting is the default. A comparison the
+//! tolerance of T, `d<N>` its fewest distinct shifts. Every other setting is the default. A comparison the
 //! speed-matched null could not match has `NaN` p-values (not tested).
 
 use std::io::Write;
@@ -171,6 +171,8 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
             p.auroc.null = AurocNull::SpeedMatched;
             p.auroc.speed_balance = SpeedBalance::Mean;
             p.auroc.speed_balance_tolerance = num(v)?;
+        } else if let Some(v) = tok.strip_prefix('d') {
+            p.auroc.speed_match_min_distinct = v.parse().map_err(|e| format!("{variant}: {e}"))?;
         } else if let Some(v) = tok.strip_prefix('k') {
             p.auroc.null = AurocNull::SpeedMatched;
             p.auroc.speed_balance = SpeedBalance::Ks;
