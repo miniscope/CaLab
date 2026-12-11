@@ -325,9 +325,11 @@ export class FinalSettleDriver {
     const init = this.r.init;
     const rp = init ? runParams(init.params) : null;
     const engine = rp?.engine.settle ?? null;
+    const spread = init?.settleSpread === true;
     const plan = truncatePlan(
       settlePlan(recording, engine?.final_max_frames ?? 0),
       init?.settleFraction ?? 1,
+      spread,
     );
     // The window engine on factors only (a `?factors=file` run that reads the file feeds frames).
     const windows =
@@ -336,6 +338,7 @@ export class FinalSettleDriver {
             this.r.factorWindows.filter((w) => w.start < recording),
             engine.final_max_frames,
             init?.settleFraction ?? 1,
+            spread,
           )
         : null;
     const feed = new SettleFeed(

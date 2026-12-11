@@ -912,6 +912,7 @@ export function createPipelineStore(
             factorSettle: runPlan.factorSettle,
             factorFile: runPlan.factorFile,
             settleFraction: FINAL_SETTLE_LEVELS[finalSettleLevelSig()].fraction,
+            ...(FINAL_SETTLE_LEVELS[finalSettleLevelSig()].spread ? { settleSpread: true } : {}),
             // The Discover visit rate's schedule sets the cap and the target (recordings and live
             // streams alike); `?debug&visitrate=off` sends none.
             ...(discover() && !applyRun && visitRateCap(untrack(pace.visitRateSetting)) > 0
