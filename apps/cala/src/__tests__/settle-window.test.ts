@@ -281,6 +281,15 @@ describe('windowPlan', () => {
     expect(windowPlan(windows, 400, 0.5).map((w) => w.index)).toEqual([0, 2]);
     expect(windowPlan(windows, 1000, 0)).toEqual([]);
   });
+
+  it("with spread, keeps the level's share of the windows spread evenly over the plan", () => {
+    expect(windowPlan(windows, 1000, 0.6, true).map((w) => w.index)).toEqual([0, 1, 3, 5, 6, 8]);
+    // Under the cap: the spread is over the capped plan's windows (0, 2, 5, 7).
+    expect(windowPlan(windows, 400, 0.5, true).map((w) => w.index)).toEqual([0, 5]);
+    expect(windowPlan(windows, 1000, 0.01, true).map((w) => w.index)).toEqual([0]);
+    expect(windowPlan(windows, 1000, 0, true)).toEqual([]);
+    expect(windowPlan(windows, 1000, 1, true)).toEqual(windows);
+  });
 });
 
 describe('lookbackTimeoutMs', () => {

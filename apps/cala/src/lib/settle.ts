@@ -334,21 +334,33 @@ export function settlePoolSize(cores: number | undefined, override?: number | nu
 // ---- Final-settle levels (a stop point of the settle pass) ----
 
 /**
- * How much of the final settle pass is read (tools/cala-eval/results/
- * 2026-11-22-settledness.md, answer 5): fixed in-order stop points, because no
- * adaptive rule beat them. Thorough is the whole pass and the default.
+ * How much of the final settle pass is read: a fixed share of the plan, because no adaptive
+ * rule beat fixed stop points (tools/cala-eval/results/2026-11-22-settledness.md, answer 5).
+ * `spread`: the share is taken evenly over the plan, so it reaches the end of the recording and
+ * every session of a Joint run; otherwise it is the first part of the plan in order. Quick reads
+ * spread, which keeps late-born cells better than its in-order cut at the same cost
+ * (tools/cala-eval/results/2026-12-10-final-settle-cap.md). Thorough is the whole pass and
+ * the default. The plan itself reads at most `settle.final.max_s` of the recording (15 min by
+ * default), spread evenly over it.
  */
 export const FINAL_SETTLE_LEVELS = {
-  thorough: { label: 'Thorough', fraction: 1, help: 'The full pass (default).' },
+  thorough: {
+    label: 'Thorough',
+    fraction: 1,
+    spread: false,
+    help: 'The full pass (default): up to 15 min of the recording, spread evenly over it.',
+  },
   standard: {
     label: 'Standard',
     fraction: 0.87,
+    spread: false,
     help: 'Stops after 87 % of the pass: about an eighth of the final settle saved, nearly the same footprints.',
   },
   quick: {
     label: 'Quick',
     fraction: 0.6,
-    help: 'Stops after 60 % of the pass: about 40 % faster Final settle; slightly rougher edges, late-born cells and a few unfilled bites.',
+    spread: true,
+    help: 'Reads 60 % of the pass, spread evenly over the recording: about 40 % faster Final settle; slightly rougher edges and a few unfilled bites.',
   },
 } as const;
 
@@ -367,10 +379,18 @@ export function finalSettleLevel(v: unknown): FinalSettleLevel {
 
 /**
  * The first `fraction` of a plan's frames, in plan order (the last run cut
- * short). A fraction of 1 or more (or not a number) returns the plan itself.
+ * short); with `spread`, that share in whole `block`-frame blocks spread evenly
+ * over the plan (`spreadPlan`). A fraction of 1 or more (or not a number)
+ * returns the plan itself.
  */
-export function truncatePlan(runs: readonly FrameRun[], fraction: number): readonly FrameRun[] {
+export function truncatePlan(
+  runs: readonly FrameRun[],
+  fraction: number,
+  spread = false,
+  block: number = SETTLE.block,
+): readonly FrameRun[] {
   if (!(fraction < 1)) return runs;
+  if (spread) return spreadPlan(runs, fraction, block);
   const want = Math.round(planFrames(runs) * Math.max(0, fraction));
   const out: FrameRun[] = [];
   let left = want;
@@ -379,6 +399,32 @@ export function truncatePlan(runs: readonly FrameRun[], fraction: number): reado
     const n = Math.min(left, r.end - r.start);
     out.push({ start: r.start, end: r.start + n });
     left -= n;
+  }
+  return out;
+}
+
+/**
+ * `round(fraction x blocks)` of a plan's `block`-frame blocks (each run cut into blocks, the
+ * last one of a run short), spread evenly over the plan in order, adjacent blocks merged. At
+ * least one block when `fraction` is above 0; none at 0 or below.
+ */
+export function spreadPlan(
+  runs: readonly FrameRun[],
+  fraction: number,
+  block: number = SETTLE.block,
+): FrameRun[] {
+  const blocks: FrameRun[] = [];
+  for (const r of runs)
+    for (let s = r.start; s < r.end; s += block)
+      blocks.push({ start: s, end: Math.min(r.end, s + block) });
+  if (!(fraction > 0) || blocks.length === 0) return [];
+  const want = Math.max(1, Math.min(blocks.length, Math.round(blocks.length * fraction)));
+  const out: FrameRun[] = [];
+  for (let j = 0; j < want; j++) {
+    const b = blocks[Math.floor((j * blocks.length) / want)];
+    const last = out.at(-1);
+    if (last && last.end === b.start) last.end = b.end;
+    else out.push({ ...b });
   }
   return out;
 }
@@ -397,12 +443,15 @@ export interface SettleWindow {
  * frames); else `floor(cap / w)` windows, `w` the largest window, spread evenly over the
  * recording as `settlePlan` spreads its blocks. So the plan never feeds more than the cap, and at
  * most one window's frames fewer. A level (`fraction` below 1) keeps the windows that start
- * before that share of the plan's frames, so it ends at the window holding the share's last frame.
+ * before that share of the plan's frames, so it ends at the window holding the share's last frame;
+ * with `spread`, it keeps `round(fraction x windows)` of the plan's windows (at least one above 0)
+ * spread evenly over the plan instead.
  */
 export function windowPlan<W extends SettleWindow>(
   windows: readonly W[],
   cap: number,
   fraction = 1,
+  spread = false,
 ): W[] {
   const sorted = [...windows].sort((a, b) => a.start - b.start);
   const total = sorted.reduce((n, w) => n + w.frames, 0);
@@ -414,6 +463,13 @@ export function windowPlan<W extends SettleWindow>(
     for (let j = 0; j < want; j++) plan.push(sorted[Math.floor((j * sorted.length) / want)]);
   }
   if (!(fraction < 1)) return plan;
+  if (spread) {
+    if (!(fraction > 0) || plan.length === 0) return [];
+    const want = Math.max(1, Math.min(plan.length, Math.round(plan.length * fraction)));
+    const kept: W[] = [];
+    for (let j = 0; j < want; j++) kept.push(plan[Math.floor((j * plan.length) / want)]);
+    return kept;
+  }
   const keep = Math.round(plan.reduce((n, w) => n + w.frames, 0) * Math.max(0, fraction));
   const out: W[] = [];
   let before = 0;

@@ -7,6 +7,8 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Changed
 
+- Cala: **the Quick Final settle reads across the whole recording.** Quick still reads 60 % of the Final settle's pass, now spread evenly over it instead of the first 60 % in order, so it reaches the end of a long recording and every session of a Joint run (in order, it never read the fourth session of a 4-session Joint run). On 30,000-frame sims it keeps late-born cells better (footprint r +0.004) at the same cost. The Final settle keeps its cap: at most 15 min of the recording (`settle.final.max_s`), spread evenly over it; settling the whole run instead gained nothing and took 1.6–2.7× as long. Standard and Thorough are unchanged. Results note: `tools/cala-eval/results/2026-12-10-final-settle-cap.md`.
+
 - Storage: narrowed the accepted share file types — dropped `.pdf`, `.yaml`, `.abf`, `.rhd` and `.smr` from the "other" kind. They have no calcium-imaging use and carried parser-exploit or (for `.rhd`/`.smr`) unvalidated-content risk; every accepted type now has a content-sniff rule. See `docs/share-downstream-safe-handling.md` for how a share's bytes should be opened.
 
 ### Fixed
