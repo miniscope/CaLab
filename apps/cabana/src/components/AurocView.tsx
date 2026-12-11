@@ -4,7 +4,13 @@ import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile } from '@calab/ui';
 import { OKABE_ITO } from '@calab/ui/palette';
 import { correctionText, shiftRows } from '../lib/run-file.ts';
-import { aurocCsv, aurocNpz, type AurocResults, type SpeedMatch } from '../lib/auroc-results.ts';
+import {
+  aurocCsv,
+  aurocNpz,
+  type AurocResults,
+  type BoutShuffle,
+  type SpeedMatch,
+} from '../lib/auroc-results.ts';
 import {
   addPair,
   aurocCell,
@@ -453,6 +459,25 @@ export function speedMatchRows(m: SpeedMatch | null, nShuffles: number): [string
   return rows;
 }
 
+/** The detail rows of the bout shuffle: none under the shift nulls. */
+export function boutShuffleRows(b: BoutShuffle | null, nShuffles: number): [string, string][] {
+  if (!b) return [];
+  const rows: [string, string][] = [
+    ['Null', 'Bout shuffle'],
+    [
+      'Bouts moved',
+      b.n_fixed > 0 ? `${b.n_moved}, ${b.n_fixed} left in place (mostly unscored)` : `${b.n_moved}`,
+    ],
+    ['Gap between moved bouts', `${b.gap_samples} samples`],
+  ];
+  if (b.n_overlapped > 0)
+    rows.push([
+      'Overlapping bouts',
+      `${b.n_overlapped} of ${nShuffles} surrogates placed a bout over another: the scored frames are crowded with bouts`,
+    ]);
+  return rows;
+}
+
 /** Record rows, with the smallest shift in seconds. */
 export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
   const rec = () => props.run.record;
@@ -472,6 +497,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
     ['Analysis id', String(rec().analysis_id)],
     ...shiftRows(rec(), `${rec().min_shift_samples} samples`),
     ...speedMatchRows(rec().speed_match, rec().n_shuffles),
+    ...boutShuffleRows(rec().bout_shuffle, rec().n_shuffles),
     ['Correction', correctionText(prm().auroc.correction)],
     ['States', statesText(rec().states)],
     [

@@ -866,6 +866,7 @@ def analyze_auroc_session(
         "min_shift_s": res.min_shift_s,
         "min_shift_note": res.min_shift_note,
         "speed_match": res.speed_match,
+        "bout_shuffle": res.bout_shuffle,
         "comparisons": [
             {
                 "name": c.name,

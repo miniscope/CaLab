@@ -143,6 +143,9 @@ class AurocResult:
     #: What the speed-matched null kept (``acceptance_rate``, ``n_candidates``, ``n_distinct``,
     #: ``balance_max``, ``balance_mean``, ``matched``, ``unmatched``); ``None`` under the circular shift.
     speed_match: dict[str, Any] | None
+    #: What the bout shuffle did (``n_moved``, ``n_fixed``, ``gap_samples``, ``n_overlapped``);
+    #: ``None`` under the shift nulls.
+    bout_shuffle: dict[str, Any] | None
     #: In the order ``auroc.each_vs_rest`` then ``auroc.pairs`` ask for them.
     comparisons: list[AurocComparison]
 
@@ -204,5 +207,6 @@ def auroc(
         min_shift_s=r.min_shift_s,
         min_shift_note=r.min_shift_note,
         speed_match=json.loads(r.speed_match_json),
+        bout_shuffle=json.loads(r.bout_shuffle_json),
         comparisons=comparisons,
     )
