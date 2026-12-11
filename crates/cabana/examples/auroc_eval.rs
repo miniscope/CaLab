@@ -21,13 +21,15 @@
 //! auROC with bands of W cm/s, `b<S>` a time bin of S
 //! seconds with mixed bins left out, `bm<S>` the same by majority,
 //! `seed<N>` another null seed, `z<S>` a fixed smallest shift of S seconds
-//! (the default is the autocorrelation rule). Every other setting is the
-//! default.
+//! (the default is the autocorrelation rule), `m<T>` the speed-matched null
+//! with a mean-difference tolerance of T, `k<T>` the same with a KS-distance
+//! tolerance of T. Every other setting is the default. A comparison the
+//! speed-matched null could not match has `NaN` p-values (not tested).
 
 use std::io::Write;
 
 use calab_cabana::auroc::{analyze, AurocInput, AUROC_ANALYSIS_ID};
-use calab_cabana::params::auroc::MixedBinsPolicy;
+use calab_cabana::params::auroc::{AurocNull, MixedBinsPolicy, SpeedBalance};
 use calab_cabana::params::{CabanaParams, MinShiftRule};
 use calab_cabana::shuffle::Control;
 use calab_cabana::sim_states::{simulate_states, StateCellGroup, StateSimSpec};
@@ -165,6 +167,14 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
             p.auroc.mixed_bins = MixedBinsPolicy::Majority;
         } else if let Some(v) = tok.strip_prefix('b') {
             p.auroc.time_bin_s = num(v)?;
+        } else if let Some(v) = tok.strip_prefix('m') {
+            p.auroc.null = AurocNull::SpeedMatched;
+            p.auroc.speed_balance = SpeedBalance::Mean;
+            p.auroc.speed_balance_tolerance = num(v)?;
+        } else if let Some(v) = tok.strip_prefix('k') {
+            p.auroc.null = AurocNull::SpeedMatched;
+            p.auroc.speed_balance = SpeedBalance::Ks;
+            p.auroc.speed_balance_tolerance = num(v)?;
         } else if let Some(v) = tok.strip_prefix('s') {
             p.auroc.speed_strata = true;
             p.auroc.speed_stratum_cm_s = num(v)?;
