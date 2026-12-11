@@ -11,6 +11,7 @@ export {
   indeca_estimate_kernel,
   indeca_estimate_kernel_valid,
   indeca_fit_biexponential,
+  indeca_trace_kernel,
   seed_trace,
   overview_cell,
   simulate_traces,

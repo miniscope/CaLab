@@ -388,6 +388,53 @@ pub fn indeca_fit_biexponential(
     to_js(F, &result)
 }
 
+/// Kernel of one recording read from its traces alone, without counts
+/// (`trace_kernel::estimate_trace_kernel`). `traces` holds `n_cells` rows of equal
+/// length, row-major, at frame rate `fs`.
+///
+/// Returns `{ kernel: [tau_rise, tau_decay] | null, arc: [r0, d0, r1, d1, ...],
+/// onset: number[], onset_cut, brackets }`. `kernel` is null and `arc` empty when
+/// the traces give no estimate. `arc` is the curve of (rise, decay) pairs at which
+/// the decay statistic changes sign, `onset` the onset statistic at each of its
+/// points, and `brackets` whether the decay statistic changes sign inside the
+/// search window.
+///
+/// Throws when `n_cells` is 0, `fs <= 0` or not finite, or `traces.len()` is not a
+/// multiple of `n_cells`.
+#[wasm_bindgen]
+pub fn indeca_trace_kernel(traces: &[f32], n_cells: usize, fs: f64) -> Result<JsValue, JsError> {
+    const F: &str = "indeca_trace_kernel";
+    if n_cells == 0 || traces.len() % n_cells != 0 {
+        return Err(JsError::new(&format!(
+            "{F}: traces must hold n_cells rows of equal length"
+        )));
+    }
+    if !fs.is_finite() || fs <= 0.0 {
+        return Err(JsError::new(&format!(
+            "{F}: fs must be finite and positive"
+        )));
+    }
+    #[derive(serde::Serialize)]
+    struct Out {
+        kernel: Option<[f64; 2]>,
+        arc: Vec<f64>,
+        onset: Vec<f64>,
+        onset_cut: usize,
+        brackets: bool,
+    }
+    let r = crate::trace_kernel::estimate_trace_kernel(traces, n_cells, fs);
+    to_js(
+        F,
+        &Out {
+            kernel: r.kernel.map(|(a, b)| [a, b]),
+            arc: r.arc.iter().flat_map(|&(a, b)| [a, b]).collect(),
+            onset: r.onset,
+            onset_cut: r.onset_cut,
+            brackets: r.brackets,
+        },
+    )
+}
+
 /// Run peak-seeded spike detection on a single trace.
 ///
 /// Returns a JsValue containing the serialized SeedTraceResult:

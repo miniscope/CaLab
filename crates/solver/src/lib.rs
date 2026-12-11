@@ -17,6 +17,7 @@ pub(crate) mod peak_seed;
 pub(crate) mod simulate;
 pub(crate) mod snr;
 pub(crate) mod threshold;
+pub mod trace_kernel;
 pub(crate) mod validate;
 
 pub use validate::SolverError;
