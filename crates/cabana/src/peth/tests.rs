@@ -198,6 +198,40 @@ fn planted_excited_and_inhibited_cells_are_found_with_their_latency() {
 }
 
 #[test]
+fn the_difference_statistic_tests_the_response_itself() {
+    let sim = simulate_events(&EventSimSpec {
+        seed: 2,
+        duration_s: 600.0,
+        regime: Regime::Poisson,
+        base_rate_hz: 3.0,
+        base_rate_log_sd: 0.0,
+        // Four responding cells and four untuned ones, whose p-values differ
+        // between the two statistics.
+        groups: [4.0, 0.0]
+            .map(|gain| ResponseGroup {
+                n: 4,
+                gain,
+                latency_s: 0.5,
+                duration_s: 1.5,
+            })
+            .to_vec(),
+        activity: ActivityKind::Calcium {
+            decay_s: 0.6,
+            noise_sd: 0.2,
+        },
+        ..EventSimSpec::default()
+    });
+    let mut p = params();
+    let t = go(&sim.activity, sim.n_cells, &sim.neural_t, &sim.events_s, &p);
+    p.peth.statistic = crate::params::peth::PethStatistic::Difference;
+    let d = go(&sim.activity, sim.n_cells, &sim.neural_t, &sim.events_s, &p);
+    // Same values reported, the same shifts; only the tested value changes.
+    assert_eq!((&t.response, &t.response_t), (&d.response, &d.response_t));
+    assert!((0..4).all(|c| d.responsive[c] && d.response[c] > 0.0));
+    assert_ne!(t.response_p, d.response_p);
+}
+
+#[test]
 fn the_event_plan_keeps_the_events_the_analysis_keeps() {
     let n = 3000;
     let t = times(n, 10.0);

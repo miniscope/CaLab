@@ -100,6 +100,12 @@ pub struct Peth {
         extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub min_gap_s: f64,
+    /// The value tested against the shift null for each cell.
+    #[schemars(
+        title = "Tested statistic",
+        extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub statistic: PethStatistic,
     /// The correction of the response p-values across cells. A PETH run
     /// tests one behavior, so there is no family within a cell; the CaBaNA
     /// framework uses none.
@@ -126,6 +132,7 @@ impl Default for Peth {
             latency_hold_s: 0.2,
             min_epoch_s: 1.5,
             min_gap_s: 1.0,
+            statistic: PethStatistic::Studentised,
             correction: super::Correction::None,
         }
     }
@@ -144,6 +151,21 @@ pub enum Direction {
     /// Activity falls after the event.
     #[schemars(title = "Inhibited")]
     Inhibited,
+}
+
+/// The value the PETH tests against the shift null.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PethStatistic {
+    /// The mean over events of response minus baseline, over its standard
+    /// error across events: consistent responses count more than a few large
+    /// ones.
+    #[schemars(title = "Response over its standard error")]
+    Studentised,
+    /// The mean over events of response minus baseline, in activity units:
+    /// the CaBaNA framework's default, for comparison with older results.
+    #[schemars(title = "Response minus baseline")]
+    Difference,
 }
 
 /// What happens to events whose windows overlap.

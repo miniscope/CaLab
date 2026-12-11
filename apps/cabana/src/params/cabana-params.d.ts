@@ -497,6 +497,10 @@ export interface Peth {
    */
   min_gap_s: number;
   /**
+   * The value tested against the shift null for each cell.
+   */
+  statistic: PethStatistic;
+  /**
    * The correction of the response p-values across cells. A PETH run tests one behavior, so there is no family within a cell; the CaBaNA framework uses none.
    */
   correction: Correction;
@@ -511,3 +515,8 @@ export type Direction = 'two' | 'excited' | 'inhibited';
  * What happens to events whose windows overlap.
  */
 export type Overlap = 'drop' | 'keep';
+
+/**
+ * The value the PETH tests against the shift null.
+ */
+export type PethStatistic = 'studentised' | 'difference';

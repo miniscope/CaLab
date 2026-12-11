@@ -813,8 +813,9 @@ pub struct PethResult {
     /// Response per cell, activity units: the mean over events of
     /// (response-window mean − baseline-window mean).
     pub response: Vec<f64>,
-    /// The tested statistic per cell: the response over its standard error
-    /// across events ([`STAT_STUDENT`]).
+    /// The response over its standard error across events per cell
+    /// ([`STAT_STUDENT`]): the tested statistic unless `peth.statistic` is
+    /// `difference`, which tests `response`.
     pub response_t: Vec<f64>,
     /// Its p-value per cell (tail from the direction).
     pub response_p: Vec<f64>,
@@ -1110,6 +1111,10 @@ pub fn analyze(
     out.plan_hash = plan.hash();
     let stat = PethStatistic::new(input.activity, n_cells, sel.frames, geom)?;
     let tail = tail_of(p.direction);
+    let tested = match p.statistic {
+        crate::params::peth::PethStatistic::Studentised => STAT_STUDENT,
+        crate::params::peth::PethStatistic::Difference => STAT_RESPONSE,
+    };
     let n_sur = plan.shifts.len();
     let total = (n_cells as u64 * n_sur as u64).min(u64::from(u32::MAX)) as u32;
     let mut parts = Vec::with_capacity(n_cells);
@@ -1160,18 +1165,18 @@ pub fn analyze(
         out.response_null_mean[c] = m;
         out.response_null_sd[c] = s;
         out.response[c] = r.observed[STAT_RESPONSE];
+        out.response_t[c] = r.observed[STAT_STUDENT];
         // The tested statistic's counts, for the p-value of each cell.
         parts.push(ShuffleRun {
             cells: c..c + 1,
             surrogates: r.surrogates.clone(),
             n_stats: 1,
-            observed: vec![r.observed[STAT_STUDENT]],
-            counts: vec![r.counts[STAT_STUDENT]],
+            observed: vec![r.observed[tested]],
+            counts: vec![r.counts[tested]],
             null: None,
         });
     }
     let all = ShuffleRun::concat_cells(parts).map_err(|e| PethError::Input(e.to_string()))?;
-    out.response_t = all.observed_of(0);
     out.response_p = all.p_values(0, tail);
     out.response_p_adj = p.correction.across_cells(&out.response_p);
     out.responsive = out.response_p_adj.iter().map(|&q| q < alpha).collect();

@@ -126,6 +126,7 @@
         "latency_hold_s": 0.2,
         "min_epoch_s": 1.5,
         "min_gap_s": 1.0,
+        "statistic": "studentised",
         "correction": "none"
       }
     }
@@ -1131,6 +1132,15 @@
           "x-level": "advanced",
           "x-changes-test": true
         },
+        "statistic": {
+          "$ref": "#/$defs/PethStatistic",
+          "title": "Tested statistic",
+          "description": "The value tested against the shift null for each cell.",
+          "default": "studentised",
+          "x-unit": "none",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
         "correction": {
           "$ref": "#/$defs/Correction",
           "title": "Correction",
@@ -1182,6 +1192,23 @@
         }
       ],
       "description": "What happens to events whose windows overlap."
+    },
+    "PethStatistic": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "studentised",
+          "title": "Response over its standard error",
+          "description": "The mean over events of response minus baseline, over its standard error across events: consistent responses count more than a few large ones."
+        },
+        {
+          "type": "string",
+          "const": "difference",
+          "title": "Response minus baseline",
+          "description": "The mean over events of response minus baseline, in activity units: the CaBaNA framework's default, for comparison with older results."
+        }
+      ],
+      "description": "The value the PETH tests against the shift null."
     }
   },
   "x-params-version": 1
