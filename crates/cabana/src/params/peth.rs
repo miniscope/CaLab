@@ -91,6 +91,15 @@ pub struct Peth {
         extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub min_epoch_s: f64,
+    /// Epochs that start less than this after the previous epoch of the same
+    /// behaviour ended give no event, so each event follows a quiet period;
+    /// 0 keeps them. Marker events are not filtered.
+    #[schemars(
+        title = "Shortest gap before an epoch",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub min_gap_s: f64,
     /// The correction of the response p-values across cells. A PETH run
     /// tests one behavior, so there is no family within a cell; the CaBaNA
     /// framework uses none.
@@ -116,6 +125,7 @@ impl Default for Peth {
             overlap: Overlap::Drop,
             latency_hold_s: 0.2,
             min_epoch_s: 1.5,
+            min_gap_s: 1.0,
             correction: super::Correction::None,
         }
     }
@@ -172,6 +182,7 @@ impl Peth {
             ("bin_s", self.bin_s),
             ("latency_hold_s", self.latency_hold_s),
             ("min_epoch_s", self.min_epoch_s),
+            ("min_gap_s", self.min_gap_s),
         ];
         for (name, v) in finite {
             if !v.is_finite() {
@@ -183,6 +194,7 @@ impl Peth {
             ("post_s", self.post_s),
             ("latency_hold_s", self.latency_hold_s),
             ("min_epoch_s", self.min_epoch_s),
+            ("min_gap_s", self.min_gap_s),
         ] {
             if v < 0.0 {
                 return Err(format!("peth.{name}: must be at least 0"));

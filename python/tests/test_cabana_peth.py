@@ -45,13 +45,13 @@ def events_of(c: dict, sim) -> tuple[np.ndarray, int]:
     if ev["kind"] == "epochs":
         starts = sim.events_s
         stops = starts + np.where(np.arange(starts.size) % 2 == 0, ev["long_s"], ev["short_s"])
-        return cabana.epoch_events(starts, stops, edge, min_epoch)
+        return cabana.epoch_events(starts, stops, edge, min_epoch)[:2]
     if ev["kind"] == "periodic":
         return first_period_times(ev), 0
     on = np.zeros(sim.neural_t.size, dtype=np.uint8)
     for a, n in c["out"]["label_runs"]:
         on[a : a + n] = 1
-    return cabana.label_events(on, sim.neural_t, edge, min_epoch)
+    return cabana.label_events(on, sim.neural_t, edge, min_epoch)[:2]
 
 
 @pytest.mark.parametrize("c", CASES, ids=[c["name"] for c in CASES])

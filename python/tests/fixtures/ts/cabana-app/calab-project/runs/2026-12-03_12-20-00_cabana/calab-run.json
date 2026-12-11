@@ -131,6 +131,7 @@
         "overlap": "drop",
         "latency_hold_s": 0.2,
         "min_epoch_s": 0,
+        "min_gap_s": 1,
         "correction": "none"
       }
     },
@@ -227,6 +228,7 @@
         "overlap": "drop",
         "latency_hold_s": 0.2,
         "min_epoch_s": 0,
+        "min_gap_s": 1,
         "correction": "none"
       }
     },
@@ -269,10 +271,10 @@
       "set": "zone_annotations",
       "value": "center"
     },
-    "n_events_given": 8,
+    "n_events_given": 7,
     "n_outside": 0,
     "n_edge": 1,
-    "n_overlap": 1,
+    "n_overlap": 0,
     "n_short": 0,
     "n_events": 6,
     "enough_events": true,

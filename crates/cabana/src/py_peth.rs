@@ -34,8 +34,9 @@ fn peth_analysis_id() -> u32 {
     PETH_ANALYSIS_ID
 }
 
-/// Onsets (`edge` 0) or offsets (1) of epochs `[start, stop)` s, and the
-/// number of epochs shorter than `min_epoch_s`.
+/// Onsets (`edge` 0) or offsets (1) of epochs `[start, stop)` s, the number
+/// of epochs shorter than `min_epoch_s`, and the number that start less than
+/// `min_gap_s` after the previous one ended.
 #[pyfunction]
 fn peth_epoch_events<'py>(
     py: Python<'py>,
@@ -43,20 +44,23 @@ fn peth_epoch_events<'py>(
     stops_s: PyReadonlyArray1<'_, f64>,
     edge: u32,
     min_epoch_s: f64,
-) -> PyResult<(Bound<'py, PyArray1<f64>>, u32)> {
+    min_gap_s: f64,
+) -> PyResult<(Bound<'py, PyArray1<f64>>, u32, u32)> {
     const F: &str = "peth_epoch_events";
-    let (t, n) = epoch_events(
+    let f = epoch_events(
         slice(F, "starts_s", &starts_s)?,
         slice(F, "stops_s", &stops_s)?,
         edge_of(F, edge)?,
         min_epoch_s,
+        min_gap_s,
     )
     .map_err(|e| value_err(F, e))?;
-    Ok((PyArray1::from_vec(py, t), n))
+    Ok((PyArray1::from_vec(py, f.times_s), f.n_short, f.n_close))
 }
 
 /// Onsets (`edge` 0) or offsets (1) of the runs of a per-frame label on the
-/// neural frames, and the number of runs shorter than `min_epoch_s`.
+/// neural frames, the number of runs shorter than `min_epoch_s`, and the
+/// number that start less than `min_gap_s` after the previous one ended.
 #[pyfunction]
 fn peth_label_events<'py>(
     py: Python<'py>,
@@ -64,16 +68,18 @@ fn peth_label_events<'py>(
     neural_t: PyReadonlyArray1<'_, f64>,
     edge: u32,
     min_epoch_s: f64,
-) -> PyResult<(Bound<'py, PyArray1<f64>>, u32)> {
+    min_gap_s: f64,
+) -> PyResult<(Bound<'py, PyArray1<f64>>, u32, u32)> {
     const F: &str = "peth_label_events";
-    let (t, n) = label_events(
+    let f = label_events(
         slice(F, "on", &on)?,
         slice(F, "neural_t", &neural_t)?,
         edge_of(F, edge)?,
         min_epoch_s,
+        min_gap_s,
     )
     .map_err(|e| value_err(F, e))?;
-    Ok((PyArray1::from_vec(py, t), n))
+    Ok((PyArray1::from_vec(py, f.times_s), f.n_short, f.n_close))
 }
 
 /// Camera-clock times (s) on the neural clock, through the `preprocess.clock`

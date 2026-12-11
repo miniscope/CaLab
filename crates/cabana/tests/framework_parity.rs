@@ -11,6 +11,7 @@ use calab_cabana::kernels::ratemap::OccupancyMap;
 use calab_cabana::kernels::smooth::Kernel;
 use calab_cabana::nullplan::timescale::{autocorrelation_time, neural_time, state_time};
 use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
+use calab_cabana::peth::{label_events, Edge};
 use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_FIELDS, STAT_STABILITY};
 use calab_cabana::shuffle::ShiftStatistic;
 use calab_cabana::smoothing::{heldout_scores, CANDIDATES_BINS};
@@ -45,10 +46,7 @@ fn assert_close(what: &str, got: &[f64], want: &[f64]) {
 }
 
 /// Framework defaults the port does not have yet, with where they are due.
-const PENDING: [&str; 1] = [
-    // Minimum spacing of PETH bouts: the event selection of gap 13, a later PR.
-    "peth.min_gap_s",
-];
+const PENDING: [&str; 0] = [];
 
 #[test]
 fn defaults_match_the_framework() {
@@ -392,6 +390,32 @@ fn field_ratio_reproduces_the_framework() {
             &format!("field ratio, sigma {sigma} bins"),
             &got,
             &floats(want),
+        );
+    }
+}
+
+/// Onsets of label runs under the shortest-epoch and gap rules, as frames.
+#[test]
+fn event_onsets_reproduce_the_framework() {
+    let f = fixture();
+    for c in f["event_onsets"].as_array().unwrap() {
+        let fs = c["fs_hz"].as_f64().unwrap();
+        let on: Vec<u8> = ints(&c["on"]).iter().map(|&v| v as u8).collect();
+        let t: Vec<f64> = (0..on.len()).map(|i| i as f64 / fs).collect();
+        let (min_epoch_s, min_gap_s) = (
+            c["min_epoch_s"].as_f64().unwrap(),
+            c["min_gap_s"].as_f64().unwrap(),
+        );
+        let found = label_events(&on, &t, Edge::Onset, min_epoch_s, min_gap_s).unwrap();
+        let frames: Vec<i64> = found
+            .times_s
+            .iter()
+            .map(|&s| (s * fs).round() as i64)
+            .collect();
+        assert_eq!(
+            frames,
+            ints(&c["onsets"]),
+            "min_epoch_s {min_epoch_s}, min_gap_s {min_gap_s}"
         );
     }
 }

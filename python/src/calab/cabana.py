@@ -247,33 +247,46 @@ class PethResult:
 
 
 def epoch_events(
-    starts_s: Any, stops_s: Any, edge: str = "onset", min_epoch_s: float = 0.0
-) -> tuple[F64, int]:
-    """Event times of epochs ``[start, stop)`` (s): their onsets or offsets.
+    starts_s: Any,
+    stops_s: Any,
+    edge: str = "onset",
+    min_epoch_s: float = 0.0,
+    min_gap_s: float = 0.0,
+) -> tuple[F64, int, int]:
+    """Event times of epochs ``[start, stop)`` (s), in any order: their onsets or offsets.
 
-    Returns the times and the number of epochs shorter than ``min_epoch_s`` (which give none).
+    An epoch gives none when it is shorter than ``min_epoch_s`` or starts less than
+    ``min_gap_s`` after an earlier epoch ended. Returns the times, in start order, and the
+    numbers of epochs dropped by each rule.
     """
-    t, n = _cabana.peth_epoch_events(
-        _f64(starts_s), _f64(stops_s), _EDGES[edge], float(min_epoch_s)
+    t, n_short, n_close = _cabana.peth_epoch_events(
+        _f64(starts_s), _f64(stops_s), _EDGES[edge], float(min_epoch_s), float(min_gap_s)
     )
-    return t, int(n)
+    return t, int(n_short), int(n_close)
 
 
 def label_events(
-    on: Any, neural_t: Any, edge: str = "onset", min_epoch_s: float = 0.0
-) -> tuple[F64, int]:
+    on: Any,
+    neural_t: Any,
+    edge: str = "onset",
+    min_epoch_s: float = 0.0,
+    min_gap_s: float = 0.0,
+) -> tuple[F64, int, int]:
     """Event times of the runs of a per-neural-frame label (1 = on): onsets or offsets.
 
     A run already on at the first frame has no onset, one still on at the last frame no offset.
-    Returns the times and the number of runs shorter than ``min_epoch_s``.
+    A run also gives none when it is shorter than ``min_epoch_s`` or starts less than
+    ``min_gap_s`` after the previous run ended. Returns the times and the numbers of runs
+    dropped by each rule.
     """
-    t, n = _cabana.peth_label_events(
+    t, n_short, n_close = _cabana.peth_label_events(
         np.ascontiguousarray(on, dtype=np.uint8).ravel(),
         _f64(neural_t),
         _EDGES[edge],
         float(min_epoch_s),
+        float(min_gap_s),
     )
-    return t, int(n)
+    return t, int(n_short), int(n_close)
 
 
 def camera_to_neural(times_s: Any, params: dict[str, Any] | None = None) -> F64:
@@ -893,14 +906,14 @@ def _event_times(session: SessionData, full: dict[str, Any], events: dict[str, A
         ms = _find_set(b.markers, name, "marker set")
         ev = [e for e in ms["events"] if value is None or e["label"] == value]
         return _to_neural(session, full, [e["time_s"] for e in ev], ms["clock"])
-    min_epoch = float(full["peth"]["min_epoch_s"])
+    min_epoch, min_gap = float(full["peth"]["min_epoch_s"]), float(full["peth"]["min_gap_s"])
     edge = "offset" if source.endswith("offsets") else "onset"
     if source in ("epoch_onsets", "epoch_offsets"):
         es = _find_set(b.epochs, name, "epoch set")
         bouts = [x for x in es["bouts"] if value is None or x["label"] == value]
         starts = _to_neural(session, full, [x["start_s"] for x in bouts], es["clock"])
         stops = _to_neural(session, full, [x["stop_s"] for x in bouts], es["clock"])
-        return epoch_events(starts, stops, edge, min_epoch)[0]
+        return epoch_events(starts, stops, edge, min_epoch, min_gap)[0]
     if source in ("label_onsets", "label_offsets"):
         if value is None:
             raise ValueError("Choose the label value whose runs give the events.")
@@ -914,7 +927,7 @@ def _event_times(session: SessionData, full: dict[str, Any], events: dict[str, A
             False,
             full,
         )
-        return label_events(st.member[0], session.frame_times_s, edge, min_epoch)[0]
+        return label_events(st.member[0], session.frame_times_s, edge, min_epoch, min_gap)[0]
     raise ValueError(f'Unknown event source "{source}".')
 
 

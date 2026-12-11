@@ -492,6 +492,11 @@ export interface Peth {
    */
   min_epoch_s: number;
   /**
+   * Epochs that start less than this after the previous epoch of the same behaviour ended give no event, so each event follows a quiet period; 0 keeps them. Marker events are not filtered.
+   * Unit: s.
+   */
+  min_gap_s: number;
+  /**
    * The correction of the response p-values across cells. A PETH run tests one behavior, so there is no family within a cell; the CaBaNA framework uses none.
    */
   correction: Correction;

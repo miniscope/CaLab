@@ -125,6 +125,7 @@
         "overlap": "drop",
         "latency_hold_s": 0.2,
         "min_epoch_s": 1.5,
+        "min_gap_s": 1.0,
         "correction": "none"
       }
     }
@@ -1115,6 +1116,17 @@
           "description": "Epochs shorter than this give no onset or offset event. Marker events are not filtered.",
           "minimum": 0.0,
           "default": 1.5,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_gap_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Shortest gap before an epoch",
+          "description": "Epochs that start less than this after the previous epoch of the same behaviour ended give no event, so each event follows a quiet period; 0 keeps them. Marker events are not filtered.",
+          "minimum": 0.0,
+          "default": 1.0,
           "x-unit": "s",
           "x-level": "advanced",
           "x-changes-test": true

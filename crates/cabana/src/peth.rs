@@ -192,51 +192,92 @@ pub enum Edge {
     Offset,
 }
 
-/// Event times of epochs `[start, stop)` (s): their starts or stops. Epochs
-/// shorter than `min_epoch_s` give no event and are counted (second value).
+/// The event times found in epochs or label runs, and how many gave none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FoundEvents {
+    /// Event times, s.
+    pub times_s: Vec<f64>,
+    /// Epochs or runs shorter than `min_epoch_s`.
+    pub n_short: u32,
+    /// Epochs or runs that start less than `min_gap_s` after the previous one
+    /// of the same behaviour ended (and are long enough).
+    pub n_close: u32,
+}
+
+/// Rounding allowance of the duration and gap comparisons, s (the CaBaNA
+/// framework's).
+const TIME_TOL_S: f64 = 1e-9;
+
+impl FoundEvents {
+    /// Keeps the edge `t` of an epoch lasting `dur` s that starts `gap` s after
+    /// the previous one ended (`None` for the first), or counts why not. The
+    /// two rules are the CaBaNA framework's (`event_onsets`): a bout counts
+    /// when it lasts at least `min_epoch_s` and starts at least `min_gap_s`
+    /// after the previous bout ended, kept or not.
+    fn offer(&mut self, t: f64, dur: f64, gap: Option<f64>, min_epoch_s: f64, min_gap_s: f64) {
+        if dur < min_epoch_s - TIME_TOL_S {
+            self.n_short += 1;
+        } else if min_gap_s > 0.0 && gap.is_some_and(|g| g < min_gap_s - TIME_TOL_S) {
+            self.n_close += 1;
+        } else {
+            self.times_s.push(t);
+        }
+    }
+}
+
+/// Event times of epochs `[start, stop)` (s), in any order: their starts or
+/// stops. An epoch gives no event when it is shorter than `min_epoch_s` or
+/// starts less than `min_gap_s` after an earlier epoch ended (overlapping
+/// epochs too); [`FoundEvents`] counts both. Events come in start order.
 pub fn epoch_events(
     starts_s: &[f64],
     stops_s: &[f64],
     edge: Edge,
     min_epoch_s: f64,
-) -> Result<(Vec<f64>, u32), PethError> {
+    min_gap_s: f64,
+) -> Result<FoundEvents, PethError> {
     if starts_s.len() != stops_s.len() {
         return Err(PethError::Input(
             "epochs need one stop per start".to_string(),
         ));
     }
-    let mut out = Vec::with_capacity(starts_s.len());
-    let mut n_short = 0u32;
     for (&a, &b) in starts_s.iter().zip(stops_s) {
         if !(a.is_finite() && b.is_finite() && b >= a) {
             return Err(PethError::Input(format!(
                 "the epoch [{a}, {b}) s does not end after it starts"
             )));
         }
-        if b - a < min_epoch_s {
-            n_short += 1;
-            continue;
-        }
-        out.push(match edge {
+    }
+    let mut order: Vec<usize> = (0..starts_s.len()).collect();
+    order.sort_by(|&i, &j| starts_s[i].total_cmp(&starts_s[j]));
+    let mut out = FoundEvents::default();
+    let mut last_end: Option<f64> = None;
+    for i in order {
+        let (a, b) = (starts_s[i], stops_s[i]);
+        let t = match edge {
             Edge::Onset => a,
             Edge::Offset => b,
-        });
+        };
+        out.offer(t, b - a, last_end.map(|e| a - e), min_epoch_s, min_gap_s);
+        last_end = Some(last_end.map_or(b, |e| e.max(b)));
     }
-    Ok((out, n_short))
+    Ok(out)
 }
 
 /// Event times (s) of the runs of a per-frame label (`1` = on): the time of
 /// a run's first frame (onset) or of the first frame after it (offset).
 /// A run that starts at the first frame has no observed onset and one that
-/// reaches the last frame has no observed offset: they give no event. Runs
-/// shorter than `min_epoch_s` (frames × median interval) give no event and
-/// are counted (second value).
+/// reaches the last frame has no observed offset: they give no event. A run
+/// also gives none when it is shorter than `min_epoch_s` or starts less than
+/// `min_gap_s` after the previous run ended (frames × median interval);
+/// [`FoundEvents`] counts both.
 pub fn label_events(
     on: &[u8],
     neural_t: &[f64],
     edge: Edge,
     min_epoch_s: f64,
-) -> Result<(Vec<f64>, u32), PethError> {
+    min_gap_s: f64,
+) -> Result<FoundEvents, PethError> {
     if on.len() != neural_t.len() {
         return Err(PethError::Input(
             "the label needs one value per neural frame".to_string(),
@@ -244,8 +285,8 @@ pub fn label_events(
     }
     let fs = frame_rate_hz(neural_t).map_err(|e| PethError::Input(e.to_string()))?;
     let n = on.len();
-    let mut out = Vec::new();
-    let mut n_short = 0u32;
+    let mut out = FoundEvents::default();
+    let mut last_end: Option<usize> = None;
     let mut t = 0;
     while t < n {
         if on[t] == 0 {
@@ -256,23 +297,18 @@ pub fn label_events(
         while t < n && on[t] != 0 {
             t += 1;
         }
-        let observed = match edge {
-            Edge::Onset => start > 0,
-            Edge::Offset => t < n,
+        let gap = last_end.map(|e| (start - e) as f64 / fs);
+        last_end = Some(t);
+        let (observed, at) = match edge {
+            Edge::Onset => (start > 0, start),
+            Edge::Offset => (t < n, t),
         };
-        if !observed {
-            continue;
+        if observed {
+            let dur = (t - start) as f64 / fs;
+            out.offer(neural_t[at], dur, gap, min_epoch_s, min_gap_s);
         }
-        if ((t - start) as f64) / fs < min_epoch_s {
-            n_short += 1;
-            continue;
-        }
-        out.push(match edge {
-            Edge::Onset => neural_t[start],
-            Edge::Offset => neural_t[t],
-        });
     }
-    Ok((out, n_short))
+    Ok(out)
 }
 
 /// The windows of the analysis in frame offsets from the event frame.

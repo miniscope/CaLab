@@ -266,10 +266,12 @@ function eventTimes(
   paramsJson: string,
 ): { times: Float64Array; nShort: number } {
   if (e.kind === 'times') return { times: e.times, nShort: 0 };
-  const minEpochS = (JSON.parse(paramsJson) as { peth: { min_epoch_s: number } }).peth.min_epoch_s;
+  const { min_epoch_s: minEpochS, min_gap_s: minGapS } = (
+    JSON.parse(paramsJson) as { peth: { min_epoch_s: number; min_gap_s: number } }
+  ).peth;
   const found =
     e.kind === 'epochs'
-      ? pethEpochEvents(e.starts, e.stops, e.edge, minEpochS)
+      ? pethEpochEvents(e.starts, e.stops, e.edge, minEpochS, minGapS)
       : labelEvents(neuralT, e, paramsJson);
   try {
     return { times: Float64Array.from(found.times), nShort: found.nShort };
@@ -311,10 +313,18 @@ function labelEvents(
   e: { sampleT: Float64Array; labels: Int32Array; edge: 0 | 1 },
   paramsJson: string,
 ) {
-  const minEpochS = (JSON.parse(paramsJson) as { peth: { min_epoch_s: number } }).peth.min_epoch_s;
+  const { min_epoch_s: minEpochS, min_gap_s: minGapS } = (
+    JSON.parse(paramsJson) as { peth: { min_epoch_s: number; min_gap_s: number } }
+  ).peth;
   const states = statesFromLabels(neuralT, 2, e.sampleT, e.labels, false, paramsJson);
   try {
-    return pethLabelEvents(states.member().subarray(0, neuralT.length), neuralT, e.edge, minEpochS);
+    return pethLabelEvents(
+      states.member().subarray(0, neuralT.length),
+      neuralT,
+      e.edge,
+      minEpochS,
+      minGapS,
+    );
   } finally {
     states.free();
   }

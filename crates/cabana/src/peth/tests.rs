@@ -379,25 +379,45 @@ fn bins_fit_inside_the_event_window_from_the_event_frame() {
 fn label_and_epoch_events() {
     let t = times(9, 1.0);
     let on = [1, 1, 0, 0, 1, 1, 1, 0, 1];
+    let found = |times_s: Vec<f64>, n_short, n_close| FoundEvents {
+        times_s,
+        n_short,
+        n_close,
+    };
+    let label =
+        |edge, min_epoch_s, min_gap_s| label_events(&on, &t, edge, min_epoch_s, min_gap_s).unwrap();
+    assert_eq!(label(Edge::Onset, 0.0, 0.0), found(vec![4.0, 8.0], 0, 0));
+    assert_eq!(label(Edge::Offset, 0.0, 0.0), found(vec![2.0, 7.0], 0, 0));
+    assert_eq!(label(Edge::Onset, 2.5, 0.0), found(vec![4.0], 1, 0));
+    // The run at 4 s starts 2 s after the first ended; the run at 8 s, 1 s
+    // after the second.
+    assert_eq!(label(Edge::Onset, 0.0, 1.5), found(vec![4.0], 0, 1));
+    assert_eq!(label(Edge::Onset, 0.0, 2.0), found(vec![4.0], 0, 1));
+    assert_eq!(label(Edge::Offset, 0.0, 2.5), found(vec![2.0], 0, 1));
+    let epochs = |starts: &[f64], stops: &[f64], edge, min_epoch_s, min_gap_s| {
+        epoch_events(starts, stops, edge, min_epoch_s, min_gap_s).unwrap()
+    };
     assert_eq!(
-        label_events(&on, &t, Edge::Onset, 0.0).unwrap(),
-        (vec![4.0, 8.0], 0)
+        epochs(&[1.0, 5.0, 9.0], &[2.0, 5.5, 12.0], Edge::Onset, 0.75, 0.0),
+        found(vec![1.0, 9.0], 1, 0)
     );
     assert_eq!(
-        label_events(&on, &t, Edge::Offset, 0.0).unwrap(),
-        (vec![2.0, 7.0], 0)
+        epochs(&[1.0, 5.0], &[2.0, 5.5], Edge::Offset, 0.0, 0.0).times_s,
+        vec![2.0, 5.5]
     );
+    // Unordered: the epoch at 4.5 s starts 0.5 s after [3, 4) ended; that
+    // short one still counts as the previous epoch.
     assert_eq!(
-        label_events(&on, &t, Edge::Onset, 2.5).unwrap(),
-        (vec![4.0], 1)
+        epochs(&[4.5, 1.0, 3.0], &[7.0, 2.5, 4.0], Edge::Onset, 1.5, 1.0),
+        found(vec![1.0], 1, 1)
     );
-    let (on_s, short) =
-        epoch_events(&[1.0, 5.0, 9.0], &[2.0, 5.5, 12.0], Edge::Onset, 0.75).unwrap();
-    assert_eq!((on_s, short), (vec![1.0, 9.0], 1));
-    let (off, _) = epoch_events(&[1.0, 5.0], &[2.0, 5.5], Edge::Offset, 0.0).unwrap();
-    assert_eq!(off, vec![2.0, 5.5]);
-    assert!(epoch_events(&[2.0], &[1.0], Edge::Onset, 0.0).is_err());
-    assert!(label_events(&[1, 0], &t, Edge::Onset, 0.0).is_err());
+    // An epoch inside a longer one overlaps it: a negative gap.
+    assert_eq!(
+        epochs(&[0.0, 2.0], &[10.0, 4.0], Edge::Onset, 0.0, 1.0),
+        found(vec![0.0], 0, 1)
+    );
+    assert!(epoch_events(&[2.0], &[1.0], Edge::Onset, 0.0, 0.0).is_err());
+    assert!(label_events(&[1, 0], &t, Edge::Onset, 0.0, 0.0).is_err());
 }
 
 #[test]
