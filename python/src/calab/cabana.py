@@ -222,7 +222,8 @@ class PethResult:
     plan_hash: int
     #: Mean over events of (response-window mean − baseline-window mean), activity units.
     response: F64
-    #: The tested statistic: ``response`` over its standard error across events.
+    #: ``response`` over its standard error across events; tested unless ``peth.statistic`` is
+    #: ``"difference"``, which tests ``response``.
     response_t: F64
     response_p: F64
     response_p_adj: F64

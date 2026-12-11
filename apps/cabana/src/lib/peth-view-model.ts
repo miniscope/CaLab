@@ -91,6 +91,7 @@ export interface EventCounts {
   edge: number;
   overlap: number;
   short: number;
+  close: number;
 }
 
 /** The dropped-event counts of `r`. */
@@ -102,5 +103,6 @@ export function eventCounts(r: PethResults): EventCounts {
     edge: r.nEdge,
     overlap: r.nOverlap,
     short: r.nShort,
+    close: r.nClose,
   };
 }

@@ -55,6 +55,7 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
             <th>Analysed</th>
             <th>Dropped</th>
             <th>Too short</th>
+            <th>Too close</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -81,14 +82,14 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
                   <Show
                     when={c()}
                     fallback={
-                      <td colSpan={5} class="peth-events-table__wait">
+                      <td colSpan={6} class="peth-events-table__wait">
                         {counts.error ? '' : 'counting'}
                       </td>
                     }
                   >
                     {(x) => (
                       <>
-                        <td>{x().given + x().short}</td>
+                        <td>{x().given + x().short + x().close}</td>
                         <td>{x().kept.length}</td>
                         <td
                           title={`outside ${x().outside} · edge ${x().edge} · overlap ${x().overlap}`}
@@ -96,6 +97,7 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
                           {dropped(x())}
                         </td>
                         <td>{x().short}</td>
+                        <td>{x().close}</td>
                         <td>
                           <span
                             class="run-status"
@@ -131,6 +133,7 @@ const EventSummary: Component<{ name: string; c: PethEventCount; prm: CabanaPara
   const reasons = () =>
     [
       [p.c.short, `Too short to give an event (under ${p.prm.peth.min_epoch_s} s)`],
+      [p.c.close, `Started less than ${p.prm.peth.min_gap_s} s after the previous epoch ended`],
       [p.c.outside, 'Outside the recording'],
       [
         p.c.edge,
@@ -141,8 +144,8 @@ const EventSummary: Component<{ name: string; c: PethEventCount; prm: CabanaPara
   return (
     <div class="peth-event-summary" data-testid="peth-event-summary">
       <p>
-        <strong>{p.name}</strong>: {p.c.given + p.c.short} events, {p.c.kept.length} analysed,{' '}
-        {dropped(p.c) + p.c.short} left out.
+        <strong>{p.name}</strong>: {p.c.given + p.c.short + p.c.close} events, {p.c.kept.length}{' '}
+        analysed, {dropped(p.c) + p.c.short + p.c.close} left out.
       </p>
       <Show when={reasons().length > 0}>
         <ul>
@@ -246,8 +249,8 @@ const EventTimeline: Component<{
         One lane per label, over the whole session ({end().toFixed(0)} s, a fixed axis). Filled dots
         are the events a run analyses; hollow dots are events dropped because their window runs past
         the recording's edge or overlaps the previous analysed event. Bars are the bouts of an epoch
-        set: a bout with no dot is too short to give an event. Counts follow the settings in this
-        window, saved or not.
+        set: a bout with no dot is too short, or starts too soon after the previous bout, to give an
+        event. Counts follow the settings in this window, saved or not.
       </HowToRead>
     </figure>
   );

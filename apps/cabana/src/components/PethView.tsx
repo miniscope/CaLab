@@ -128,6 +128,9 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
         <Show when={counts().short > 0}>
           <MetricTile title="Epochs too short" value={String(counts().short)} />
         </Show>
+        <Show when={counts().close > 0}>
+          <MetricTile title="Epochs too close" value={String(counts().close)} />
+        </Show>
         <MetricTile
           title="Responsive cells"
           value={`${props.run.record.responsive_cells} of ${props.run.record.cells}`}
@@ -408,7 +411,7 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
               <td>{fmt(r().response[c() as number], 4)}</td>
             </tr>
             <tr>
-              <th>Tested response (response / standard error)</th>
+              <th>Response / standard error</th>
               <td>{fmt(r().responseT[c() as number])}</td>
             </tr>
             <tr>
