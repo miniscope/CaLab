@@ -1,0 +1,149 @@
+//! The port against the CaBaNA framework, the reference for its methods:
+//! `tests/fixtures/framework.json` is written by the framework's
+//! `scripts/export_calab_fixture.py` (repo, branch and commit in its `source`).
+//! It holds the framework defaults the port mirrors (place, auROC, PETH) and seeded split-half
+//! stability cases with the framework's rate maps and correlations.
+
+use calab_cabana::kernels::grid::Arena;
+use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
+use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_STABILITY};
+use calab_cabana::shuffle::ShiftStatistic;
+use serde_json::Value;
+
+fn fixture() -> Value {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/framework.json");
+    serde_json::from_str(&std::fs::read_to_string(path).expect("the fixture is checked in"))
+        .expect("the fixture is JSON")
+}
+
+fn floats(v: &Value) -> Vec<f64> {
+    v.as_array()
+        .expect("an array")
+        .iter()
+        .map(|x| x.as_f64().unwrap_or(f64::NAN))
+        .collect()
+}
+
+/// Equal to 1e-12 relative, `NaN` (JSON `null`) only where the other is `NaN`.
+fn assert_close(what: &str, got: &[f64], want: &[f64]) {
+    assert_eq!(got.len(), want.len(), "{what}: length");
+    for (i, (&g, &w)) in got.iter().zip(want).enumerate() {
+        let ok = if w.is_nan() {
+            g.is_nan()
+        } else {
+            (g - w).abs() <= 1e-12 * w.abs().max(1.0)
+        };
+        assert!(ok, "{what}[{i}]: port {g}, framework {w}");
+    }
+}
+
+/// Framework defaults the port does not have yet, with where they are due.
+const PENDING: [&str; 1] = [
+    // Minimum spacing of PETH bouts: the event selection of gap 13, a later PR.
+    "peth.min_gap_s",
+];
+
+#[test]
+fn defaults_match_the_framework() {
+    let f = fixture();
+    let port = serde_json::to_value(CabanaParams::default()).unwrap();
+    for (key, want) in f["defaults"].as_object().expect("defaults") {
+        let got = key.split('.').fold(&port, |v, k| &v[k]);
+        if PENDING.contains(&key.as_str()) {
+            assert!(
+                got.is_null(),
+                "{key} is in the port now: take it off PENDING"
+            );
+            continue;
+        }
+        let same = match (got.as_f64(), want.as_f64()) {
+            (Some(g), Some(w)) => g == w,
+            _ => got == want,
+        };
+        assert!(same, "{key}: port {got}, framework {want}");
+    }
+}
+
+/// The case's frames placed at bin centres of 1 cm bins: label `-1` (no
+/// bin) is a lost position, and the framework's mask is the moving mask.
+#[test]
+fn split_half_stability_reproduces_the_framework() {
+    let f = fixture();
+    let cases = f["stability"].as_array().expect("cases");
+    assert!(cases.len() >= 2);
+    for c in cases {
+        let name = c["name"].as_str().unwrap();
+        let (nx, ny) = (c["nx"].as_u64().unwrap(), c["ny"].as_u64().unwrap());
+        let labels: Vec<i64> = c["labels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_i64().unwrap())
+            .collect();
+        let centre = |l: i64, axis: u64| {
+            if l < 0 {
+                f64::NAN
+            } else if axis == 0 {
+                (l as u64 % nx) as f64 + 0.5
+            } else {
+                (l as u64 / nx) as f64 + 0.5
+            }
+        };
+        let x: Vec<f64> = labels.iter().map(|&l| centre(l, 0)).collect();
+        let y: Vec<f64> = labels.iter().map(|&l| centre(l, 1)).collect();
+        let moving: Vec<u8> = c["moving"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as u8)
+            .collect();
+        let rows: Vec<Vec<f64>> = c["activity"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(floats)
+            .collect();
+        let activity: Vec<f64> = rows.concat();
+        let input = PlaceInput {
+            activity: &activity,
+            n_cells: rows.len(),
+            fs_hz: c["fs_hz"].as_f64().unwrap(),
+            x_cm: &x,
+            y_cm: &y,
+            moving: &moving,
+            arena: Arena {
+                x_min_cm: 0.0,
+                x_max_cm: nx as f64,
+                y_min_cm: 0.0,
+                y_max_cm: ny as f64,
+            },
+        };
+        let place = Place {
+            stability_split: StabilitySplit::FirstSecondHalf,
+            ..Place::default()
+        };
+        let stat = PlaceStatistic::new(&input, &place, 1.0, 0.0).unwrap();
+        let want_r = floats(&c["stability"]);
+        let mut s = stat.scratch();
+        let mut out = [0.0; 2];
+        for cell in 0..rows.len() {
+            let (_, a, b) = stat.rate_maps(cell);
+            assert_close(
+                &format!("{name}: map A of cell {cell}"),
+                &a,
+                &floats(&c["rate_map_a"][cell]),
+            );
+            assert_close(
+                &format!("{name}: map B of cell {cell}"),
+                &b,
+                &floats(&c["rate_map_b"][cell]),
+            );
+            stat.eval(cell, 0, &mut s, &mut out);
+            assert_close(
+                &format!("{name}: stability of cell {cell}"),
+                &[out[STAT_STABILITY]],
+                &[want_r[cell]],
+            );
+        }
+    }
+}

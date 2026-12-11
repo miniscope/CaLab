@@ -15,6 +15,17 @@ import {
 } from '../run-warnings.ts';
 import { preparedSession, sessionInputs } from './place-session.ts';
 
+/** PETH windows and event rules these tests were written for, kept fixed when the defaults change. */
+const PETH_WINDOWS = {
+  pre_s: 3,
+  post_s: 3,
+  baseline_start_s: -2,
+  baseline_end_s: 0,
+  response_end_s: 2,
+  min_events: 5,
+  min_epoch_s: 0,
+};
+
 const wasm = resolve(import.meta.dirname, '../../../../../crates/cabana/pkg/calab_cabana_bg.wasm');
 beforeAll(async () => {
   await initCabanaWasm(readFileSync(wasm));
@@ -52,7 +63,7 @@ async function runs() {
         ...prepared,
       },
     ),
-    params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3 } }),
+    params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, ...PETH_WINDOWS } }),
   });
   return { i, prepared, auroc, peth };
 }
@@ -157,7 +168,7 @@ describe('PETH results', () => {
       id: 3,
       neuralT: i.activity.frameTimes.slice(),
       events: [eventsInput(spec, prepared)],
-      params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3 } }),
+      params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, ...PETH_WINDOWS } }),
     });
     expect(Array.from(plan.kept)).toEqual(Array.from(peth.eventFrames));
     expect([plan.given, plan.short, plan.outside, plan.edge, plan.overlap]).toEqual([

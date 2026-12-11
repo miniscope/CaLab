@@ -251,9 +251,9 @@ pub struct Place {
 impl Default for Place {
     fn default() -> Self {
         Self {
-            min_occupancy_s: 0.2,
+            min_occupancy_s: 0.05,
             smooth_sigma_cm: 3.0,
-            stability_split: StabilitySplit::Interleaved,
+            stability_split: StabilitySplit::FirstSecondHalf,
             stability_block_s: 30.0,
             rule: PlaceRule::InformationAndStability,
             field_threshold: 0.5,
@@ -270,7 +270,8 @@ pub enum StabilitySplit {
     /// halves sample the whole session.
     #[schemars(title = "Interleaved blocks")]
     Interleaved,
-    /// The first half of the session against the second.
+    /// The first half of the frames that count (moving, inside the arena)
+    /// against the second, so a map that drifts or remaps is unstable.
     #[schemars(title = "First vs second half")]
     FirstSecondHalf,
 }

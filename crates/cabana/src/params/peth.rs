@@ -96,18 +96,18 @@ pub struct Peth {
 impl Default for Peth {
     fn default() -> Self {
         Self {
-            pre_s: 5.0,
-            post_s: 5.0,
-            baseline_start_s: -2.0,
-            baseline_end_s: 0.0,
+            pre_s: 4.0,
+            post_s: 4.0,
+            baseline_start_s: -4.0,
+            baseline_end_s: -1.0,
             response_start_s: 0.0,
-            response_end_s: 2.0,
+            response_end_s: 1.5,
             bin_s: 0.1,
             direction: Direction::Two,
-            min_events: 5,
+            min_events: 3,
             overlap: Overlap::Drop,
             latency_hold_s: 0.2,
-            min_epoch_s: 0.0,
+            min_epoch_s: 1.5,
         }
     }
 }

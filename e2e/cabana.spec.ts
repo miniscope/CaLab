@@ -494,7 +494,9 @@ test('CaBaNA: the built-in tuned example finds the planted tone, zone and place 
   await openSession(page, 0);
   // PETH on the tones: the planted responders (6 excited, 2 suppressed) are called.
   await openCards(page);
-  await expect(page.getByTestId('peth-live-warnings')).toHaveCount(0);
+  // The default baseline ends 1 s before onset on purpose: its warning is the only one.
+  await expect(page.getByTestId('peth-live-warnings')).toContainText('ends 1.0 s before');
+  await expect(page.getByTestId('peth-live-warnings')).not.toContainText('shorter than');
   await runFromCard(page, 'peth');
   await openResultsPage(page, 'peth');
   const responsive = await page

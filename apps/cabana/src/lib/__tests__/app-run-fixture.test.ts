@@ -25,6 +25,17 @@ import { exampleAnimalFiles, SESSION_A } from '../examples/example-project.ts';
 import { exampleOpened } from './example-folder.ts';
 import { preparedSession, run, sessionInputs } from './place-session.ts';
 
+/** PETH windows and event rules these tests were written for, kept fixed when the defaults change. */
+const PETH_WINDOWS = {
+  pre_s: 3,
+  post_s: 3,
+  baseline_start_s: -2,
+  baseline_end_s: 0,
+  response_end_s: 2,
+  min_events: 5,
+  min_epoch_s: 0,
+};
+
 const root = resolve(import.meta.dirname, '../../../../../');
 const wasm = resolve(root, 'crates/cabana/pkg/calab_cabana_bg.wasm');
 const OUT = resolve(root, 'python/tests/fixtures/ts/cabana-app');
@@ -169,7 +180,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
   );
 
   // PETH: onsets of the center epochs, a 3 s window so it fits the 10 s smallest shift.
-  const pethParams = { ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3 } };
+  const pethParams = { ...i.params, peth: { ...i.params.peth, ...PETH_WINDOWS } };
   const events = { source: 'epoch_onsets' as const, set: 'zone_annotations', value: 'center' };
   const peth = handle({
     type: 'peth',
