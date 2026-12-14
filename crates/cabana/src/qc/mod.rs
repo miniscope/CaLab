@@ -1,6 +1,6 @@
-//! Quality checks of a tracked position series: lost samples, gaps that
+//! Quality checks of the recordings. This file checks a tracked position series: lost samples, gaps that
 //! preprocessing will not bridge, tracker jumps, speed outliers and dropped
-//! camera frames.
+//! camera frames. [`timing`]: the recording clocks.
 //!
 //! The checks read the raw samples on the behaviour camera's own clock, before
 //! bridging and smoothing hide what they report. Distances are in cm: the
@@ -18,6 +18,19 @@
 //! neural frame interval on each side.
 
 use serde::Serialize;
+
+pub mod timing;
+
+/// A check's outcome by CaBaNA's rules: fail when a share of frames, steps,
+/// epochs or cells passes its limit; warn where the finding is worth review
+/// but the data may be fine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Verdict {
+    Pass,
+    Warn,
+    Fail,
+}
 
 use crate::params::{preprocess::Preprocess, qc::PositionQc};
 use crate::preprocess::clock::check_increasing;
