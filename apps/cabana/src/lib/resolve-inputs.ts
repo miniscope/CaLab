@@ -11,13 +11,16 @@
  *   activity traces to, never from a newer cala result: a CaDecon result made from a cala result
  *   that is no longer current is `stale`, and its rows still match the older cala result.
  * - **Footprints**: that cala result.
- * - **Behaviour**: the session's current `calab-behavior` artifact; else files registered on the
+ * - **Behavior**: the session's current `calab-behavior` artifact; else files registered on the
  *   session that can be imported; else nothing.
  * - **CaBaNA results**: the session's analysis runs, and whether the newest was made from inputs
  *   that have since been replaced.
  *
  * Nothing is joined by row position across results of different id spaces: a result whose cala run
  * is not in the project, or whose id space differs from the cala result's, is `blocked`.
+ *
+ * A session of a CaBaNA folder (`cabana-folder.ts`) reads its neural data, footprints and behavior
+ * from the folder's files instead; its footprints are optional.
  */
 import {
   currentResult,
@@ -32,12 +35,13 @@ import {
   type StreamResult,
 } from '@calab/project';
 import { BEHAVIOR_APP, CABANA_APP, CADECON_APP, CALA_APP } from './app-ids.ts';
+import type { CabanaSession } from './cabana-folder.ts';
 
 /** How far an input can be used. */
 export type InputStatus = 'ok' | 'stale' | 'blocked' | 'missing';
 
 /** Where a session's neural activity comes from. */
-export type ActivitySource = 'cadecon' | 'cala' | 'loose';
+export type ActivitySource = 'cadecon' | 'cala' | 'loose' | 'cabana';
 
 /** A file attached to a session by hand as its activity (kept in the page; see `session-data.ts`). */
 export interface LooseActivity {
@@ -66,15 +70,17 @@ export interface ActivityInput {
 export interface FootprintsInput {
   status: InputStatus;
   result: StreamResult | null;
+  /** A CaBaNA session's footprint file (relative to the folder); absent for a cala project. */
+  file?: string;
   notes: string[];
 }
 
-/** The session's behaviour. */
+/** The session's behavior. */
 export interface BehaviorInput {
   /** `importable`: no artifact yet, but files are registered on the session. */
   status: 'ok' | 'importable' | 'missing';
   result: IndexResult | null;
-  /** Paths of the registered behaviour files. */
+  /** Paths of the registered behavior files. */
   files: string[];
   notes: string[];
 }
@@ -103,8 +109,10 @@ export interface ResolvedSession {
   footprints: FootprintsInput;
   behavior: BehaviorInput;
   cabana: CabanaStatus;
-  /** Activity and behaviour can both be read (stale inputs can; blocked and missing cannot). */
+  /** Activity and behavior can both be read (stale inputs can; blocked and missing cannot). */
   ready: boolean;
+  /** The CaBaNA session the inputs come from, or null for a session of a cala project. */
+  folder: CabanaSession | null;
 }
 
 /** What the page knows beyond the project's files. */
@@ -113,6 +121,8 @@ export interface ResolveOptions {
   streamChoice?: ReadonlyMap<string, string>;
   /** Files attached as a session's activity (session id → file). */
   loose?: ReadonlyMap<string, LooseActivity>;
+  /** The sessions of an open CaBaNA folder (session id → session). */
+  cabana?: ReadonlyMap<string, CabanaSession>;
 }
 
 type Project = Pick<ProjectFile, 'sessions' | 'current'>;
@@ -182,7 +192,7 @@ function resolveActivity(
       : null;
     if (!calaRun || !source) {
       const why = calaRun
-        ? `The cala run ${calaRun} that the CaDecon activity was made from is not in the project.`
+        ? `The cala run ${calaRun} that the CaDecon deconvolved events were made from is not in the project.`
         : 'The CaDecon run names no cala run it was made from.';
       return {
         activity: {
@@ -202,7 +212,7 @@ function resolveActivity(
       source.id_space !== null &&
       cadecon.id_space !== source.id_space
     ) {
-      const why = `The CaDecon activity's cell ids (${cadecon.id_space}) are not the cala result's (${source.id_space}).`;
+      const why = `The CaDecon deconvolved events' cell ids (${cadecon.id_space}) are not the cala result's (${source.id_space}).`;
       return {
         activity: {
           status: 'blocked',
@@ -219,7 +229,7 @@ function resolveActivity(
     const stale = tracesStale(index, project, cadecon.run, ref);
     const notes = stale
       ? [
-          `The CaDecon activity was made from cala run ${calaRun}; cala has a newer result${cala ? ` (${cala.run})` : ''}. Run CaDecon again to use it.`,
+          `The CaDecon deconvolved events were made from cala run ${calaRun}; cala has a newer result${cala ? ` (${cala.run})` : ''}. Run CaDecon again to use it.`,
         ]
       : [];
     return {
@@ -244,7 +254,7 @@ function resolveActivity(
         result: cala,
         loose: null,
         calaRun: cala.run,
-        notes: ['No CaDecon activity for this stream: using cala’s traces.'],
+        notes: ['No CaDecon deconvolved events for this stream: using cala’s traces.'],
       },
       footprints: { status: 'ok', result: cala, notes: [] },
     };
@@ -269,10 +279,10 @@ function resolveBehavior(
       result: null,
       files,
       notes: [
-        `${files.length} behaviour file${files.length === 1 ? ' is' : 's are'} registered but not imported.`,
+        `${files.length} behavior file${files.length === 1 ? ' is' : 's are'} registered but not imported.`,
       ],
     };
-  return { status: 'missing', result: null, files, notes: ['No behaviour for this session.'] };
+  return { status: 'missing', result: null, files, notes: ['No behavior for this session.'] };
 }
 
 function resolveCabana(index: IndexFile, project: Project, session: string): CabanaStatus {
@@ -290,6 +300,57 @@ function resolveCabana(index: IndexFile, project: Project, session: string): Cab
   };
 }
 
+/** A CaBaNA session's inputs: its own files, with footprints optional. */
+function fromFolder(index: IndexFile, project: ProjectFile, c: CabanaSession): ResolvedSession {
+  const b = c.behavior;
+  const files = [
+    ...new Set(
+      [b.timestamps, b.position?.path, b.frameLabels, ...b.epochs.map((e) => e.path)]
+        .concat(b.markers.map((m) => m.path))
+        .filter((p): p is string => !!p),
+    ),
+  ];
+  const activity: ActivityInput = {
+    status: c.neural ? 'ok' : 'missing',
+    source: 'cabana',
+    stream: null,
+    result: null,
+    loose: null,
+    calaRun: null,
+    notes: c.neural ? [] : ['The session has no neural file the app reads.'],
+  };
+  const footprints: FootprintsInput = c.footprints
+    ? { status: 'ok', result: null, file: c.footprints, notes: [] }
+    : {
+        status: 'missing',
+        result: null,
+        notes: ['No footprint file: the footprint map is empty.'],
+      };
+  const behavior: BehaviorInput =
+    files.length > 0
+      ? { status: 'ok', result: null, files, notes: [] }
+      : {
+          status: 'missing',
+          result: null,
+          files,
+          notes: ['No behavior files in the session folder.'],
+        };
+  return {
+    session: c.id,
+    label: c.label,
+    start: null,
+    miniscopes: [],
+    stream: null,
+    ambiguous: false,
+    activity,
+    footprints,
+    behavior,
+    cabana: resolveCabana(index, project, c.id),
+    ready: activity.status === 'ok' && behavior.status === 'ok',
+    folder: c,
+  };
+}
+
 /** Resolve one session of `project`. Throws when the session is not in the project. */
 export function resolveSession(
   project: ProjectFile,
@@ -299,6 +360,8 @@ export function resolveSession(
 ): ResolvedSession {
   const s = project.sessions.find((x) => x.id === session);
   if (!s) throw new Error(`Session ${session} is not in the project.`);
+  const folder = opts.cabana?.get(session);
+  if (folder) return fromFolder(index, project, folder);
   const miniscopes = s.streams
     .filter((x) => x.role === 'miniscope')
     .map((x) => streamRef(s.id, x.id));
@@ -336,6 +399,7 @@ export function resolveSession(
     behavior,
     cabana: resolveCabana(index, project, session),
     ready: readable(activity.status) && readable(footprints.status) && behavior.status === 'ok',
+    folder: null,
   };
 }
 

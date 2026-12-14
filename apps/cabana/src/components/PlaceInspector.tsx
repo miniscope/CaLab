@@ -125,7 +125,7 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                   style={{ width: `${SIZE}px` }}
                 />
                 <figcaption>
-                  Path; dots mark frames with activity of at least{' '}
+                  Path; dots mark frames with a neural signal of at least{' '}
                   <input
                     type="number"
                     min="0"
@@ -142,7 +142,8 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
               </figure>
             </div>
             <p class="place-inspector__scale">
-              The three maps share one colour range, 0 to {hi().toPrecision(3)} activity per second.
+              The three maps share one color range, 0 to {hi().toPrecision(3)} neural signal per
+              second.
             </p>
             <table class="place-inspector__table">
               <thead>
@@ -155,7 +156,7 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
               </thead>
               <tbody>
                 <tr>
-                  <th>Spatial information (bits per unit of activity)</th>
+                  <th>Spatial information (bits per unit of neural signal)</th>
                   <td>{fmt(r().information[cell()])}</td>
                   <td>{fmtP(r().informationP[cell()])}</td>
                   <td>{fmtP(r().informationPAdj[cell()])}</td>
@@ -175,7 +176,7 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                     <th>Field</th>
                     <th>Area (cm²)</th>
                     <th>Peak rate</th>
-                    <th>Centre (cm)</th>
+                    <th>Center (cm)</th>
                   </tr>
                 </thead>
                 <tbody>

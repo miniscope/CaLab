@@ -40,7 +40,7 @@ import type {
   PreprocessedArrays,
 } from '../workers/cabana-types.ts';
 
-/** Behaviour onto the neural frames (`preprocessBehavior`). */
+/** Behavior onto the neural frames (`preprocessBehavior`). */
 export function runPreprocess(
   neuralT: Float64Array,
   s: PositionSeries,
@@ -104,7 +104,6 @@ export function runPlace(q: PlaceRequest, onProgress?: (p: PlaceProgress) => voi
       minShiftNote: r.minShiftNote,
       nShuffles: r.nShuffles,
       planHash: r.planHash.toString(),
-      negativeSamplesClipped: r.negativeSamplesClipped,
       cellsNonfinite: r.cellsNonfinite,
       information: Float64Array.from(r.information),
       informationP: Float64Array.from(r.informationP),
