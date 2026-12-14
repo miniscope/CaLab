@@ -14,7 +14,7 @@ export interface SpeedMatch {
   /** Null when no behavior was matched. */
   balance_max: number | null;
   balance_mean: number | null;
-  /** Behaviors whose speed the kept shifts match, and those no shift could match. */
+  /** Behaviors whose speed the kept shifts match, and those not matched: too little scored time, or no shift matched them. */
   matched: string[];
   unmatched: string[];
   /** The fewest distinct shifts allowed; below it nothing is tested (absent in older records). */

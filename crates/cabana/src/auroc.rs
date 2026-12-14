@@ -222,8 +222,8 @@ pub struct SpeedMatch {
     pub balance_mean: f64,
     /// Behaviors with enough samples to match.
     pub matched: Vec<String>,
-    /// Behaviors whose speed no shift could match: their comparisons are not
-    /// tested.
+    /// Behaviors with less scored time than `speed_match_min_s`, or whose
+    /// speed no shift could match: their comparisons are not tested.
     pub unmatched: Vec<String>,
     /// The fewest distinct shifts the null may keep: `speed_match_min_distinct`,
     /// or the shuffles if fewer.
@@ -474,6 +474,7 @@ pub fn analyze(
             speed.as_deref(),
             &states,
             &scored,
+            fs,
             a,
             input.state_names,
         )?,
@@ -583,15 +584,18 @@ impl NullPlan {
     }
 }
 
-/// The speed-matched plan. Each state with at least
-/// `speed_match_min_samples` scored samples is matched over those samples;
+/// The speed-matched plan. Each state with at least `speed_match_min_s` of
+/// scored samples (at `fs` per s) is matched over those samples, and one with
+/// less is unmatched (not tested);
 /// unknown speeds take the median of the known ones, as in the framework.
+#[allow(clippy::too_many_arguments)]
 fn speed_matched_plan(
     st: &crate::rng::Stream,
     spec: &CircularSpec,
     speed: Option<&[f64]>,
     states: &States,
     scored: &[bool],
+    fs: f64,
     a: &crate::params::auroc::Auroc,
     names: &[String],
 ) -> Result<NullPlan, AurocError> {
@@ -614,14 +618,19 @@ fn speed_matched_plan(
         .iter()
         .map(|&v| if v.is_finite() { v } else { median })
         .collect();
-    let (ids, groups): (Vec<usize>, Vec<Vec<usize>>) = (0..states.n_states)
-        .filter_map(|s| {
-            let g: Vec<usize> = (0..states.n_frames)
-                .filter(|&t| scored[t] && states.holds(s, t))
-                .collect();
-            (g.len() >= a.speed_match_min_samples as usize).then_some((s, g))
-        })
-        .unzip();
+    // A behavior with too little scored time is not matched and not tested.
+    let (mut ids, mut groups, mut too_short) = (Vec::new(), Vec::new(), Vec::new());
+    for s in 0..states.n_states {
+        let g: Vec<usize> = (0..states.n_frames)
+            .filter(|&t| scored[t] && states.holds(s, t))
+            .collect();
+        if g.len() as f64 >= a.speed_match_min_s * fs - 1e-9 {
+            ids.push(s);
+            groups.push(g);
+        } else if !g.is_empty() {
+            too_short.push(s);
+        }
+    }
     let balance = match a.speed_balance {
         SpeedBalance::Mean => Balance::Mean,
         SpeedBalance::Ks => Balance::Ks,
@@ -639,7 +648,9 @@ fn speed_matched_plan(
         },
     )
     .map_err(AurocError::Plan)?;
-    let unmatched: Vec<usize> = plan.unmatched.iter().map(|&g| ids[g]).collect();
+    let mut unmatched: Vec<usize> = plan.unmatched.iter().map(|&g| ids[g]).collect();
+    unmatched.extend(too_short);
+    unmatched.sort_unstable();
     let min_distinct = a.speed_match_min_distinct.min(spec.n_shuffles);
     let name = |s: &usize| {
         names

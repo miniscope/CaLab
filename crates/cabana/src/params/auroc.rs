@@ -100,14 +100,16 @@ pub struct Auroc {
         extend("x-unit" = "ratio", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub speed_balance_tolerance: f64,
-    /// Speed-matched null: behaviors with fewer scored samples (frames, or
-    /// time bins) are not matched.
+    /// Speed-matched null: behaviors with less scored time are not matched
+    /// and not tested. The framework counts frames (`min_frames`, 100) and
+    /// tests smaller behaviors without speed control; a time stays the same
+    /// when frames are binned.
     #[schemars(
         title = "Smallest matched behavior",
-        range(min = 1, max = 1000000),
-        extend("x-unit" = "count", "x-level" = "advanced", "x-changes-test" = true)
+        range(min = 0.0, max = 100000.0),
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
-    pub speed_match_min_samples: u32,
+    pub speed_match_min_s: f64,
     /// Speed-matched null: candidate shifts examined per shift kept before
     /// the search gives up on a behavior.
     #[schemars(
@@ -173,7 +175,7 @@ impl Default for Auroc {
             null: AurocNull::Circular,
             speed_balance: SpeedBalance::Mean,
             speed_balance_tolerance: 0.5,
-            speed_match_min_samples: 100,
+            speed_match_min_s: 1.0,
             speed_match_max_tries: 100,
             speed_match_min_distinct: 1000,
             time_bin_s: 0.0,
@@ -213,13 +215,17 @@ impl Auroc {
                 self.speed_balance_tolerance
             ));
         }
-        if self.speed_match_min_samples == 0
-            || self.speed_match_max_tries == 0
-            || self.speed_match_min_distinct == 0
-        {
-            return Err("auroc.speed_match_min_samples, speed_match_max_tries and \
-                 speed_match_min_distinct must be at least 1"
-                .into());
+        if !nonneg(self.speed_match_min_s) {
+            return Err(format!(
+                "auroc.speed_match_min_s = {} is not >= 0",
+                self.speed_match_min_s
+            ));
+        }
+        if self.speed_match_max_tries == 0 || self.speed_match_min_distinct == 0 {
+            return Err(
+                "auroc.speed_match_max_tries and speed_match_min_distinct must be at least 1"
+                    .into(),
+            );
         }
         if !nonneg(self.time_bin_s) {
             return Err(format!(

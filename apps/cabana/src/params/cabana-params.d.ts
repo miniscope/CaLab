@@ -408,10 +408,10 @@ export interface Auroc {
    */
   speed_balance_tolerance: number;
   /**
-   * Speed-matched null: behaviors with fewer scored samples (frames, or time bins) are not matched.
-   * Unit: count.
+   * Speed-matched null: behaviors with less scored time are not matched and not tested. The framework counts frames (`min_frames`, 100) and tests smaller behaviors without speed control; a time stays the same when frames are binned.
+   * Unit: s.
    */
-  speed_match_min_samples: number;
+  speed_match_min_s: number;
   /**
    * Speed-matched null: candidate shifts examined per shift kept before the search gives up on a behavior.
    * Unit: count.

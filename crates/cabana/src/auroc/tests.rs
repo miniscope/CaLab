@@ -524,6 +524,13 @@ fn the_speed_matched_null_keeps_balanced_shifts_and_skips_what_it_cannot_match()
     let m = go(&s, &[Comparison::VsRest(1)], &p);
     assert!(!m.speed_match.unwrap().too_few_shifts && m.comparisons[0].defined);
     p.auroc.speed_match_min_distinct = 1000;
+    // A behavior with less scored time than the minimum is not tested.
+    p.auroc.speed_balance_tolerance = 0.5;
+    p.auroc.speed_match_min_s = 1e5;
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    assert_eq!(m.speed_match.unwrap().unmatched, vec!["s0", "s1"]);
+    assert!(m.comparisons[0].speed_unmatched && !m.comparisons[0].defined);
+    p.auroc.speed_match_min_s = 1.0;
     // Without the speed there is nothing to match.
     let nm = names(s.states.n_states);
     let input = AurocInput {
