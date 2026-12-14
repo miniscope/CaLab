@@ -102,6 +102,12 @@
         "speed_strata": false,
         "speed_stratum_cm_s": 2.0,
         "speed_confound_ks": 0.1,
+        "null": "circular",
+        "speed_balance": "mean",
+        "speed_balance_tolerance": 0.5,
+        "speed_match_min_s": 1.0,
+        "speed_match_max_tries": 100,
+        "speed_match_min_distinct": 1000,
         "time_bin_s": 0.0,
         "mixed_bins": "drop_mixed",
         "label_max_gap_s": 0.5,
@@ -892,6 +898,71 @@
           "x-unit": "ratio",
           "x-level": "advanced"
         },
+        "null": {
+          "$ref": "#/$defs/AurocNull",
+          "title": "Null",
+          "description": "The null each auROC is tested against.",
+          "default": "circular",
+          "x-unit": "none",
+          "x-level": "main",
+          "x-changes-test": true
+        },
+        "speed_balance": {
+          "$ref": "#/$defs/SpeedBalance",
+          "title": "Speed balance",
+          "description": "Speed-matched null: how the speed a shift brings to a behavior is compared with the observed speed there.",
+          "default": "mean",
+          "x-unit": "none",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_balance_tolerance": {
+          "type": "number",
+          "format": "double",
+          "title": "Speed balance tolerance",
+          "description": "Speed-matched null: a shift is kept when the speed balance of every matched behavior is at most this (the CaBaNA framework's speed-matched recipe uses 0.5 on the mean difference).",
+          "minimum": 0.0,
+          "default": 0.5,
+          "x-unit": "ratio",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_match_min_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Smallest matched behavior",
+          "description": "Speed-matched null: behaviors with less scored time are not matched and not tested. The framework counts frames (`min_frames`, 100) and tests smaller behaviors without speed control; a time stays the same when frames are binned.",
+          "minimum": 0.0,
+          "maximum": 100000.0,
+          "default": 1.0,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_match_max_tries": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Candidates per shift",
+          "description": "Speed-matched null: candidate shifts examined per shift kept before the search gives up on a behavior.",
+          "maximum": 100000,
+          "default": 100,
+          "x-unit": "count",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_match_min_distinct": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Fewest distinct shifts",
+          "description": "Speed-matched null: while fewer distinct shifts than this (or than the shuffles, if fewer) pass, the behavior that passes fewest is left out of the matching and not tested. Kept shifts are reused to fill the shuffles, and in simulations any reuse let untuned cells pass the test 3 to 5 times as often as the significance level; the default, the default number of shuffles, allows none.",
+          "maximum": 1000000,
+          "default": 1000,
+          "x-unit": "count",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
         "time_bin_s": {
           "type": "number",
           "format": "double",
@@ -978,8 +1049,41 @@
           "title": "Lower in the behavior",
           "description": "Lower neural signal in the behavior (the first of a pair)."
         }
+      ]
+    },
+    "AurocNull": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "circular",
+          "title": "Circular shift",
+          "description": "The neural data is shifted in time against the behavior."
+        },
+        {
+          "type": "string",
+          "const": "speed_matched",
+          "title": "Speed-matched shift",
+          "description": "Circular shifts kept only when the speed within every behavior is distributed as observed, so a cell that follows speed cannot beat the null because the behaviors differ in speed (the CaBaNA framework's covariate-matched shift). Needs the speed."
+        }
       ],
-      "description": "Which departures of the auROC from its null count."
+      "description": "Which departures of the auROC from its null count. The null of the auROC test."
+    },
+    "SpeedBalance": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "mean",
+          "title": "Mean difference",
+          "description": "The difference of mean speeds over their pooled standard deviation."
+        },
+        {
+          "type": "string",
+          "const": "ks",
+          "title": "KS distance",
+          "description": "The Kolmogorov-Smirnov distance between the speed distributions."
+        }
+      ],
+      "description": "How the speed-matched null compares speeds."
     },
     "MixedBinsPolicy": {
       "oneOf": [

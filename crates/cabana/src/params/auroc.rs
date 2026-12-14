@@ -78,6 +78,58 @@ pub struct Auroc {
         extend("x-unit" = "ratio", "x-level" = "advanced")
     )]
     pub speed_confound_ks: f64,
+    /// The null each auROC is tested against.
+    #[schemars(
+        title = "Null",
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
+    )]
+    pub null: AurocNull,
+    /// Speed-matched null: how the speed a shift brings to a behavior is
+    /// compared with the observed speed there.
+    #[schemars(
+        title = "Speed balance",
+        extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_balance: SpeedBalance,
+    /// Speed-matched null: a shift is kept when the speed balance of every
+    /// matched behavior is at most this (the CaBaNA framework's speed-matched
+    /// recipe uses 0.5 on the mean difference).
+    #[schemars(
+        title = "Speed balance tolerance",
+        range(min = 0.0),
+        extend("x-unit" = "ratio", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_balance_tolerance: f64,
+    /// Speed-matched null: behaviors with less scored time are not matched
+    /// and not tested. The framework counts frames (`min_frames`, 100) and
+    /// tests smaller behaviors without speed control; a time stays the same
+    /// when frames are binned.
+    #[schemars(
+        title = "Smallest matched behavior",
+        range(min = 0.0, max = 100000.0),
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_match_min_s: f64,
+    /// Speed-matched null: candidate shifts examined per shift kept before
+    /// the search gives up on a behavior.
+    #[schemars(
+        title = "Candidates per shift",
+        range(min = 1, max = 100000),
+        extend("x-unit" = "count", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_match_max_tries: u32,
+    /// Speed-matched null: while fewer distinct shifts than this (or than the
+    /// shuffles, if fewer) pass, the behavior that passes fewest is left out
+    /// of the matching and not tested. Kept shifts are
+    /// reused to fill the shuffles, and in simulations any reuse let untuned
+    /// cells pass the test 3 to 5 times as often as the significance level;
+    /// the default, the default number of shuffles, allows none.
+    #[schemars(
+        title = "Fewest distinct shifts",
+        range(min = 1, max = 1000000),
+        extend("x-unit" = "count", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_match_min_distinct: u32,
     /// Neural signal is summed over bins of this length before the auROC, and
     /// behaviors are read per bin; 0 keeps the frames.
     #[schemars(
@@ -120,6 +172,12 @@ impl Default for Auroc {
             speed_strata: false,
             speed_stratum_cm_s: 2.0,
             speed_confound_ks: 0.1,
+            null: AurocNull::Circular,
+            speed_balance: SpeedBalance::Mean,
+            speed_balance_tolerance: 0.5,
+            speed_match_min_s: 1.0,
+            speed_match_max_tries: 100,
+            speed_match_min_distinct: 1000,
             time_bin_s: 0.0,
             mixed_bins: MixedBinsPolicy::DropMixed,
             label_max_gap_s: 0.5,
@@ -150,6 +208,24 @@ impl Auroc {
                 "auroc.speed_confound_ks = {} is not in [0, 1]",
                 self.speed_confound_ks
             ));
+        }
+        if !(self.speed_balance_tolerance.is_finite() && self.speed_balance_tolerance > 0.0) {
+            return Err(format!(
+                "auroc.speed_balance_tolerance = {} is not > 0",
+                self.speed_balance_tolerance
+            ));
+        }
+        if !nonneg(self.speed_match_min_s) {
+            return Err(format!(
+                "auroc.speed_match_min_s = {} is not >= 0",
+                self.speed_match_min_s
+            ));
+        }
+        if self.speed_match_max_tries == 0 || self.speed_match_min_distinct == 0 {
+            return Err(
+                "auroc.speed_match_max_tries and speed_match_min_distinct must be at least 1"
+                    .into(),
+            );
         }
         if !nonneg(self.time_bin_s) {
             return Err(format!(
@@ -194,6 +270,33 @@ impl From<OverlapPolicy> for Overlap {
 }
 
 /// Which departures of the auROC from its null count.
+/// The null of the auROC test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AurocNull {
+    /// The neural data is shifted in time against the behavior.
+    #[schemars(title = "Circular shift")]
+    Circular,
+    /// Circular shifts kept only when the speed within every behavior is
+    /// distributed as observed, so a cell that follows speed cannot beat the
+    /// null because the behaviors differ in speed (the CaBaNA framework's
+    /// covariate-matched shift). Needs the speed.
+    #[schemars(title = "Speed-matched shift")]
+    SpeedMatched,
+}
+
+/// How the speed-matched null compares speeds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeedBalance {
+    /// The difference of mean speeds over their pooled standard deviation.
+    #[schemars(title = "Mean difference")]
+    Mean,
+    /// The Kolmogorov-Smirnov distance between the speed distributions.
+    #[schemars(title = "KS distance")]
+    Ks,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AurocTail {

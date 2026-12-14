@@ -5,7 +5,7 @@ import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile } from '@calab/ui';
 import { OKABE_ITO } from '@calab/ui/palette';
 import { correctionText, shiftRows } from '../lib/run-file.ts';
-import { aurocCsv, aurocNpz, type AurocResults } from '../lib/auroc-results.ts';
+import { aurocCsv, aurocNpz, type AurocResults, type SpeedMatch } from '../lib/auroc-results.ts';
 import {
   addPair,
   aurocCell,
@@ -172,7 +172,15 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
                   </th>
                   <Show
                     when={c.defined}
-                    fallback={<td colSpan={3}>a group is too short: no auROC</td>}
+                    fallback={
+                      <td colSpan={3}>
+                        {!c.speedUnmatched
+                          ? 'a group is too short: no auROC'
+                          : r().speedMatch?.too_few_shifts
+                            ? 'not tested: too few speed-matched shifts'
+                            : 'not tested: speed could not be matched'}
+                      </td>
+                    }
                   >
                     <td>{s.higher}</td>
                     <td>{s.lower}</td>
@@ -200,7 +208,7 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
             <WarningList
               testid="auroc-confound-warning"
               items={[
-                `${c.name}: the two groups' speeds differ (KS distance ${(c.speedKs ?? 0).toFixed(2)}); a cell that follows speed can look selective.`,
+                `${c.name}: the two groups' speeds differ (KS distance ${(c.speedKs ?? 0).toFixed(2)}); a cell that follows speed can look selective. The speed-matched null is the other control.`,
               ]}
             />
             <Show
@@ -424,6 +432,28 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
 const statesText = (s: StatesSpec): string =>
   `${s.source === 'epochs' ? `epoch set ${s.set}` : `label column ${s.column}`}: ${s.values.join(', ')}`;
 
+/** The detail rows of the speed-matched null: none under the circular shift. */
+export function speedMatchRows(m: SpeedMatch | null, nShuffles: number): [string, string][] {
+  if (!m) return [];
+  const fixed = (v: number | null) => (v === null ? 'n/a' : v.toFixed(2));
+  const reused = m.n_distinct < nShuffles ? ' — reused' : '';
+  const rows: [string, string][] = [
+    ['Null', 'Speed-matched shift'],
+    [
+      'Shifts kept',
+      `${m.n_distinct} of ${m.n_candidates} examined (${Math.round(m.acceptance_rate * 100)} %)${reused}`,
+    ],
+    ['Speed balance', `worst ≤ ${fixed(m.balance_max)} (mean ${fixed(m.balance_mean)})`],
+  ];
+  if (m.unmatched.length) rows.push(['Not matched', m.unmatched.join(', ')]);
+  if (m.too_few_shifts)
+    rows.push([
+      'Not tested',
+      `${m.n_distinct} distinct shifts kept, ${m.min_distinct} needed: reusing shifts makes the p-values unreliable`,
+    ]);
+  return rows;
+}
+
 /** Record rows, with the smallest shift in seconds. */
 export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
   const rec = () => props.run.record;
@@ -442,6 +472,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
     ['Null plan hash', rec().plan_hash],
     ['Analysis id', String(rec().analysis_id)],
     ...shiftRows(rec(), `${rec().min_shift_samples} samples`),
+    ...speedMatchRows(rec().speed_match, rec().n_shuffles),
     ['Correction', correctionText(prm().auroc.correction)],
     ['Behaviors', statesText(rec().states)],
     [

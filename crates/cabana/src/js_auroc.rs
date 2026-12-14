@@ -156,6 +156,12 @@ impl AurocCells {
     pub fn min_shift_note(&self) -> String {
         self.0.min_shift_note.clone()
     }
+    /// How the speed-matched null was made, as JSON; `null` under the
+    /// circular shift.
+    #[wasm_bindgen(getter, js_name = speedMatchJson)]
+    pub fn speed_match_json(&self) -> String {
+        self.0.speed_match_json()
+    }
     /// Smallest shift of the null plans, samples.
     #[wasm_bindgen(getter, js_name = minShiftSamples)]
     pub fn min_shift_samples(&self) -> u32 {

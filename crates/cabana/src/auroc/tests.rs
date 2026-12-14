@@ -1,5 +1,5 @@
 use super::*;
-use crate::params::auroc::{AurocTail, MixedBinsPolicy, OverlapPolicy};
+use crate::params::auroc::{AurocNull, AurocTail, MixedBinsPolicy, OverlapPolicy};
 use crate::params::MinShiftRule;
 use crate::sim_states::{simulate_states, StateCellGroup, StateSession, StateSimSpec};
 use proptest::prelude::*;
@@ -483,4 +483,70 @@ fn every_correction_runs() {
     for c in 0..10 {
         assert!(out[1].p_adj[c] >= out[0].p_adj[c]);
     }
+}
+
+#[test]
+fn the_speed_matched_null_keeps_balanced_shifts_and_skips_what_it_cannot_match() {
+    let mut p = params(199);
+    p.auroc.correction = Correction::None;
+    p.auroc.null = AurocNull::SpeedMatched;
+    // Equal speeds in both states: every shift is balanced enough, and the
+    // test is the circular-shift test.
+    let s = sim(0, vec![group(30, 1.0, 10.0)], vec![4.0, 5.0], 1200.0);
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    let sm = m.speed_match.as_ref().unwrap();
+    assert_eq!((sm.acceptance_rate, sm.unmatched.len()), (1.0, 0));
+    assert!(sm.balance_max <= p.auroc.speed_balance_tolerance);
+    p.auroc.null = AurocNull::Circular;
+    assert_eq!(
+        go(&s, &[Comparison::VsRest(1)], &p).comparisons[0].p,
+        m.comparisons[0].p
+    );
+    // Speed set by the state (3 vs 7 cm/s): within 0.1 no shift balances
+    // either state, so the comparison is not tested.
+    let s = sim(0, vec![group(30, 0.0, 10.0)], vec![3.0, 7.0], 1200.0);
+    p.auroc.null = AurocNull::SpeedMatched;
+    p.auroc.speed_balance_tolerance = 0.1;
+    let m = go(&s, &[Comparison::VsRest(1), Comparison::VsRest(0)], &p);
+    assert_eq!(m.speed_match.unwrap().unmatched, vec!["s0", "s1"]);
+    for c in &m.comparisons {
+        assert!(c.speed_unmatched && !c.defined && c.p.iter().all(|v| v.is_nan()));
+    }
+    // Between them: some shifts pass, but fewer distinct ones than the
+    // shuffles, so the states are left out and not tested; a floor of 1
+    // tests it.
+    p.auroc.speed_balance_tolerance = 0.35;
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    let sm = m.speed_match.unwrap();
+    assert!(!sm.too_few_shifts && !sm.unmatched.is_empty());
+    assert!(m.comparisons[0].speed_unmatched && !m.comparisons[0].defined);
+    p.auroc.speed_match_min_distinct = 1;
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    assert!(!m.speed_match.unwrap().too_few_shifts && m.comparisons[0].defined);
+    p.auroc.speed_match_min_distinct = 1000;
+    // A behavior with less scored time than the minimum is not tested.
+    p.auroc.speed_balance_tolerance = 0.5;
+    p.auroc.speed_match_min_s = 1e5;
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    assert_eq!(m.speed_match.unwrap().unmatched, vec!["s0", "s1"]);
+    assert!(m.comparisons[0].speed_unmatched && !m.comparisons[0].defined);
+    p.auroc.speed_match_min_s = 1.0;
+    // Without the speed there is nothing to match.
+    let nm = names(s.states.n_states);
+    let input = AurocInput {
+        activity: &s.activity,
+        n_cells: s.n_cells,
+        fs_hz: s.fs_hz,
+        states: &s.states,
+        state_names: &nm,
+        speed: None,
+    };
+    assert!(analyze(
+        &input,
+        &[Comparison::VsRest(1)],
+        &p,
+        AUROC_ANALYSIS_ID,
+        &mut |_| { Control::Continue }
+    )
+    .is_err());
 }

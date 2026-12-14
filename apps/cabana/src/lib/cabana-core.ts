@@ -23,7 +23,7 @@ import {
   rngVersion,
 } from './cabana-wasm.ts';
 import { parseFields, type PlaceResults } from './place-results.ts';
-import type { AurocComparisonResult, AurocResults } from './auroc-results.ts';
+import type { AurocComparisonResult, AurocResults, SpeedMatch } from './auroc-results.ts';
 import type { PethResults } from './peth-results.ts';
 import type {
   AurocRequest,
@@ -158,6 +158,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
           n_shuffles: number;
           speed_ks: number | null;
           speed_confound_warn: boolean;
+          speed_unmatched?: boolean;
         };
         comparisons.push({
           name: r.name(j),
@@ -169,6 +170,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
           planHash: r.planHash(j).toString(),
           speedKs: info.speed_ks,
           speedConfoundWarn: info.speed_confound_warn,
+          speedUnmatched: info.speed_unmatched ?? false,
           auroc: Float64Array.from(r.auroc(j)),
           p: Float64Array.from(r.p(j)),
           pAdj: Float64Array.from(r.pAdj(j)),
@@ -185,6 +187,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
         minShiftSamples: r.minShiftSamples,
         minShiftS: r.minShiftS,
         minShiftNote: r.minShiftNote,
+        speedMatch: JSON.parse(r.speedMatchJson) as SpeedMatch | null,
         comparisons,
         stateNames: q.stateNames,
         nFrames: states.nFrames,

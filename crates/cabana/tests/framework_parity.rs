@@ -9,6 +9,7 @@
 use calab_cabana::kernels::grid::{Arena, Grid};
 use calab_cabana::kernels::ratemap::OccupancyMap;
 use calab_cabana::kernels::smooth::Kernel;
+use calab_cabana::nullplan::matched::{balance, Balance};
 use calab_cabana::nullplan::timescale::{autocorrelation_time, neural_time, state_time};
 use calab_cabana::params::peth::Peth;
 use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
@@ -498,6 +499,35 @@ fn peth_statistic_and_simultaneous_band_reproduce_the_framework() {
                 "cell {cell}: latency {} s, framework none",
                 bs.latency_s
             ),
+        }
+    }
+}
+
+/// The speed balance of each candidate shift and behavior, under both
+/// statistics of the framework's `covariate_matched_shift`.
+#[test]
+fn speed_balance_reproduces_the_framework() {
+    let f = fixture();
+    let c = &f["speed_balance"];
+    let speed = floats(&c["speed"]);
+    let groups: Vec<Vec<usize>> = c["groups"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| ints(g).iter().map(|&t| t as usize).collect())
+        .collect();
+    let shifts = ints(&c["shifts"]);
+    for (name, kind) in [("mean", Balance::Mean), ("ks", Balance::Ks)] {
+        let want: Vec<Vec<f64>> = c[name].as_array().unwrap().iter().map(floats).collect();
+        for (g, group) in groups.iter().enumerate() {
+            let mut observed: Vec<f64> = group.iter().map(|&t| speed[t]).collect();
+            observed.sort_by(f64::total_cmp);
+            let got: Vec<f64> = shifts
+                .iter()
+                .map(|&k| balance(&speed, group, &observed, k as u32, kind))
+                .collect();
+            let col: Vec<f64> = want.iter().map(|row| row[g]).collect();
+            assert_close(&format!("{name} balance, behavior {g}"), &got, &col);
         }
     }
 }
