@@ -74,9 +74,9 @@
       "title": "Place cells",
       "description": "The place-cell analysis.",
       "default": {
-        "min_occupancy_s": 0.2,
+        "min_occupancy_s": 0.05,
         "smooth_sigma_cm": 3.0,
-        "stability_split": "interleaved",
+        "stability_split": "first_second_half",
         "stability_block_s": 30.0,
         "rule": "information_and_stability",
         "field_threshold": 0.5,
@@ -106,18 +106,18 @@
       "title": "Peri-event responses",
       "description": "The peri-event time histogram (PETH) analysis.",
       "default": {
-        "pre_s": 5.0,
-        "post_s": 5.0,
-        "baseline_start_s": -2.0,
-        "baseline_end_s": 0.0,
+        "pre_s": 4.0,
+        "post_s": 4.0,
+        "baseline_start_s": -4.0,
+        "baseline_end_s": -1.0,
         "response_start_s": 0.0,
-        "response_end_s": 2.0,
+        "response_end_s": 1.5,
         "bin_s": 0.1,
         "direction": "two",
-        "min_events": 5,
+        "min_events": 3,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 0.0
+        "min_epoch_s": 1.5
       }
     }
   },
@@ -587,7 +587,7 @@
           "title": "Minimum occupancy per bin",
           "description": "A bin counts in a map only when the animal spent at least this long in it (in each half, for stability); rates from shorter visits are too noisy.",
           "minimum": 0.0,
-          "default": 0.2,
+          "default": 0.05,
           "x-unit": "s",
           "x-level": "advanced",
           "x-changes-test": true
@@ -607,7 +607,7 @@
           "$ref": "#/$defs/StabilitySplit",
           "title": "Stability split",
           "description": "How the session is cut into the two halves whose maps the stability test correlates.",
-          "default": "interleaved",
+          "default": "first_second_half",
           "x-unit": "none",
           "x-level": "advanced",
           "x-changes-test": true
@@ -668,7 +668,7 @@
           "type": "string",
           "const": "first_second_half",
           "title": "First vs second half",
-          "description": "The first half of the session against the second."
+          "description": "The first half of the frames that count (moving, inside the arena) against the second, so a map that drifts or remaps is unstable."
         }
       ],
       "description": "How the session is cut into two halves for the stability test."
@@ -885,7 +885,7 @@
           "title": "Before the event",
           "description": "Seconds of the curve before each event.",
           "minimum": 0.0,
-          "default": 5.0,
+          "default": 4.0,
           "x-unit": "s",
           "x-level": "main"
         },
@@ -895,7 +895,7 @@
           "title": "After the event",
           "description": "Seconds of the curve after each event.",
           "minimum": 0.0,
-          "default": 5.0,
+          "default": 4.0,
           "x-unit": "s",
           "x-level": "main"
         },
@@ -904,7 +904,7 @@
           "format": "double",
           "title": "Baseline start",
           "description": "Start of the baseline window, relative to the event. Each event's response is measured against its own baseline, so slow changes of the activity cancel.",
-          "default": -2.0,
+          "default": -4.0,
           "x-unit": "s",
           "x-level": "main",
           "x-changes-test": true
@@ -914,7 +914,7 @@
           "format": "double",
           "title": "Baseline end",
           "description": "End of the baseline window (excluded), relative to the event.",
-          "default": 0.0,
+          "default": -1.0,
           "x-unit": "s",
           "x-level": "main",
           "x-changes-test": true
@@ -934,7 +934,7 @@
           "format": "double",
           "title": "Response end",
           "description": "End of the response window (excluded), relative to the event.",
-          "default": 2.0,
+          "default": 1.5,
           "x-unit": "s",
           "x-level": "main",
           "x-changes-test": true
@@ -965,7 +965,7 @@
           "title": "Minimum events",
           "description": "Fewer events than this leave every result of the event set undefined.",
           "maximum": 100000,
-          "default": 5,
+          "default": 3,
           "x-unit": "count",
           "x-level": "advanced"
         },
@@ -994,7 +994,7 @@
           "title": "Shortest epoch",
           "description": "Epochs shorter than this give no onset or offset event. Marker events are not filtered.",
           "minimum": 0.0,
-          "default": 0.0,
+          "default": 1.5,
           "x-unit": "s",
           "x-level": "advanced",
           "x-changes-test": true
