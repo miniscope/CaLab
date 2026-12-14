@@ -6,6 +6,8 @@ import {
   cellResultLookup,
   convergenceHistory,
   convergedAtIteration,
+  kernelFitSnapshot,
+  kernelVoteRecord,
   runKernel,
 } from './iteration-store.ts';
 import type { TraceResultEntry } from './iteration-store.ts';
@@ -123,7 +125,9 @@ export function buildCaDeconResultsPayload(solverVersion?: string): Record<strin
   // A placeholder number would make that case look like a real result; a 0
   // residual in particular reads as a perfect fit, since `field_descriptions`
   // in this export says lower residual is better.
-  const latest = history.length > 0 ? history[history.length - 1] : null;
+  // With several kernel routes the fit terms come from the loop whose kernel was picked
+  // (none when the kernel is the trace-only one or lies between the routes).
+  const latest = kernelFitSnapshot();
   const { tauRise, tauDecay, beta, tauRiseFast, tauDecayFast, betaFast, residual } = runKernel();
 
   // h_free from first subset (data-driven kernel shape)
@@ -154,6 +158,7 @@ export function buildCaDeconResultsPayload(solverVersion?: string): Record<strin
     count_shift_frames: latest?.countShiftFrames ?? null,
     converged: convergedAt !== null,
     converged_at_iteration: convergedAt,
+    kernel_vote: kernelVoteRecord(),
     schema_version: 2,
     export_date: new Date().toISOString(),
     // Optional: WASM solver_version(), checked by the Python bridge handshake.

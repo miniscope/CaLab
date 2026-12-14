@@ -33,6 +33,7 @@ import {
 } from './cadecon-params.ts';
 import type { ProjectTraces } from './project-source.ts';
 import type { SessionKernelCheck } from './session-check.ts';
+import type { KernelVoteRecord } from './iteration-store.ts';
 import { median } from './math-utils.ts';
 
 /** The reason of a cell that has no solved result although its trace is finite. */
@@ -209,6 +210,8 @@ export interface ProjectRunInput {
   convergence: ConvergenceSummary | null;
   /** The per-session kernel check; null while the run is going or when it made no fit. */
   check: SessionKernelCheck | null;
+  /** How a single-session run chose its kernel from its routes; null with one loop or while the run is going. */
+  kernelVote?: KernelVoteRecord | null;
   /** The subsets of the run; null when unknown. */
   subsets: SubsetSummary | null;
   /** When the run started, ISO time. */
@@ -323,6 +326,7 @@ export function cadeconRunFile(id: string, input: ProjectRunInput, now: Date): R
       fs: { value: input.fs, source: input.fsSource },
       kernel: input.kernel,
       convergence: input.convergence,
+      kernel_vote: input.kernelVote ?? null,
       cells: input.source.selection,
       skipped_cells: input.rows
         ? input.rows.reduce((a, r) => a + r.skippedReason.filter((x) => x !== null).length, 0)
@@ -409,6 +413,7 @@ export async function recordProjectRun(
         kernel: input.kernel,
         fs: sessionFs(input, k),
         convergence: input.convergence,
+        kernel_vote: input.kernelVote ?? null,
         mode: s.mode,
         session: sessions[k],
         size_session: r.sizeSession.map((i) => (i === null ? null : s.sessions[i].ref)),

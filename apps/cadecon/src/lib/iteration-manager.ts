@@ -53,6 +53,10 @@ import {
   convergenceHistory,
   setSessionCheck,
   setCheckedSubsets,
+  setKernelVote,
+  type KernelRoute,
+  type KernelVoteRoute,
+  type TraceKernelWithheld,
   type SessionFit,
   type TraceResultEntry,
 } from './iteration-store.ts';
@@ -564,18 +568,24 @@ async function dispatchTraceKernelJob(
   isSwapped: boolean,
 ): Promise<{ result: TraceKernelResult | null; outcome: PhaseOutcome }> {
   const frames = session.frames;
-  const tracesFlat = new Float32Array(nCells * frames);
-  for (let c = 0; c < nCells; c++) {
+  // Only the cells that feed the kernel fit: a cell with a non-finite sample would reach the
+  // band-pass with steps where its gaps were, and one left out by QC is not a kernel cell.
+  const cells: number[] = [];
+  for (let c = 0; c < nCells; c++) if (feedsKernel(session, c)) cells.push(c);
+  if (cells.length === 0)
+    return { result: null, outcome: { total: 0, failed: 0, firstError: null } };
+  const tracesFlat = new Float32Array(cells.length * frames);
+  cells.forEach((c, i) => {
     tracesFlat.set(
       extractCellTrace(c, session.start, session.start + frames, data, isSwapped),
-      c * frames,
+      i * frames,
     );
-  }
+  });
   let result: TraceKernelResult | null = null;
   const outcome = await runJobs(runPool, 1, (_i, settle) => ({
     kind: 'trace-kernel',
     tracesFlat,
-    nCells,
+    nCells: cells.length,
     fs: session.fs,
     onComplete(r: TraceKernelResult) {
       result = r;
@@ -754,8 +764,12 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
   //   1. this loop with the plain shape fit,
   //   2. this loop with the count realignment in the shape fit,
   //   3. the kernel read from the traces alone, which never sees the counts.
-  // The trace-only kernel needs one frame rate, so a multi-session run keeps the realigned
-  // loop alone.
+  // The trace-only kernel reads one session, so a multi-session run keeps the plain loop alone
+  // (main's kernel estimate, unchanged).
+  //
+  // The loops share the iteration store: they are numbered one after another (the second
+  // continues where the first stopped), only the first records an iteration 0, and every
+  // snapshot carries its route. The vote is recorded in `kernelVote`.
   const medianOfRoutes = sessions.length === 1;
   let traceKernel: TraceKernelResult | null = null;
   if (medianOfRoutes) {
@@ -765,8 +779,14 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     traceKernel = job.result;
     if (runState() === 'stopping') return;
   }
-  const routeKernels: Kernel[] = [];
-  for (const realign of medianOfRoutes ? [false, true] : [true]) {
+  const routes: KernelRoute[] = medianOfRoutes ? ['plain', 'realigned'] : ['plain'];
+  const routeResults: KernelVoteRoute[] = [];
+  let iterBase = 0;
+  for (const route of routes) {
+    const realign = route === 'realigned';
+    const tag = medianOfRoutes ? { route } : {};
+    let routeIters = 0;
+    let routeConvergedAt: number | null = null;
     tauR = TAU_RISE_FALLBACK;
     tauD = TAU_DECAY_FALLBACK;
     setRunPhase('kernel-update');
@@ -848,30 +868,33 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     const shapeTrail: Array<{ tauRise: number; tauDecay: number; tPeak: number; fwhm: number }> =
       [];
 
-    // Iteration 0: record initial kernel state and alpha=1 baseline
+    // Iteration 0: record initial kernel state and alpha=1 baseline (the run's first loop only;
+    // a later loop's seed is not an iteration of the run).
     batch(() => {
-      addConvergenceSnapshot({
-        iteration: 0,
-        tauRise: tauR,
-        tauDecay: tauD,
-        beta: 0,
-        // No fit has run yet; this snapshot records the seed kernel only.
-        residual: null,
-        tauRiseFast: 0,
-        tauDecayFast: 0,
-        betaFast: 0,
-        fs,
-        tPeak: prevShape?.tPeak ?? null,
-        fwhm: prevShape?.fwhm ?? null,
-        kernelRmse: null,
-        riseUnresolved: false,
-        kernelFitR2: null,
-        medianPve: null,
-        traceStability: null,
-        degenerateSubsets: 0,
-        totalSubsetFits: 0,
-        subsets: [],
-      });
+      if (route === routes[0])
+        addConvergenceSnapshot({
+          ...tag,
+          iteration: 0,
+          tauRise: tauR,
+          tauDecay: tauD,
+          beta: 0,
+          // No fit has run yet; this snapshot records the seed kernel only.
+          residual: null,
+          tauRiseFast: 0,
+          tauDecayFast: 0,
+          betaFast: 0,
+          fs,
+          tPeak: prevShape?.tPeak ?? null,
+          fwhm: prevShape?.fwhm ?? null,
+          kernelRmse: null,
+          riseUnresolved: false,
+          kernelFitR2: null,
+          medianPve: null,
+          traceStability: null,
+          degenerateSubsets: 0,
+          totalSubsetFits: 0,
+          subsets: [],
+        });
       const initEntries: Record<string, TraceResultEntry> = {};
       for (let si = 0; si < rects.length; si++) {
         const rect = rects[si];
@@ -889,7 +912,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
         }
       }
       bulkUpdateTraceResults(initEntries);
-      snapshotIteration(0, tauR, tauD);
+      if (route === routes[0]) snapshotIteration(0, tauR, tauD);
     });
 
     for (let iter = 0; iter < maxIter; iter++) {
@@ -903,7 +926,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
         if (runState() === 'stopping') break;
       }
 
-      setCurrentIteration(iter + 1);
+      setCurrentIteration(iterBase + iter + 1);
 
       // Step 1: Per-trace inference (warm-started from previous iteration's s_counts)
       setRunPhase('inference');
@@ -1029,7 +1052,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
       // Single batched reactive update: all trace results + snapshot in one traversal
       batch(() => {
         bulkUpdateTraceResults(batchEntries);
-        snapshotIteration(iter + 1, tauR, tauD);
+        snapshotIteration(iterBase + iter + 1, tauR, tauD);
       });
 
       // Step 2: Per-subset kernel estimation (warm-started from previous iteration's kernels)
@@ -1150,7 +1173,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
       const validWindowFallbacks = kernelResults.filter((r) => r.validWindowFallback).length;
       if (validWindowFallbacks > 0) {
         console.warn(
-          `[CaDecon] iteration ${iter + 1}: ${validWindowFallbacks}/${kernelResults.length} subset kernel fits ` +
+          `[CaDecon] iteration ${iterBase + iter + 1}: ${validWindowFallbacks}/${kernelResults.length} subset kernel fits ` +
             'had too few valid frames and used the plain fit',
         );
       }
@@ -1163,7 +1186,8 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
         setCurrentTauRise(tauR);
         setCurrentTauDecay(tauD);
         addConvergenceSnapshot({
-          iteration: iter + 1,
+          ...tag,
+          iteration: iterBase + iter + 1,
           tauRise: tauR,
           tauDecay: tauD,
           beta: medBeta,
@@ -1197,6 +1221,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
           })),
         });
       });
+      routeIters = iter + 1;
 
       // Step 4: Convergence check on kernel-shape RMSE. An iteration is "stable"
       // when the peak-normalized kernel changed less than convTol vs the previous
@@ -1217,7 +1242,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
       }
 
       if (stableCount >= patience) {
-        setConvergedAtIteration(firstStableIter);
+        routeConvergedAt = iterBase + (firstStableIter ?? iter + 1);
         break;
       }
     }
@@ -1243,9 +1268,27 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
       setCurrentTauRise(tauR);
       setCurrentTauDecay(tauD);
     }
-    routeKernels.push({ tauRise: tauR, tauDecay: tauD });
+    routeResults.push({
+      route,
+      tauRise: tauR,
+      tauDecay: tauD,
+      iterations: routeIters,
+      convergedAt: routeConvergedAt,
+    });
+    iterBase += routeIters;
     if (runState() === 'stopping') break;
   } // kernel routes
+  const routeKernels: Kernel[] = routeResults.map((r) => ({
+    tauRise: r.tauRise,
+    tauDecay: r.tauDecay,
+  }));
+  // The run converged when every loop it ran did, at the iteration the last one did.
+  const last = routeResults[routeResults.length - 1];
+  setConvergedAtIteration(
+    routeResults.length === routes.length && routeResults.every((r) => r.convergedAt !== null)
+      ? last.convergedAt
+      : null,
+  );
 
   if (medianOfRoutes && routeKernels.length === 2 && runState() !== 'stopping') {
     // The trace-only kernel votes only when its premise holds (frame noise independent
@@ -1254,23 +1297,49 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     const session = sessions[0];
     const cellTraces: Float32Array[] = [];
     for (let c = 0; c < nCells; c++) {
-      if (isNonFinitePair(session, c)) continue;
+      if (!feedsKernel(session, c)) continue;
       cellTraces.push(
         extractCellTrace(c, session.start, session.start + session.frames, data, isSwap),
       );
     }
     const noise = frameNoiseStat(cellTraces);
     const tk = traceKernel as TraceKernelResult | null;
+    const withheld: TraceKernelWithheld | null =
+      noise === null
+        ? 'frame_noise_unreadable'
+        : noise > 0
+          ? 'frame_noise'
+          : !tk
+            ? 'no_cells'
+            : !tk.kernel
+              ? 'no_kernel'
+              : !tk.brackets
+                ? 'no_bracket'
+                : null;
     const third: Kernel | null =
-      noise !== null && noise <= 0 && tk && tk.kernel && tk.brackets
+      withheld === null && tk && tk.kernel
         ? { tauRise: tk.kernel[0], tauDecay: tk.kernel[1] }
         : null;
     const med = third ? medianKernel3([routeKernels[0], routeKernels[1], third]) : null;
     const chosen = med ? med.kernel : routeKernels[0];
+    const picked = !med
+      ? 'plain'
+      : med.vertex === null
+        ? 'interior'
+        : (['plain', 'realigned', 'trace'] as const)[med.vertex];
     tauR = chosen.tauRise;
     tauD = chosen.tauDecay;
     setCurrentTauRise(tauR);
     setCurrentTauDecay(tauD);
+    setKernelVote({
+      routes: routeResults,
+      trace: third,
+      traceWithheld: withheld,
+      frameNoise: noise,
+      picked,
+      tauRise: tauR,
+      tauDecay: tauD,
+    });
     console.log(
       `[CaDecon] Kernel routes: plain ${fmtKernel(routeKernels[0])}, realigned ${fmtKernel(routeKernels[1])}, ` +
         `trace ${third ? fmtKernel(third) : 'none'}` +

@@ -45,8 +45,12 @@ import {
   runError,
   failedJobs,
   cellResultLookup,
+  kernelVote,
 } from '../iteration-store.ts';
+import { buildCaDeconResultsPayload } from '../export-utils.ts';
+import { setSessionTable } from '../session-store.ts';
 import {
+  parsedData,
   setParsedData,
   setDimensionsConfirmed,
   setSamplingRate,
@@ -410,8 +414,13 @@ describe('iteration-manager: startRun dispatch sequence', () => {
     setConvergenceTol(0.1);
     await startRun();
     expect(convergedAtIteration()).not.toBeNull();
-    // Default minIters=2, patience=3 → first stable iteration is 2.
-    expect(convergedAtIteration()!).toBeLessThanOrEqual(3);
+    // Default minIters=2, patience=3 → first stable iteration is 2, in each loop. The loops
+    // are numbered one after another and the run reports where the last one converged.
+    const v = kernelVote()!;
+    const first = v.routes[0];
+    expect(first.convergedAt!).toBeLessThanOrEqual(3);
+    expect(v.routes[1].convergedAt! - first.iterations).toBeLessThanOrEqual(3);
+    expect(convergedAtIteration()).toBe(v.routes[1].convergedAt);
   });
 
   it('stopRun mid-run transitions through stopping into complete', async () => {
@@ -938,5 +947,102 @@ describe('iteration-manager: median of the kernel routes', () => {
     traceKernelResult = { kernel: [0.3, 4.2], brackets: true };
     await startRun();
     expect(currentTauDecay()!).toBeGreaterThan(3.5);
+  });
+
+  it('numbers both loops in one store, records the vote, and exports the picked loop fit', async () => {
+    kernelByRealign = (realign) => (realign ? { ...REALIGNED, beta: 2 } : { ...PLAIN, beta: 1 });
+    seedMinimalRun({ numTimepoints: 400, frameNoise: true });
+    traceKernelResult = { kernel: [0.3, 4.2], brackets: true };
+    await startRun();
+    const h = convergenceHistory();
+    // One seed snapshot, iterations strictly increasing across the loops, every later one tagged.
+    expect(h.filter((s) => s.iteration === 0)).toHaveLength(1);
+    for (let i = 1; i < h.length; i++) expect(h[i].iteration).toBeGreaterThan(h[i - 1].iteration);
+    const routes = h.slice(1).map((s) => s.route);
+    expect(routes).toContain('plain');
+    expect(routes.lastIndexOf('plain')).toBeLessThan(routes.indexOf('realigned'));
+    const v = kernelVote()!;
+    expect(v.routes.map((r) => r.route)).toEqual(['plain', 'realigned']);
+    expect(v.routes[0].iterations + v.routes[1].iterations).toBe(h.length - 1);
+    expect(v.picked).toBe('realigned');
+    expect(v.trace).not.toBeNull();
+    expect(v.traceWithheld).toBeNull();
+    expect(v.frameNoise!).toBeLessThanOrEqual(0);
+    const p = buildCaDeconResultsPayload() as Record<string, unknown>;
+    expect(p.beta).toBe(2);
+    expect(p.num_iterations).toBe(h.length);
+    expect((p.kernel_vote as { picked: string }).picked).toBe('realigned');
+    const conv = v.routes.every((r) => r.convergedAt !== null) ? v.routes[1].convergedAt : null;
+    expect(convergedAtIteration()).toBe(conv);
+  });
+
+  it('exports the plain loop fit when the vote picks it, though the realigned loop ran last', async () => {
+    kernelByRealign = (realign) => (realign ? { ...REALIGNED, beta: 2 } : { ...PLAIN, beta: 1 });
+    seedMinimalRun({ numTimepoints: 400, frameNoise: true });
+    // The trace-only kernel lies beyond the plain loop from the realigned one, so the plain
+    // loop's kernel is the median.
+    traceKernelResult = { kernel: [0.03, 0.2], brackets: true };
+    await startRun();
+    expect(kernelVote()!.picked).toBe('plain');
+    const p = buildCaDeconResultsPayload() as Record<string, unknown>;
+    expect(p.beta).toBe(1);
+    expect(p.tau_decay as number).toBeLessThan(0.5);
+  });
+
+  it('reports no loop fit when the kernel is not a loop kernel', async () => {
+    kernelByRealign = (realign) => (realign ? { ...REALIGNED, beta: 2 } : { ...PLAIN, beta: 1 });
+    seedMinimalRun({ numTimepoints: 400, frameNoise: true });
+    // Between the two loops in shape space: the median is the trace kernel or lies between.
+    traceKernelResult = { kernel: [0.12, 1.3], brackets: true };
+    await startRun();
+    expect(['trace', 'interior']).toContain(kernelVote()!.picked);
+    const p = buildCaDeconResultsPayload() as Record<string, unknown>;
+    expect(p.beta).toBeNull();
+    expect(p.residual).toBeNull();
+    expect(p.h_free).toEqual([]);
+  });
+
+  it('records why the trace-only kernel did not vote', async () => {
+    seedMinimalRun({ numTimepoints: 400, frameNoise: true });
+    traceKernelResult = { kernel: [0.3, 4.2], brackets: false };
+    await startRun();
+    expect(kernelVote()!.traceWithheld).toBe('no_bracket');
+    expect(kernelVote()!.trace).toBeNull();
+    expect(kernelVote()!.picked).toBe('plain');
+  });
+
+  it('keeps cells with non-finite samples out of the trace-kernel job', async () => {
+    seedMinimalRun({ numCells: 3, numTimepoints: 400, frameNoise: true });
+    const d = Float64Array.from(parsedData()!.data as Float64Array);
+    d[1 * 400 + 7] = NaN;
+    setParsedData({ data: d, shape: [3, 400], dtype: '<f8', fortranOrder: false });
+    await startRun();
+    const tk = fakePool!.jobs.filter((j) => j.kind === 'trace-kernel');
+    expect(tk).toHaveLength(1);
+    const job = tk[0] as Extract<
+      NonNullable<typeof fakePool>['jobs'][number],
+      { kind: 'trace-kernel' }
+    >;
+    expect(job.nCells).toBe(2);
+    expect(job.tracesFlat.length).toBe(2 * 400);
+    expect(Array.from(job.tracesFlat).every((x) => Number.isFinite(x))).toBe(true);
+  });
+
+  it('runs a multi-session recording on the plain loop alone, as main does', async () => {
+    seedMinimalRun({ numCells: 3, numTimepoints: 800, frameNoise: true });
+    setSessionTable(parsedData(), [
+      { ref: 's0/a', start: 0, frames: 400, fs: 30, kernelRows: null, nonFinite: null },
+      { ref: 's1/a', start: 400, frames: 400, fs: 30, kernelRows: null, nonFinite: null },
+    ]);
+    await startRun();
+    expect(runState()).toBe('complete');
+    const jobs = fakePool!.jobs;
+    expect(jobs.filter((j) => j.kind === 'trace-kernel')).toHaveLength(0);
+    const realign = jobs.flatMap((j) => (j.kind === 'kernel' ? [j.realign] : []));
+    expect(realign.length).toBeGreaterThan(0);
+    expect(realign.every((r) => r === false)).toBe(true);
+    expect(kernelVote()).toBeNull();
+    expect(convergenceHistory().every((s) => s.route === undefined)).toBe(true);
+    setSessionTable(null, null);
   });
 });

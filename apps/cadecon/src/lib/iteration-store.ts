@@ -26,8 +26,18 @@ export interface SubsetKernelSnapshot {
   hFree: Float32Array;
 }
 
+/** The two kernel loops of a single-session run: the plain shape fit and the realigned one. */
+export type KernelRoute = 'plain' | 'realigned';
+
 export interface KernelSnapshot {
+  /**
+   * Iteration index in the run's numbering. A run with several kernel routes numbers its
+   * loops one after another (the second loop continues where the first stopped) and records
+   * a single iteration 0, the first loop's seed.
+   */
   iteration: number;
+  /** The loop this snapshot belongs to; absent when the run has one loop. */
+  route?: KernelRoute;
   tauRise: number;
   tauDecay: number;
   beta: number;
@@ -181,6 +191,40 @@ const [convergedAtIteration, setConvergedAtIteration] = createSignal<number | nu
 const [runError, setRunError] = createSignal<string | null>(null);
 /** Solver jobs that failed in the current run (below the abort threshold the run continues without them). */
 const [failedJobs, setFailedJobs] = createSignal(0);
+/** One loop's result in a run with several kernel routes. */
+export interface KernelVoteRoute {
+  route: KernelRoute;
+  /** The loop's final kernel (median of its converged tail), seconds. */
+  tauRise: number;
+  tauDecay: number;
+  /** Iterations this loop ran. */
+  iterations: number;
+  /** Iteration (run numbering) at which this loop converged; null if it hit the cap. */
+  convergedAt: number | null;
+}
+
+/** Why the trace-only kernel did not vote. */
+export type TraceKernelWithheld =
+  'frame_noise' | 'frame_noise_unreadable' | 'no_cells' | 'no_kernel' | 'no_bracket';
+
+/** How the kernel of a single-session run was chosen from its routes. */
+export interface KernelVote {
+  routes: KernelVoteRoute[];
+  /** The trace-only kernel when it voted, else null (see `traceWithheld`). */
+  trace: { tauRise: number; tauDecay: number } | null;
+  traceWithheld: TraceKernelWithheld | null;
+  /** Frame-noise statistic (median lag-1 autocorrelation of second differences); null if unreadable. */
+  frameNoise: number | null;
+  /** The route the kernel is, or 'interior' when the median lies between the three. */
+  picked: KernelRoute | 'trace' | 'interior';
+  /** The kernel the final pass solved with, seconds. */
+  tauRise: number;
+  tauDecay: number;
+}
+
+/** How a run with several kernel routes chose its kernel; null for a run with one loop or before the vote. */
+const [kernelVote, setKernelVote] = createSignal<KernelVote | null>(null);
+
 /** The run's per-session kernel check, set when its loop ends; null before. */
 const [sessionCheck, setSessionCheck] = createSignal<SessionKernelCheck | null>(null);
 /** The per-subset medians the per-session check read, for the session views; null before it. */
@@ -246,6 +290,7 @@ function resetIterationState(): void {
   setRunMaxFiringRate(null);
   setSessionCheck(null);
   setCheckedSubsets(null);
+  setKernelVote(null);
 }
 
 /**
@@ -310,13 +355,28 @@ function addConvergenceSnapshot(snapshot: KernelSnapshot): void {
   setConvergenceHistory((prev) => [...prev, snapshot]);
 }
 
-/** Kernel a run reports: the one its final pass solved with, plus the last iteration's bi-exponential fit terms. */
+/**
+ * The snapshot whose bi-exponential fit the run reports (beta, fast part, residual, h_free,
+ * count shift): the last one; in a run with several kernel routes, the last one of the loop
+ * whose kernel was picked. Null when the picked kernel is not a loop's (the trace-only kernel
+ * or a median between the routes): no fit was made at that kernel.
+ */
+export function kernelFitSnapshot(): KernelSnapshot | null {
+  const h = convergenceHistory();
+  const vote = kernelVote();
+  if (!vote) return h.length > 0 ? h[h.length - 1] : null;
+  if (vote.picked !== 'plain' && vote.picked !== 'realigned') return null;
+  for (let i = h.length - 1; i >= 0; i--) if (h[i].route === vote.picked) return h[i];
+  return null;
+}
+
+/** Kernel a run reports: the one its final pass solved with, plus the bi-exponential fit terms of `kernelFitSnapshot`. */
 export interface RunKernel {
   /** Slow rise time constant (s) of the kernel the final pass solved with; null before any fit. */
   tauRise: number | null;
   /** Slow decay time constant (s) of the kernel the final pass solved with; null before any fit. */
   tauDecay: number | null;
-  /** Fit terms of the last iteration; the final pass does not use them. */
+  /** Fit terms of `kernelFitSnapshot` (null when the kernel is not a loop's); the final pass does not use them. */
   beta: number | null;
   tauRiseFast: number | null;
   tauDecayFast: number | null;
@@ -333,14 +393,48 @@ export interface RunKernel {
 export function runKernel(): RunKernel {
   const h = convergenceHistory();
   const last = h.length > 0 ? h[h.length - 1] : null;
+  const fit = kernelFitSnapshot();
   return {
     tauRise: currentTauRise() ?? last?.tauRise ?? null,
     tauDecay: currentTauDecay() ?? last?.tauDecay ?? null,
-    beta: last?.beta ?? null,
-    tauRiseFast: last?.tauRiseFast ?? null,
-    tauDecayFast: last?.tauDecayFast ?? null,
-    betaFast: last?.betaFast ?? null,
-    residual: last ? last.residual : null,
+    beta: fit?.beta ?? null,
+    tauRiseFast: fit?.tauRiseFast ?? null,
+    tauDecayFast: fit?.tauDecayFast ?? null,
+    betaFast: fit?.betaFast ?? null,
+    residual: fit ? fit.residual : null,
+  };
+}
+
+/** `kernelVote` as results.json and the project run record write it (snake case); null for a run with one loop. */
+export interface KernelVoteRecord {
+  routes: Array<{
+    route: KernelRoute;
+    tau_rise: number;
+    tau_decay: number;
+    iterations: number;
+    converged_at_iteration: number | null;
+  }>;
+  trace_kernel: { tau_rise: number; tau_decay: number } | null;
+  trace_kernel_withheld: TraceKernelWithheld | null;
+  frame_noise_statistic: number | null;
+  picked: KernelVote['picked'];
+}
+
+export function kernelVoteRecord(): KernelVoteRecord | null {
+  const v = kernelVote();
+  if (!v) return null;
+  return {
+    routes: v.routes.map((r) => ({
+      route: r.route,
+      tau_rise: r.tauRise,
+      tau_decay: r.tauDecay,
+      iterations: r.iterations,
+      converged_at_iteration: r.convergedAt,
+    })),
+    trace_kernel: v.trace ? { tau_rise: v.trace.tauRise, tau_decay: v.trace.tauDecay } : null,
+    trace_kernel_withheld: v.traceWithheld,
+    frame_noise_statistic: v.frameNoise,
+    picked: v.picked,
   };
 }
 
@@ -381,6 +475,8 @@ export {
   setSessionCheck,
   checkedSubsets,
   setCheckedSubsets,
+  kernelVote,
+  setKernelVote,
   runMaxFiringRate,
   setRunMaxFiringRate,
   alphaValues,

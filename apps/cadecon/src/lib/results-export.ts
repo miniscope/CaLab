@@ -74,16 +74,36 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     'as are tau_rise, tau_decay and beta in that case. Check for null before comparing.',
   h_free:
     'Free-form (nonparametric) calcium kernel re-estimated from the current spike solution ' +
-    'each iteration; the parametric bi-exponential (tau_*, beta) is fit to this shape.',
-  num_iterations: 'Total CaDecon iterations run.',
+    'each iteration; the parametric bi-exponential (tau_*, beta) is fit to this shape. ' +
+    'With several kernel routes (see kernel_vote) h_free, beta, the fast part, residual and ' +
+    'count_shift_frames are those of the last iteration of the loop whose kernel was picked; ' +
+    'empty / null when the picked kernel is the trace-only one or lies between the routes ' +
+    '(no fit was made at that kernel).',
+  num_iterations:
+    'Iterations recorded, counting the initial (seed) snapshot. A single-session run has two ' +
+    'kernel loops, numbered one after another with one seed snapshot; kernel_vote.routes ' +
+    'gives the iterations of each.',
   num_subsets: 'Subset rectangles per iteration the run used (the kernel depends on it).',
   count_shift_frames:
     'Frames the kernel fit of the last iteration moved the counts before fitting the kernel shape ' +
     '(median over subsets; positive = later, i.e. they were placed early). A diagnostic, not part ' +
     'of the kernel; near 0 once the loop has settled; null before any kernel fit.',
-  converged: 'Whether the run met the convergence criterion.',
+  converged:
+    'Whether the run met the convergence criterion (with several kernel loops: every loop did).',
   converged_at_iteration:
-    'Iteration index at which convergence was reached, or null if the iteration cap was hit.',
+    'Iteration index at which convergence was reached (with several kernel loops: where the ' +
+    'last one converged, in the run numbering), or null if an iteration cap was hit.',
+  kernel_vote:
+    'How a single-session run chose its kernel; null for a run with one loop (several ' +
+    'sessions). routes: each loop (plain shape fit, realigned shape fit) with its final ' +
+    'kernel (seconds), iterations and converged_at_iteration (run numbering, null at the cap). ' +
+    'trace_kernel: the kernel read from the traces alone when it voted, else null with ' +
+    'trace_kernel_withheld giving why ("frame_noise": neighbouring frames share noise; ' +
+    '"frame_noise_unreadable"; "no_cells"; "no_kernel"; "no_bracket"). ' +
+    'frame_noise_statistic: median over cells of the lag-1 autocorrelation of second ' +
+    'differences (positive withholds the trace-only kernel). picked: the route the final ' +
+    'kernel (tau_rise, tau_decay) is ("plain", "realigned", "trace"), or "interior" when the ' +
+    'median of the three lies between them; without a trace-only vote it is "plain".',
   schema_version:
     'Version of this results JSON schema. 2 made the kernel-fit fields (tau_rise, ' +
     'tau_decay, beta, tau_rise_fast, tau_decay_fast, beta_fast, residual) nullable, so a ' +
