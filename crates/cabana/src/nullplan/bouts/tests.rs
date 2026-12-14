@@ -77,9 +77,8 @@ fn surrogates_keep_bout_lengths_and_stay_in_scored_frames() {
 }
 
 #[test]
-fn a_mostly_unscored_bout_stays_and_a_crowded_one_overlaps() {
-    // State 0's second bout is mostly unscored and stays; state 1's bout of 6
-    // cannot fit beside it in 8 scored frames without overlapping.
+fn a_mostly_unscored_bout_stays() {
+    // State 0's second bout is mostly unscored and stays; the other two move.
     let s = states(2, &["1100000000111", "0000111111000"], "1111111111000");
     let p = BoutPlan::new(&stream(1, 2, StreamKind::BoutPlacement), &s, 0, 20);
     assert_eq!(
@@ -104,5 +103,34 @@ fn overlapping_states_get_their_own_occupancy() {
         let q = p.states_of(i, &s);
         assert_eq!((0..10).filter(|&t| q.holds(0, t)).count(), 3);
         assert_eq!((0..10).filter(|&t| q.holds(1, t)).count(), 3);
+    }
+}
+
+#[test]
+fn a_crowded_bout_overlaps_within_the_scored_span() {
+    // Bouts of 6 and 5 (4 of its 5 frames scored) in 10 scored frames: once
+    // the 6 is placed the 5 never fits, so every surrogate overlaps.
+    let s = states(2, &["111111000000", "000000111110"], "111111111100");
+    let p = BoutPlan::new(&stream(3, 2, StreamKind::BoutPlacement), &s, 0, 40);
+    assert!(p.exclusive && p.fixed.is_empty());
+    assert_eq!(p.n_overlapped, 40);
+    for i in 0..40 {
+        let (a, b) = (p.onsets[2 * i] as usize, p.onsets[2 * i + 1] as usize);
+        assert!(a <= 4 && b <= 5, "{a} {b}");
+        // The later bout overwrites the earlier one where they overlap.
+        let q = p.states_of(i, &s);
+        assert_eq!((0..12).filter(|&t| q.holds(1, t)).count(), 5);
+        assert!((0..12).all(|t| q.count_at(t) <= 1));
+    }
+}
+
+#[test]
+fn states_overlapping_only_where_nothing_is_scored_stay_apart() {
+    let s = states(2, &["1110000000", "0011100000"], "0001111111");
+    let p = BoutPlan::new(&stream(4, 2, StreamKind::BoutPlacement), &s, 0, 30);
+    assert!(p.exclusive);
+    for i in 0..30 {
+        let q = p.states_of(i, &s);
+        assert!((0..10).all(|t| q.scored[t] == 0 || q.count_at(t) <= 1));
     }
 }

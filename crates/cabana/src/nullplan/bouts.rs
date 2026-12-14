@@ -45,7 +45,8 @@ pub struct BoutPlan {
     pub n_frames: usize,
     /// States.
     pub n_states: usize,
-    /// Whether one occupancy is shared by all states.
+    /// Whether one occupancy is shared by all states: no two states overlap
+    /// in a scored frame.
     pub exclusive: bool,
     /// Bouts that stay where they are.
     pub fixed: Vec<BoutRun>,
@@ -162,7 +163,9 @@ impl BoutPlan {
             Some(lo) => (lo, scored.iter().rposition(|&v| v).unwrap_or(lo) + 1),
             None => (0, n),
         };
-        let exclusive = (0..n).all(|t| states.count_at(t) <= 1);
+        // Only scored frames count, as for the overlap policy: states that
+        // overlap only where nothing is scored must not overlap in surrogates.
+        let exclusive = (0..n).all(|t| !scored[t] || states.count_at(t) <= 1);
         let (mut fixed, mut moved) = (Vec::new(), Vec::new());
         for s in 0..states.n_states {
             for (start, len) in runs((0..n).map(|t| states.holds(s, t))) {
