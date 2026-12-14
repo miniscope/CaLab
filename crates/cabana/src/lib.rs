@@ -12,8 +12,9 @@
 //! * [`preprocess`]: behaviour onto the neural frame clock: alignment, gaps,
 //!   smoothing, speed, arena units, grid bins and masks.
 //! * [`qc`]: quality checks of the tracked position (lost samples, gaps, jumps,
-//!   speed outliers, dropped camera frames) and of the recording clocks
-//!   ([`qc::timing`]).
+//!   speed outliers, dropped camera frames), of the recording clocks
+//!   ([`qc::timing`]) and of annotated behavior ([`qc::behavior`],
+//!   [`qc::frame_labels`], [`qc::labels`]).
 //! * [`kernels`]: the arena grid, shifted binned sums, occupancy and rate
 //!   maps, smoothing, connected components, folds.
 //! * [`shuffle`]: the streaming shuffle engine of shift nulls.
