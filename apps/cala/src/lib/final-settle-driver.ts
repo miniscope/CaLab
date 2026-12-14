@@ -1097,6 +1097,7 @@ export class FinalSettleDriver {
     const d = this.state;
     if (d) this.r.settleStatus = this.r.settleView(d, true);
     if (d?.win) this.r.loop?.holdLibrary(0);
+    d?.bar?.free();
     this.state = null;
     this.r.finish();
   }

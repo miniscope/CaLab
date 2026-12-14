@@ -84,6 +84,7 @@ interface EngineLedger {
   nextDue(): number;
   takeDue(frame: number): Float64Array;
   abort(): void;
+  free(): void;
 }
 
 /**
@@ -150,6 +151,15 @@ abstract class HeldAnswers<T, L extends EngineLedger> {
     if (this.ledgerObj) this.ledgerObj.abort();
     else this.abortedEarly = true;
     this.wake();
+  }
+
+  /** Abort and release the engine ledger: its owner is done with this barrier. */
+  free(): void {
+    this.abort();
+    this.ledgerObj?.free();
+    this.ledgerObj = null;
+    this.abortedEarly = true;
+    this.results.clear();
   }
 
   /** No answers held, no waiter, not aborted (the engine ledger was reset). */

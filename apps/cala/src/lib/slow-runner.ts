@@ -2412,6 +2412,7 @@ export class SlowRunner {
     this.lbFloor = 0;
     this.lbError = undefined;
     this.lbDiscoverError = undefined;
+    this.finalSettle.state?.bar?.free();
     this.finalSettle.state = null;
     this.settleStatus = undefined;
     this.stillMoving = null;
