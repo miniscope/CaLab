@@ -6,6 +6,33 @@
 import { parseNpz } from '@calab/io';
 import { arraysNpz, csvNum, type NpzArray } from './npz-write.ts';
 
+/** What the bout shuffle did (`null` under the shift nulls). */
+export interface BoutShuffle {
+  /** Bouts moved, and bouts left in place because fewer than half their samples were scored. */
+  n_moved: number;
+  n_fixed: number;
+  /** The gap kept between moved bouts, in samples. */
+  gap_samples: number;
+  /** Surrogates in which a bout had to overlap another (scored frames too full of bouts). */
+  n_overlapped: number;
+}
+
+/** What the speed-matched null kept (`null` under the circular shift). */
+export interface SpeedMatch {
+  acceptance_rate: number;
+  n_candidates: number;
+  n_distinct: number;
+  /** Null when no behavior was matched. */
+  balance_max: number | null;
+  balance_mean: number | null;
+  /** Behaviors whose speed the kept shifts match, and those not matched: too little scored time, or no shift matched them. */
+  matched: string[];
+  unmatched: string[];
+  /** The fewest distinct shifts allowed; below it nothing is tested (absent in older records). */
+  min_distinct?: number;
+  too_few_shifts?: boolean;
+}
+
 /** One comparison's results, per cell in the row order of the activity. */
 export interface AurocComparisonResult {
   /** `"<state> vs rest"` or `"<a> vs <b>"`. */
@@ -21,6 +48,8 @@ export interface AurocComparisonResult {
   /** KS distance between the two groups' speeds, null when no speed was given. */
   speedKs: number | null;
   speedConfoundWarn: boolean;
+  /** True when the speed-matched null could not match a group's speed: not tested. */
+  speedUnmatched: boolean;
   auroc: Float64Array;
   p: Float64Array;
   pAdj: Float64Array;
@@ -40,6 +69,13 @@ export interface AurocResults {
   nMixedDropped: number;
   /** Smallest shift of the null plans, in samples. */
   minShiftSamples: number;
+  /** The smallest shift the run used, s, and why. */
+  minShiftS: number;
+  minShiftNote: string;
+  /** The speed-matched null's summary; null under the circular shift. */
+  speedMatch: SpeedMatch | null;
+  /** The bout shuffle's summary; null under the shift nulls. */
+  boutShuffle: BoutShuffle | null;
   comparisons: AurocComparisonResult[];
   /** State names, in state order. */
   stateNames: string[];
@@ -65,6 +101,8 @@ export interface AurocComparisonRecord {
   n_shuffles: number;
   speed_ks: number | null;
   speed_confound_warn: boolean;
+  /** Absent in records written before the speed-matched null existed. */
+  speed_unmatched?: boolean;
 }
 
 /** What a written run's record gives back to its results (see {@link readAurocNpz}). */
@@ -76,6 +114,13 @@ export interface AurocRecordFields {
   n_samples: number;
   n_mixed_dropped: number;
   min_shift_samples: number;
+  /** Absent in records written before the shift rule existed. */
+  min_shift_s?: number;
+  min_shift_note?: string;
+  /** Absent in records written before the speed-matched null existed. */
+  speed_match?: SpeedMatch | null;
+  /** Absent in records written before the bout shuffle existed. */
+  bout_shuffle?: BoutShuffle | null;
   comparisons: AurocComparisonRecord[];
   states: { values: string[] };
 }
@@ -92,6 +137,7 @@ export function comparisonRecords(r: AurocResults): AurocComparisonRecord[] {
     n_shuffles: c.nShuffles,
     speed_ks: c.speedKs,
     speed_confound_warn: c.speedConfoundWarn,
+    speed_unmatched: c.speedUnmatched,
   }));
 }
 
@@ -170,6 +216,10 @@ export function readAurocNpz(
       nSamples: record.n_samples,
       nMixedDropped: record.n_mixed_dropped,
       minShiftSamples: record.min_shift_samples,
+      minShiftS: record.min_shift_s ?? Number.NaN,
+      minShiftNote: record.min_shift_note ?? '',
+      speedMatch: record.speed_match ?? null,
+      boutShuffle: record.bout_shuffle ?? null,
       stateNames: record.states.values,
       nFrames: Array.from(get('scored')).length,
       member: Uint8Array.from(get('state_member')),
@@ -184,6 +234,7 @@ export function readAurocNpz(
         planHash: c.plan_hash,
         speedKs: c.speed_ks,
         speedConfoundWarn: c.speed_confound_warn,
+        speedUnmatched: c.speed_unmatched ?? false,
         auroc: Float64Array.from(Array.from(auroc).slice(j * n, (j + 1) * n)),
         p: Float64Array.from(Array.from(p).slice(j * n, (j + 1) * n)),
         pAdj: Float64Array.from(Array.from(pAdj).slice(j * n, (j + 1) * n)),

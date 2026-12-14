@@ -5,6 +5,7 @@
  * Pure: nothing here touches a file. The record has the keys of `calab.cabana`'s headless run so
  * the two read alike.
  */
+import type { SourceFile } from './cabana-folder-data.ts';
 import type { RunFile, RunLink } from '@calab/project';
 import { CABANA_RESULTS, CABANA_RESULTS_FILE } from './cabana-app.ts';
 import { cabanaRunFile, inputLinks, sessionArtifactPath, type RunFileInput } from './run-file.ts';
@@ -22,6 +23,11 @@ export interface PlaceRunInputs {
   fsHz: number;
   /** The results the run was made from, by link role. */
   links: RunLink[];
+  /**
+   * The files of a CaBaNA folder the run's data was read from (session config included), with
+   * their hashes when they were read; empty for a cala project.
+   */
+  files: SourceFile[];
 }
 
 /** The record of a place run. */
@@ -35,14 +41,16 @@ export interface PlaceRecord {
   plan_hash: string;
   n_shuffles: number;
   min_shift_frames: number;
+  min_shift_s: number;
+  min_shift_note: string;
   sigma_cm: number;
+  smooth_note: string;
   bin_cm: number;
   activity_source: string;
   cells: number;
   cells_nonfinite: number;
   frames: number;
   frames_moving: number;
-  negative_samples_clipped: number;
   place_cells: number;
   warnings: string[];
 }
@@ -67,14 +75,16 @@ export function placeRecord(r: PlaceResults, input: RecordInput): PlaceRecord {
     plan_hash: r.planHash,
     n_shuffles: r.nShuffles,
     min_shift_frames: r.minShiftFrames,
+    min_shift_s: r.minShiftS,
+    min_shift_note: r.minShiftNote,
     sigma_cm: r.sigmaCm,
+    smooth_note: r.smoothNote,
     bin_cm: r.binCm,
     activity_source: input.inputs.activitySource,
     cells: input.inputs.cells,
     cells_nonfinite: r.cellsNonfinite,
     frames: input.inputs.frames,
     frames_moving: input.inputs.framesMoving,
-    negative_samples_clipped: r.negativeSamplesClipped,
     place_cells: place,
     warnings: [...input.warnings],
   };

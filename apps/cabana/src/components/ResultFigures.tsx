@@ -25,7 +25,7 @@ function paint(
   canvas.getContext('2d')?.putImageData(new ImageData(px, w, h), 0, 0);
 }
 
-/** The rate maps of every place cell in one image, most informative first, on one colour range. */
+/** The rate maps of every place cell in one image, most informative first, on one color range. */
 export const PlaceMapGrid: Component<{ run: PlaceRunView }> = (p) => {
   let canvas: HTMLCanvasElement | undefined;
   const r = () => p.run.results;
@@ -62,14 +62,14 @@ export const PlaceMapGrid: Component<{ run: PlaceRunView }> = (p) => {
           style={{ 'image-rendering': 'pixelated' }}
         />
         <p class="results-figure__scale">
-          {cells().length} place cells · colour 0 to {top().toPrecision(3)} activity per second
+          {cells().length} place cells · color 0 to {top().toPrecision(3)} neural signal per second
         </p>
       </Show>
       <HowToRead>
         One rate map per place cell, in order of spatial information, most informative at the top
-        left, read across. Every map shares one colour range, 0 to {top().toPrecision(3)} activity
-        per second (the range set in the rate-map gallery); a map above it saturates, and grey bins
-        were not visited long enough to give a rate.
+        left, read across. Every map shares one color range, 0 to {top().toPrecision(3)} neural
+        signal per second (the range set in the rate-map gallery); a map above it saturates, and
+        gray bins were not visited long enough to give a rate.
       </HowToRead>
     </div>
   );
@@ -122,7 +122,7 @@ export const AurocMatrix: Component<{ run: AurocRunView }> = (p) => {
       <HowToRead>
         One row per cell, sorted by its auROC in the first comparison; one column per comparison.
         Orange: the cell is more active in the first group (auROC above 0.5), purple: less active;
-        near white is chance. The colour range is fixed at 0 to 1. Grey: no auROC (a group too
+        near white is chance. The color range is fixed at 0 to 1. Gray: no auROC (a group too
         short). Whether a cell is called selective is in the cell list and the Tables view.
       </HowToRead>
     </div>
@@ -174,7 +174,7 @@ export const PethLatency: Component<{ run: PethRunView }> = (p) => {
       <svg
         viewBox={`0 0 ${LW} ${LH + 40}`}
         role="img"
-        aria-label="Responsive cells by direction and their latency after the event"
+        aria-label="Responsive cells by direction and their latency after the time marker"
         class="results-figure__svg"
       >
         <rect x={20} y={4} width={(split().up / total()) * (LW - 30)} height={14} fill={UP} />
@@ -221,16 +221,16 @@ export const PethLatency: Component<{ run: PethRunView }> = (p) => {
           }}
         </For>
         <text x={LW / 2} y={LH + 36} text-anchor="middle" class="axis-label">
-          latency after the event, 0 to {end().toFixed(1)} s; cells per bin up to {top()}
+          latency after the time marker, 0 to {end().toFixed(1)} s; cells per bin up to {top()}
         </text>
       </svg>
       <HowToRead>
         The bar on top splits every cell into excited (orange), inhibited (purple) and not
-        responsive (grey) at the corrected significance level. Below, the latencies of the
+        responsive (gray) at the corrected significance level. Below, the latencies of the
         responsive cells: the start of the first excursion of the cell's mean curve outside its
-        simultaneous null band that lasts at least the latency hold, on a fixed axis from the event
-        to the end of the window. A responsive cell with no such excursion has no latency and is not
-        drawn.
+        simultaneous null band that lasts at least the latency hold, on a fixed axis from the time
+        marker to the end of the window. A responsive cell with no such excursion has no latency and
+        is not drawn.
       </HowToRead>
     </div>
   );
