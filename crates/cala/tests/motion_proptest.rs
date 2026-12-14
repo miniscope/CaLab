@@ -3,6 +3,9 @@
 //!
 //! Raise the case count with `PROPTEST_CASES=1000 cargo test --test motion_proptest`.
 
+// Eval and test code: std's transcendental functions are allowed here (`clippy.toml`).
+#![allow(clippy::disallowed_methods)]
+
 use calab_cala::motion::session::{SessionTransform, SessionWarp};
 use calab_cala::motion::{Correlator, Frame, Frames, MotionConfig, MotionCorrector};
 use proptest::prelude::*;

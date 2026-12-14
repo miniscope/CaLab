@@ -10,6 +10,7 @@
 //! consecutive zeros carry no noise information and are left out.
 
 /// Gaussian consistency constant Φ⁻¹(0.75).
+use crate::pmath::Pm;
 const MAD_GAUSSIAN: f32 = 0.674_489_75;
 
 /// Statistics of a trace window. NaN where a value is undefined (no events,
@@ -137,7 +138,7 @@ pub fn trace_stats(
         s2 /= m;
         s3 /= m;
         out.diff_skew = if s2 > 0.0 {
-            (s3 / s2.powf(1.5)) as f32
+            (s3 / s2.ppowf(1.5)) as f32
         } else {
             f32::NAN
         };

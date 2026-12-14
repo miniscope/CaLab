@@ -217,6 +217,7 @@
     clippy::neg_cmp_op_on_partial_ord,
     clippy::type_complexity
 )]
+use crate::pmath::Pm;
 
 /// Record an edit for the slow loop a visit was run for (`shard.rs`). Defined before the
 /// `mod` lines so that every child module can use it.
@@ -683,7 +684,7 @@ impl SlowLoop {
             build: timing::BuildTiming::default(),
             publish_tap: None,
             stats_w: 1.0,
-            stats_gamma: 0.5f32.powf(1.0 / cfg.stats_half_life_frames),
+            stats_gamma: 0.5f32.ppowf(1.0 / cfg.stats_half_life_frames),
             stats_p: vec![0.0; n_px],
             stats_gen: 0,
             #[cfg(test)]

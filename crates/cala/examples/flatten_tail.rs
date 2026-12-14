@@ -11,6 +11,9 @@
 //! footprint on its own window) and every footprint filtered on the whole
 //! frame.
 
+// Eval and test code: std's transcendental functions are allowed here (`clippy.toml`).
+#![allow(clippy::disallowed_methods)]
+
 #[path = "common/oracle.rs"]
 mod oracle;
 
