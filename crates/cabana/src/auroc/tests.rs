@@ -1,5 +1,6 @@
 use super::*;
-use crate::params::auroc::{AurocTail, MixedBinsPolicy, OverlapPolicy};
+use crate::params::auroc::{AurocNull, AurocTail, MixedBinsPolicy, OverlapPolicy};
+use crate::params::MinShiftRule;
 use crate::sim_states::{simulate_states, StateCellGroup, StateSession, StateSimSpec};
 use proptest::prelude::*;
 
@@ -10,6 +11,7 @@ fn names(k: usize) -> Vec<String> {
 fn params(n_shuffles: u32) -> CabanaParams {
     let mut p = CabanaParams::default();
     p.null.n_shuffles = n_shuffles;
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 10.0;
     p
 }
@@ -101,6 +103,7 @@ fn known_answers_through_the_analysis() {
         }
     }));
     let mut p = params(99);
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 1.0;
     let r = run_on(
         &a,
@@ -267,7 +270,7 @@ fn speed_strata_remove_the_speed_confound() {
     // a false positive. Comparing only frames of similar speed removes them.
     let s = sim(0, vec![group(30, 0.0, 10.0)], vec![3.0, 7.0], 1200.0);
     let mut p = params(199);
-    p.inference.correction = Correction::None;
+    p.auroc.correction = Correction::None;
     let calls = |r: &AurocResult| r.comparisons[0].p.iter().filter(|&&v| v < 0.05).count();
     let plain = go(&s, &[Comparison::VsRest(1)], &p);
     p.auroc.speed_strata = true;
@@ -337,6 +340,7 @@ fn time_bins_equal_the_analysis_of_binned_input() {
     let s = sim(7, vec![group(4, 2.0, 0.0)], vec![5.0, 5.0], 300.0);
     let mut p = params(49);
     p.auroc.time_bin_s = 0.5;
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 10.0;
     let binned = go(&s, &[Comparison::VsRest(1)], &p);
     assert_eq!(binned.frames_per_bin, 5);
@@ -419,8 +423,10 @@ fn bad_inputs_are_errors() {
     p.auroc.speed_stratum_cm_s = 0.0;
     assert!(matches!(e(&input, &p), Err(AurocError::Input(_))));
     p.auroc.speed_stratum_cm_s = 2.0;
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 1e6;
     assert!(matches!(e(&input, &p), Err(AurocError::Plan(_))));
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 10.0;
     p.auroc.time_bin_s = 1e6;
     assert!(matches!(e(&input, &p), Err(AurocError::Rebin(_))));
@@ -470,11 +476,104 @@ fn every_correction_runs() {
         Correction::BenjaminiHochberg,
         Correction::Bonferroni,
     ] {
-        p.inference.correction = c;
+        p.auroc.correction = c;
         out.push(go(&s, &[Comparison::VsRest(1)], &p).comparisons.remove(0));
     }
     assert_eq!(out[0].p, out[2].p);
     for c in 0..10 {
         assert!(out[1].p_adj[c] >= out[0].p_adj[c]);
     }
+}
+
+#[test]
+fn the_speed_matched_null_keeps_balanced_shifts_and_skips_what_it_cannot_match() {
+    let mut p = params(199);
+    p.auroc.correction = Correction::None;
+    p.auroc.null = AurocNull::SpeedMatched;
+    // Equal speeds in both states: every shift is balanced enough, and the
+    // test is the circular-shift test.
+    let s = sim(0, vec![group(30, 1.0, 10.0)], vec![4.0, 5.0], 1200.0);
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    let sm = m.speed_match.as_ref().unwrap();
+    assert_eq!((sm.acceptance_rate, sm.unmatched.len()), (1.0, 0));
+    assert!(sm.balance_max <= p.auroc.speed_balance_tolerance);
+    p.auroc.null = AurocNull::Circular;
+    assert_eq!(
+        go(&s, &[Comparison::VsRest(1)], &p).comparisons[0].p,
+        m.comparisons[0].p
+    );
+    // Speed set by the state (3 vs 7 cm/s): within 0.1 no shift balances
+    // either state, so the comparison is not tested.
+    let s = sim(0, vec![group(30, 0.0, 10.0)], vec![3.0, 7.0], 1200.0);
+    p.auroc.null = AurocNull::SpeedMatched;
+    p.auroc.speed_balance_tolerance = 0.1;
+    let m = go(&s, &[Comparison::VsRest(1), Comparison::VsRest(0)], &p);
+    assert_eq!(m.speed_match.unwrap().unmatched, vec!["s0", "s1"]);
+    for c in &m.comparisons {
+        assert!(c.speed_unmatched && !c.defined && c.p.iter().all(|v| v.is_nan()));
+    }
+    // Between them: some shifts pass, but fewer distinct ones than the
+    // shuffles, so the states are left out and not tested; a floor of 1
+    // tests it.
+    p.auroc.speed_balance_tolerance = 0.35;
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    let sm = m.speed_match.unwrap();
+    assert!(!sm.too_few_shifts && !sm.unmatched.is_empty());
+    assert!(m.comparisons[0].speed_unmatched && !m.comparisons[0].defined);
+    p.auroc.speed_match_min_distinct = 1;
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    assert!(!m.speed_match.unwrap().too_few_shifts && m.comparisons[0].defined);
+    p.auroc.speed_match_min_distinct = 1000;
+    // A behavior with less scored time than the minimum is not tested.
+    p.auroc.speed_balance_tolerance = 0.5;
+    p.auroc.speed_match_min_s = 1e5;
+    let m = go(&s, &[Comparison::VsRest(1)], &p);
+    assert_eq!(m.speed_match.unwrap().unmatched, vec!["s0", "s1"]);
+    assert!(m.comparisons[0].speed_unmatched && !m.comparisons[0].defined);
+    p.auroc.speed_match_min_s = 1.0;
+    // Without the speed there is nothing to match.
+    let nm = names(s.states.n_states);
+    let input = AurocInput {
+        activity: &s.activity,
+        n_cells: s.n_cells,
+        fs_hz: s.fs_hz,
+        states: &s.states,
+        state_names: &nm,
+        speed: None,
+    };
+    assert!(analyze(
+        &input,
+        &[Comparison::VsRest(1)],
+        &p,
+        AUROC_ANALYSIS_ID,
+        &mut |_| { Control::Continue }
+    )
+    .is_err());
+}
+
+#[test]
+fn the_bout_shuffle_finds_state_cells_and_reports_its_bouts() {
+    let s = sim(
+        3,
+        vec![group(10, 0.0, 0.0), group(10, 2.0, 0.0)],
+        vec![5.0, 5.0],
+        600.0,
+    );
+    let mut p = params(199);
+    p.auroc.correction = Correction::None;
+    p.auroc.null = AurocNull::BoutShuffle;
+    let r = go(&s, &[Comparison::VsRest(1)], &p);
+    let b = r.bout_shuffle.as_ref().unwrap();
+    assert!(b.n_moved > 10 && b.gap_samples == 20, "{b:?}");
+    let c = &r.comparisons[0];
+    let called = |cells: std::ops::Range<usize>| cells.filter(|&i| c.p[i] < 0.05).count();
+    assert!(called(10..20) >= 9, "tuned: {}", called(10..20));
+    assert!(called(0..10) <= 2, "untuned: {}", called(0..10));
+    // The observed auROC does not depend on the null; the plan is replayable.
+    p.auroc.null = AurocNull::Circular;
+    let circ = go(&s, &[Comparison::VsRest(1)], &p);
+    assert_eq!(circ.comparisons[0].auroc, c.auroc);
+    assert!(circ.bout_shuffle.is_none());
+    p.auroc.null = AurocNull::BoutShuffle;
+    assert_eq!(go(&s, &[Comparison::VsRest(1)], &p).comparisons[0].p, c.p);
 }

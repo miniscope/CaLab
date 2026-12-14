@@ -406,7 +406,10 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   least the request timeout) before look-back is given up. It feeds whole
   windows under the same `settle.final.max_s` cap and level as the frame
   engine: every window when they fit, else `floor(cap / window)` windows spread
-  over the recording. A settle that reads the file (or the recording, with factors off) feeds
+  over the recording. A level keeps its share of that plan: Standard the first
+  87 % in order, Quick 60 % of the windows (or, on frames, of the 64-frame
+  blocks) spread evenly over it (`FINAL_SETTLE_LEVELS`, `windowPlan`,
+  `truncatePlan`). A settle that reads the file (or the recording, with factors off) feeds
   frames whatever the param says. The run record names the engine that ran
   (`final_settle.engine`) and how many windows went by projection and on
   rebuilt frames.
@@ -487,7 +490,8 @@ compose with the sessions. It is the kind of a plan step, chosen in the project 
   frame (`SlowLoop.setLookbackFloor`), so a frame is never preprocessed across
   a boundary. The Final settle after the last frame samples the whole run (the
   same plan and cap as one recording of that length; the footprints are shared
-  by every session) and preprocesses each frame as its own session's, as
+  by every session; the Quick level's share is spread over the plan, so it reads
+  every session, Standard's is its first 87 %) and preprocesses each frame as its own session's, as
   Extract's replay does: the recorded flicker, the session's recorded
   re-registration before the rigid shift, and the back half from that
   session's own state (stage C snapshots each session's first and last batch;

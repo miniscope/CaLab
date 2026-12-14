@@ -47,7 +47,7 @@ const full = (): NumpyMapping => ({
   markers: [{ name: 'tones', label: 'tone', times: ref('tones') }],
 });
 
-describe('NumPy behaviour import', () => {
+describe('NumPy behavior import', () => {
   it('reads every array of an npz with its shape and dtype', async () => {
     const a = await fixture();
     expect(a.size).toBe(10);
@@ -73,7 +73,7 @@ describe('NumPy behaviour import', () => {
     );
   });
 
-  it('normalises x, y, times, labels, epochs and markers into a valid artifact', async () => {
+  it('normalizes x, y, times, labels, epochs and markers into a valid artifact', async () => {
     const { behavior, warnings } = await buildNumpyBehavior(await fixture(), full(), opts);
     const { doc } = behavior;
     const p = doc.position!;
