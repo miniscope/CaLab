@@ -138,8 +138,8 @@ run record ([run-record.md](run-record.md)).
   delivers its rate exactly (`work.realised.lookback_delivered`).
 - **Fixed apply points.** The slow worker hands out tile visits and look-back requests only at
   batch ends and applies what comes back a fixed number of frames later, in the order it went
-  out (the engine's `ApplyLedger` and `VisitSlots`, `crates/cala/src/discover/schedule.rs`, through
-  `ApplyBarrier` in `src/lib/apply-barrier.ts`): a visit 32 frames later
+  out (the engine's `DiscoverSchedule`, `crates/cala/src/discover/schedule.rs`, through
+  `DiscoverBarrier` in `src/lib/apply-barrier.ts`): a visit 32 frames later
   (`VISIT_APPLY_LAG_FRAMES`), a look-back answer 16 (`APPLY_LAG_FRAMES`). It waits there for
   anything late, with no timeout. About 0.15 x 32 visits are out at once, so a longer visit lag
   waits less at full speed, but no visit goes out on a zone that overlaps one out and the engine banks
