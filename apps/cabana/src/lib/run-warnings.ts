@@ -10,19 +10,22 @@ const SHIFT_NOTE = 'tools/cabana-eval/results/2026-12-01-shift-null-bursts.md';
 
 /** The speed-confound warning of one comparison. */
 export const speedConfoundWarning = (name: string, ks: number): string =>
-  `${name}: the two groups' speeds differ (KS distance ${ks.toFixed(2)}); a cell that follows speed can look selective. Compare within speed bands.`;
+  `${name}: the two groups' speeds differ (KS distance ${ks.toFixed(2)}); a cell that follows speed can look selective. Compare within speed bands; the speed-matched null is the other control.`;
 
 /** The warning for a session shorter than `inference.short_session_s`. */
 export const shortSessionWarning = (durationS: number, limitS: number): string =>
-  `The session is ${durationS.toFixed(0)} s, shorter than ${limitS.toFixed(0)} s: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned (see ${SHIFT_NOTE}).`;
+  `The session is ${durationS.toFixed(0)} s, shorter than ${limitS.toFixed(0)} s: in short sessions the shift test calls slightly more untuned cells significant than the significance level (see ${SHIFT_NOTE}).`;
 
 /** The warning for strictly periodic events. */
 export const periodicWarning = (periodS: number): string =>
-  `The events are strictly periodic (every ${periodS.toFixed(2)} s): shifts near multiples of the period realign events with responses, so the corrected call loses power.`;
+  `The time markers are strictly periodic (every ${periodS.toFixed(2)} s): shifts near multiples of the period realign time markers with responses, so the corrected call loses power.`;
 
-/** The warning for a baseline window set apart from the response window. */
+/**
+ * The warning for a baseline window set apart from the response window. The default baseline has
+ * a 1 s gap on purpose, so the warning shows on default runs too: it says what the gap costs.
+ */
 export const baselineGapWarning = (gapS: number): string =>
-  `The baseline window ends ${gapS.toFixed(1)} s before the response window starts: a slow drift can then look like a response.`;
+  `The baseline window ends ${gapS.toFixed(1)} s before the response window starts. The gap keeps anticipatory activity out of the baseline, but a drift faster than about 10 s can then look like a response (false positives up to 0.16 in tools/cabana-eval/results/2026-12-01-peth.md); a baseline that ends at onset avoids this.`;
 
 /** The note that speed bands on calcium need a time bin (live only: the record cannot know the activity is calcium). */
 export const CALCIUM_BANDS_NOTE =

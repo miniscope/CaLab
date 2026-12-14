@@ -1,6 +1,6 @@
 /**
  * What the place-cell views show, as pure functions of the results: summaries, the order of the
- * gallery, colour ranges and the frames drawn on a cell's path. Display only: no statistic is
+ * gallery, color ranges and the frames drawn on a cell's path. Display only: no statistic is
  * computed here.
  */
 import { binCount, cellCount, mapOf, type PlaceResults } from './place-results.ts';
@@ -17,6 +17,8 @@ export interface PlaceSummary {
   informationSignificant: number;
   /** Cells whose corrected stability p-value is below `alpha`. */
   stabilitySignificant: number;
+  /** Cells whose corrected field-test p-value is below `alpha`. */
+  fieldSignificant: number;
   /** Cells with a non-finite statistic (never called). */
   notTested: number;
 }
@@ -27,12 +29,14 @@ export function summarize(r: PlaceResults, alpha: number): PlaceSummary {
   let withFields = 0;
   let infoSig = 0;
   let stabSig = 0;
+  let fieldSig = 0;
   let notTested = 0;
   for (let c = 0; c < cellCount(r); c++) {
     if (r.isPlace[c]) placeCells++;
     if (r.nFields[c] > 0) withFields++;
     if (r.informationPAdj[c] < alpha) infoSig++;
     if (r.stabilityPAdj[c] < alpha) stabSig++;
+    if (r.fieldPAdj[c] < alpha) fieldSig++;
     if (!Number.isFinite(r.information[c])) notTested++;
   }
   return {
@@ -41,6 +45,7 @@ export function summarize(r: PlaceResults, alpha: number): PlaceSummary {
     withFields,
     informationSignificant: infoSig,
     stabilitySignificant: stabSig,
+    fieldSignificant: fieldSig,
     notTested,
   };
 }
@@ -72,10 +77,10 @@ export function peakRate(map: ArrayLike<number>): number {
   return m;
 }
 
-/** How a map's colours are scaled. */
+/** How a map's colors are scaled. */
 export type ColorScale = { mode: 'own' } | { mode: 'fixed'; max: number };
 
-/** The colour range `[0, hi]` of a map under `scale`; `hi` is above 0 so the range is never empty. */
+/** The color range `[0, hi]` of a map under `scale`; `hi` is above 0 so the range is never empty. */
 export function colorRange(map: ArrayLike<number>, scale: ColorScale): [number, number] {
   const hi = scale.mode === 'own' ? peakRate(map) : scale.max;
   return [0, hi > 0 ? hi : 1];
@@ -91,7 +96,7 @@ export function populationPeak(r: PlaceResults): number {
   return m;
 }
 
-/** RGBA pixels of a map (`nx` by `ny`, y up) coloured by `lut` over `[lo, hi]`; invalid bins grey. */
+/** RGBA pixels of a map (`nx` by `ny`, y up) colored by `lut` over `[lo, hi]`; invalid bins gray. */
 export function mapPixels(
   map: ArrayLike<number>,
   nx: number,

@@ -44,17 +44,18 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
   return (
     <div class="peth-events-plan" data-testid="peth-events-plan">
       <Show when={counts.error}>
-        <StatusNote tone="critical">Events not counted: {errMsg(counts.error)}</StatusNote>
+        <StatusNote tone="critical">Time markers not counted: {errMsg(counts.error)}</StatusNote>
       </Show>
       <table class="place-inspector__table peth-events-table" data-testid="peth-events-table">
         <thead>
           <tr>
             <th />
             <th>{eventSource().startsWith('label') ? 'Label value' : 'Label'}</th>
-            <th>Events</th>
-            <th>Analysed</th>
+            <th>Time markers</th>
+            <th>Analyzed</th>
             <th>Dropped</th>
             <th>Too short</th>
+            <th>Too close</th>
             <th>Status</th>
           </tr>
         </thead>
@@ -81,14 +82,14 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
                   <Show
                     when={c()}
                     fallback={
-                      <td colSpan={5} class="peth-events-table__wait">
+                      <td colSpan={6} class="peth-events-table__wait">
                         {counts.error ? '' : 'counting'}
                       </td>
                     }
                   >
                     {(x) => (
                       <>
-                        <td>{x().given + x().short}</td>
+                        <td>{x().given + x().short + x().close}</td>
                         <td>{x().kept.length}</td>
                         <td
                           title={`outside ${x().outside} · edge ${x().edge} · overlap ${x().overlap}`}
@@ -96,6 +97,7 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
                           {dropped(x())}
                         </td>
                         <td>{x().short}</td>
+                        <td>{x().close}</td>
                         <td>
                           <span
                             class="run-status"
@@ -130,19 +132,20 @@ export const PethEvents: Component<{ params: () => CabanaParams }> = (p) => {
 const EventSummary: Component<{ name: string; c: PethEventCount; prm: CabanaParams }> = (p) => {
   const reasons = () =>
     [
-      [p.c.short, `Too short to give an event (under ${p.prm.peth.min_epoch_s} s)`],
+      [p.c.short, `Too short to give a time marker (under ${p.prm.peth.min_epoch_s} s)`],
+      [p.c.close, `Started less than ${p.prm.peth.min_gap_s} s after the previous epoch ended`],
       [p.c.outside, 'Outside the recording'],
       [
         p.c.edge,
         `Window (${p.prm.peth.pre_s} s before, ${p.prm.peth.post_s} s after) runs past the recording's edge`,
       ],
-      [p.c.overlap, 'Window overlaps the previous analysed event'],
+      [p.c.overlap, 'Window overlaps the previous analyzed time marker'],
     ].filter(([n]) => (n as number) > 0) as [number, string][];
   return (
     <div class="peth-event-summary" data-testid="peth-event-summary">
       <p>
-        <strong>{p.name}</strong>: {p.c.given + p.c.short} events, {p.c.kept.length} analysed,{' '}
-        {dropped(p.c) + p.c.short} left out.
+        <strong>{p.name}</strong>: {p.c.given + p.c.short + p.c.close} time markers,{' '}
+        {p.c.kept.length} analyzed, {dropped(p.c) + p.c.short + p.c.close} left out.
       </p>
       <Show when={reasons().length > 0}>
         <ul>
@@ -157,8 +160,8 @@ const EventSummary: Component<{ name: string; c: PethEventCount; prm: CabanaPara
       </Show>
       <Show when={!p.c.enoughEvents}>
         <StatusNote tone="warning">
-          Fewer than {Math.max(2, p.prm.peth.min_events)} events are analysed: the run gives no
-          p-values.
+          Fewer than {Math.max(2, p.prm.peth.min_events)} time markers are analyzed: the run gives
+          no p-values.
         </StatusNote>
       </Show>
     </div>
@@ -169,7 +172,7 @@ const TW = 640;
 const LANE = 18;
 const LEFT = 96;
 
-/** One lane per row over the whole session: bouts as bars, analysed events filled, dropped hollow. */
+/** One lane per row over the whole session: bouts as bars, analyzed events filled, dropped hollow. */
 const EventTimeline: Component<{
   counts: PethEventCount[];
   t: Float64Array;
@@ -196,7 +199,7 @@ const EventTimeline: Component<{
       <svg
         viewBox={`0 0 ${TW} ${h()}`}
         role="img"
-        aria-label="Events of each label over the session: analysed events filled, dropped events hollow"
+        aria-label="Time markers of each label over the session: analyzed markers filled, dropped markers hollow"
         data-testid="peth-events-timeline"
       >
         <For each={rows()}>
@@ -244,10 +247,11 @@ const EventTimeline: Component<{
       </svg>
       <HowToRead>
         One lane per label, over the whole session ({end().toFixed(0)} s, a fixed axis). Filled dots
-        are the events a run analyses; hollow dots are events dropped because their window runs past
-        the recording's edge or overlaps the previous analysed event. Bars are the bouts of an epoch
-        set: a bout with no dot is too short to give an event. Counts follow the settings in this
-        window, saved or not.
+        are the time markers a run analyzes; hollow dots are time markers dropped because their
+        window runs past the recording's edge or overlaps the previous analyzed time marker. Bars
+        are the bouts of an epoch set: a bout with no dot is too short, or starts too soon after the
+        previous bout, to give a time marker. Counts follow the settings in this window, saved or
+        not.
       </HowToRead>
     </figure>
   );

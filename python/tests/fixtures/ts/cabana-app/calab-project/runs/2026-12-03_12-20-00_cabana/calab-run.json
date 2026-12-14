@@ -44,12 +44,15 @@
       "null": {
         "seed": 0,
         "n_shuffles": 199,
+        "min_shift_rule": "autocorrelation",
         "min_shift_s": 10,
+        "min_shift_multiple": 3,
+        "min_shift_floor_s": 5,
+        "min_shift_max_fraction": 0.25,
         "quick_look_shuffles": 50
       },
       "inference": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg",
         "short_session_s": 600
       },
       "preprocess": {
@@ -90,12 +93,15 @@
         "event_merge_s": 0.5
       },
       "place": {
-        "min_occupancy_s": 0.2,
+        "min_occupancy_s": 0.05,
+        "smooth_rule": "held_out",
         "smooth_sigma_cm": 3,
-        "stability_split": "interleaved",
+        "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
+        "correction": "none",
         "field_threshold": 0.5,
+        "field_min_occupancy_s": 0.1,
         "min_field_area_cm2": 12.5
       },
       "auroc": {
@@ -107,9 +113,17 @@
         "speed_strata": false,
         "speed_stratum_cm_s": 2,
         "speed_confound_ks": 0.1,
+        "null": "circular",
+        "speed_balance": "mean",
+        "speed_balance_tolerance": 0.5,
+        "speed_match_min_s": 1,
+        "speed_match_max_tries": 100,
+        "speed_match_min_distinct": 1000,
+        "bout_gap_s": 2,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
-        "label_max_gap_s": 0.5
+        "label_max_gap_s": 0.5,
+        "correction": "max_stat"
       },
       "peth": {
         "pre_s": 3,
@@ -123,7 +137,10 @@
         "min_events": 5,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 0
+        "min_epoch_s": 0,
+        "min_gap_s": 1,
+        "statistic": "studentized",
+        "correction": "none"
       }
     },
     "sources": {},
@@ -132,12 +149,15 @@
       "null": {
         "seed": 0,
         "n_shuffles": 199,
+        "min_shift_rule": "autocorrelation",
         "min_shift_s": 10,
+        "min_shift_multiple": 3,
+        "min_shift_floor_s": 5,
+        "min_shift_max_fraction": 0.25,
         "quick_look_shuffles": 50
       },
       "inference": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg",
         "short_session_s": 600
       },
       "preprocess": {
@@ -178,12 +198,15 @@
         "event_merge_s": 0.5
       },
       "place": {
-        "min_occupancy_s": 0.2,
+        "min_occupancy_s": 0.05,
+        "smooth_rule": "held_out",
         "smooth_sigma_cm": 3,
-        "stability_split": "interleaved",
+        "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
+        "correction": "none",
         "field_threshold": 0.5,
+        "field_min_occupancy_s": 0.1,
         "min_field_area_cm2": 12.5
       },
       "auroc": {
@@ -195,9 +218,17 @@
         "speed_strata": false,
         "speed_stratum_cm_s": 2,
         "speed_confound_ks": 0.1,
+        "null": "circular",
+        "speed_balance": "mean",
+        "speed_balance_tolerance": 0.5,
+        "speed_match_min_s": 1,
+        "speed_match_max_tries": 100,
+        "speed_match_min_distinct": 1000,
+        "bout_gap_s": 2,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
-        "label_max_gap_s": 0.5
+        "label_max_gap_s": 0.5,
+        "correction": "max_stat"
       },
       "peth": {
         "pre_s": 3,
@@ -211,7 +242,10 @@
         "min_events": 5,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 0
+        "min_epoch_s": 0,
+        "min_gap_s": 1,
+        "statistic": "studentized",
+        "correction": "none"
       }
     },
     "fingerprint": null
@@ -239,10 +273,12 @@
     "rng_version": 1,
     "core_version": "0.1.0",
     "analysis_id": 3,
-    "plan_hash": "15918690339805404245",
+    "plan_hash": "7330327743900689404",
     "n_shuffles": 199,
     "fs_hz": 30.303030303029153,
-    "min_shift_frames": 303,
+    "min_shift_frames": 182,
+    "min_shift_s": 6.006000000000228,
+    "min_shift_note": "5 s: 3 × the longer autocorrelation time (neural 0.033 s), raised to the 5 s floor; raised to the time-marker window, 6.006 s",
     "activity_source": "cadecon",
     "cells": 24,
     "frames": 3600,
@@ -251,18 +287,18 @@
       "set": "zone_annotations",
       "value": "center"
     },
-    "n_events_given": 8,
+    "n_events_given": 7,
     "n_outside": 0,
     "n_edge": 1,
-    "n_overlap": 1,
+    "n_overlap": 0,
     "n_short": 0,
     "n_events": 6,
     "enough_events": true,
     "period_s": null,
     "baseline_gap_s": 0,
-    "responsive_cells": 0,
+    "responsive_cells": 5,
     "warnings": [
-      "The session is 120 s, shorter than 600 s: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned (see tools/cabana-eval/results/2026-12-01-shift-null-bursts.md)."
+      "The session is 120 s, shorter than 600 s: in short sessions the shift test calls slightly more untuned cells significant than the significance level (see tools/cabana-eval/results/2026-12-01-shift-null-bursts.md)."
     ]
   }
 }

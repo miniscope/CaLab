@@ -46,6 +46,7 @@ import {
 import { epochSets, labelColumns, markerSets } from './behavior-sources.ts';
 import { runStatus, type RunChoice, type RunStatus } from './run-status.ts';
 import type { HeadlineRecord } from './headline.ts';
+import type { NeuralSignal } from './session-data.ts';
 
 /** The analyses, in the order of the Analysis page and of "Run selected". */
 export const ANALYSIS_IDS = ['place', 'auroc', 'peth'] as const;
@@ -67,8 +68,10 @@ export interface InputChip {
 
 /** What the chips read about the open session. */
 export interface ChipFacts {
-  /** The activity's kind (`CaDecon activity`, `cala traces`, ...), or null without one. */
+  /** The activity's kind (`CaDecon deconvolved events`, `cala traces`, ...), or null without one. */
   activity: string | null;
+  /** The activity's signal, or null without one. */
+  signal: NeuralSignal | null;
   position: boolean;
   /** True when the position is in cm (the arena's scale is known). */
   arenaScale: boolean;
@@ -80,18 +83,25 @@ export interface ChipFacts {
 
 /** The inputs analysis `id` reads, each found or not. */
 export function inputChips(id: AnalysisId, f: ChipFacts): InputChip[] {
-  const neural = { label: f.activity ?? 'Neural activity', ok: f.activity !== null };
+  const neural = { label: f.activity ?? 'Neural data', ok: f.activity !== null };
   switch (id) {
     case 'place':
       return [
-        neural,
+        // Place cells need deconvolved events: traces leave the chip missing.
+        f.signal === 'events' ? neural : { label: 'Deconvolved events', ok: false },
         { label: 'Position', ok: f.position },
         { label: 'Arena scale', ok: f.arenaScale },
       ];
     case 'auroc':
-      return [neural, { label: 'States (epochs or labels)', ok: f.stateSources > 0 }];
+      return [neural, { label: 'Behaviors (epochs or frame labels)', ok: f.stateSources > 0 }];
     case 'peth':
-      return [neural, { label: 'Events (markers, epochs or labels)', ok: f.eventSources > 0 }];
+      return [
+        neural,
+        {
+          label: 'Time markers (markers, epoch onsets and offsets, or frame labels)',
+          ok: f.eventSources > 0,
+        },
+      ];
   }
 }
 
@@ -150,7 +160,7 @@ export const ANALYSES: Record<AnalysisId, AnalysisDef> = {
     id: 'place',
     title: 'Place cells',
     purpose:
-      'Finds cells whose activity carries information about position and keeps the same map across the session.',
+      'Finds cells whose neural signal carries information about position and keeps the same map across the session.',
     sections: [
       { id: 'place', title: 'Place cells', prefixes: ['/place', '/preprocess/grid/bin_cm'] },
       ...SHARED_SECTIONS,
@@ -170,9 +180,9 @@ export const ANALYSES: Record<AnalysisId, AnalysisDef> = {
   auroc: {
     id: 'auroc',
     title: 'auROC',
-    purpose: 'Finds cells whose activity is higher or lower in one behavioural state than another.',
+    purpose: 'Finds cells whose neural signal is higher or lower in one behavior than another.',
     sections: [
-      { id: 'states', title: 'States', prefixes: [] },
+      { id: 'states', title: 'Behaviors', prefixes: [] },
       { id: 'auroc', title: 'auROC', prefixes: ['/auroc'] },
       ...SHARED_SECTIONS,
     ],
@@ -193,14 +203,14 @@ export const ANALYSES: Record<AnalysisId, AnalysisDef> = {
     saved: aurocSavedRuns,
     openSaved: openSavedAurocRun,
     readRunInfo: readAurocRunInfo,
-    choiceOf: (rec) => ({ label: 'States', ran: rec.states, now: statesSpec() }),
+    choiceOf: (rec) => ({ label: 'Behaviors', ran: rec.states, now: statesSpec() }),
   },
   peth: {
     id: 'peth',
     title: 'PETH',
-    purpose: 'Aligns each cell’s activity to events and tests its response after them.',
+    purpose: 'Aligns each cell’s neural signal to time markers and tests its response after them.',
     sections: [
-      { id: 'events', title: 'Events', prefixes: [] },
+      { id: 'events', title: 'Time markers', prefixes: [] },
       { id: 'peth', title: 'Windows and response', prefixes: ['/peth'] },
       ...SHARED_SECTIONS,
     ],
@@ -214,7 +224,7 @@ export const ANALYSES: Record<AnalysisId, AnalysisDef> = {
     saved: pethSavedRuns,
     openSaved: openSavedPethRun,
     readRunInfo: readPethRunInfo,
-    choiceOf: (rec) => ({ label: 'Events', ran: rec.events, now: eventSpec() }),
+    choiceOf: (rec) => ({ label: 'Time markers', ran: rec.events, now: eventSpec() }),
   },
 };
 
@@ -224,6 +234,7 @@ export const chipFacts = createMemo<ChipFacts>(() => {
   const p = prepared();
   return {
     activity: l.state === 'ready' && l.activity ? l.activity.kind : null,
+    signal: l.state === 'ready' && l.activity ? l.activity.signal : null,
     position: !!p?.pre,
     arenaScale: !!p?.pre,
     stateSources: p ? epochSets(p).length + labelColumns(p).length : 0,

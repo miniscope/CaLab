@@ -26,7 +26,7 @@ export type CabanaWorkerLike = Pick<Worker, 'postMessage' | 'terminate' | 'onmes
 
 /** A client of the CaBaNA worker. */
 export interface CabanaClient {
-  /** Behaviour onto the neural frames; `params` is a (partial) `preprocess` block. */
+  /** Behavior onto the neural frames; `params` is a (partial) `preprocess` block. */
   preprocess(
     neuralT: Float64Array,
     series: PositionSeries,

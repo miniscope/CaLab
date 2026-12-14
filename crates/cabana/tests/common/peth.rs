@@ -13,7 +13,7 @@
 //! the hex of its IEEE bits (16 digits); hashes are decimal strings.
 
 use calab_cabana::params::CabanaParams;
-use calab_cabana::peth::{analyze, epoch_events, label_events, Edge, PethInput};
+use calab_cabana::peth::{analyze, epoch_events, label_events, Edge, FoundEvents, PethInput};
 use calab_cabana::preprocess::Clock;
 use calab_cabana::shuffle::Control;
 use calab_cabana::simulate::{ActivityKind, Regime};
@@ -86,6 +86,9 @@ pub fn recompute(fixture: &Value) -> Value {
             _ => Edge::Onset,
         };
         let min_epoch_s = ev["min_epoch_s"].as_f64().unwrap_or(0.0);
+        // Like the shortest epoch, the gap rule applies only where a case sets it.
+        let min_gap_s = ev["min_gap_s"].as_f64().unwrap_or(0.0);
+        let counted = |found: FoundEvents| (found.times_s, found.n_short);
         let mut label_runs: Vec<[usize; 2]> = Vec::new();
         let (events_s, n_short) = match ev["kind"].as_str().expect("events.kind") {
             "markers" => {
@@ -108,7 +111,10 @@ pub fn recompute(fixture: &Value) -> Value {
                     .enumerate()
                     .map(|(i, &t)| t + if i % 2 == 0 { long } else { short })
                     .collect();
-                epoch_events(&sim.events_s, &stops, edge, min_epoch_s).expect("epochs")
+                counted(
+                    epoch_events(&sim.events_s, &stops, edge, min_epoch_s, min_gap_s)
+                        .expect("epochs"),
+                )
             }
             "periodic" => (
                 (0..u(&ev, "n_events"))
@@ -126,7 +132,9 @@ pub fn recompute(fixture: &Value) -> Value {
                     on[a.min(n)..b].fill(1);
                     label_runs.push([a.min(n), b - a.min(n)]);
                 }
-                label_events(&on, &sim.neural_t, edge, min_epoch_s).expect("labels")
+                counted(
+                    label_events(&on, &sim.neural_t, edge, min_epoch_s, min_gap_s).expect("labels"),
+                )
             }
         };
         let r = analyze(

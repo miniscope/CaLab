@@ -1,9 +1,17 @@
 import type { Component } from 'solid-js';
+import { signalText } from '../lib/run-file.ts';
 import { For, Show, createSignal } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile } from '@calab/ui';
 import { OKABE_ITO } from '@calab/ui/palette';
-import { aurocCsv, aurocNpz, type AurocResults } from '../lib/auroc-results.ts';
+import { correctionText, shiftRows } from '../lib/run-file.ts';
+import {
+  aurocCsv,
+  aurocNpz,
+  type AurocResults,
+  type BoutShuffle,
+  type SpeedMatch,
+} from '../lib/auroc-results.ts';
 import {
   addPair,
   aurocCell,
@@ -56,10 +64,10 @@ export const StatesChooser: Component = () => {
     <div class="auroc-states" data-testid="auroc-states">
       <Show
         when={stateOptions().length > 0}
-        fallback={<p>The behaviour has no epoch set or label column to take states from.</p>}
+        fallback={<p>The behavior has no epoch set or label column to take behaviors from.</p>}
       >
         <label>
-          States from{' '}
+          Behaviors from{' '}
           <select
             data-testid="auroc-source"
             value={stateOption()?.key}
@@ -92,20 +100,20 @@ export const StatesChooser: Component = () => {
         <div class="auroc-states__pairs" data-testid="auroc-pairs">
           <span>Also compare</span>
           <select
-            aria-label="First state"
+            aria-label="First behavior"
             value={a()}
             onChange={(e) => setA(e.currentTarget.value)}
           >
-            <option value="">first state</option>
+            <option value="">first behavior</option>
             <For each={values()}>{(v) => <option value={v}>{v}</option>}</For>
           </select>
           <span>with</span>
           <select
-            aria-label="Second state"
+            aria-label="Second behavior"
             value={b()}
             onChange={(e) => setB(e.currentTarget.value)}
           >
-            <option value="">second state</option>
+            <option value="">second behavior</option>
             <For each={values()}>{(v) => <option value={v}>{v}</option>}</For>
           </select>
           <button
@@ -170,7 +178,15 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
                   </th>
                   <Show
                     when={c.defined}
-                    fallback={<td colSpan={3}>a group is too short: no auROC</td>}
+                    fallback={
+                      <td colSpan={3}>
+                        {!c.speedUnmatched
+                          ? 'a group is too short: no auROC'
+                          : r().speedMatch?.too_few_shifts
+                            ? 'not tested: too few speed-matched shifts'
+                            : 'not tested: speed could not be matched'}
+                      </td>
+                    }
                   >
                     <td>{s.higher}</td>
                     <td>{s.lower}</td>
@@ -198,7 +214,7 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
             <WarningList
               testid="auroc-confound-warning"
               items={[
-                `${c.name}: the two groups' speeds differ (KS distance ${(c.speedKs ?? 0).toFixed(2)}); a cell that follows speed can look selective.`,
+                `${c.name}: the two groups' speeds differ (KS distance ${(c.speedKs ?? 0).toFixed(2)}); a cell that follows speed can look selective. The speed-matched null is the other control.`,
               ]}
             />
             <Show
@@ -272,7 +288,7 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
         {cmp().name}: bars are cells; cells called higher
         <span class="auroc-legend__swatch" style={{ background: HIGHER_FILL }} /> or lower
         <span class="auroc-legend__swatch" style={{ background: LOWER_FILL }} /> in the first group
-        at the corrected significance level, the rest grey.
+        at the corrected significance level, the rest gray.
       </HowToRead>
     </div>
   );
@@ -334,7 +350,7 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
             viewBox={`0 0 ${W} ${20 + split().length * 26}`}
             class="auroc-inspector__split"
             role="img"
-            aria-label="Activity by state: mean, median and quartiles"
+            aria-label="Neural signal by behavior: mean, median and quartiles"
             data-testid="auroc-split"
           >
             <For each={split()}>
@@ -380,9 +396,9 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
             </For>
           </svg>
           <p class="place-overview__legend">
-            Per state, over its scored frames: the bar is the mean activity, the line the quartiles
-            with a tick at the median (spike activity is mostly 0, so the median and quartiles can
-            sit at 0). Every state shares one axis from 0 to {hi().toPrecision(3)}.
+            Per behavior, over its scored frames: the bar is the mean neural signal, the line the
+            quartiles with a tick at the median (deconvolved events are mostly 0, so the median and
+            quartiles can sit at 0). Every behavior shares one axis from 0 to {hi().toPrecision(3)}.
           </p>
         </Show>
         <table class="place-inspector__table" data-testid="auroc-cell-table">
@@ -422,21 +438,69 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
 const statesText = (s: StatesSpec): string =>
   `${s.source === 'epochs' ? `epoch set ${s.set}` : `label column ${s.column}`}: ${s.values.join(', ')}`;
 
+/** The detail rows of the speed-matched null: none under the circular shift. */
+export function speedMatchRows(m: SpeedMatch | null, nShuffles: number): [string, string][] {
+  if (!m) return [];
+  const fixed = (v: number | null) => (v === null ? 'n/a' : v.toFixed(2));
+  const reused = m.n_distinct < nShuffles ? ' — reused' : '';
+  const rows: [string, string][] = [
+    ['Null', 'Speed-matched shift'],
+    [
+      'Shifts kept',
+      `${m.n_distinct} of ${m.n_candidates} examined (${Math.round(m.acceptance_rate * 100)} %)${reused}`,
+    ],
+    ['Speed balance', `worst ≤ ${fixed(m.balance_max)} (mean ${fixed(m.balance_mean)})`],
+  ];
+  if (m.unmatched.length) rows.push(['Not matched', m.unmatched.join(', ')]);
+  if (m.too_few_shifts)
+    rows.push([
+      'Not tested',
+      `${m.n_distinct} distinct shifts kept, ${m.min_distinct} needed: reusing shifts makes the p-values unreliable`,
+    ]);
+  return rows;
+}
+
+/** The detail rows of the bout shuffle: none under the shift nulls. */
+export function boutShuffleRows(b: BoutShuffle | null, nShuffles: number): [string, string][] {
+  if (!b) return [];
+  const rows: [string, string][] = [
+    ['Null', 'Bout shuffle'],
+    [
+      'Bouts moved',
+      b.n_fixed > 0 ? `${b.n_moved}, ${b.n_fixed} left in place (mostly unscored)` : `${b.n_moved}`,
+    ],
+    ['Gap between moved bouts', `${b.gap_samples} samples`],
+  ];
+  if (b.n_overlapped > 0)
+    rows.push([
+      'Overlapping bouts',
+      `${b.n_overlapped} of ${nShuffles} surrogates placed a bout over another: the scored frames are crowded with bouts`,
+    ]);
+  return rows;
+}
+
 /** Record rows, with the smallest shift in seconds. */
 export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
   const rec = () => props.run.record;
   const prm = () =>
     props.run.params as {
-      null: { min_shift_s: number };
-      auroc: { time_bin_s: number; speed_strata: boolean; speed_stratum_cm_s: number };
+      auroc: {
+        correction: string;
+        time_bin_s: number;
+        speed_strata: boolean;
+        speed_stratum_cm_s: number;
+      };
     };
   const rows = (): [string, string][] => [
     ['Seed', String(rec().seed)],
     ['Shuffles', String(rec().n_shuffles)],
     ['Null plan hash', rec().plan_hash],
     ['Analysis id', String(rec().analysis_id)],
-    ['Smallest shift', `${prm().null.min_shift_s} s (${rec().min_shift_samples} samples)`],
-    ['States', statesText(rec().states)],
+    ...shiftRows(rec(), `${rec().min_shift_samples} samples`),
+    ...speedMatchRows(rec().speed_match, rec().n_shuffles),
+    ...boutShuffleRows(rec().bout_shuffle, rec().n_shuffles),
+    ['Correction', correctionText(prm().auroc.correction)],
+    ['Behaviors', statesText(rec().states)],
     [
       'Time bin',
       prm().auroc.time_bin_s > 0
@@ -446,7 +510,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
     ['Speed bands', prm().auroc.speed_strata ? `${prm().auroc.speed_stratum_cm_s} cm/s` : 'off'],
     ['Samples', String(rec().n_samples)],
     ['Mixed bins left out', String(rec().n_mixed_dropped)],
-    ['Activity', rec().activity_source],
+    ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Frames', String(rec().frames)],
     ['Core version', rec().core_version],
