@@ -196,6 +196,76 @@ impl<T> ApplyLedger<T> {
     }
 }
 
+/// The visit slots: which have a visit out, and which slots each visit worker owes answers for.
+///
+/// Slot `i` posts to worker `i % workers`. A worker answers its jobs in the order they were posted,
+/// so an answer from a worker belongs to the oldest slot it owes. The frame-indexed schedule has
+/// [`VISIT_SLOTS`] slots whatever the worker count; a live stream has one per worker.
+#[derive(Clone, Debug, Default)]
+pub struct VisitSlots {
+    busy: Vec<bool>,
+    owed: Vec<std::collections::VecDeque<u32>>,
+    workers: u32,
+}
+
+impl VisitSlots {
+    /// `slots` free slots over `workers` visit workers (no slots: visits run in place).
+    pub fn new(slots: u32, workers: u32) -> Self {
+        VisitSlots {
+            busy: vec![false; slots as usize],
+            owed: vec![std::collections::VecDeque::new(); workers as usize],
+            workers,
+        }
+    }
+
+    /// Per slot: a visit is out.
+    pub fn busy(&self) -> &[bool] {
+        &self.busy
+    }
+
+    /// Slots with a visit out.
+    pub fn busy_count(&self) -> usize {
+        self.busy.iter().filter(|&&b| b).count()
+    }
+
+    /// Whether `slot` can take a visit: it exists, is free, and the slots have a worker.
+    pub fn can_occupy(&self, slot: u32) -> bool {
+        self.workers > 0 && self.busy.get(slot as usize) == Some(&false)
+    }
+
+    /// The first free slot at or after `from`, in slot order.
+    pub fn next_free(&self, from: u32) -> Option<u32> {
+        (from as usize..self.busy.len())
+            .find(|&i| !self.busy[i])
+            .map(|i| i as u32)
+    }
+
+    /// A visit goes out on `slot`: returns the worker it posts to. Needs [`Self::can_occupy`].
+    pub fn occupy(&mut self, slot: u32) -> u32 {
+        debug_assert!(self.can_occupy(slot));
+        self.busy[slot as usize] = true;
+        let w = slot % self.workers;
+        self.owed[w as usize].push_back(slot);
+        w
+    }
+
+    /// Worker `worker` answered: the slot of its oldest job out (`worker` itself when it owes
+    /// none). The slot stays busy until [`Self::release`].
+    pub fn answered(&mut self, worker: u32) -> u32 {
+        self.owed
+            .get_mut(worker as usize)
+            .and_then(|q| q.pop_front())
+            .unwrap_or(worker)
+    }
+
+    /// The visit on `slot` is applied (or dropped): the slot is free.
+    pub fn release(&mut self, slot: u32) {
+        if let Some(b) = self.busy.get_mut(slot as usize) {
+            *b = false;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -255,5 +325,22 @@ mod tests {
         l.abort();
         assert!(l.aborted());
         assert!(l.ready(f64::INFINITY));
+    }
+
+    #[test]
+    fn slots_post_round_robin_and_answer_in_order() {
+        let mut s = VisitSlots::new(4, 2);
+        assert_eq!(s.next_free(0), Some(0));
+        assert_eq!(s.occupy(0), 0);
+        assert_eq!(s.occupy(2), 0);
+        assert_eq!(s.occupy(1), 1);
+        assert_eq!(s.next_free(0), Some(3));
+        assert_eq!(s.next_free(4), None);
+        assert_eq!(s.answered(0), 0);
+        assert_eq!(s.answered(0), 2);
+        assert_eq!(s.answered(0), 0);
+        assert_eq!(s.busy(), &[true, true, true, false]);
+        s.release(2);
+        assert_eq!(s.next_free(0), Some(2));
     }
 }

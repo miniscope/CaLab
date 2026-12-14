@@ -23,8 +23,8 @@ use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
 use super::schedule::{
-    ApplyLedger, OutItem, OutKind, LOOKBACK_APPLY_LAG_BATCHES, PACE_BATCH, VISIT_APPLY_LAG_FRAMES,
-    VISIT_SLOTS,
+    ApplyLedger, OutItem, OutKind, VisitSlots, LOOKBACK_APPLY_LAG_BATCHES, PACE_BATCH,
+    VISIT_APPLY_LAG_FRAMES, VISIT_SLOTS,
 };
 use super::seed::{align, place, AlignMethod, ExportFootprints, Placement};
 use super::{
@@ -1236,6 +1236,59 @@ impl JsApplyLedger {
     /// Stop waiting: `ready` is true from now on.
     pub fn abort(&mut self) {
         self.inner.abort();
+    }
+}
+
+/// The visit slots ([`VisitSlots`]) of the app's slow worker: slot `i` posts to visit worker
+/// `i % workers`, and a worker's answer belongs to the oldest slot it owes.
+#[wasm_bindgen(js_name = VisitSlots)]
+pub struct JsVisitSlots {
+    inner: VisitSlots,
+}
+
+#[wasm_bindgen(js_class = VisitSlots)]
+impl JsVisitSlots {
+    /// `slots` free slots over `workers` visit workers.
+    #[wasm_bindgen(constructor)]
+    pub fn new(slots: u32, workers: u32) -> JsVisitSlots {
+        JsVisitSlots {
+            inner: VisitSlots::new(slots, workers),
+        }
+    }
+
+    /// Per slot, 1 when a visit is out.
+    pub fn busy(&self) -> Vec<u8> {
+        self.inner.busy().iter().map(|&b| u8::from(b)).collect()
+    }
+
+    /// Slots with a visit out.
+    #[wasm_bindgen(js_name = busyCount)]
+    pub fn busy_count(&self) -> u32 {
+        self.inner.busy_count() as u32
+    }
+
+    /// The first free slot at or after `from`, in slot order (undefined: none).
+    #[wasm_bindgen(js_name = nextFree)]
+    pub fn next_free(&self, from: u32) -> Option<u32> {
+        self.inner.next_free(from)
+    }
+
+    /// A visit goes out on the free slot `slot`: the worker it posts to.
+    pub fn occupy(&mut self, slot: u32) -> Result<u32, JsError> {
+        if !self.inner.can_occupy(slot) {
+            return Err(js_err("occupy", format!("slot {slot} is busy or missing")));
+        }
+        Ok(self.inner.occupy(slot))
+    }
+
+    /// Worker `worker` answered: the slot of its oldest job out (`worker` when it owes none).
+    pub fn answered(&mut self, worker: u32) -> u32 {
+        self.inner.answered(worker)
+    }
+
+    /// The visit on `slot` is applied or dropped: the slot is free.
+    pub fn release(&mut self, slot: u32) {
+        self.inner.release(slot);
     }
 }
 

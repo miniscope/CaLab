@@ -46,6 +46,7 @@ import init, {
   TraceEngine,
   TraceLibrary,
   TraceLibraryBuilder,
+  VisitSlots,
   VisitWorker,
 } from '../../../../crates/cala/pkg/calab_cala.js';
 
@@ -86,6 +87,7 @@ export {
   TraceEngine,
   TraceLibrary,
   TraceLibraryBuilder,
+  VisitSlots,
   VisitWorker,
 };
 

@@ -93,7 +93,7 @@ import { errMsg } from './errors.ts';
 import { FinalSettleDriver, type FinalSettleHost, type Settle } from './final-settle-driver.ts';
 import { normalizeRunCells } from './run-cells.ts';
 import { runParams } from './run-params.ts';
-import type { ResolvedParams } from './cala-wasm.ts';
+import { VisitSlots, type ResolvedParams } from './cala-wasm.ts';
 import { paramsHandle } from './params-handle.ts';
 import {
   cellStatusView,
@@ -436,14 +436,12 @@ export class SlowRunner {
   private scope: EditScopeName = 'all';
   private statusAt = -Infinity;
   /**
-   * Per visit slot: a visit is out. Slot `i` posts to visit worker `i % visits.length`. There is
-   * one slot per worker on a live stream; the frame-indexed schedule has `VISIT_SLOTS`
-   * (`resetVisitSlots`). A worker with more than one
-   * slot keeps their jobs in its queue and answers them in the order they were posted (`slotQueue`).
+   * The visit slots (the engine's `VisitSlots`): slot `i` posts to visit worker
+   * `i % visits.length`, and a worker's answer belongs to the oldest slot it owes. There is one
+   * slot per worker on a live stream; the frame-indexed schedule has `VISIT_SLOTS`
+   * (`resetVisitSlots`).
    */
-  private busy: boolean[];
-  /** Per visit worker: the slots of its jobs out, in the order posted (its answers come in that order). */
-  private slotQueue: number[][] = [];
+  private slots: VisitSlots;
   /** The Final settle's visit rate, visits per settle frame fed (`SlowInit.settleVisitRate`; 0: none). */
   private settleRate = 0;
   private jobs = 0;
@@ -591,7 +589,7 @@ export class SlowRunner {
     this.clock = new DutyClock(SLOW_DUTIES, this.now, () => this.finalSettle?.state != null);
     this.workT0 = this.now();
     this.visits = deps.visits ?? [];
-    this.busy = this.visits.map(() => false);
+    this.slots = new VisitSlots(this.visits.length, this.visits.length);
     this.visitBusy = this.visits.map(() => 0);
     this.jobSettle = this.visits.map(() => false);
     this.settleVisitBusy = this.visits.map(() => 0);
@@ -628,7 +626,7 @@ export class SlowRunner {
         return r.parallel;
       },
       get busy() {
-        return r.busy;
+        return Array.from(r.slots.busy(), (b) => b !== 0);
       },
       get visitWorkers() {
         return r.visits.length;
@@ -706,7 +704,7 @@ export class SlowRunner {
       housekeep: () => r.housekeep(),
       dispatch: (limit?: number) => r.dispatch(limit),
       applyVisit: (i: number, msg: VisitToOwner) => {
-        r.busy[i] = false;
+        r.slots.release(i);
         if (msg.type === 'result') r.applyVisit(i, msg);
       },
       detAnswer: (req: LookbackReq, msg: Extract<LookbackToSlow, { type: 'frames' | 'window' }>) =>
@@ -938,7 +936,7 @@ export class SlowRunner {
     for (const it of this.bar.takeDue(frame)) {
       const m = it.result!;
       if (it.kind === 'visit') {
-        this.busy[it.key] = false;
+        this.slots.release(it.key);
         if (m.type === 'result') this.applyVisit(it.key, m);
         continue;
       }
@@ -1126,7 +1124,7 @@ export class SlowRunner {
     try {
       if (msg.type === 'error') throw new Error(`visit worker ${w}: ${msg.message}`);
       // The slot of the oldest job out on this worker (it answers in the order they were posted).
-      const i = this.slotQueue[w]?.shift() ?? w;
+      const i = this.slots.answered(w);
       // The frame-indexed schedule: held until its batch end (`applyDue`), or in the Final settle
       // until its frames-fed point (`FinalSettleDriver.visitArrived`, keyed by worker).
       if (this.bar.arrive('visit', i, msg)) return;
@@ -1135,7 +1133,7 @@ export class SlowRunner {
         this.drainArrived(i, msg);
         return;
       }
-      this.busy[i] = false;
+      this.slots.release(i);
       this.busyDetail();
       this.applyVisit(i, msg);
       // (A visit handed out before a repeatable run's barrier began: nothing more on arrival.)
@@ -1152,9 +1150,9 @@ export class SlowRunner {
           if (d.holdSince !== null)
             this.clock.span('end', () => this.finalSettle.settleObserve(this.loop!, d));
           if (this.finalSettle.state === d) this.finalSettle.settlePump();
-        } else if (!this.busy.some((b) => b)) this.finalSettle.settlePump();
+        } else if (this.slots.busyCount() === 0) this.finalSettle.settlePump();
       } else if (this.ending) {
-        if (!this.busy.some((b) => b)) this.finish();
+        if (this.slots.busyCount() === 0) this.finish();
       } else this.dispatch();
     } catch (err) {
       this.fail(err);
@@ -1167,15 +1165,14 @@ export class SlowRunner {
    * slots would lose track of it).
    */
   private resetVisitSlots(): void {
-    if (this.busy.some((b) => b)) throw new Error('visit slots changed with a visit out');
+    if (this.slots.busyCount() > 0) throw new Error('visit slots changed with a visit out');
     const n = !this.parallel
       ? 0
       : this.init?.repeatable === true
         ? VISIT_SLOTS
         : this.visits.length;
-    this.busy = new Array<boolean>(n).fill(false);
+    this.slots = new VisitSlots(n, this.visits.length);
     this.jobSettle = new Array<boolean>(n).fill(false);
-    this.slotQueue = [];
     this.slotSeq = [];
   }
 
@@ -1300,7 +1297,7 @@ export class SlowRunner {
           if (this.applyRun) continue;
           if (this.parallel) {
             // The Final settle only (scope `refine`): Discover keeps its timing (it drops batches instead).
-            if (this.scope !== 'all' && i + 1 < msg.count && this.busy.some((b) => b)) {
+            if (this.scope !== 'all' && i + 1 < msg.count && this.slots.busyCount() > 0) {
               endLive();
               yield;
               // A visit result failed meanwhile and dropped the loop (its clock was reset).
@@ -1391,8 +1388,11 @@ export class SlowRunner {
     const settling = this.finalSettle.state !== null;
     return this.clock.span('visit', () => {
       let handed = 0;
-      for (let i = 0; i < this.busy.length && handed < limit; i++) {
-        if (this.busy[i]) continue;
+      for (
+        let i = this.slots.nextFree(0);
+        i !== undefined && handed < limit;
+        i = this.slots.nextFree(i + 1)
+      ) {
         const t0 = this.now();
         const bytes = this.tm('visit.take', () => loop.takeJob());
         if (!bytes) break;
@@ -1400,18 +1400,16 @@ export class SlowRunner {
           this.slotSeq[i] = ++this.takeSeq;
           this.det.row('take', this.detAt, this.takeSeq, i, fnvBytes(bytes));
         }
-        this.busy[i] = true;
-        (this.slotQueue[i % this.visits.length] ??= []).push(i);
+        const w = this.slots.occupy(i);
         this.jobSettle[i] = settling;
         if (settling && this.dt) this.visitDetail('bytes', bytes.byteLength);
         if (settling && this.dt) this.handOutDetail(loop, bytes.byteLength);
         if (this.barrierOn) this.bar.issue('visit', i, this.batchEnd);
         handed++;
         const tp = this.now();
-        this.visits[i % this.visits.length].postMessage(
-          { type: 'job', session: this.session, bytes },
-          [bytes.buffer as ArrayBuffer],
-        );
+        this.visits[w].postMessage({ type: 'job', session: this.session, bytes }, [
+          bytes.buffer as ArrayBuffer,
+        ]);
         this.dt?.add('visit.post', this.now() - tp);
         this.jobOwnerMs += this.now() - t0;
       }
@@ -1482,7 +1480,7 @@ export class SlowRunner {
     const now = this.now();
     if (this.busyAt > 0) this.dt.add(`end.busy${this.busyN}`, now - this.busyAt);
     this.busyAt = now;
-    this.busyN = this.busy.filter((b) => b).length;
+    this.busyN = this.slots.busyCount();
   }
 
   // ---- look-back ----
@@ -1947,7 +1945,7 @@ export class SlowRunner {
       this.askTimer = null;
       this.settleStatus = { ...view, waiting: false, stopped: true, done: true };
       this.ending = true;
-      if (!this.busy.some((b) => b)) this.finish();
+      if (this.slots.busyCount() === 0) this.finish();
       return;
     }
     const d = this.finalSettle.state;
@@ -1994,7 +1992,7 @@ export class SlowRunner {
   private drainRound(): boolean {
     const loop = this.loop;
     if (!loop) return false;
-    if (this.busy.some((b) => b)) return true;
+    if (this.slots.busyCount() > 0) return true;
     if (this.scope === 'all' && visitRateCounters(loop.visitRateStats()).rate > 0) {
       if (this.dispatch() > 0) return true;
     }
@@ -2009,8 +2007,8 @@ export class SlowRunner {
    */
   private drainArrived(i: number, msg: Extract<VisitToOwner, { type: 'result' }>): void {
     this.drainResults[i] = msg;
-    this.busy[i] = false;
-    if (this.busy.some((b) => b)) return;
+    this.slots.release(i);
+    if (this.slots.busyCount() > 0) return;
     const round = this.drainResults;
     this.drainResults = [];
     round.forEach((m, k) => {
@@ -2057,7 +2055,7 @@ export class SlowRunner {
     }
     // No visit is out here (the drain applied them); `ending` stops any further hand-out.
     this.ending = true;
-    if (!this.busy.some((b) => b)) this.finish();
+    if (this.slots.busyCount() === 0) this.finish();
   }
 
   /** The main thread on the stream's factors: settle on them, or end with Discover's library. */
@@ -2113,7 +2111,7 @@ export class SlowRunner {
           error: msg.reason,
         };
         this.ending = true;
-        if (!this.busy.some((b) => b)) this.finish();
+        if (this.slots.busyCount() === 0) this.finish();
         return;
       }
       this.factorLive = true;
@@ -2301,7 +2299,7 @@ export class SlowRunner {
       maxStepMs,
       visitWorkers: this.visits.length,
       jobs: this.jobs,
-      jobsInFlight: this.busy.filter((b) => b).length,
+      jobsInFlight: this.slots.busyCount(),
       visitMs: this.visitMsN > 0 ? this.visitMsSum / this.visitMsN : this.visitMs,
       jobOwnerMs: this.jobOwnerMs,
       work: loop.work,
@@ -2373,8 +2371,7 @@ export class SlowRunner {
     this.run = 0;
     this.scope = 'all';
     this.statusAt = -Infinity;
-    this.busy = this.visits.map(() => false);
-    this.slotQueue = [];
+    this.slots = new VisitSlots(this.visits.length, this.visits.length);
     this.jobs = 0;
     this.visitMsSum = 0;
     this.visitMsN = 0;
