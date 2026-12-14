@@ -1,0 +1,259 @@
+//! The frame-indexed schedule of Discover and the Final settle: what goes out at a batch end (a
+//! visit, a look-back request) is applied at a fixed later point of the run's frame clock, in the
+//! order it went out, whatever order the answers arrive in. [`ApplyLedger`] keeps what is out,
+//! holds what came back early, and says when a batch end has to wait for something late.
+//!
+//! The clock is the caller's: stream frames in Discover, settle frames fed in the Final settle.
+//! Frames are `f64` so a caller can ask about everything out (`f64::INFINITY`).
+//!
+//! The arrival path (a live stream, or a recording that lost a batch) is the same driver with
+//! nothing issued on the ledger: an answer that is not out on it is applied as it arrives.
+//!
+//! Pure: no workers, no clocks. The caller owns the waiting and the applying.
+
+/// Batch size of the frame loop in Discover, in frames.
+pub const PACE_BATCH: u32 = 8;
+
+/// Frames between a visit's hand-out and the apply of its result: whole batches.
+///
+/// About the visit rate times this many visits are out at once, so at full speed the frame loop
+/// waits at the barrier whenever a visit takes longer than this many frames of the loop. Longer is
+/// not free: no visit is handed out on a zone that overlaps one out, and the engine banks at most
+/// [`super::VISIT_BANK_FRAMES`] of credit, so with too many out a 600 x 600 field makes fewer
+/// visits than the target. Counted in frames, not seconds: a visit's cost does not depend on the
+/// frame rate. See tools/cala-eval/results/2026-12-09-visit-apply-lag.md.
+pub const VISIT_APPLY_LAG_FRAMES: u32 = 4 * PACE_BATCH;
+
+/// Batches between a look-back request's hand-out and the apply of its answer. A look-back worker
+/// gets a request at every batch end, so this many are out on it at once.
+pub const LOOKBACK_APPLY_LAG_BATCHES: u32 = 2;
+
+/// The look-back apply lag in stream frames (counted in frames, so a dropped batch does not move
+/// it).
+pub const LOOKBACK_APPLY_LAG_FRAMES: u32 = LOOKBACK_APPLY_LAG_BATCHES * PACE_BATCH;
+
+/// Visit slots of the frame-indexed schedule: fixed, so which visits are out together never
+/// depends on the machine. Slot `i` posts to visit worker `i % workers`. A slot makes at most one
+/// visit per [`VISIT_APPLY_LAG_FRAMES`], so the slots allow 0.5 visits per frame, above any visit
+/// target.
+pub const VISIT_SLOTS: u32 = VISIT_APPLY_LAG_FRAMES / 2;
+
+/// What went out: a visit or a look-back request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OutKind {
+    Visit,
+    Lookback,
+}
+
+/// One thing out, in hand-out order.
+#[derive(Clone, Debug)]
+pub struct OutItem<T> {
+    /// Hand-out order across both kinds: what is due at one batch end applies in this order.
+    pub seq: u64,
+    /// Applied at the first batch end whose last frame is at or after this.
+    pub due: f64,
+    pub kind: OutKind,
+    /// The visit slot or worker, or the look-back worker.
+    pub key: u32,
+    /// A look-back request's id, or the caller's tag of a visit (0 when unused).
+    pub id: u32,
+    /// The answer, once it came.
+    pub result: Option<T>,
+}
+
+impl<T> OutItem<T> {
+    /// The answer came.
+    pub fn arrived(&self) -> bool {
+        self.result.is_some()
+    }
+}
+
+/// The ledger of what is out and what came back, applied in hand-out order.
+///
+/// Invariants: items stay in hand-out order; an item is matched to an answer by kind and key (and
+/// id when given), oldest first, because each worker answers in the order it was posted.
+#[derive(Clone, Debug)]
+pub struct ApplyLedger<T> {
+    items: Vec<OutItem<T>>,
+    seq: u64,
+    visit_lag: f64,
+    lookback_lag: f64,
+    aborted: bool,
+}
+
+impl<T> ApplyLedger<T> {
+    /// `visit_lag` and `lookback_lag`: frames from a hand-out to its apply, by kind.
+    pub fn new(visit_lag: f64, lookback_lag: f64) -> Self {
+        ApplyLedger {
+            items: Vec::new(),
+            seq: 0,
+            visit_lag,
+            lookback_lag,
+            aborted: false,
+        }
+    }
+
+    /// Things out or held.
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    /// Nothing out or held.
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// Set by [`Self::abort`]: nothing more is waited for.
+    pub fn aborted(&self) -> bool {
+        self.aborted
+    }
+
+    /// Hand-out at the batch end whose last frame is `frame`; returns the item's `seq`.
+    pub fn issue(&mut self, kind: OutKind, key: u32, frame: f64, id: u32) -> u64 {
+        self.seq += 1;
+        let lag = match kind {
+            OutKind::Visit => self.visit_lag,
+            OutKind::Lookback => self.lookback_lag,
+        };
+        self.items.push(OutItem {
+            seq: self.seq,
+            due: frame + lag,
+            kind,
+            key,
+            id,
+            result: None,
+        });
+        self.seq
+    }
+
+    fn find(&self, kind: OutKind, key: u32, id: Option<u32>) -> Option<usize> {
+        self.items.iter().position(|it| {
+            !it.arrived() && it.kind == kind && it.key == key && id.is_none_or(|i| it.id == i)
+        })
+    }
+
+    /// Something is out on `kind`/`key` (and `id`) and not yet back.
+    pub fn holds(&self, kind: OutKind, key: u32, id: Option<u32>) -> bool {
+        self.find(kind, key, id).is_some()
+    }
+
+    /// An answer came for `kind`/`key` (and `id`): held until its batch end. Returns the `seq` of
+    /// the item it answers, or `None` when nothing of that is out here (the caller applies it as
+    /// it arrives).
+    pub fn arrive(&mut self, kind: OutKind, key: u32, id: Option<u32>, result: T) -> Option<u64> {
+        let i = self.find(kind, key, id)?;
+        self.items[i].result = Some(result);
+        Some(self.items[i].seq)
+    }
+
+    /// The earliest `due` of what is out or held (`f64::INFINITY`: nothing).
+    pub fn next_due(&self) -> f64 {
+        self.items
+            .iter()
+            .map(|it| it.due)
+            .fold(f64::INFINITY, f64::min)
+    }
+
+    /// Everything due by `frame` is back (always, once aborted).
+    pub fn ready(&self, frame: f64) -> bool {
+        self.aborted || self.items.iter().all(|it| it.arrived() || it.due > frame)
+    }
+
+    /// What is due by `frame`, in hand-out order, removed from the ledger. Errors, leaving the
+    /// ledger as it was, when one of them is not back.
+    pub fn take_due(&mut self, frame: f64) -> Result<Vec<OutItem<T>>, &'static str> {
+        if self.items.iter().any(|it| it.due <= frame && !it.arrived()) {
+            return Err("apply barrier: taking an answer not back");
+        }
+        let (due, keep) = std::mem::take(&mut self.items)
+            .into_iter()
+            .partition(|it| it.due <= frame);
+        self.items = keep;
+        Ok(due)
+    }
+
+    /// Remove every item of `kind`, back or not (the caller drops them); returns them.
+    pub fn remove_kind(&mut self, kind: OutKind) -> Vec<OutItem<T>> {
+        let (out, keep) = std::mem::take(&mut self.items)
+            .into_iter()
+            .partition(|it| it.kind == kind);
+        self.items = keep;
+        out
+    }
+
+    /// Forget the first item on `kind`/`key` (and `id`), back or not; returns it.
+    pub fn cancel(&mut self, kind: OutKind, key: u32, id: Option<u32>) -> Option<OutItem<T>> {
+        let i = self
+            .items
+            .iter()
+            .position(|it| it.kind == kind && it.key == key && id.is_none_or(|x| it.id == x))?;
+        Some(self.items.remove(i))
+    }
+
+    /// Stop waiting (a reset, a new run or a failure): [`Self::ready`] is true from now on.
+    pub fn abort(&mut self) {
+        self.aborted = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn applies_in_hand_out_order_at_the_due_frame() {
+        let mut l = ApplyLedger::<&str>::new(32.0, 16.0);
+        l.issue(OutKind::Visit, 0, 8.0, 0);
+        l.issue(OutKind::Lookback, 0, 8.0, 7);
+        l.issue(OutKind::Visit, 1, 16.0, 0);
+        assert_eq!(l.next_due(), 24.0);
+        assert!(l.ready(23.0));
+        assert!(!l.ready(24.0));
+        // Answers arrive out of order and are held.
+        assert_eq!(l.arrive(OutKind::Visit, 1, None, "v1"), Some(3));
+        assert_eq!(l.arrive(OutKind::Lookback, 0, Some(7), "lb"), Some(2));
+        assert_eq!(l.arrive(OutKind::Lookback, 0, Some(7), "again"), None);
+        assert!(l.ready(24.0));
+        assert!(l.take_due(40.0).is_err());
+        assert_eq!(l.len(), 3);
+        assert_eq!(l.arrive(OutKind::Visit, 0, None, "v0"), Some(1));
+        let due: Vec<_> = l
+            .take_due(40.0)
+            .unwrap()
+            .into_iter()
+            .map(|it| it.seq)
+            .collect();
+        assert_eq!(due, vec![1, 2]);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l.take_due(48.0).unwrap()[0].result, Some("v1"));
+        assert!(l.is_empty());
+        assert_eq!(l.next_due(), f64::INFINITY);
+    }
+
+    #[test]
+    fn matches_the_oldest_item_on_a_key() {
+        let mut l = ApplyLedger::<u8>::new(32.0, 16.0);
+        l.issue(OutKind::Visit, 2, 0.0, 0);
+        l.issue(OutKind::Visit, 2, 8.0, 0);
+        assert_eq!(l.arrive(OutKind::Visit, 2, None, 1), Some(1));
+        assert!(l.holds(OutKind::Visit, 2, None));
+        assert_eq!(l.arrive(OutKind::Visit, 2, None, 2), Some(2));
+        assert!(!l.holds(OutKind::Visit, 2, None));
+    }
+
+    #[test]
+    fn remove_cancel_and_abort() {
+        let mut l = ApplyLedger::<u8>::new(32.0, 16.0);
+        l.issue(OutKind::Lookback, 0, 0.0, 1);
+        l.issue(OutKind::Visit, 0, 0.0, 0);
+        l.issue(OutKind::Lookback, 0, 8.0, 2);
+        assert_eq!(l.remove_kind(OutKind::Lookback).len(), 2);
+        assert_eq!(l.cancel(OutKind::Visit, 0, None).map(|it| it.seq), Some(2));
+        assert!(l.cancel(OutKind::Visit, 0, None).is_none());
+        l.issue(OutKind::Visit, 0, 0.0, 0);
+        assert!(!l.ready(f64::INFINITY));
+        l.abort();
+        assert!(l.aborted());
+        assert!(l.ready(f64::INFINITY));
+    }
+}

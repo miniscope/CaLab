@@ -2,14 +2,15 @@
  * The frame-indexed schedule (`SlowInit.repeatable`, every recording, at any speed): the slow
  * worker hands out visits and look-back requests only at batch ends and applies what comes back at
  * a fixed later batch end (one lag for visits, one for look-back), in the order it went out,
- * whatever order the answers arrive in. This ledger keeps what is out, holds what came back early, and says when a batch end has to wait for
- * something late. The schedule's fixed amounts are here too (`VISIT_APPLY_LAG_FRAMES`,
- * `APPLY_LAG_BATCHES`, `VISIT_SLOTS`, `FLAT_APPLY_LAG`).
+ * whatever order the answers arrive in. The order rules are the engine's (`ApplyLedger`,
+ * `crates/cala/src/discover/schedule.rs`); `ApplyBarrier` holds the answers and the waiter. The
+ * schedule's fixed amounts are here too (`VISIT_APPLY_LAG_FRAMES`, `APPLY_LAG_BATCHES`,
+ * `VISIT_SLOTS`, equal to the engine's `scheduleConstants`, and `FLAT_APPLY_LAG`).
  *
- * Pure (no workers, no clocks), so the order rules are unit-tested on their own; `SlowRunner`
- * owns the waiting and the applying. The frame clock is the caller's: stream frames in Discover,
- * settle frames fed in the Final settle (`FinalSettleDriver`, with its own lag).
+ * No workers, no clocks: `SlowRunner` owns the applying. The frame clock is the caller's: stream
+ * frames in Discover, settle frames fed in the Final settle (`FinalSettleDriver`, with its own lag).
  */
+import { ApplyLedger } from './cala-wasm.ts';
 import { PACE_BATCH } from './pipeline-plan.ts';
 
 /**
@@ -71,13 +72,16 @@ export interface BarrierItem<T> {
   arrived: boolean;
 }
 
-/** The ledger of what is out and what came back, applied in hand-out order. */
+const KIND_CODE: Record<BarrierKind, number> = { visit: 0, lookback: 1 };
+
+/**
+ * The ledger of what is out and what came back, applied in hand-out order: the engine's
+ * `ApplyLedger` keeps the order rules; this keeps the answers (by `seq`) and the one waiter.
+ */
 export class ApplyBarrier<T> {
-  private items: BarrierItem<T>[] = [];
-  private seq = 0;
+  private ledger: ApplyLedger;
+  private results = new Map<number, T>();
   private waiter: { until: number; resolve: () => void } | null = null;
-  /** Set by `abort`: nothing more is waited for (the run is being dropped). */
-  aborted = false;
 
   /**
    * @param visitLag frames from a visit's hand-out to its apply.
@@ -86,32 +90,28 @@ export class ApplyBarrier<T> {
   constructor(
     readonly visitLag = VISIT_APPLY_LAG_FRAMES,
     readonly lookbackLag = APPLY_LAG_FRAMES,
-  ) {}
+  ) {
+    this.ledger = new ApplyLedger(visitLag, lookbackLag);
+  }
+
+  /** Set by `abort`: nothing more is waited for (the run is being dropped). */
+  get aborted(): boolean {
+    return this.ledger.aborted;
+  }
 
   /** Things out or held. */
   get size(): number {
-    return this.items.length;
+    return this.ledger.size;
   }
 
   /** Hand-out at the batch end whose last stream frame is `frame`; returns the item's `seq`. */
   issue(kind: BarrierKind, key: number, frame: number, id = 0): number {
-    const seq = ++this.seq;
-    const due = frame + (kind === 'visit' ? this.visitLag : this.lookbackLag);
-    this.items.push({ seq, due, kind, key, id, arrived: false });
-    return seq;
-  }
-
-  /** The item out on `kind`/`key` (and `id`), not yet arrived. */
-  private find(kind: BarrierKind, key: number, id?: number): BarrierItem<T> | undefined {
-    return this.items.find(
-      (it) =>
-        !it.arrived && it.kind === kind && it.key === key && (id === undefined || it.id === id),
-    );
+    return this.ledger.issue(KIND_CODE[kind], key, frame, id);
   }
 
   /** Something is out on `kind`/`key` (and `id`) and not yet back. */
   holds(kind: BarrierKind, key: number, id?: number): boolean {
-    return this.find(kind, key, id) !== undefined;
+    return this.ledger.holds(KIND_CODE[kind], key, id);
   }
 
   /**
@@ -119,22 +119,21 @@ export class ApplyBarrier<T> {
    * nothing of that is out here (the caller handles it as before).
    */
   arrive(kind: BarrierKind, key: number, result: T, id?: number): boolean {
-    const it = this.find(kind, key, id);
-    if (!it) return false;
-    it.result = result;
-    it.arrived = true;
+    const seq = this.ledger.arrive(KIND_CODE[kind], key, id);
+    if (seq === 0) return false;
+    this.results.set(seq, result);
     this.wake();
     return true;
   }
 
   /** The earliest `due` of what is out or held (Infinity: nothing). */
   nextDue(): number {
-    return this.items.reduce((m, it) => Math.min(m, it.due), Infinity);
+    return this.ledger.nextDue();
   }
 
   /** Everything due by stream frame `frame` is back. */
   ready(frame: number): boolean {
-    return this.aborted || this.items.every((it) => it.arrived || it.due > frame);
+    return this.ledger.ready(frame);
   }
 
   /** Resolves once everything due by `frame` is back (or `abort`). One waiter at a time. */
@@ -147,35 +146,47 @@ export class ApplyBarrier<T> {
 
   /** What is due by `frame`, in hand-out order, removed from the ledger (all of it must be back). */
   takeDue(frame: number): BarrierItem<T>[] {
-    const out = this.items.filter((it) => it.due <= frame);
-    if (out.some((it) => !it.arrived)) throw new Error('apply barrier: taking an answer not back');
-    this.items = this.items.filter((it) => it.due > frame);
-    return out;
+    return this.unpack(this.ledger.takeDue(frame));
   }
 
   /** Remove the items of `kind` (all, arrived or not): the caller drops them; returns them. */
   removeKind(kind: BarrierKind): BarrierItem<T>[] {
-    const out = this.items.filter((it) => it.kind === kind);
-    this.items = this.items.filter((it) => it.kind !== kind);
+    const out = this.unpack(this.ledger.removeKind(KIND_CODE[kind]));
     this.wake();
     return out;
   }
 
   /** Forget the item out on `kind`/`key`/`id` (a timeout); returns it. */
   cancel(kind: BarrierKind, key: number, id?: number): BarrierItem<T> | undefined {
-    const it = this.items.find(
-      (x) => x.kind === kind && x.key === key && (id === undefined || x.id === id),
-    );
-    if (!it) return undefined;
-    this.items.splice(this.items.indexOf(it), 1);
+    const out = this.unpack(this.ledger.cancel(KIND_CODE[kind], key, id));
     this.wake();
-    return it;
+    return out[0];
   }
 
   /** Stop waiting (a reset, a new run or a failure): the waiter resolves, `ready` is true from now on. */
   abort(): void {
-    this.aborted = true;
+    this.ledger.abort();
     this.wake();
+  }
+
+  /** Items from the engine's `[seq, due, kind, key, id]` rows, with their answers taken out. */
+  private unpack(rows: Float64Array): BarrierItem<T>[] {
+    const out: BarrierItem<T>[] = [];
+    for (let r = 0; r + 5 <= rows.length; r += 5) {
+      const seq = rows[r];
+      const result = this.results.get(seq);
+      this.results.delete(seq);
+      out.push({
+        seq,
+        due: rows[r + 1],
+        kind: rows[r + 2] === 0 ? 'visit' : 'lookback',
+        key: rows[r + 3],
+        id: rows[r + 4],
+        ...(result !== undefined ? { result } : {}),
+        arrived: result !== undefined,
+      });
+    }
+    return out;
   }
 
   private wake(): void {

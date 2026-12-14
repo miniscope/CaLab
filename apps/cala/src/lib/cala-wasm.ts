@@ -10,6 +10,7 @@
  */
 import { startMemoryReporter } from './memory-telemetry.ts';
 import init, {
+  ApplyLedger,
   AviHeader,
   aviIdx1PayloadLen,
   aviIsAvixContinuation,
@@ -29,6 +30,7 @@ import init, {
   QcMonitor,
   ResolvedParams,
   resolveParams,
+  scheduleConstants,
   SeedSource,
   SessionAligner,
   SettleCrop,
@@ -48,6 +50,7 @@ import init, {
 } from '../../../../crates/cala/pkg/calab_cala.js';
 
 export {
+  ApplyLedger,
   AviHeader,
   aviIdx1PayloadLen,
   aviIsAvixContinuation,
@@ -67,6 +70,7 @@ export {
   QcMonitor,
   ResolvedParams,
   resolveParams,
+  scheduleConstants,
   SeedSource,
   SessionAligner,
   SettleCrop,
