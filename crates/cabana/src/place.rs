@@ -679,6 +679,7 @@ mod tests {
                 rstat.eval(c, 0, &mut sb, &mut b);
                 prop_assert_eq!(a[0].to_bits(), b[0].to_bits());
                 prop_assert_eq!(a[1].to_bits(), b[1].to_bits());
+                prop_assert_eq!(a[2].to_bits(), b[2].to_bits());
             }
         }
     }
