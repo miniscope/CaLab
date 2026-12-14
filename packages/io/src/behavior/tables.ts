@@ -22,9 +22,13 @@ export const LOST_POSITION = -1;
 /**
  * Tracked position: `x` and `y`, and either `frame` (a camera frame number) or `time_s` (seconds)
  * per row; any other column is ignored (a frame-labels file also serves as a position file). A row
- * is lost when both coordinates are {@link LOST_POSITION} or either is blank.
+ * is lost when both coordinates equal `lostValue` ({@link LOST_POSITION} unless given; `null`
+ * marks none) or either is blank.
  */
-export function parsePositionCsv(text: string): PositionTable {
+export function parsePositionCsv(
+  text: string,
+  lostValue: number | null = LOST_POSITION,
+): PositionTable {
   const t = parseCsv(text);
   const iX = requireColumn(t.header, 'x');
   const iY = requireColumn(t.header, 'y');
@@ -49,7 +53,8 @@ export function parsePositionCsv(text: string): PositionTable {
     }
     const x = numberField(row[iX], 'x', line);
     const y = numberField(row[iY], 'y', line);
-    const lost = x === null || y === null || (x === LOST_POSITION && y === LOST_POSITION);
+    const lost =
+      x === null || y === null || (lostValue !== null && x === lostValue && y === lostValue);
     if (lost) out.n_lost++;
     out.x.push(lost ? null : x);
     out.y.push(lost ? null : y);

@@ -27,7 +27,7 @@ function feed(
       target: o.target,
       yieldSlow: o.target / 1.5,
       newCells: 0,
-      scheduleParams: [1, 0.15, 4, 0.2, 64, 24, 2, 4 / 3, 0.0375, 2 / 3],
+      scheduleParams: [1, 0.15, 4, 0.2, 64, 24, 2, 4 / 3, 0.0375],
     });
   }
 }
@@ -100,11 +100,12 @@ describe('VisitRateTracker', () => {
       return t.summary();
     };
     // A 300 x 300 native-px field: the engine scaled 0.15 to 0.0375.
-    const crop = sample([0, 0.0375, 4, 0.2, 64, 24, 2, 1, 0.0375, 2 / 3, 0.25]);
+    const crop = sample([0, 0.0375, 4, 0.2, 64, 24, 2, 1, 0.0375, 0.25]);
     expect(crop.area_factor).toBe(0.25);
     expect(crop.schedule_params?.target).toBe(0.0375);
-    // The schedule vector of a build without the factor (10 entries) reads as a full field.
-    expect(sample([0, 0.15, 4, 0.2, 64, 24, 2, 1, 0.15, 2 / 3, 1]).area_factor).toBe(1);
+    expect(crop.schedule_params?.floor).toBe(0.0375);
+    // A schedule vector without the factor (9 entries) reads as a full field.
+    expect(sample([0, 0.15, 4, 0.2, 64, 24, 2, 1, 0.15]).area_factor).toBe(1);
     expect(new VisitRateTracker('on').summary().area_factor).toBeNull();
   });
 
@@ -118,7 +119,7 @@ describe('VisitRateTracker', () => {
       visits: 4,
       cappedFrames: 0,
       target: 0.0375,
-      scheduleParams: [1, 0.0375, 4, 0.2, 64, 24, 2, 4 / 3, 0.0094, 2 / 3, 0.25],
+      scheduleParams: [1, 0.0375, 4, 0.2, 64, 24, 2, 4 / 3, 0.0094, 0.25],
     });
     expect(t.top).toBe(0.0375);
     // A 300 x 300 field at its top: 0.0375 is the top, not "fewer new cells lately".

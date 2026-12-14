@@ -240,8 +240,8 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   published its final library, which comes after the Final settle
   (`stageAvailability` in `src/lib/run-stages.ts`).
 - One replay runs at a time: no Discover restart while Extract runs.
-- **Look-back and the Final settle** are on by default (`lookback.enabled`,
-  and the **Final settle** level, Thorough, on the setup page), for a
+- **Look-back and the Final settle** are on by default (the **Final settle**
+  level, Thorough, on the setup page), for a
   recording (one session, or a Joint run of several) and for a live stream on
   factors (the default; with `?factors=0` a stream has neither). The
   **Look-back** level's default depends on the source kind: **Off** for a
@@ -258,20 +258,18 @@ frame is 0, as it is outside the FOV mask, so no stage meets a missing sample.
   the run record's `settings.lookback_level` and `lookback_rate` give the level
   that ran. The Look-back level Off stops only Discover's look-back reads: the
   slow loop's options and the Final settle are those of every other level.
-  `lookback.enabled` off (a config file, or `?lookback=0`, which holds it)
-  is Off on either source kind: the engine runs it as rate 0 whatever
-  `lookback.rate` says, so a recording's default Off and `lookback.enabled`
-  off run the same path.
+  `lookback.rate` 0 (a config file, or `?lookback=0`, which holds it)
+  is Off on either source kind, so a recording's default Off and a rate of 0
+  from a file run the same path.
   Only a run that cannot have look-back (an Apply run, a seeded run without
   Find new cells, a source that cannot be re-read) runs without its workers
-  and the Final settle; it is sent `lookback.enabled` off with the cluster
+  and the Final settle; it is sent `lookback.rate` 0 with the cluster
   replay and merge guard off (`runParamsLayer`).
 - **Look-back reads the factors** on the factor route (a recording's default,
   and every live stream's).
   Look-back is need-driven: a rate of re-read frames per Discover frame
   (`lookback.rate`, 0 to 64), within the last 150 s (`lookback.horizon_s`).
-  The **Look-back** level sets it (`src/lib/lookback-level.ts`), always with
-  `lookback.enabled` on: **Off** 0 (the scheduler then hands out no frame),
+  The **Look-back** level sets it (`src/lib/lookback-level.ts`): **Off** 0 (the scheduler then hands out no frame),
   **Light** 0.5, **Standard** 1, **Thorough** 2. A config file
   or project layer may give another rate; the run uses it and the level reads
   Custom. Standard's rate (the engine's default `lookback.rate`, which
@@ -408,7 +406,10 @@ false`); the export says so in `meta_json.notes`. A stream's Extract is
   least the request timeout) before look-back is given up. It feeds whole
   windows under the same `settle.final.max_s` cap and level as the frame
   engine: every window when they fit, else `floor(cap / window)` windows spread
-  over the recording. A settle that reads the file (or the recording, with factors off) feeds
+  over the recording. A level keeps its share of that plan: Standard the first
+  87 % in order, Quick 60 % of the windows (or, on frames, of the 64-frame
+  blocks) spread evenly over it (`FINAL_SETTLE_LEVELS`, `windowPlan`,
+  `truncatePlan`). A settle that reads the file (or the recording, with factors off) feeds
   frames whatever the param says. The run record names the engine that ran
   (`final_settle.engine`) and how many windows went by projection and on
   rebuilt frames.
@@ -489,7 +490,8 @@ compose with the sessions. It is the kind of a plan step, chosen in the project 
   frame (`SlowLoop.setLookbackFloor`), so a frame is never preprocessed across
   a boundary. The Final settle after the last frame samples the whole run (the
   same plan and cap as one recording of that length; the footprints are shared
-  by every session) and preprocesses each frame as its own session's, as
+  by every session; the Quick level's share is spread over the plan, so it reads
+  every session, Standard's is its first 87 %) and preprocesses each frame as its own session's, as
   Extract's replay does: the recorded flicker, the session's recorded
   re-registration before the rigid shift, and the back half from that
   session's own state (stage C snapshots each session's first and last batch;
