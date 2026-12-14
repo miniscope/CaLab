@@ -3,6 +3,7 @@
 //! hash it and another implementation can replay it.
 
 pub mod circular;
+pub mod timescale;
 
 pub use circular::{circular_shift_plan, CircularPlan, CircularSpec, PlanError};
 

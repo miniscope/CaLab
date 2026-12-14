@@ -8,7 +8,11 @@
       "default": {
         "seed": 0,
         "n_shuffles": 1000,
+        "min_shift_rule": "autocorrelation",
         "min_shift_s": 20.0,
+        "min_shift_multiple": 3.0,
+        "min_shift_floor_s": 5.0,
+        "min_shift_max_fraction": 0.25,
         "quick_look_shuffles": 50
       }
     },
@@ -18,14 +22,13 @@
       "description": "How p-values are read.",
       "default": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg",
         "short_session_s": 600.0
       }
     },
     "preprocess": {
       "$ref": "#/$defs/Preprocess",
-      "title": "Behavior preprocessing",
-      "description": "How behavior becomes position, speed, bins and masks on the neural clock.",
+      "title": "Behaviour preprocessing",
+      "description": "How behaviour becomes position, speed, bins and masks on the neural clock.",
       "default": {
         "clock": {
           "offset_s": 0.0,
@@ -79,6 +82,7 @@
         "stability_split": "first_second_half",
         "stability_block_s": 30.0,
         "rule": "information_and_stability",
+        "correction": "none",
         "field_threshold": 0.5,
         "min_field_area_cm2": 12.5
       }
@@ -86,7 +90,7 @@
     "auroc": {
       "$ref": "#/$defs/Auroc",
       "title": "auROC",
-      "description": "The auROC analysis of behaviors.",
+      "description": "The auROC analysis of behaviour states.",
       "default": {
         "each_vs_rest": true,
         "pairs": [],
@@ -98,7 +102,8 @@
         "speed_confound_ks": 0.1,
         "time_bin_s": 0.0,
         "mixed_bins": "drop_mixed",
-        "label_max_gap_s": 0.5
+        "label_max_gap_s": 0.5,
+        "correction": "max_stat"
       }
     },
     "peth": {
@@ -117,7 +122,8 @@
         "min_events": 3,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 1.5
+        "min_epoch_s": 1.5,
+        "correction": "none"
       }
     }
   },
@@ -150,14 +156,57 @@
           "x-unit": "count",
           "x-level": "main"
         },
+        "min_shift_rule": {
+          "$ref": "#/$defs/MinShiftRule",
+          "title": "Smallest shift rule",
+          "description": "How the smallest circular shift of the neural signal against the behavior is set. It must exceed the slowest autocorrelation in either, or shifted copies overlap the real alignment.",
+          "default": "autocorrelation",
+          "x-unit": "none",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
         "min_shift_s": {
           "type": "number",
           "format": "double",
-          "title": "Smallest shift",
-          "description": "The smallest circular shift of the neural signal against the behavior. It must exceed the slowest autocorrelation worth preserving.",
+          "title": "Fixed smallest shift",
+          "description": "The smallest shift under the fixed rule, and under the autocorrelation rule when neither the neural signal nor the behavior has an autocorrelation time.",
           "minimum": 0.0,
           "default": 20.0,
           "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_shift_multiple": {
+          "type": "number",
+          "format": "double",
+          "title": "Shift per autocorrelation time",
+          "description": "Autocorrelation rule: the smallest shift is this many times the longer autocorrelation time of the neural signal and the behavior.",
+          "minimum": 0.0,
+          "default": 3.0,
+          "x-unit": "ratio",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_shift_floor_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Shift floor",
+          "description": "Autocorrelation rule: the smallest shift is at least this long.",
+          "minimum": 0.0,
+          "default": 5.0,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_shift_max_fraction": {
+          "type": "number",
+          "format": "double",
+          "title": "Shift cap",
+          "description": "Autocorrelation rule: the smallest shift is at most this fraction of the session, so enough shifts remain.",
+          "minimum": 0.0,
+          "maximum": 0.5,
+          "default": 0.25,
+          "x-unit": "ratio",
           "x-level": "advanced",
           "x-changes-test": true
         },
@@ -175,6 +224,23 @@
       },
       "description": "How null values are drawn."
     },
+    "MinShiftRule": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "autocorrelation",
+          "title": "From the autocorrelation",
+          "description": "From the data, as the CaBaNA framework does: `min_shift_multiple` × the longer autocorrelation time of the neural signal (median over cells) and the behavior, between `min_shift_floor_s` and `min_shift_max_fraction` of the session. The results report the chosen shift."
+        },
+        {
+          "type": "string",
+          "const": "fixed",
+          "title": "Fixed",
+          "description": "`min_shift_s` for every session."
+        }
+      ],
+      "description": "How the smallest circular shift is set."
+    },
     "Inference": {
       "type": "object",
       "properties": {
@@ -189,15 +255,6 @@
           "x-unit": "ratio",
           "x-level": "main"
         },
-        "correction": {
-          "$ref": "#/$defs/Correction",
-          "title": "Correction across cells",
-          "description": "The correction across cells applied to each statistic's p-values before a cell is classified.",
-          "default": "benjamini_hochberg",
-          "x-unit": "none",
-          "x-level": "main",
-          "x-changes-test": true
-        },
         "short_session_s": {
           "type": "number",
           "format": "double",
@@ -210,29 +267,6 @@
         }
       },
       "description": "How p-values are read."
-    },
-    "Correction": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "none",
-          "title": "None",
-          "description": "No correction: each cell is tested at the significance level."
-        },
-        {
-          "type": "string",
-          "const": "bonferroni",
-          "title": "Bonferroni",
-          "description": "Bonferroni: controls the chance of any false positive among the cells."
-        },
-        {
-          "type": "string",
-          "const": "benjamini_hochberg",
-          "title": "Benjamini-Hochberg (false discovery rate)",
-          "description": "Benjamini-Hochberg: controls the expected fraction of false positives among the cells called significant."
-        }
-      ],
-      "description": "A correction of p-values across the cells of a session."
     },
     "Preprocess": {
       "type": "object",
@@ -632,6 +666,15 @@
           "x-level": "main",
           "x-changes-test": true
         },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction",
+          "description": "The correction of the information and stability p-values. The CaBaNA framework uses none, the usual practice for place cells.",
+          "default": "none",
+          "x-unit": "none",
+          "x-level": "main",
+          "x-changes-test": true
+        },
         "field_threshold": {
           "type": "number",
           "format": "double",
@@ -689,6 +732,35 @@
         }
       ],
       "description": "Which tests a place cell must pass, each on its corrected p-value."
+    },
+    "Correction": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "title": "None",
+          "description": "No correction: each test is read at the significance level."
+        },
+        {
+          "type": "string",
+          "const": "max_stat",
+          "title": "Max-statistic across behaviors, within each cell",
+          "description": "Max-statistic (Westfall–Young) across the behaviors tested within each cell: controls the chance that a cell is called responsive to any behavior by chance. No correction across cells. auROC only."
+        },
+        {
+          "type": "string",
+          "const": "bonferroni",
+          "title": "Bonferroni across cells",
+          "description": "Bonferroni across cells, for each behavior or statistic: controls the chance of any false positive among the cells."
+        },
+        {
+          "type": "string",
+          "const": "benjamini_hochberg",
+          "title": "Benjamini-Hochberg across cells (false discovery rate)",
+          "description": "Benjamini-Hochberg across cells, for each behavior or statistic: controls the expected fraction of false positives among the cells called significant."
+        }
+      ],
+      "description": "A correction of p-values for the many tests of a session."
     },
     "Auroc": {
       "type": "object",
@@ -809,6 +881,15 @@
           "x-unit": "s",
           "x-level": "advanced",
           "x-changes-test": true
+        },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction",
+          "description": "The correction of the p-values. The CaBaNA framework uses the max-statistic across the behaviors within each cell.",
+          "default": "max_stat",
+          "x-unit": "none",
+          "x-level": "main",
+          "x-changes-test": true
         }
       },
       "description": "The auROC analysis: how well each cell's neural signal separates one behavior from the rest, or from another behavior."
@@ -882,8 +963,8 @@
         "pre_s": {
           "type": "number",
           "format": "double",
-          "title": "Before the time marker",
-          "description": "Seconds of the curve before each time marker.",
+          "title": "Before the event",
+          "description": "Seconds of the curve before each event.",
           "minimum": 0.0,
           "default": 4.0,
           "x-unit": "s",
@@ -892,8 +973,8 @@
         "post_s": {
           "type": "number",
           "format": "double",
-          "title": "After the time marker",
-          "description": "Seconds of the curve after each time marker.",
+          "title": "After the event",
+          "description": "Seconds of the curve after each event.",
           "minimum": 0.0,
           "default": 4.0,
           "x-unit": "s",
@@ -903,7 +984,7 @@
           "type": "number",
           "format": "double",
           "title": "Baseline start",
-          "description": "Start of the baseline window, relative to the time marker. Each time marker's response is measured against its own baseline, so slow changes of the neural signal cancel.",
+          "description": "Start of the baseline window, relative to the event. Each event's response is measured against its own baseline, so slow changes of the activity cancel.",
           "default": -4.0,
           "x-unit": "s",
           "x-level": "main",
@@ -913,7 +994,7 @@
           "type": "number",
           "format": "double",
           "title": "Baseline end",
-          "description": "End of the baseline window (excluded), relative to the time marker.",
+          "description": "End of the baseline window (excluded), relative to the event.",
           "default": -1.0,
           "x-unit": "s",
           "x-level": "main",
@@ -923,7 +1004,7 @@
           "type": "number",
           "format": "double",
           "title": "Response start",
-          "description": "Start of the response window, relative to the time marker.",
+          "description": "Start of the response window, relative to the event.",
           "default": 0.0,
           "x-unit": "s",
           "x-level": "main",
@@ -933,7 +1014,7 @@
           "type": "number",
           "format": "double",
           "title": "Response end",
-          "description": "End of the response window (excluded), relative to the time marker.",
+          "description": "End of the response window (excluded), relative to the event.",
           "default": 1.5,
           "x-unit": "s",
           "x-level": "main",
@@ -962,8 +1043,8 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "title": "Minimum time markers",
-          "description": "Fewer time markers than this leave every result of the time marker set undefined.",
+          "title": "Minimum events",
+          "description": "Fewer events than this leave every result of the event set undefined.",
           "maximum": 100000,
           "default": 3,
           "x-unit": "count",
@@ -972,7 +1053,7 @@
         "overlap": {
           "$ref": "#/$defs/Overlap",
           "title": "Overlapping windows",
-          "description": "What happens to a time marker whose window overlaps the window of the time marker before it.",
+          "description": "What happens to an event whose window overlaps the window of the event before it.",
           "default": "drop",
           "x-unit": "none",
           "x-level": "advanced",
@@ -992,15 +1073,24 @@
           "type": "number",
           "format": "double",
           "title": "Shortest epoch",
-          "description": "Epochs shorter than this give no onset or offset time marker. Time markers of a marker set are not filtered.",
+          "description": "Epochs shorter than this give no onset or offset event. Marker events are not filtered.",
           "minimum": 0.0,
           "default": 1.5,
           "x-unit": "s",
           "x-level": "advanced",
           "x-changes-test": true
+        },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction",
+          "description": "The correction of the response p-values across cells. A PETH run tests one behavior, so there is no family within a cell; the CaBaNA framework uses none.",
+          "default": "none",
+          "x-unit": "none",
+          "x-level": "main",
+          "x-changes-test": true
         }
       },
-      "description": "The peri-event time histogram (PETH) analysis: each cell's mean neural signal around time markers, and a test of its response."
+      "description": "The peri-event time histogram (PETH) analysis: each cell's mean activity around events, and a test of its response."
     },
     "Direction": {
       "oneOf": [
@@ -1008,19 +1098,19 @@
           "type": "string",
           "const": "two",
           "title": "Either (two-sided)",
-          "description": "Neural signal rises or falls after the time marker."
+          "description": "Activity rises or falls after the event."
         },
         {
           "type": "string",
           "const": "excited",
           "title": "Excited",
-          "description": "Neural signal rises after the time marker."
+          "description": "Activity rises after the event."
         },
         {
           "type": "string",
           "const": "inhibited",
           "title": "Inhibited",
-          "description": "Neural signal falls after the time marker."
+          "description": "Activity falls after the event."
         }
       ],
       "description": "Which responses a test looks for."
@@ -1030,17 +1120,17 @@
         {
           "type": "string",
           "const": "drop",
-          "title": "Drop the later time marker",
-          "description": "An time marker whose window starts before the window of the last kept time marker ends is dropped and counted: every frame belongs to at most one time marker's window, so a baseline never holds the previous time marker's response and the time markers are separate trials."
+          "title": "Drop the later event",
+          "description": "An event whose window starts before the window of the last kept event ends is dropped and counted: every frame belongs to at most one event's window, so a baseline never holds the previous event's response and the events are separate trials."
         },
         {
           "type": "string",
           "const": "keep",
-          "title": "Keep every time marker",
-          "description": "Every time marker is kept; overlapping windows share frames."
+          "title": "Keep every event",
+          "description": "Every event is kept; overlapping windows share frames."
         }
       ],
-      "description": "What happens to time markers whose windows overlap."
+      "description": "What happens to events whose windows overlap."
     }
   },
   "x-params-version": 1

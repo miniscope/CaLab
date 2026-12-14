@@ -98,6 +98,8 @@ describe('auROC results', () => {
       n_samples: auroc.nSamples,
       n_mixed_dropped: auroc.nMixedDropped,
       min_shift_samples: auroc.minShiftSamples,
+      min_shift_s: auroc.minShiftS,
+      min_shift_note: auroc.minShiftNote,
       comparisons: comparisonRecords(auroc),
       states: { values: auroc.stateNames },
     });
@@ -145,6 +147,8 @@ describe('PETH results', () => {
       n_short: peth.nShort,
       enough_events: peth.enoughEvents,
       min_shift_frames: peth.minShiftFrames,
+      min_shift_s: peth.minShiftS,
+      min_shift_note: peth.minShiftNote,
       n_shuffles: peth.nShuffles,
       plan_hash: peth.planHash,
       period_s: null,

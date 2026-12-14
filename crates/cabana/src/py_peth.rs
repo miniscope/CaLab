@@ -263,6 +263,16 @@ macro_rules! f64_getters {
             fn baseline_gap_s(&self) -> f64 {
                 self.0.baseline_gap_s
             }
+            /// Smallest shift of the null plan, s, as the rule chose it.
+            #[getter]
+            fn min_shift_s(&self) -> f64 {
+                self.0.min_shift_s
+            }
+            /// How the smallest shift was set.
+            #[getter]
+            fn min_shift_note(&self) -> String {
+                self.0.min_shift_note.clone()
+            }
             /// Smallest shift of the null plan, frames.
             #[getter]
             fn min_shift_frames(&self) -> u32 {

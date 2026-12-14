@@ -4,6 +4,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::params::peth::{Direction, Overlap};
+use crate::params::MinShiftRule;
 use crate::simulate::{ActivityKind, Regime};
 use crate::simulate_events::{simulate_events, EventSimSpec, ResponseGroup};
 
@@ -274,6 +275,7 @@ fn too_few_events_leave_everything_undefined() {
 #[test]
 fn a_shift_shorter_than_the_window_is_refused() {
     let mut p = params();
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 9.0;
     let t = times(3000, 10.0);
     let e = analyze(

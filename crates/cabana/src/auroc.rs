@@ -39,13 +39,14 @@ use std::fmt;
 
 use crate::confound::speed_ks;
 use crate::kernels::rank::{auroc_of, two_u, Grouping, RankScratch, RankedTrace};
+use crate::nullplan::timescale::{min_shift, neural_time, state_time};
 use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
 use crate::params::{CabanaParams, Correction};
 use crate::rebin::{bin_states, frames_per_bin, mean_bins, sum_bins, RebinError};
 use crate::rng::{stream, StreamKind};
 use crate::shuffle::{run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic};
 use crate::states::{groups, Comparison, States, StatesError};
-use crate::stats::{benjamini_hochberg, bonferroni, Tail};
+use crate::stats::{max_stat_p, Tail};
 
 /// The stable id of the auROC analysis: the `analysis` coordinate of its
 /// null plans' draws.
@@ -227,6 +228,10 @@ pub struct AurocResult {
     pub n_mixed_dropped: u32,
     /// Smallest shift of the null plans, samples.
     pub min_shift_samples: u32,
+    /// Smallest shift of the null plans, s, as the rule chose it.
+    pub min_shift_s: f64,
+    /// How the smallest shift was set.
+    pub min_shift_note: String,
     /// One entry per comparison, in the order they were asked for.
     pub comparisons: Vec<ComparisonResult>,
 }
@@ -285,15 +290,6 @@ fn check(input: &AurocInput<'_>) -> Result<usize, AurocError> {
         )));
     }
     Ok(n)
-}
-
-/// `p` corrected across cells by `correction`.
-fn correct(correction: Correction, p: &[f64]) -> Vec<f64> {
-    match correction {
-        Correction::None => p.to_vec(),
-        Correction::Bonferroni => bonferroni(p),
-        Correction::BenjaminiHochberg => benjamini_hochberg(p),
-    }
 }
 
 /// The speed band of every sample: `0` for an unknown speed, `1 + ⌊v / w⌋`
@@ -381,13 +377,25 @@ pub fn analyze(
     }
     let stat = AurocStatistic::new(&activity, input.n_cells, grouped, defined.clone());
 
-    let min_shift = (params.null.min_shift_s * fs).round().max(0.0) as u32;
+    // The autocorrelation rule reads the scored samples: the neural signal
+    // of every cell and the indicator of every state, as the CaBaNA
+    // framework's auROC recipe does.
+    let scored: Vec<bool> = states.scored.iter().map(|&v| v != 0).collect();
+    let shift = min_shift(
+        &params.null,
+        fs,
+        ns as f64 / fs,
+        || neural_time(&activity, input.n_cells, &scored, fs),
+        || state_time(states.n_states, |s, t| states.holds(s, t), &scored, fs),
+    );
+    let min_shift = shift.frames;
     let st = stream(params.null.seed, analysis, StreamKind::ShiftPlan);
     let tail: Tail = a.tail.into();
-    let correction = params.inference.correction;
+    let correction = a.correction;
     let options = RunOptions {
         batch: 50,
-        keep_null: false,
+        // The max-statistic ranks each comparison's null values.
+        keep_null: correction == Correction::MaxStat,
     };
     let spec = CircularSpec {
         n_frames: ns as u32,
@@ -409,11 +417,28 @@ pub fn analyze(
     let hash = plan.hash();
 
     let alpha = params.inference.alpha;
+    let raw: Vec<Vec<f64>> = (0..comparisons.len())
+        .map(|j| r.p_values(j, tail))
+        .collect();
+    let adjusted: Vec<Vec<f64>> = if correction == Correction::MaxStat {
+        let per_cell: Vec<Vec<f64>> = (0..input.n_cells)
+            .map(|c| {
+                let nulls: Vec<&[f64]> = (0..comparisons.len())
+                    .map(|j| r.null_of(c, j).expect("the run kept its null"))
+                    .collect();
+                let p: Vec<f64> = raw.iter().map(|p| p[c]).collect();
+                max_stat_p(&nulls, &p, tail)
+            })
+            .collect();
+        (0..comparisons.len())
+            .map(|j| per_cell.iter().map(|q| q[j]).collect())
+            .collect()
+    } else {
+        raw.iter().map(|p| correction.across_cells(p)).collect()
+    };
     let mut out = Vec::with_capacity(comparisons.len());
-    for j in 0..comparisons.len() {
+    for (j, (p, p_adj)) in raw.into_iter().zip(adjusted).enumerate() {
         let auroc = r.observed_of(j);
-        let p = r.p_values(j, tail);
-        let p_adj = correct(correction, &p);
         let selective = auroc
             .iter()
             .zip(&p_adj)
@@ -446,6 +471,8 @@ pub fn analyze(
         n_samples: ns as u32,
         n_mixed_dropped: n_mixed as u32,
         min_shift_samples: min_shift.max(1),
+        min_shift_s: shift.s,
+        min_shift_note: shift.note,
         comparisons: out,
     })
 }

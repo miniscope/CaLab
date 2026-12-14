@@ -134,6 +134,9 @@ class AurocResult:
     n_mixed_dropped: int
     #: Smallest shift of the null plans, samples.
     min_shift_samples: int
+    #: The shift in seconds and the reason it was chosen.
+    min_shift_s: float
+    min_shift_note: str
     #: In the order ``auroc.each_vs_rest`` then ``auroc.pairs`` ask for them.
     comparisons: list[AurocComparison]
 
@@ -191,5 +194,7 @@ def auroc(
         n_samples=r.n_samples,
         n_mixed_dropped=r.n_mixed_dropped,
         min_shift_samples=r.min_shift_samples,
+        min_shift_s=r.min_shift_s,
+        min_shift_note=r.min_shift_note,
         comparisons=comparisons,
     )

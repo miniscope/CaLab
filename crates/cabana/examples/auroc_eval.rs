@@ -20,13 +20,15 @@
 //! A variant is `plain` or tokens joined by `_`: `s<W>` the speed-stratified
 //! auROC with bands of W cm/s, `b<S>` a time bin of S
 //! seconds with mixed bins left out, `bm<S>` the same by majority,
-//! `seed<N>` another null seed. Every other setting is the default.
+//! `seed<N>` another null seed, `z<S>` a fixed smallest shift of S seconds
+//! (the default is the autocorrelation rule). Every other setting is the
+//! default.
 
 use std::io::Write;
 
 use calab_cabana::auroc::{analyze, AurocInput, AUROC_ANALYSIS_ID};
 use calab_cabana::params::auroc::MixedBinsPolicy;
-use calab_cabana::params::CabanaParams;
+use calab_cabana::params::{CabanaParams, MinShiftRule};
 use calab_cabana::shuffle::Control;
 use calab_cabana::sim_states::{simulate_states, StateCellGroup, StateSimSpec};
 use calab_cabana::simulate::{ActivityKind, Regime};
@@ -155,6 +157,9 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
         let num = |s: &str| s.parse::<f64>().map_err(|e| format!("{variant}: {e}"));
         if let Some(v) = tok.strip_prefix("seed") {
             p.null.seed = v.parse().map_err(|e| format!("{variant}: {e}"))?;
+        } else if let Some(v) = tok.strip_prefix('z') {
+            p.null.min_shift_rule = MinShiftRule::Fixed;
+            p.null.min_shift_s = num(v)?;
         } else if let Some(v) = tok.strip_prefix("bm") {
             p.auroc.time_bin_s = num(v)?;
             p.auroc.mixed_bins = MixedBinsPolicy::Majority;

@@ -17,7 +17,7 @@ export interface CabanaParams {
    */
   inference: Inference;
   /**
-   * How behavior becomes position, speed, bins and masks on the neural clock.
+   * How behaviour becomes position, speed, bins and masks on the neural clock.
    */
   preprocess: Preprocess;
   /**
@@ -29,7 +29,7 @@ export interface CabanaParams {
    */
   place: Place;
   /**
-   * The auROC analysis of behaviors.
+   * The auROC analysis of behaviour states.
    */
   auroc: Auroc;
   /**
@@ -52,16 +52,40 @@ export interface Null {
    */
   n_shuffles: number;
   /**
-   * The smallest circular shift of the neural signal against the behavior. It must exceed the slowest autocorrelation worth preserving.
+   * How the smallest circular shift of the neural signal against the behavior is set. It must exceed the slowest autocorrelation in either, or shifted copies overlap the real alignment.
+   */
+  min_shift_rule: MinShiftRule;
+  /**
+   * The smallest shift under the fixed rule, and under the autocorrelation rule when neither the neural signal nor the behavior has an autocorrelation time.
    * Unit: s.
    */
   min_shift_s: number;
+  /**
+   * Autocorrelation rule: the smallest shift is this many times the longer autocorrelation time of the neural signal and the behavior.
+   * Unit: ratio.
+   */
+  min_shift_multiple: number;
+  /**
+   * Autocorrelation rule: the smallest shift is at least this long.
+   * Unit: s.
+   */
+  min_shift_floor_s: number;
+  /**
+   * Autocorrelation rule: the smallest shift is at most this fraction of the session, so enough shifts remain.
+   * Unit: ratio.
+   */
+  min_shift_max_fraction: number;
   /**
    * Shuffles of a quick look: a run the app shows but never saves, to check the inputs and settings before the full run. Its p-values are coarser than a full run's (the smallest is `1 / (shuffles + 1)`).
    * Unit: count.
    */
   quick_look_shuffles: number;
 }
+
+/**
+ * How the smallest circular shift is set.
+ */
+export type MinShiftRule = 'autocorrelation' | 'fixed';
 
 /**
  * How p-values are read.
@@ -73,20 +97,11 @@ export interface Inference {
    */
   alpha: number;
   /**
-   * The correction across cells applied to each statistic's p-values before a cell is classified.
-   */
-  correction: Correction;
-  /**
    * The auROC and PETH workspaces warn when the session is shorter than this: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned. A display setting: no statistic reads it. See `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md`.
    * Unit: s.
    */
   short_session_s: number;
 }
-
-/**
- * A correction of p-values across the cells of a session.
- */
-export type Correction = 'none' | 'bonferroni' | 'benjamini_hochberg';
 
 /**
  * All behavior preprocessing parameters.
@@ -296,6 +311,10 @@ export interface Place {
    */
   rule: PlaceRule;
   /**
+   * The correction of the information and stability p-values. The CaBaNA framework uses none, the usual practice for place cells.
+   */
+  correction: Correction;
+  /**
    * A place field is a connected set of bins at or above this fraction of the map's peak rate.
    * Unit: ratio.
    */
@@ -316,6 +335,11 @@ export type StabilitySplit = 'interleaved' | 'first_second_half';
  * Which tests a place cell must pass, each on its corrected p-value.
  */
 export type PlaceRule = 'information_and_stability' | 'information';
+
+/**
+ * A correction of p-values for the many tests of a session.
+ */
+export type Correction = 'none' | 'max_stat' | 'bonferroni' | 'benjamini_hochberg';
 
 /**
  * The auROC analysis: how well each cell's neural signal separates one behavior from the rest, or from another behavior.
@@ -370,6 +394,10 @@ export interface Auroc {
    * Unit: s.
    */
   label_max_gap_s: number;
+  /**
+   * The correction of the p-values. The CaBaNA framework uses the max-statistic across the behaviors within each cell.
+   */
+  correction: Correction;
 }
 
 /**
@@ -388,36 +416,36 @@ export type AurocTail = 'two_sided' | 'higher' | 'lower';
 export type MixedBinsPolicy = 'drop_mixed' | 'majority';
 
 /**
- * The peri-event time histogram (PETH) analysis: each cell's mean neural signal around time markers, and a test of its response.
+ * The peri-event time histogram (PETH) analysis: each cell's mean activity around events, and a test of its response.
  */
 export interface Peth {
   /**
-   * Seconds of the curve before each time marker.
+   * Seconds of the curve before each event.
    * Unit: s.
    */
   pre_s: number;
   /**
-   * Seconds of the curve after each time marker.
+   * Seconds of the curve after each event.
    * Unit: s.
    */
   post_s: number;
   /**
-   * Start of the baseline window, relative to the time marker. Each time marker's response is measured against its own baseline, so slow changes of the neural signal cancel.
+   * Start of the baseline window, relative to the event. Each event's response is measured against its own baseline, so slow changes of the activity cancel.
    * Unit: s.
    */
   baseline_start_s: number;
   /**
-   * End of the baseline window (excluded), relative to the time marker.
+   * End of the baseline window (excluded), relative to the event.
    * Unit: s.
    */
   baseline_end_s: number;
   /**
-   * Start of the response window, relative to the time marker.
+   * Start of the response window, relative to the event.
    * Unit: s.
    */
   response_start_s: number;
   /**
-   * End of the response window (excluded), relative to the time marker.
+   * End of the response window (excluded), relative to the event.
    * Unit: s.
    */
   response_end_s: number;
@@ -431,12 +459,12 @@ export interface Peth {
    */
   direction: Direction;
   /**
-   * Fewer time markers than this leave every result of the time marker set undefined.
+   * Fewer events than this leave every result of the event set undefined.
    * Unit: count.
    */
   min_events: number;
   /**
-   * What happens to a time marker whose window overlaps the window of the time marker before it.
+   * What happens to an event whose window overlaps the window of the event before it.
    */
   overlap: Overlap;
   /**
@@ -445,10 +473,14 @@ export interface Peth {
    */
   latency_hold_s: number;
   /**
-   * Epochs shorter than this give no onset or offset time marker. Time markers of a marker set are not filtered.
+   * Epochs shorter than this give no onset or offset event. Marker events are not filtered.
    * Unit: s.
    */
   min_epoch_s: number;
+  /**
+   * The correction of the response p-values across cells. A PETH run tests one behavior, so there is no family within a cell; the CaBaNA framework uses none.
+   */
+  correction: Correction;
 }
 
 /**
@@ -457,6 +489,6 @@ export interface Peth {
 export type Direction = 'two' | 'excited' | 'inhibited';
 
 /**
- * What happens to time markers whose windows overlap.
+ * What happens to events whose windows overlap.
  */
 export type Overlap = 'drop' | 'keep';

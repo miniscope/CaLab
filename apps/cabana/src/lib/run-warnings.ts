@@ -14,7 +14,7 @@ export const speedConfoundWarning = (name: string, ks: number): string =>
 
 /** The warning for a session shorter than `inference.short_session_s`. */
 export const shortSessionWarning = (durationS: number, limitS: number): string =>
-  `The session is ${durationS.toFixed(0)} s, shorter than ${limitS.toFixed(0)} s: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned (see ${SHIFT_NOTE}).`;
+  `The session is ${durationS.toFixed(0)} s, shorter than ${limitS.toFixed(0)} s: in short sessions the shift test calls slightly more untuned cells significant than the significance level (see ${SHIFT_NOTE}).`;
 
 /** The warning for strictly periodic events. */
 export const periodicWarning = (periodS: number): string =>

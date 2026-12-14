@@ -1,5 +1,6 @@
 use super::*;
 use crate::params::auroc::{AurocTail, MixedBinsPolicy, OverlapPolicy};
+use crate::params::MinShiftRule;
 use crate::sim_states::{simulate_states, StateCellGroup, StateSession, StateSimSpec};
 use proptest::prelude::*;
 
@@ -10,6 +11,7 @@ fn names(k: usize) -> Vec<String> {
 fn params(n_shuffles: u32) -> CabanaParams {
     let mut p = CabanaParams::default();
     p.null.n_shuffles = n_shuffles;
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 10.0;
     p
 }
@@ -101,6 +103,7 @@ fn known_answers_through_the_analysis() {
         }
     }));
     let mut p = params(99);
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 1.0;
     let r = run_on(
         &a,
@@ -267,7 +270,7 @@ fn speed_strata_remove_the_speed_confound() {
     // a false positive. Comparing only frames of similar speed removes them.
     let s = sim(0, vec![group(30, 0.0, 10.0)], vec![3.0, 7.0], 1200.0);
     let mut p = params(199);
-    p.inference.correction = Correction::None;
+    p.auroc.correction = Correction::None;
     let calls = |r: &AurocResult| r.comparisons[0].p.iter().filter(|&&v| v < 0.05).count();
     let plain = go(&s, &[Comparison::VsRest(1)], &p);
     p.auroc.speed_strata = true;
@@ -337,6 +340,7 @@ fn time_bins_equal_the_analysis_of_binned_input() {
     let s = sim(7, vec![group(4, 2.0, 0.0)], vec![5.0, 5.0], 300.0);
     let mut p = params(49);
     p.auroc.time_bin_s = 0.5;
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 10.0;
     let binned = go(&s, &[Comparison::VsRest(1)], &p);
     assert_eq!(binned.frames_per_bin, 5);
@@ -419,8 +423,10 @@ fn bad_inputs_are_errors() {
     p.auroc.speed_stratum_cm_s = 0.0;
     assert!(matches!(e(&input, &p), Err(AurocError::Input(_))));
     p.auroc.speed_stratum_cm_s = 2.0;
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 1e6;
     assert!(matches!(e(&input, &p), Err(AurocError::Plan(_))));
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 10.0;
     p.auroc.time_bin_s = 1e6;
     assert!(matches!(e(&input, &p), Err(AurocError::Rebin(_))));
@@ -470,7 +476,7 @@ fn every_correction_runs() {
         Correction::BenjaminiHochberg,
         Correction::Bonferroni,
     ] {
-        p.inference.correction = c;
+        p.auroc.correction = c;
         out.push(go(&s, &[Comparison::VsRest(1)], &p).comparisons.remove(0));
     }
     assert_eq!(out[0].p, out[2].p);
