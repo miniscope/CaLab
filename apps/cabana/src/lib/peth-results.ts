@@ -22,6 +22,8 @@ export interface PethResults {
   nOverlap: number;
   /** Epochs or label runs shorter than the shortest epoch (no event). */
   nShort: number;
+  /** Epochs or label runs that started less than `peth.min_gap_s` after the previous one ended (no event). */
+  nClose: number;
   /** Neural frames of the analyzed events. */
   eventFrames: Uint32Array;
   enoughEvents: boolean;
@@ -83,6 +85,8 @@ export interface PethRecordFields {
   n_edge: number;
   n_overlap: number;
   n_short: number;
+  /** Absent in records written before the gap rule existed. */
+  n_close?: number;
   enough_events: boolean;
   min_shift_frames: number;
   /** Absent in records written before the shift rule existed. */
@@ -127,7 +131,7 @@ export function pethArrays(r: PethResults, cellIds: Uint32Array): Record<string,
 export const pethNpz = (r: PethResults, cellIds: Uint32Array): Uint8Array =>
   arraysNpz(pethArrays(r, cellIds));
 
-/** One row per cell: id, response, tested statistic, p-values, the call and the latency. */
+/** One row per cell: id, response, studentized response, p-values of the tested statistic, the call and the latency. */
 export function pethCsv(r: PethResults, cellIds: Uint32Array): string {
   const lines = ['cell_id,response,response_t,p,p_adj,responsive,latency_s,latency_sign'];
   for (let i = 0; i < pethCellCount(r); i++)
@@ -194,6 +198,7 @@ export function readPethNpz(
       nEdge: record.n_edge,
       nOverlap: record.n_overlap,
       nShort: record.n_short,
+      nClose: record.n_close ?? 0,
       eventFrames: Uint32Array.from(get('event_frames')),
       enoughEvents: record.enough_events,
       minShiftFrames: record.min_shift_frames,

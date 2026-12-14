@@ -224,6 +224,7 @@ export async function startPethRun(opts: RunOptions = {}): Promise<void> {
         n_edge: results.nEdge,
         n_overlap: results.nOverlap,
         n_short: results.nShort,
+        n_close: results.nClose,
         n_events: results.eventFrames.length,
         enough_events: results.enoughEvents,
         period_s: Number.isFinite(results.periodS) ? results.periodS : null,

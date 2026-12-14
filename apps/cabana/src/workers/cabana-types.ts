@@ -151,6 +151,8 @@ export interface PethEventCount {
   given: number;
   /** Epochs or label runs shorter than `peth.min_epoch_s`: no event. */
   short: number;
+  /** Epochs or label runs starting less than `peth.min_gap_s` after the previous one ended: no event. */
+  close: number;
   outside: number;
   edge: number;
   overlap: number;

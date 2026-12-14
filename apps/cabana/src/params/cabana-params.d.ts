@@ -492,6 +492,15 @@ export interface Peth {
    */
   min_epoch_s: number;
   /**
+   * Epochs that start less than this after the previous epoch of the same behavior ended give no time marker, so each time marker follows a quiet period; 0 keeps them. Time markers of a marker set are not filtered.
+   * Unit: s.
+   */
+  min_gap_s: number;
+  /**
+   * The value tested against the shift null for each cell.
+   */
+  statistic: PethStatistic;
+  /**
    * The correction of the response p-values across cells. A PETH run tests one behavior, so there is no family within a cell; the CaBaNA framework uses none.
    */
   correction: Correction;
@@ -506,3 +515,8 @@ export type Direction = 'two' | 'excited' | 'inhibited';
  * What happens to events whose windows overlap.
  */
 export type Overlap = 'drop' | 'keep';
+
+/**
+ * The value the PETH tests against the shift null.
+ */
+export type PethStatistic = 'studentized' | 'difference';

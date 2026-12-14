@@ -8,8 +8,8 @@ use wasm_bindgen::prelude::*;
 use crate::js_util::{js_err, progress_hook};
 use crate::params::CabanaParams;
 use crate::peth::{
-    analyze, epoch_events, label_events, plan_events, Edge, EventPlan, PethInput, PethResult,
-    PETH_ANALYSIS_ID,
+    analyze, epoch_events, label_events, plan_events, Edge, EventPlan, FoundEvents, PethInput,
+    PethResult, PETH_ANALYSIS_ID,
 };
 use crate::simulate::{ActivityKind, Regime};
 use crate::simulate_events::{
@@ -33,24 +33,26 @@ pub fn peth_analysis_id() -> u32 {
     PETH_ANALYSIS_ID
 }
 
-/// Event times and the epochs or runs too short to give one.
+/// Event times and the epochs or runs that gave none ([`FoundEvents`]).
 #[wasm_bindgen]
-pub struct EventTimes {
-    times: Vec<f64>,
-    n_short: u32,
-}
+pub struct EventTimes(FoundEvents);
 
 #[wasm_bindgen]
 impl EventTimes {
     /// Event times, s.
     #[wasm_bindgen(getter)]
     pub fn times(&self) -> Vec<f64> {
-        self.times.clone()
+        self.0.times_s.clone()
     }
     /// Epochs or runs shorter than the shortest epoch.
     #[wasm_bindgen(getter, js_name = nShort)]
     pub fn n_short(&self) -> u32 {
-        self.n_short
+        self.0.n_short
+    }
+    /// Epochs or runs that start too soon after the previous one ended.
+    #[wasm_bindgen(getter, js_name = nClose)]
+    pub fn n_close(&self) -> u32 {
+        self.0.n_close
     }
 }
 
@@ -62,11 +64,12 @@ pub fn peth_epoch_events(
     stops_s: &[f64],
     edge: u32,
     min_epoch_s: f64,
+    min_gap_s: f64,
 ) -> Result<EventTimes, JsError> {
     let f = "pethEpochEvents";
-    let (times, n_short) = epoch_events(starts_s, stops_s, edge_of(f, edge)?, min_epoch_s)
-        .map_err(|e| js_err(f, e))?;
-    Ok(EventTimes { times, n_short })
+    epoch_events(starts_s, stops_s, edge_of(f, edge)?, min_epoch_s, min_gap_s)
+        .map(EventTimes)
+        .map_err(|e| js_err(f, e))
 }
 
 /// Onsets (`edge` 0) or offsets (1) of the runs of a per-frame label on the
@@ -77,11 +80,12 @@ pub fn peth_label_events(
     neural_t: &[f64],
     edge: u32,
     min_epoch_s: f64,
+    min_gap_s: f64,
 ) -> Result<EventTimes, JsError> {
     let f = "pethLabelEvents";
-    let (times, n_short) =
-        label_events(on, neural_t, edge_of(f, edge)?, min_epoch_s).map_err(|e| js_err(f, e))?;
-    Ok(EventTimes { times, n_short })
+    label_events(on, neural_t, edge_of(f, edge)?, min_epoch_s, min_gap_s)
+        .map(EventTimes)
+        .map_err(|e| js_err(f, e))
 }
 
 /// The events a PETH run would analyse ([`crate::peth::plan_events`]).
