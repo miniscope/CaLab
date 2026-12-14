@@ -167,6 +167,16 @@ async function discover(frames: Float32Array, workers: number, delivery: Deliver
       for (const r of out) slow.handleVisit(r.i, r.msg);
     }
   };
+  /** Hands the slow worker's messages to the fast loop, keeping the newest library's bytes. */
+  const takeLibraries = () => {
+    for (const m of toFast.splice(0)) {
+      if (m.type === 'library' && m.version > finalVersion) {
+        finalVersion = m.version;
+        finalBytes = m.bytes.slice();
+      }
+      fast.handleSlow(m);
+    }
+  };
   /** Feeds one message to the slow worker, running the visit workers until it has taken it. */
   const feed = async (msg: FastToSlow) => {
     let done = false;
@@ -179,13 +189,7 @@ async function discover(frames: Float32Array, workers: number, delivery: Deliver
     }
     await p;
     runVisitWorkers();
-    for (const m of toFast.splice(0)) {
-      if (m.type === 'library' && m.version > finalVersion) {
-        finalVersion = m.version;
-        finalBytes = m.bytes.slice();
-      }
-      fast.handleSlow(m);
-    }
+    takeLibraries();
   };
   const calib = {
     fovMask: () => new Uint8Array(PX).fill(1),
@@ -201,6 +205,16 @@ async function discover(frames: Float32Array, workers: number, delivery: Deliver
   }
   fast.end();
   while (toSlow.length) await feed(toSlow.shift()!);
+  // The end's drain hands out visits after the last message: run them until the final library.
+  const finished = () => toMain.some((m) => m.type === 'status' && m.status.final);
+  for (let spins = 0; !finished(); spins++) {
+    runVisitWorkers();
+    deliver(true);
+    await new Promise((r) => setImmediate(r));
+    takeLibraries();
+    if (spins > 10_000) throw new Error('the slow worker never published its final library');
+  }
+  takeLibraries();
   const errors = toMain.filter((m) => m.type === 'error');
   expect(errors).toEqual([]);
   if (!finalBytes) throw new Error('no library published');
@@ -216,6 +230,8 @@ async function discover(frames: Float32Array, workers: number, delivery: Deliver
 describe('Discover on the frame-indexed schedule', () => {
   it('gives the same final library whatever the visit workers and their timing', async () => {
     const frames = movie();
+    // The input itself, so a change of the movie is not taken for a change of Discover.
+    expect(digest([frames])).toBe('f4609c8b');
     const runs = [
       await discover(frames, 2, 'prompt'),
       await discover(frames, 1, 'late'),
@@ -228,6 +244,6 @@ describe('Discover on the frame-indexed schedule', () => {
     }
     expect(runs[0].cells).toBeGreaterThanOrEqual(20);
     expect(runs[0].visits).toBeGreaterThan(30);
-    expect(runs[0].digest).toBe('05553c06');
+    expect(runs[0].digest).toBe('5ce29edf');
   }, 120_000);
 });
