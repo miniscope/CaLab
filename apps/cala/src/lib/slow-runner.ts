@@ -441,7 +441,9 @@ export class SlowRunner {
    * slot per worker on a live stream; the frame-indexed schedule has `VISIT_SLOTS`
    * (`resetVisitSlots`).
    */
-  private slots: VisitSlots;
+  private slotsObj: VisitSlots | null = null;
+  /** Slots of the next `VisitSlots` built (`slots`). */
+  private slotCount: number;
   /** The Final settle's visit rate, visits per settle frame fed (`SlowInit.settleVisitRate`; 0: none). */
   private settleRate = 0;
   private jobs = 0;
@@ -589,7 +591,7 @@ export class SlowRunner {
     this.clock = new DutyClock(SLOW_DUTIES, this.now, () => this.finalSettle?.state != null);
     this.workT0 = this.now();
     this.visits = deps.visits ?? [];
-    this.slots = new VisitSlots(this.visits.length, this.visits.length);
+    this.slotCount = this.visits.length;
     this.visitBusy = this.visits.map(() => 0);
     this.jobSettle = this.visits.map(() => false);
     this.settleVisitBusy = this.visits.map(() => 0);
@@ -1159,6 +1161,18 @@ export class SlowRunner {
     }
   }
 
+  /** The visit slots, built on first use (the runner is built before the WASM module is ready). */
+  private get slots(): VisitSlots {
+    return (this.slotsObj ??= new VisitSlots(this.slotCount, this.visits.length));
+  }
+
+  /** Free slots, `n` of them, from the next use on. */
+  private setSlotCount(n: number): void {
+    this.slotsObj?.free();
+    this.slotsObj = null;
+    this.slotCount = n;
+  }
+
   /**
    * The visit slots (`busy`) as a run starts: one per visit worker on a live stream, `VISIT_SLOTS`
    * on the frame-indexed schedule (its Discover and its Final settle). Throws with a visit out (the
@@ -1171,7 +1185,7 @@ export class SlowRunner {
       : this.init?.repeatable === true
         ? VISIT_SLOTS
         : this.visits.length;
-    this.slots = new VisitSlots(n, this.visits.length);
+    this.setSlotCount(n);
     this.jobSettle = new Array<boolean>(n).fill(false);
     this.slotSeq = [];
   }
@@ -2371,7 +2385,7 @@ export class SlowRunner {
     this.run = 0;
     this.scope = 'all';
     this.statusAt = -Infinity;
-    this.slots = new VisitSlots(this.visits.length, this.visits.length);
+    this.setSlotCount(this.visits.length);
     this.jobs = 0;
     this.visitMsSum = 0;
     this.visitMsN = 0;

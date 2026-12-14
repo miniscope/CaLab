@@ -79,7 +79,10 @@ const KIND_CODE: Record<BarrierKind, number> = { visit: 0, lookback: 1 };
  * `ApplyLedger` keeps the order rules; this keeps the answers (by `seq`) and the one waiter.
  */
 export class ApplyBarrier<T> {
-  private ledger: ApplyLedger;
+  /** Built on first use: a slow worker builds its runner before the WASM module is ready. */
+  private ledgerObj: ApplyLedger | null = null;
+  /** `abort` before the ledger was built. */
+  private abortedEarly = false;
   private results = new Map<number, T>();
   private waiter: { until: number; resolve: () => void } | null = null;
 
@@ -90,18 +93,24 @@ export class ApplyBarrier<T> {
   constructor(
     readonly visitLag = VISIT_APPLY_LAG_FRAMES,
     readonly lookbackLag = APPLY_LAG_FRAMES,
-  ) {
-    this.ledger = new ApplyLedger(visitLag, lookbackLag);
+  ) {}
+
+  private get ledger(): ApplyLedger {
+    if (!this.ledgerObj) {
+      this.ledgerObj = new ApplyLedger(this.visitLag, this.lookbackLag);
+      if (this.abortedEarly) this.ledgerObj.abort();
+    }
+    return this.ledgerObj;
   }
 
   /** Set by `abort`: nothing more is waited for (the run is being dropped). */
   get aborted(): boolean {
-    return this.ledger.aborted;
+    return this.ledgerObj ? this.ledgerObj.aborted : this.abortedEarly;
   }
 
   /** Things out or held. */
   get size(): number {
-    return this.ledger.size;
+    return this.ledgerObj?.size ?? 0;
   }
 
   /** Hand-out at the batch end whose last stream frame is `frame`; returns the item's `seq`. */
@@ -111,7 +120,7 @@ export class ApplyBarrier<T> {
 
   /** Something is out on `kind`/`key` (and `id`) and not yet back. */
   holds(kind: BarrierKind, key: number, id?: number): boolean {
-    return this.ledger.holds(KIND_CODE[kind], key, id);
+    return this.ledgerObj?.holds(KIND_CODE[kind], key, id) ?? false;
   }
 
   /**
@@ -128,12 +137,12 @@ export class ApplyBarrier<T> {
 
   /** The earliest `due` of what is out or held (Infinity: nothing). */
   nextDue(): number {
-    return this.ledger.nextDue();
+    return this.ledgerObj?.nextDue() ?? Infinity;
   }
 
   /** Everything due by stream frame `frame` is back. */
   ready(frame: number): boolean {
-    return this.ledger.ready(frame);
+    return this.ledgerObj?.ready(frame) ?? true;
   }
 
   /** Resolves once everything due by `frame` is back (or `abort`). One waiter at a time. */
@@ -165,7 +174,8 @@ export class ApplyBarrier<T> {
 
   /** Stop waiting (a reset, a new run or a failure): the waiter resolves, `ready` is true from now on. */
   abort(): void {
-    this.ledger.abort();
+    if (this.ledgerObj) this.ledgerObj.abort();
+    else this.abortedEarly = true;
     this.wake();
   }
 
