@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Changed
+
+- Landing page: the Data sharing panel is a compact card that stays in view beside the steps while the page scrolls, instead of a column as tall as every step; all app cards are the same height; the Miniscope logo sits beside the intro.
+
 ## [2.27.0] - 2026-12-10
 
 Cala's Quick Final settle reads across the whole recording: its 60 % of the pass is spread evenly over the run instead of being its first 60 %, so it reaches the end of a long recording and every session of a Joint run; the Final settle keeps its 15-minute cap. The `lookback.enabled` param is gone (the Look-back level Off is `lookback.rate` 0), View results opens runs that downloaded as a zip in Safari and Firefox, and Storage accepts fewer file types. **Results change:** runs at the Quick Final settle give different results from v2.26.0; Thorough and Standard are unchanged. Cala's params are version 12; config files, project defaults and run files of versions 10 and 11 still load, and `lookback.enabled: false` in them reads as look-back Off. No database migrations.
