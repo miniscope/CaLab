@@ -12,12 +12,13 @@
 //! examined. A shift passes when the balance of every matched group is at most
 //! the tolerance. Differences from the framework:
 //!
-//! * when every admissible shift has been examined and too few pass, the
+//! * when fewer than `n_shuffles` but at least `min_distinct` shifts pass, the
 //!   accepted shifts are reused in order, each equally often (the framework
 //!   draws the repeats at random);
-//! * when no plan can be made, the group that passes fewest candidates is left
-//!   out of the matching and the search runs again (the framework stops with an
-//!   error). The caller reports the behaviors left out as not tested.
+//! * when fewer than `min_distinct` pass, the group that passes fewest
+//!   candidates is left out of the matching and the search runs again (the
+//!   framework stops with an error). The caller reports the behaviors left out
+//!   as not tested.
 
 use super::circular::{circular_shift_at, circular_shift_plan, CircularSpec, PlanError};
 use super::plan_hash;
@@ -42,6 +43,9 @@ pub struct MatchSpec {
     pub tolerance: f64,
     /// Candidates examined per requested shift before the search gives up.
     pub max_tries: u32,
+    /// The fewest distinct shifts a plan may keep (at least 1, at most
+    /// `n_shuffles`); fewer and a group is left out.
+    pub min_distinct: u32,
 }
 
 /// A speed-matched plan and how hard it was to make.
@@ -183,8 +187,8 @@ pub fn matched_shift_plan(
             }
             examined += 1;
         }
-        let exhausted = budget == n_admissible;
-        let done = accepted.len() as u32 >= n || (exhausted && !accepted.is_empty());
+        let enough = n.min(spec.min_distinct).max(1);
+        let done = accepted.len() as u32 >= enough;
         if done || active.is_empty() {
             let n_distinct = accepted.len() as u32;
             let shifts = (0..n)
@@ -241,6 +245,7 @@ mod tests {
             balance,
             tolerance,
             max_tries: 100,
+            min_distinct: 1,
         }
     }
 
@@ -313,5 +318,32 @@ mod tests {
         assert!(p.unmatched.is_empty());
         assert_eq!(p.n_distinct, 9);
         assert!(p.shifts.iter().all(|k| k % 100 == 0), "{:?}", p.shifts);
+        // Reused in order: the first nine shifts repeat, each equally often.
+        let first = &p.shifts[..9];
+        assert!(p.shifts.chunks(9).all(|c| c == &first[..c.len()]));
+    }
+
+    #[test]
+    fn too_few_distinct_shifts_leave_out_the_group_that_limits_them() {
+        // As above, a group only multiples of 100 match (9 admissible), plus a
+        // speed-neutral group every shift matches. Asking for 20 distinct
+        // shifts leaves out the first group instead of the whole plan.
+        let speed: Vec<f64> = (0..1000).map(|t| f64::from(t % 100)).collect();
+        let slow: Vec<usize> = (0..1000).filter(|t| t % 100 < 30).collect();
+        let all: Vec<usize> = (0..1000).collect();
+        let st = stream(2, 1, StreamKind::ShiftPlan);
+        let p = matched_shift_plan(
+            &st,
+            &circ(1000, 50, 30),
+            &speed,
+            &[slow, all],
+            &MatchSpec {
+                min_distinct: 20,
+                ..spec(Balance::Ks, 0.02)
+            },
+        )
+        .unwrap();
+        assert_eq!(p.unmatched, vec![0]);
+        assert_eq!(p.n_distinct, 30);
     }
 }

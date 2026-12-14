@@ -116,8 +116,9 @@ pub struct Auroc {
         extend("x-unit" = "count", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub speed_match_max_tries: u32,
-    /// Speed-matched null: fewer distinct shifts kept than this (or than the
-    /// shuffles, if fewer) and no comparison is tested. Kept shifts are
+    /// Speed-matched null: while fewer distinct shifts than this (or than the
+    /// shuffles, if fewer) pass, the behavior that passes fewest is left out
+    /// of the matching and not tested. Kept shifts are
     /// reused to fill the shuffles, and in simulations any reuse let untuned
     /// cells pass the test 3 to 5 times as often as the significance level;
     /// the default, the default number of shuffles, allows none.

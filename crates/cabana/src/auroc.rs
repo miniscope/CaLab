@@ -228,8 +228,8 @@ pub struct SpeedMatch {
     /// The fewest distinct shifts the null may keep: `speed_match_min_distinct`,
     /// or the shuffles if fewer.
     pub min_distinct: u32,
-    /// Fewer distinct shifts than `min_distinct` were kept: no comparison is
-    /// tested.
+    /// Fewer distinct shifts than `min_distinct` were kept even with every
+    /// behavior left out (too few admissible shifts): no comparison is tested.
     pub too_few_shifts: bool,
 }
 
@@ -635,6 +635,7 @@ fn speed_matched_plan(
             balance,
             tolerance: a.speed_balance_tolerance,
             max_tries: a.speed_match_max_tries,
+            min_distinct: a.speed_match_min_distinct,
         },
     )
     .map_err(AurocError::Plan)?;
