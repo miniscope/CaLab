@@ -346,7 +346,7 @@ export const ArenaView: Component = () => {
         testid="arena-form"
       />
       <Show when={session()?.behavior.status !== 'ok'}>
-        <Note>No behaviour yet: the path is drawn once it is imported.</Note>
+        <Note>No behavior yet: the path is drawn once it is imported.</Note>
       </Show>
     </div>
   );

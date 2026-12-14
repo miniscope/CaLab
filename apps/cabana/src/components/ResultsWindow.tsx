@@ -138,7 +138,7 @@ function partsOf(id: AnalysisId): Parts | null {
     figures: [
       {
         id: 'heatmap',
-        title: 'Response of every cell around the event',
+        title: 'Response of every cell around the time marker',
         select: '.peth-heatmap canvas',
         csv: () => pethCurvesCsv(r.results, r.cellIds),
         body: () => <PethOverview run={r} />,
@@ -186,7 +186,7 @@ function runSettings(id: AnalysisId, run: ShownRun): Record<string, unknown> {
 const Summary: Component<{ id: AnalysisId; run: ShownRun; parts: Parts }> = (p) => {
   const rows = (): [string, string][] => [
     ['Run type', runTypeText(p.run.record.n_shuffles, p.run.quickLook === true)],
-    ['Activity', String(p.run.record.activity_source ?? '')],
+    ['Neural data', String(p.run.record.activity_source ?? '')],
     ['Cells', String(p.run.record.cells)],
     ['Ran', runTime(p.run.started)],
     ['Run', p.run.savedAs ?? 'not saved into the project'],
@@ -270,7 +270,7 @@ export const ResultsWindow: Component<{ id: AnalysisId }> = (p) => {
     showToast(
       p.id === 'place'
         ? `The settings of this run are in force for ${def.title}: Run on the card makes a new run with them.`
-        : `The settings of this run are in force for ${def.title}; its ${p.id === 'auroc' ? 'states' : 'events'} are chosen in Configure.`,
+        : `The settings of this run are in force for ${def.title}; its ${p.id === 'auroc' ? 'behaviors' : 'time markers'} are chosen in Configure.`,
     );
   };
   return (
@@ -418,6 +418,6 @@ function tableNotes(id: AnalysisId, run: ShownRun): string[] {
   return [
     `CaBaNA ${ANALYSES[id].title}, session ${run.session}, ${run.savedAs ? `run ${run.savedAs}` : 'not saved'}`,
     runTypeText(run.record.n_shuffles, run.quickLook === true),
-    `seed ${nul?.seed ?? 'unknown'}; activity ${String(run.record.activity_source ?? '')}`,
+    `seed ${nul?.seed ?? 'unknown'}; neural data ${String(run.record.activity_source ?? '')}`,
   ];
 }

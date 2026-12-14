@@ -1,5 +1,5 @@
 /**
- * Writes from the page into the open project: a behaviour import and the project's CaBaNA
+ * Writes from the page into the open project: a behavior import and the project's CaBaNA
  * defaults. Each re-reads the project from its folder first, so a file another app changed since the
  * page opened is not overwritten with the page's older copy. Call them inside a click (the folder's
  * write permission and a download both need one).
@@ -88,7 +88,7 @@ async function freshProject(p: OpenedProject): Promise<OpenedProject> {
 }
 
 /**
- * Write a behaviour import for `session`: into the project folder when it is writable, else as a
+ * Write a behavior import for `session`: into the project folder when it is writable, else as a
  * zip. Returns what was written and whether it went into the folder.
  */
 export async function saveBehaviorImport(

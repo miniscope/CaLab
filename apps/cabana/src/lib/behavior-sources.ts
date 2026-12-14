@@ -1,5 +1,5 @@
 /**
- * The behaviour sources of the auROC and PETH workspaces: which epoch sets, label columns and
+ * The behavior sources of the auROC and PETH workspaces: which epoch sets, label columns and
  * marker sets a session offers, what the user's choice (a {@link StatesSpec} or an
  * {@link EventSpec}) turns into for the worker, and the specs as the run record keeps them.
  * Times are already on the neural clock (`prepareBehavior` placed them through `clockFor`).
@@ -75,7 +75,7 @@ export type StatesInput =
 function labelRows(p: PreparedBehavior, column: string): { t: number; v: string | null }[] {
   const l = p.frameLabels;
   const c = l?.columns.find((x) => x.name === column);
-  if (!l || !c) throw new Error(`The behaviour has no label column "${column}".`);
+  if (!l || !c) throw new Error(`The behavior has no label column "${column}".`);
   const rows: { t: number; v: string | null }[] = [];
   l.timesS.forEach((t, i) => {
     if (Number.isFinite(t)) rows.push({ t, v: labelText(c.values[i]) });
@@ -83,12 +83,12 @@ function labelRows(p: PreparedBehavior, column: string): { t: number; v: string 
   return rows;
 }
 
-/** The states of `spec` for the worker; throws a sentence when the behaviour lacks the source. */
+/** The states of `spec` for the worker; throws a sentence when the behavior lacks the source. */
 export function statesInput(spec: StatesSpec, p: PreparedBehavior): StatesInput {
-  if (spec.values.length < 2) throw new Error('Choose at least two states.');
+  if (spec.values.length < 2) throw new Error('Choose at least two behaviors.');
   if (spec.source === 'epochs') {
     const set = p.epochs.find((e) => e.name === spec.set);
-    if (!set) throw new Error(`The behaviour has no epoch set "${spec.set}".`);
+    if (!set) throw new Error(`The behavior has no epoch set "${spec.set}".`);
     const bouts = set.bouts
       .map((b) => ({ state: spec.values.indexOf(b.label), b }))
       .filter((x) => x.state >= 0);
@@ -115,18 +115,18 @@ export type EventsInput =
   | { kind: 'epochs'; starts: Float64Array; stops: Float64Array; edge: 0 | 1 }
   | { kind: 'labels'; sampleT: Float64Array; labels: Int32Array; edge: 0 | 1 };
 
-/** The events of `spec` for the worker; throws a sentence when the behaviour lacks the source. */
+/** The events of `spec` for the worker; throws a sentence when the behavior lacks the source. */
 export function eventsInput(spec: EventSpec, p: PreparedBehavior): EventsInput {
   const edge = spec.source.endsWith('offsets') ? 1 : 0;
   if (spec.source === 'markers') {
     const set = p.markers.find((m) => m.name === spec.set);
-    if (!set) throw new Error(`The behaviour has no marker set "${spec.set}".`);
+    if (!set) throw new Error(`The behavior has no marker set "${spec.set}".`);
     const events = set.events.filter((e) => spec.value === null || e.label === spec.value);
     return { kind: 'times', times: Float64Array.from(events.map((e) => e.time_s)) };
   }
   if (spec.source.startsWith('epoch')) {
     const set = p.epochs.find((e) => e.name === spec.set);
-    if (!set) throw new Error(`The behaviour has no epoch set "${spec.set}".`);
+    if (!set) throw new Error(`The behavior has no epoch set "${spec.set}".`);
     const bouts = set.bouts.filter((b) => spec.value === null || b.label === spec.value);
     return {
       kind: 'epochs',
@@ -135,7 +135,8 @@ export function eventsInput(spec: EventSpec, p: PreparedBehavior): EventsInput {
       edge,
     };
   }
-  if (spec.value === null) throw new Error('Choose the label value whose runs give the events.');
+  if (spec.value === null)
+    throw new Error('Choose the label value whose runs give the time markers.');
   const rows = labelRows(p, spec.set);
   return {
     kind: 'labels',

@@ -301,7 +301,7 @@ impl Geometry {
         let (pre, post) = (frames(p.pre_s), frames(p.post_s));
         if pre + post > 1e7 {
             return Err(PethError::Params(format!(
-                "peth: the event window of {} + {} s at {fs} Hz is too long",
+                "peth: the time-marker window of {} + {} s at {fs} Hz is too long",
                 p.pre_s, p.post_s
             )));
         }
@@ -310,7 +310,7 @@ impl Geometry {
         let n_post_bins = (post / bin_frames).floor();
         if n_pre_bins + n_post_bins < 1.0 {
             return Err(PethError::Params(format!(
-                "peth: no curve bin of {} s fits in the event window at {fs} Hz",
+                "peth: no curve bin of {} s fits in the time-marker window at {fs} Hz",
                 p.bin_s
             )));
         }
@@ -533,7 +533,7 @@ impl<'a> PethStatistic<'a> {
             i64::from(e) + lo < 0 || i64::from(e) + lo + geom.len() as i64 > n_frames as i64
         }) {
             return Err(PethError::Input(
-                "an event's window lies outside the session".to_string(),
+                "a time marker's window lies outside the session".to_string(),
             ));
         }
         let finite = activity

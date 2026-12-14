@@ -18,7 +18,7 @@ export interface FootprintMap {
   values: Float32Array;
   /** The largest footprint weight of the export: the top of the one display range. */
   maxWeight: number;
-  /** (x, y) centre of each cell, px. */
+  /** (x, y) center of each cell, px. */
   centres: { x: number; y: number }[];
   qc: FootprintQc[];
 }
@@ -51,7 +51,7 @@ export function footprintMap(
   };
 }
 
-/** The cell whose centre is nearest (x, y) px, within `maxPx`; -1 when none is. */
+/** The cell whose center is nearest (x, y) px, within `maxPx`; -1 when none is. */
 export function nearestCell(m: FootprintMap, x: number, y: number, maxPx: number): number {
   let best = -1;
   let bestD = maxPx * maxPx;

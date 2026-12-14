@@ -11,7 +11,7 @@
  *   activity traces to, never from a newer cala result: a CaDecon result made from a cala result
  *   that is no longer current is `stale`, and its rows still match the older cala result.
  * - **Footprints**: that cala result.
- * - **Behaviour**: the session's current `calab-behavior` artifact; else files registered on the
+ * - **Behavior**: the session's current `calab-behavior` artifact; else files registered on the
  *   session that can be imported; else nothing.
  * - **CaBaNA results**: the session's analysis runs, and whether the newest was made from inputs
  *   that have since been replaced.
@@ -69,12 +69,12 @@ export interface FootprintsInput {
   notes: string[];
 }
 
-/** The session's behaviour. */
+/** The session's behavior. */
 export interface BehaviorInput {
   /** `importable`: no artifact yet, but files are registered on the session. */
   status: 'ok' | 'importable' | 'missing';
   result: IndexResult | null;
-  /** Paths of the registered behaviour files. */
+  /** Paths of the registered behavior files. */
   files: string[];
   notes: string[];
 }
@@ -103,7 +103,7 @@ export interface ResolvedSession {
   footprints: FootprintsInput;
   behavior: BehaviorInput;
   cabana: CabanaStatus;
-  /** Activity and behaviour can both be read (stale inputs can; blocked and missing cannot). */
+  /** Activity and behavior can both be read (stale inputs can; blocked and missing cannot). */
   ready: boolean;
 }
 
@@ -182,7 +182,7 @@ function resolveActivity(
       : null;
     if (!calaRun || !source) {
       const why = calaRun
-        ? `The cala run ${calaRun} that the CaDecon activity was made from is not in the project.`
+        ? `The cala run ${calaRun} that the CaDecon deconvolved events were made from is not in the project.`
         : 'The CaDecon run names no cala run it was made from.';
       return {
         activity: {
@@ -202,7 +202,7 @@ function resolveActivity(
       source.id_space !== null &&
       cadecon.id_space !== source.id_space
     ) {
-      const why = `The CaDecon activity's cell ids (${cadecon.id_space}) are not the cala result's (${source.id_space}).`;
+      const why = `The CaDecon deconvolved events' cell ids (${cadecon.id_space}) are not the cala result's (${source.id_space}).`;
       return {
         activity: {
           status: 'blocked',
@@ -219,7 +219,7 @@ function resolveActivity(
     const stale = tracesStale(index, project, cadecon.run, ref);
     const notes = stale
       ? [
-          `The CaDecon activity was made from cala run ${calaRun}; cala has a newer result${cala ? ` (${cala.run})` : ''}. Run CaDecon again to use it.`,
+          `The CaDecon deconvolved events were made from cala run ${calaRun}; cala has a newer result${cala ? ` (${cala.run})` : ''}. Run CaDecon again to use it.`,
         ]
       : [];
     return {
@@ -244,7 +244,7 @@ function resolveActivity(
         result: cala,
         loose: null,
         calaRun: cala.run,
-        notes: ['No CaDecon activity for this stream: using cala’s traces.'],
+        notes: ['No CaDecon deconvolved events for this stream: using cala’s traces.'],
       },
       footprints: { status: 'ok', result: cala, notes: [] },
     };
@@ -269,10 +269,10 @@ function resolveBehavior(
       result: null,
       files,
       notes: [
-        `${files.length} behaviour file${files.length === 1 ? ' is' : 's are'} registered but not imported.`,
+        `${files.length} behavior file${files.length === 1 ? ' is' : 's are'} registered but not imported.`,
       ],
     };
-  return { status: 'missing', result: null, files, notes: ['No behaviour for this session.'] };
+  return { status: 'missing', result: null, files, notes: ['No behavior for this session.'] };
 }
 
 function resolveCabana(index: IndexFile, project: Project, session: string): CabanaStatus {

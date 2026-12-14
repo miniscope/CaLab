@@ -1,6 +1,6 @@
 /**
  * The open animal project, the session on screen and what was read for it: the resolved inputs of
- * every session, the session's activity and behaviour, and the behaviour prepared on its neural
+ * every session, the session's activity and behavior, and the behavior prepared on its neural
  * frames. Nothing here writes to the project (`behavior-import.ts` and `project-write.ts` do).
  *
  * A project is opened from a folder handle, from the files of a file-input pick (read-only), or as
@@ -37,7 +37,7 @@ const [streamChoice, setStreamChoice] = createSignal<ReadonlyMap<string, string>
 const [loose, setLoose] = createSignal<
   ReadonlyMap<string, LooseActivity & { file: File; fs: number | null }>
 >(new Map());
-/** Behaviour imported in this page and not yet saved into the project (session id → artifact). */
+/** Behavior imported in this page and not yet saved into the project (session id → artifact). */
 const [unsaved, setUnsaved] = createSignal<ReadonlyMap<string, Behavior>>(new Map());
 /** The built-in example that is open (its folder is in memory), or null for a real folder. */
 const [example, setExample] = createSignal<ExampleScenario | null>(null);
@@ -216,7 +216,7 @@ export async function attachActivity(
   setLoose((m) => new Map(m).set(sessionId, { ...info, file, fs }));
 }
 
-/** Keep behaviour imported in this page, so the views use it before it is saved. */
+/** Keep behavior imported in this page, so the views use it before it is saved. */
 export function keepImported(sessionId: string, behavior: Behavior): void {
   setUnsaved((m) => new Map(m).set(sessionId, behavior));
 }
@@ -233,7 +233,7 @@ export function selectSession(id: string | null): void {
 let loadToken = 0;
 
 createRoot(() => {
-  // Read the selected session's activity and behaviour when it is selected or its inputs change.
+  // Read the selected session's activity and behavior when it is selected or its inputs change.
   createEffect(
     on(
       () => {
@@ -285,7 +285,7 @@ createRoot(() => {
       },
     ),
   );
-  // Preprocess and check the behaviour on the neural frames when it or the settings change.
+  // Preprocess and check the behavior on the neural frames when it or the settings change.
   createEffect(() => {
     const l = load();
     const prm = params();

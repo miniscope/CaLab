@@ -23,13 +23,13 @@ export const Welcome: Component = () => (
   <main class="cabana-welcome" data-testid="project-open">
     <h1>Getting started</h1>
     <p class="cabana-welcome__lead">
-      Relate calcium activity to behaviour: place cells, responses to behavioural states and to
-      events, with shuffle-based nulls.
+      Relate neural data to behavior: place cells, responses to behaviors and to time markers, with
+      shuffle-based nulls.
     </p>
     <div class="cabana-welcome__open">
       <Box title="Open an animal folder" class="cabana-welcome__card">
         <p>
-          The folder of one animal: its sessions, cala and CaDecon results and behaviour files. Its
+          The folder of one animal: its sessions, cala and CaDecon results and behavior files. Its
           inputs are found for you, session by session.
         </p>
         <div class="cabana-welcome__actions">
@@ -70,15 +70,15 @@ export const Welcome: Component = () => (
     <div class="cabana-welcome__guides">
       <Box title="Data requirements">
         <p>
-          Per session: neural activity (CaDecon activity or cala traces), cala footprints and frame
-          times, and behaviour (position, behavioural states, events) on the session clock.
-          Behaviour files that are not imported yet are imported in Data setup.
+          Per session: neural data (CaDecon deconvolved events or cala traces), cala footprints and
+          frame times, and behavior (position, epochs, time markers) on the session clock. Behavior
+          files that are not imported yet are imported in Data setup.
         </p>
       </Box>
       <Box title="Analysis overview">
         <p>
-          Place cells (spatial information), auROC (activity in a behavioural state against the
-          rest) and PETH (responses around events). Each is tested against shuffled data, with
+          Place cells (spatial information), auROC (neural signal in a behavior against the rest)
+          and PETH (responses around time markers). Each is tested against shuffled data, with
           corrected p-values.
         </p>
       </Box>
