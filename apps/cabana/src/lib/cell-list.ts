@@ -18,7 +18,7 @@ export interface CellList {
 export const num = (v: number): string =>
   Number.isFinite(v) ? String(Number(v.toPrecision(3))) : '';
 
-/** Place cells: the call, information and stability with their corrected p-values. */
+/** Place cells: the call, information, stability and the field test with their corrected p-values. */
 export function placeCellList(r: PlaceResults, cellIds: ArrayLike<number>): CellList {
   return {
     columns: [
@@ -28,6 +28,8 @@ export function placeCellList(r: PlaceResults, cellIds: ArrayLike<number>): Cell
       { label: 'Information p adj', numeric: true },
       { label: 'Stability', numeric: true },
       { label: 'Stability p adj', numeric: true },
+      { label: 'Field ratio', numeric: true },
+      { label: 'Field p adj', numeric: true },
     ],
     rows: Array.from(r.information, (_, c) => [
       String(cellIds[c]),
@@ -36,6 +38,8 @@ export function placeCellList(r: PlaceResults, cellIds: ArrayLike<number>): Cell
       num(r.informationPAdj[c]),
       num(r.stability[c]),
       num(r.stabilityPAdj[c]),
+      num(r.fieldRatio[c]),
+      num(r.fieldPAdj[c]),
     ]),
   };
 }

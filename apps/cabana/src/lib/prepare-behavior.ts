@@ -1,5 +1,5 @@
 /**
- * A session's behaviour on its neural frames: the position series from the `calab-behavior`
+ * A session's behavior on its neural frames: the position series from the `calab-behavior`
  * artifact, preprocessing and the position checks through the worker, and epochs and markers
  * placed on the neural clock. Each series goes through {@link clockFor}: a series on the neural
  * clock is identity, one with the artifact's sync to it takes that sync, any other takes
@@ -39,7 +39,7 @@ export interface NeuralFrameLabels {
   }[];
 }
 
-/** Behaviour on the neural frames and its checks; each part is null with its error when it failed. */
+/** Behavior on the neural frames and its checks; each part is null with its error when it failed. */
 export interface PreparedBehavior {
   series: PositionSeries | null;
   /** Whether the position is on the neural clock (`neural`) or another (`camera`). */
@@ -86,7 +86,7 @@ export function clockFor(params: CabanaParams, doc: BehaviorFile, clock: string)
   const set = params.preprocess.clock;
   if (set.offset_s !== 0 || set.scale !== 1)
     throw new Error(
-      `The behaviour artifact maps clock "${clock}" to the neural clock (${route.sync.method} sync), and preprocess.clock is set too: clear preprocess.clock to use the artifact's sync.`,
+      `The behavior artifact maps clock "${clock}" to the neural clock (${route.sync.method} sync), and preprocess.clock is set too: clear preprocess.clock to use the artifact's sync.`,
     );
   return { offset_s: route.sync.offset_s, scale: route.sync.scale };
 }
@@ -103,7 +103,7 @@ export function behaviorParams(
   };
 }
 
-/** Preprocess and check `b`'s behaviour against the neural frame times. */
+/** Preprocess and check `b`'s behavior against the neural frame times. */
 export async function prepareBehavior(
   client: CabanaClient,
   b: Behavior,

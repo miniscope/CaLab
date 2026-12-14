@@ -17,11 +17,13 @@ describe('cell list', () => {
         informationPAdj: Float64Array.from([0.2, 0.001, Number.NaN]),
         stability: Float64Array.from([0.1, 0.9, Number.NaN]),
         stabilityPAdj: Float64Array.from([0.5, 0.002, Number.NaN]),
+        fieldRatio: Float64Array.from([1, 3.5, Number.NaN]),
+        fieldPAdj: Float64Array.from([0.4, 0.003, Number.NaN]),
         isPlace: Uint8Array.from([0, 1, 0]),
       } as unknown as PlaceResults,
       ids,
     );
-    expect(place.rows[1]).toEqual(['3', 'yes', '2.25', '0.001', '0.9', '0.002']);
+    expect(place.rows[1]).toEqual(['3', 'yes', '2.25', '0.001', '0.9', '0.002', '3.5', '0.003']);
     const byInfo = sortRows(place.rows, 2, 'desc', true).map((r) => r[0]);
     expect(byInfo).toEqual(['3', '7', '12']);
   });

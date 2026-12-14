@@ -1,5 +1,5 @@
 //! Place fields: connected regions of a rate map at or above a fraction of
-//! its peak. Descriptive; no test is attached to them.
+//! its peak, and the statistic their test reads ([`field_ratio`]).
 
 use crate::kernels::grid::Grid;
 use crate::kernels::label::components;
@@ -63,6 +63,62 @@ pub fn place_fields(
             })
         })
         .collect()
+}
+
+/// The bins of `rate`'s fields, as [`place_fields`] finds them.
+fn field_bins(rate: &[f64], grid: &Grid, threshold: f64, min_area_cm2: f64) -> Vec<bool> {
+    let mut field = vec![false; rate.len()];
+    let peak = rate
+        .iter()
+        .copied()
+        .filter(|r| r.is_finite())
+        .fold(f64::NEG_INFINITY, f64::max);
+    if peak <= 0.0 {
+        return field;
+    }
+    let cut = threshold * peak;
+    let inside: Vec<bool> = rate
+        .iter()
+        .map(|&r| r.is_finite() && r > 0.0 && r >= cut)
+        .collect();
+    for bins in components(&inside, grid.nx, grid.ny) {
+        if bins.len() as f64 * grid.bin_area_cm2() >= min_area_cm2 {
+            for b in bins {
+                field[b] = true;
+            }
+        }
+    }
+    field
+}
+
+/// The mean rate inside the fields of `rate` over the mean rate of the other
+/// valid bins (`NaN` = invalid): the statistic the field test reads, as the
+/// CaBaNA framework's `place_fields` metric (`in_out_ratio`). `NaN` with no
+/// field, no valid bin outside the fields, or a zero mean outside.
+pub fn field_ratio(rate: &[f64], grid: &Grid, threshold: f64, min_area_cm2: f64) -> f64 {
+    let field = field_bins(rate, grid, threshold, min_area_cm2);
+    let (mut sum_in, mut n_in, mut sum_out, mut n_out) = (0.0, 0u32, 0.0, 0u32);
+    for (&r, &f) in rate.iter().zip(&field) {
+        if !r.is_finite() {
+            continue;
+        }
+        if f {
+            sum_in += r;
+            n_in += 1;
+        } else {
+            sum_out += r;
+            n_out += 1;
+        }
+    }
+    if n_in == 0 || n_out == 0 {
+        return f64::NAN;
+    }
+    let mean_out = sum_out / f64::from(n_out);
+    if mean_out > 0.0 {
+        (sum_in / f64::from(n_in)) / mean_out
+    } else {
+        f64::NAN
+    }
 }
 
 #[cfg(test)]
