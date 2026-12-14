@@ -82,30 +82,41 @@ thread, which needs no WASM plugin.
 The `calab` block in the app's `package.json` is the only place an app is
 registered.
 
-| Field             | Effect                                                                                                                     |
-| ----------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `id`              | App identity (see above). The build fails on anything not matching the slug pattern.                                       |
-| `displayName`     | Card title, page title, URL path and `apps.json` `path`.                                                                   |
-| `description`     | Card tagline and `apps.json` `description`.                                                                                |
-| `longDescription` | One paragraph about the app, shown when the card's Details is expanded.                                                    |
-| `features`        | Bullet list of what the app does, shown under Details after `longDescription`.                                             |
-| `pipeline`        | Optional `{ "input": ..., "output": ..., "step": n }`: the app's line in "How the apps fit together" (released apps only). |
-| `status`          | Badge and order: `stable`, then `beta`, then `coming-soon`. Coming-soon apps are listed, unlinked, under "In development". |
-| `hidden`          | `true`: still built and deployed at its URL, but no landing card and no `apps.json` entry (so no bridge use).              |
-| `screenshot`      | Image file in the app directory for the card thumbnail, or `""`.                                                           |
+| Field             | Effect                                                                                                                           |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `id`              | App identity (see above). The build fails on anything not matching the slug pattern.                                             |
+| `displayName`     | Card title, page title, URL path and `apps.json` `path`.                                                                         |
+| `description`     | Card tagline and `apps.json` `description`.                                                                                      |
+| `longDescription` | One paragraph about the app, shown when the card's Details is expanded.                                                          |
+| `features`        | Bullet list of what the app does, shown under Details after `longDescription`.                                                   |
+| `pipeline`        | Optional `{ "input": ..., "output": ..., "step": n, "approach": ... }`: the app's stage section and `input → output` line.       |
+| `aside`           | Optional `true`: shown in the landing page's Data sharing panel beside the stages instead of as a card.                          |
+| `status`          | Badge, and order within a stage: `stable`, `beta`, `coming-soon`. Coming-soon apps are listed, unlinked, under "In development". |
+| `hidden`          | `true`: still built and deployed at its URL, but no landing card and no `apps.json` entry (so no bridge use).                    |
+| `screenshot`      | Image file (PNG or SVG, 16:9) in the app directory for the card thumbnail (the panel picture of an `aside` app), or `""`.        |
 
 The landing page is built only from these fields (`scripts/lib/landing.mjs`
-names no app). `pipeline` reads as `input → output`, e.g.
+names no app). Released apps get a card in one numbered section per stage of
+analysis, by `pipeline.step`; the section headings are `STAGES` in
+`scripts/lib/landing.mjs`:
+
+| `step` | Section                                      | Apps            |
+| ------ | -------------------------------------------- | --------------- |
+| 1      | Find cells in one-photon calcium imaging     | Cala            |
+| 2      | Find the underlying neural activity in cells | CaTune, CaDecon |
+| 3      | Combine neural activity with behaviour       | CaBaNA          |
+
+Apps with no step, or a step `STAGES` does not name, share a last "More apps"
+section; a new stage needs a heading added there. `pipeline` reads as
+`input → output` on the card, e.g.
 `{ "input": "Raw Miniscope video", "output": "cell footprints and traces", "step": 1 }`.
-The optional numeric `step` is the app's rough stage of use, not a strict
-chain: lower stages come first, and apps with equal steps are alternatives,
-shown together as one bracketed stage (CaDecon and CaTune are both 2: automated
-and by-hand deconvolution). Within a stage, and for apps without a step, the
-card order holds.
-Leave both strings empty (the template's placeholder) or drop the field to
-stay out of the panel. `npm run check:apps-manifest` fails on a malformed
-`pipeline` (not an object, unknown keys, non-strings, only one of the two
-set, or a `step` that is not a number).
+The optional `approach` (a word or two) is a chip on the card that tells apps
+of one stage apart (CaTune `Manual`, CaDecon `Automatic`). Within a section,
+`status` order holds. Leave both strings empty (the template's placeholder) or
+drop the field to stay out of the stages. `npm run check:apps-manifest` fails
+on a malformed `pipeline` (not an object, unknown keys, non-strings, only one
+of the two set, a `step` that is not a number, an `approach` that is not a
+string) or an `aside` that is not a boolean.
 
 `apps/_template` itself is `hidden: true` and is never built or deployed: its
 `calab.id` is the `__APP_ID__` placeholder, which `@calab/vite-config` accepts

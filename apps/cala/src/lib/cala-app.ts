@@ -52,36 +52,12 @@ export function addCalaSteps(
   );
 }
 
-/** The Speed block's pointer. */
-const SPEED = '/compute/speed';
-
-/** The field each Speed mode reads (Max reads none). */
-const SPEED_MODE_FIELD: Record<string, string | undefined> = {
-  fixed: 'fps',
-  curve: 'curve',
-  auto: 'auto_budget',
-};
-
-const isObject = (v: unknown): v is Record<string, unknown> =>
-  typeof v === 'object' && v !== null && !Array.isArray(v);
-
 /**
- * A run file's request as a config: with the Speed block the run ran at (its mode and the one
- * field that mode reads). A run at Max asked for nothing there, and the target speed changes
- * results.
+ * Params of version 10 or 11 with `lookback.enabled` false read as look-back Off: `lookback.rate`
+ * 0. Params without it are returned as they are.
  */
-function requestOfRun(
-  run: Record<string, unknown>,
-  requested: Record<string, unknown>,
-): Record<string, unknown> {
-  const config = isObject(run.config) ? run.config : {};
-  const speed = isObject(config.resolved) ? getAt(config.resolved, SPEED) : undefined;
-  if (!isObject(speed)) return requested;
-  const field = typeof speed.mode === 'string' ? SPEED_MODE_FIELD[speed.mode] : undefined;
-  return setAt(requested, SPEED, {
-    ...(speed.mode !== undefined ? { mode: speed.mode } : {}),
-    ...(field !== undefined && speed[field] !== undefined ? { [field]: speed[field] } : {}),
-  });
+function lookbackEnabledToRate(params: Record<string, unknown>): Record<string, unknown> {
+  return getAt(params, '/lookback/enabled') === false ? setAt(params, '/lookback/rate', 0) : params;
 }
 
 /** cala's registration. */
@@ -91,7 +67,14 @@ export const CALA_SPEC = registerApp({
     version: CALA_PARAMS_VERSION,
     schemaName: CALA_PARAMS_SCHEMA_NAME,
     schema: CALA_PARAMS_SCHEMA as unknown as ParamSchema,
-    fromRun: requestOfRun,
+    // Version 10's Speed block and Repeatable switch: a recording runs on the frame-indexed
+    // schedule at any pace, so neither changes results and both read as absent. Versions 10 and
+    // 11's `lookback.enabled` switch: the Look-back level is `lookback.rate`, whose 0 is Off.
+    migrate: { 10: lookbackEnabledToRate, 11: lookbackEnabledToRate },
+    dropped: {
+      10: ['/compute/repeatable', '/compute/speed', '/lookback/enabled'],
+      11: ['/lookback/enabled'],
+    },
   },
   stepKinds: CALA_STEP_KINDS,
   artifacts: [{ name: CALA_EXPORT, file: CALA_EXPORT_FILE, scope: 'stream' }],

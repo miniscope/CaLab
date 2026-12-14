@@ -1,7 +1,8 @@
 //! Gaussian smoothing of maps on the arena grid.
 //!
-//! The kernel is separable, truncated at four standard deviations, and not
-//! normalised: rate maps divide one smoothed map by another made with the same
+//! The kernel is separable, truncated at four standard deviations (radius
+//! `floor(4σ + 0.5)` bins, as `scipy.ndimage.gaussian_filter`, which the
+//! CaBaNA framework uses), and not normalized: rate maps divide one smoothed map by another made with the same
 //! weights, so the scale cancels. Outside the grid counts as zero. Rows are
 //! smoothed first, then columns, always in index order, so the result has the
 //! same bits on every target. The weights come from `libm::exp`.
@@ -24,7 +25,7 @@ impl Kernel {
         if !(sigma_bins.is_finite() && sigma_bins > 0.0) {
             return None;
         }
-        let radius = (TRUNCATE_SD * sigma_bins).ceil() as usize;
+        let radius = (TRUNCATE_SD * sigma_bins + 0.5).floor() as usize;
         let weights = (0..=radius)
             .map(|j| {
                 let z = j as f64 / sigma_bins;

@@ -185,14 +185,14 @@ describe('SlowRunner look-back in a Joint run (fake loop)', () => {
 });
 
 describe('SlowRunner look-back (fake loop)', () => {
-  it('toggle off: no look-back calls or messages, and observe gets no stream index (as before)', () => {
+  it('without look-back: no look-back calls or messages; observe still gets the stream index', () => {
     const t = setup(5);
     t.r.handle(INIT);
     expect(t.created[0]).not.toHaveProperty('lookback');
     t.r.handle(frames(0));
     t.r.handle(frames(2));
     t.r.handle({ type: 'end', session: 1 });
-    expect(t.streams).toEqual([undefined, undefined, undefined, undefined]);
+    expect(t.streams).toEqual([0, 1, 2, 3]);
     expect(t.loop.lookbackNote).not.toHaveBeenCalled();
     expect(t.loop.lookbackTake).not.toHaveBeenCalled();
     expect(t.loop.setEditScope).not.toHaveBeenCalled();
@@ -460,7 +460,7 @@ describe('SlowRunner look-back (fake loop)', () => {
     expect(statuses(t).at(-1)!.lookback?.error).toBe('no file');
   });
 
-  it('a look-back error and a look-back timeout are recorded as dropped work, in a repeatable run or not', () => {
+  it("a look-back error and a live stream's timeout are recorded as dropped work; a frame-indexed run starts no timeout", () => {
     const errored = setup(50);
     errored.r.handle({ ...INIT, lookback: true });
     errored.r.handle(frames(0, 1));
@@ -472,7 +472,7 @@ describe('SlowRunner look-back (fake loop)', () => {
 
     const fns: (() => void)[] = [];
     const slow = setup(50, { timer: (fn) => (fns.push(fn), () => {}) });
-    slow.r.handle({ ...INIT, lookback: true, repeatable: true });
+    slow.r.handle({ ...INIT, lookback: true });
     slow.r.handle(frames(0, 1));
     expect(fns.length).toBeGreaterThan(0);
     // The request goes unanswered for the timeout: the last timer armed is its.
@@ -480,7 +480,15 @@ describe('SlowRunner look-back (fake loop)', () => {
     slow.r.handle(frames(1, 1));
     expect(statuses(slow).at(-1)!.drops).toEqual([{ cause: 'lookback-timeout', frame: 1 }]);
 
-    // Not a repeatable run: no repeatable block.
+    // The frame-indexed schedule waits for its requests with no timeout.
+    const waits: (() => void)[] = [];
+    const indexed = setup(50, { timer: (fn) => (waits.push(fn), () => {}) });
+    indexed.r.handle({ ...INIT, lookback: true, repeatable: true });
+    void indexed.r.handleAsync(frames(0, 8), () => Promise.resolve());
+    expect(indexed.toLb.some((m) => m.type === 'request')).toBe(true);
+    expect(waits).toHaveLength(0);
+
+    // Not a frame-indexed run: no repeatable block.
     const plain = setup(50);
     plain.r.handle({ ...INIT, lookback: true });
     plain.r.handle(frames(0, 1));
@@ -660,9 +668,9 @@ describe("SlowRunner settle on a stream's factors (fake loop)", () => {
     t.r.handle(frames(0, 20));
     t.r.handle(frames(20, 20));
     const observes = t.streams.length;
-    // Discover asks look-back nothing and observes without a stream index (as a stream today).
+    // Discover asks look-back nothing; every frame is observed with its stream index.
     expect(requests(t)).toHaveLength(0);
-    expect(t.streams.every((s) => s === undefined)).toBe(true);
+    expect(t.streams).toEqual([...Array(40).keys()]);
     t.r.handle({ type: 'end', session: 1 });
     expect(finals(t)).toHaveLength(0);
     expect(statuses(t).at(-1)!.lookback).toMatchObject({

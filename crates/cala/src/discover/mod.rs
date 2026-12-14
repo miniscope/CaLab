@@ -298,7 +298,7 @@ pub use window::WindowStep;
 /// Measurement hook: called with every library a [`SlowLoop`] publishes
 /// ([`SlowLoop::publish_tap`]).
 pub type PublishTap = Box<dyn FnMut(&Library) + Send>;
-pub use visitrate::{VisitRateStats, VisitSchedule, VISIT_BANK_FRAMES, VISIT_HOLD_FLOOR_RATIO};
+pub use visitrate::{VisitRateStats, VisitSchedule, VISIT_BANK_FRAMES, VISIT_REFERENCE_FIELD_PX};
 
 #[cfg(feature = "jsbindings")]
 mod js;
@@ -463,6 +463,8 @@ pub struct SlowLoop {
     pub(crate) skip_unused: bool,
     /// The Discover visit cap ([`SlowLoop::set_visit_rate`]).
     vrate: visitrate::VisitRate,
+    /// Pixels of the box the tiles cover (the FOV mask's bounding box), processed px.
+    tiled_px: usize,
     // observe() buffers
     model: Vec<f32>,
     z: Vec<f32>,
@@ -560,6 +562,11 @@ impl SlowLoop {
                 xmax = xmax.max(x);
             }
         }
+        let tiled_px = if ymin <= ymax {
+            (ymax + 1 - ymin) * (xmax + 1 - xmin)
+        } else {
+            0
+        };
         let mut tiles = Vec::new();
         if ymin <= ymax {
             let t = cfg.tile_px;
@@ -721,6 +728,7 @@ impl SlowLoop {
             fit_on_demand: true,
             skip_unused: true,
             vrate: visitrate::VisitRate::default(),
+            tiled_px,
             cfg,
         };
         s.set_noise(noise)?;

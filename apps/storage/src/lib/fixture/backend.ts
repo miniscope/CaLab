@@ -18,9 +18,10 @@ import { useBackend, type ApiUser } from '../api.ts';
 const GiB = 1024 ** 3;
 const MiB = 1024 ** 2;
 const LIMIT = 500 * GiB;
-const GLOBAL_CAP = 3 * 1024 * GiB;
-/** Storage taken by other users' shares (the fixture user does not see them). */
-const OTHERS_USED = 1100 * GiB;
+/** What the upload storage may hold at once, waiting for the lab server. */
+const GLOBAL_CAP = 1024 * GiB;
+/** Other users' shares waiting there (the fixture user does not see them). */
+const OTHERS_USED = 300 * GiB;
 const OPEN_MAX = 3;
 const STATE_KEY = 'calab-storage-fixture-v3';
 
@@ -253,14 +254,18 @@ function used(filter: (s: Share) => boolean): number {
 }
 
 function limits(): ShareLimits {
-  const total = used(() => true) + OTHERS_USED;
+  // The lab server has pulled a share with backed_up_at: it left the upload storage.
+  const total = used((s) => s.backed_up_at === null) + OTHERS_USED;
   return {
+    tier: 'approved',
     max_share_bytes: LIMIT,
     open_max: OPEN_MAX,
     open_used: state.shares.filter(
       (s) => s.user_id === ME.id && (s.status === 'uploading' || s.status === 'uploaded'),
     ).length,
     user: { limit: LIMIT, used: used((s) => s.user_id === ME.id) },
+    full_user_limit: LIMIT,
+    new_pool_free: null,
     global_free: Math.max(0, GLOBAL_CAP - total),
     global_cap: GLOBAL_CAP,
     global_used: total,

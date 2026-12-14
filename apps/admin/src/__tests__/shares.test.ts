@@ -4,17 +4,21 @@ import type { Share } from '@calab/community';
 import {
   BUCKET_CAP_BYTES,
   DEFAULT_SHARE_FILTERS,
+  bucketUsage,
+  canDownloadShare,
   USER_LIMIT_BYTES,
   countShareStatuses,
   expectedHeader,
   fetchHead,
   filterShares,
   headLines,
+  labServerFolder,
   percent,
   previewKind,
   statusLabel,
   totalUsage,
   usageByUploader,
+  whereText,
 } from '../lib/shares.ts';
 
 const s = (over: Partial<Share>) => ({ status: 'uploaded', ...over }) as Share;
@@ -47,7 +51,13 @@ describe('filters and labels', () => {
 describe('usage and limits', () => {
   const rows = [
     s({ user_id: 'u1', uploader_email: 'a@x.org', declared_bytes: 10 }),
-    s({ user_id: 'u1', uploader_email: 'a@x.org', declared_bytes: 5, status: 'backed_up' }),
+    s({
+      user_id: 'u1',
+      uploader_email: 'a@x.org',
+      declared_bytes: 5,
+      status: 'backed_up',
+      backed_up_at: '2026-12-09T10:00:00Z',
+    }),
     s({ user_id: 'u1', uploader_email: 'a@x.org', declared_bytes: 100, status: 'rejected' }),
     s({ user_id: 'u2', uploader_email: null, declared_bytes: 7, status: 'deleted' }),
     s({ user_id: 'u2', uploader_email: null, declared_bytes: 3 }),
@@ -56,6 +66,11 @@ describe('usage and limits', () => {
 
   it('counts every share not rejected or deleted', () => {
     expect(totalUsage(rows)).toBe(18);
+  });
+
+  it('counts for the bucket only what the lab server has not pulled', () => {
+    expect(bucketUsage(rows)).toBe(13);
+    expect(bucketUsage([])).toBe(0);
   });
 
   it('sums per uploader, largest first, email or user id as the label', () => {
@@ -68,9 +83,49 @@ describe('usage and limits', () => {
 
   it('has the edge function default limits, in binary units', () => {
     expect(USER_LIMIT_BYTES).toBe(500 * 1024 ** 3);
-    expect(BUCKET_CAP_BYTES).toBe(3 * 1024 ** 4);
+    expect(BUCKET_CAP_BYTES).toBe(1024 ** 4);
     expect(percent(5, 100)).toBe('5.0%');
     expect(percent(50, 100)).toBe('50%');
+  });
+});
+
+describe('where the files are', () => {
+  const at = '2026-12-09T10:00:00Z';
+  const share = (over: Partial<Share>) =>
+    s({ id: 'sh', user_id: 'u1', backed_up_at: null, ...over });
+
+  it('is R2 until the lab server pulled the share, then its folder there', () => {
+    const waiting = share({});
+    expect([whereText(waiting), labServerFolder(waiting), canDownloadShare(waiting)]).toEqual([
+      'R2',
+      null,
+      true,
+    ]);
+    const pulled = share({ backed_up_at: at });
+    expect([whereText(pulled), labServerFolder(pulled), canDownloadShare(pulled)]).toEqual([
+      'lab server',
+      'unreviewed/u1/sh',
+      false,
+    ]);
+    // Approved after the pull: still with the unreviewed shares until the lab server files it.
+    expect(labServerFolder(share({ status: 'approved', backed_up_at: at }))).toBe(
+      'unreviewed/u1/sh',
+    );
+    const kept = share({ status: 'backed_up', backed_up_at: at });
+    expect([labServerFolder(kept), canDownloadShare(kept)]).toEqual(['u1/sh', false]);
+  });
+
+  it('has nothing to show or download for unfinished, rejected and deleted shares', () => {
+    const uploading = share({ status: 'uploading' });
+    expect([whereText(uploading), canDownloadShare(uploading)]).toEqual(['R2 (uploading)', false]);
+    for (const status of ['rejected', 'deleted'] as const) {
+      const gone = share({ status, backed_up_at: at });
+      expect([whereText(gone), labServerFolder(gone), canDownloadShare(gone)]).toEqual([
+        '-',
+        null,
+        false,
+      ]);
+    }
   });
 });
 

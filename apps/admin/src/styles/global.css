@@ -1077,6 +1077,17 @@ main {
   font-size: 0.85rem;
 }
 
+.admin-guard__alt {
+  margin-top: var(--space-lg);
+  padding-top: var(--space-lg);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.admin-guard__alt h3 {
+  font-size: 1rem;
+  margin: 0 0 var(--space-sm);
+}
+
 .admin-guard__error {
   color: var(--error);
   font-size: 0.8rem;

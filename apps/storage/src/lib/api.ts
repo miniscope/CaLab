@@ -12,6 +12,7 @@ import {
   getShareLimits,
   listShares,
   sha256File,
+  donationCaptchaSiteKey,
   signInForDonation,
   signOutDonation,
   uploadShareFile,
@@ -30,7 +31,9 @@ export interface StorageApi {
   enabled: boolean;
   user: () => ApiUser | null;
   authLoading: () => boolean;
-  signIn: (email: string) => Promise<{ error: string | null }>;
+  /** Turnstile site key the sign-in asks for (absent: no CAPTCHA). */
+  captchaSiteKey?: string;
+  signIn: (email: string, captchaToken?: string) => Promise<{ error: string | null }>;
   signOut: () => Promise<void>;
   getShareLimits: typeof getShareLimits;
   listShares: typeof listShares;
@@ -46,6 +49,7 @@ export const api: StorageApi = {
   enabled: donationEnabled,
   user: donationUser,
   authLoading: donationAuthLoading,
+  captchaSiteKey: donationCaptchaSiteKey,
   signIn: signInForDonation,
   signOut: signOutDonation,
   getShareLimits: (...a) => getShareLimits(...a),

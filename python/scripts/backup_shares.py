@@ -1,39 +1,52 @@
 #!/usr/bin/env python3
-"""Back up approved CaLab shares onto the lab server, and drop deleted ones.
+"""Pull CaLab shares from R2 onto the lab server, and drop deleted ones.
 
-See ``docs/superpowers/plans/2026-12-08-calab-shares.md`` (package F). Each run
-asks the ``share`` edge function for approved and deleted shares. Every file of
-an approved share is downloaded from a presigned R2 URL, checked against the
-size and SHA-256 the uploader declared, stored read-only and the share marked
-``backed_up`` (the R2 copy stays). A deleted share's copy is removed and the
-removal confirmed.
+R2 only holds a share until this script has it. Each run asks the ``share``
+edge function what to do (``ingest_list``):
+
+- ``pull``: finished shares still in R2, reviewed or not. Every file is
+  downloaded from a presigned R2 URL, checked against the size and SHA-256 the
+  uploader declared, read back from disk and checked again, then stored
+  read-only. ``ingest_done`` confirms it; the edge function then deletes the
+  share from R2, so this copy is the only one.
+- ``promote``: shares pulled before their review and approved since. Their
+  folder moves from the unreviewed shares to the reviewed ones.
+- ``remove``: deleted and rejected shares. Every copy here is removed and the
+  removal confirmed (``ingest_removed``).
 
 Per share::
 
-    <dest>/.incoming/<id>/          download + verification (never read by anything else)
-    <dest>/<user_id>/<id>/          verified share, by uploader: the files 0444, folder
-                                    0555, plus .share.json (the ingest_list row:
-                                    uploader, credit, files)
-    <dest>/.rejected/<id>/          failed verification: the download, .share.json and
-                                    reason.txt; not marked backed up.
-                                    Delete the folder to retry on the next run.
+    <dest>/.incoming/<id>/              download + verification (never read by anything else)
+    <dest>/unreviewed/<user_id>/<id>/   verified, awaiting the CaLab team's review
+    <dest>/<user_id>/<id>/              verified and approved, by uploader
+    <dest>/.rejected/<id>/              failed verification: the download, .share.json and
+                                        reason.txt; not confirmed, so R2 keeps the share.
+                                        Delete the folder to retry on the next run.
+
+A stored share has its files 0444, its folder 0555, plus .share.json (the
+``ingest_list`` row: uploader, files). Nothing in an unreviewed share has been
+looked at by a person: do not open its files with tools that run embedded code.
 
 Lab server setup
 ----------------
 - Python >= 3.11, standard library only. Outbound HTTPS only: to the Supabase
   edge function and to the presigned R2 URLs it hands out.
-- Needs only the ingest token (the same one ``ingest_donations.py`` uses), no
-  R2 keys and no Supabase service key. Environment, from
+- The ingest token (the same one ``ingest_donations.py`` uses) is the only
+  credential: the edge function refuses every ingest action without it. No
+  Supabase key is sent (the public anon key grants nothing here: row level
+  security hides every share from it), and no R2 key. Environment, from
   ``~/calab-ingest/ingest.env`` (mode 0600)::
 
       SUPABASE_URL=https://<project>.supabase.co
-      SUPABASE_ANON_KEY=<public anon key>      # the gateway wants it on every call
       INGEST_TOKEN=<secret, from the edge function's INGEST_TOKEN secret>
       CALAB_SHARES_DEST=/mnt/data_1/mbrosch/calab_data   # optional, the default
+      CALAB_SHARES_MIN_FREE_GB=50                        # optional, the default
 
   The token is read from the environment only (command-line arguments are
   visible in ``ps``).
-- Runs from the hourly ``calab-ingest`` systemd user timer, after
+- A share is pulled only if the disk keeps ``--min-free-gb`` free after it;
+  otherwise it stays in R2 and the run fails.
+- Runs from the ``calab-ingest`` systemd user timer, after
   ``ingest_donations.py`` (see ``python/README.md``). The lock file makes
   overlapping runs exit at once.
 - Try it first with ``--dry-run``: lists what would be done, writes nothing.
@@ -59,7 +72,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 log = logging.getLogger("backup_shares")
 
@@ -75,8 +88,9 @@ FUNCTION = "share"
 MAX_API_BYTES = 32 * 1024 * 1024
 #: Files stream to disk (and through SHA-256) in blocks of this size.
 BLOCK_BYTES = 8 * 1024 * 1024
-#: Free space to leave on the dataset disk after a download.
-DISK_MARGIN_BYTES = 1024**3
+#: Free space the dataset disk keeps after a pull, unless configured otherwise.
+DEFAULT_MIN_FREE_GB = 50.0
+MIN_FREE_ENV = "CALAB_SHARES_MIN_FREE_GB"
 
 UUID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 #: 1..200 chars of [A-Za-z0-9._ -], no leading dot (checked separately).
@@ -85,6 +99,8 @@ SHA256_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
 
 INCOMING = ".incoming"
 REJECTED = ".rejected"
+#: Parent of the uploader folders of shares the CaLab team has not reviewed yet.
+UNREVIEWED = "unreviewed"
 LOCK_FILE = ".backup.lock"
 ROW_FILE = ".share.json"
 REASON_FILE = "reason.txt"
@@ -126,12 +142,22 @@ def default_opener(timeout: float) -> Opener:
     return open_
 
 
+class Listing(NamedTuple):
+    """The work ``ingest_list`` hands out; non-object rows are dropped."""
+
+    #: Finished shares still in R2 (``reviewed`` true: approved already).
+    pull: list[dict[str, Any]]
+    #: Shares pulled unreviewed and approved since.
+    promote: list[dict[str, Any]]
+    #: Deleted and rejected shares.
+    remove: list[dict[str, Any]]
+
+
 @dataclass(frozen=True)
 class IngestApi:
     """The ingest actions of the ``share`` edge function."""
 
     supabase_url: str
-    anon_key: str
     ingest_token: str
     opener: Opener
 
@@ -146,8 +172,6 @@ class IngestApi:
             method="POST",
             headers={
                 "Content-Type": "application/json",
-                "apikey": self.anon_key,
-                "Authorization": f"Bearer {self.anon_key}",
                 "x-ingest-token": self.ingest_token,
             },
         )
@@ -168,16 +192,18 @@ class IngestApi:
             raise ApiError(f"{action}: answer is not a JSON object")
         return data
 
-    def list_shares(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        """(approved, deleted) rows from ``ingest_list``; non-objects are dropped."""
+    def list_shares(self) -> Listing:
         data = self.call("ingest_list")
-        approved, deleted = data.get("approved"), data.get("deleted")
-        if not isinstance(approved, list) or not isinstance(deleted, list):
-            raise ApiError("ingest_list: no approved/deleted lists")
-        return (
-            [r for r in approved if isinstance(r, dict)],
-            [r for r in deleted if isinstance(r, dict)],
-        )
+        lists: list[list[dict[str, Any]]] = []
+        for key in Listing._fields:
+            rows = data.get(key)
+            if not isinstance(rows, list):
+                raise ApiError(
+                    f"ingest_list: no {key} list "
+                    "(deploy the share edge function that goes with this script)"
+                )
+            lists.append([r for r in rows if isinstance(r, dict)])
+        return Listing(*lists)
 
     def download_request(self, share_id: str, name: str) -> urllib.request.Request:
         req = self.call("ingest_download_url", share_id=share_id, name=name).get("request")
@@ -194,8 +220,9 @@ class IngestApi:
             url, method="GET", headers={str(k): str(v) for k, v in headers.items()}
         )
 
-    def done(self, share_id: str) -> None:
-        self.call("ingest_done", share_id=share_id)
+    def done(self, share_id: str, reviewed: bool) -> None:
+        """A verified copy is stored: among the reviewed shares, or the unreviewed ones."""
+        self.call("ingest_done", share_id=share_id, reviewed=reviewed)
 
     def removed(self, share_id: str) -> None:
         self.call("ingest_removed", share_id=share_id)
@@ -287,6 +314,8 @@ def download(opener: Opener, req: urllib.request.Request, path: Path, entry: Fil
                     )
                 digest.update(block)
                 out.write(block)
+            out.flush()
+            os.fsync(out.fileno())
     except (urllib.error.URLError, OSError) as e:
         raise ApiError(f"{entry.name}: download failed: {e}") from e
     if got != entry.size:
@@ -330,7 +359,22 @@ class Layout:
     dest: Path
 
     def final(self, owner: str, share_id: str) -> Path:
+        """A reviewed (approved) share."""
         return self.dest / owner / share_id
+
+    def unreviewed(self, owner: str, share_id: str) -> Path:
+        """A share awaiting review."""
+        return self.dest / UNREVIEWED / owner / share_id
+
+    def home(self, owner: str, share_id: str, reviewed: bool) -> Path:
+        return self.final(owner, share_id) if reviewed else self.unreviewed(owner, share_id)
+
+    def held(self, owner: str, share_id: str) -> Path | None:
+        """The folder a stored share is in now (reviewed first), or None."""
+        for path in (self.final(owner, share_id), self.unreviewed(owner, share_id)):
+            if path.exists() or path.is_symlink():
+                return path
+        return None
 
     def incoming(self, share_id: str) -> Path:
         return self.dest / INCOMING / share_id
@@ -339,17 +383,20 @@ class Layout:
         return self.dest / REJECTED / share_id
 
     def stored_copies(self, share_id: str, owner: str | None) -> list[Path]:
-        """Every folder of this share under ``dest``: its owner folder, incoming, rejected.
+        """Every folder of this share under ``dest``: reviewed, unreviewed, incoming, rejected.
 
         With ``owner`` unknown, every uploader folder is searched for the id.
         """
         found = [self.incoming(share_id), self.rejected(share_id)]
         if owner is not None:
-            found.append(self.final(owner, share_id))
+            found += [self.final(owner, share_id), self.unreviewed(owner, share_id)]
         else:
-            for folder in sorted(self.dest.iterdir()):
-                if folder.is_dir() and not folder.is_symlink() and is_owner_folder(folder.name):
-                    found.append(folder / share_id)
+            for parent in (self.dest, self.dest / UNREVIEWED):
+                if not parent.is_dir() or parent.is_symlink():
+                    continue
+                for folder in sorted(parent.iterdir()):
+                    if folder.is_dir() and not folder.is_symlink() and is_owner_folder(folder.name):
+                        found.append(folder / share_id)
         return [p for p in found if p.exists() or p.is_symlink()]
 
 
@@ -365,7 +412,9 @@ def inside(dest: Path, path: Path) -> bool:
 
 
 def write_row(directory: Path, row: dict[str, Any]) -> None:
-    (directory / ROW_FILE).write_text(json.dumps(row, indent=2, sort_keys=True) + "\n")
+    """Store the ``ingest_list`` row, without ``reviewed``: the folder says that."""
+    kept = {k: v for k, v in row.items() if k != "reviewed"}
+    (directory / ROW_FILE).write_text(json.dumps(kept, indent=2, sort_keys=True) + "\n")
 
 
 def lock_down(directory: Path) -> None:
@@ -385,6 +434,20 @@ def publish(incoming: Path, final: Path) -> None:
     # permission on it: rename first, then lock the folder.
     os.rename(incoming, final)
     final.chmod(0o555)
+
+
+def refile(src: Path, dst: Path) -> None:
+    """Move a stored share under another parent folder; it stays read-only."""
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    # Moving a directory to a new parent updates its "..", which needs write
+    # permission on it.
+    src.chmod(0o755)
+    os.rename(src, dst)
+    dst.chmod(0o555)
+    try:
+        src.parent.rmdir()  # the uploader's folder, if this was its last share
+    except OSError:
+        pass
 
 
 def reject(incoming: Path, rejected: Path, row: dict[str, Any], reason: str) -> None:
@@ -434,12 +497,13 @@ def run_lock(dest: Path) -> Iterator[bool]:
 
 
 # ---------------------------------------------------------------------------
-# One approved share
+# One share to pull
 # ---------------------------------------------------------------------------
 
-# Outcomes of backup_one / remove_one.
-BACKED_UP = "backed up"
-ALREADY = "already on disk, marked backed up"
+# Outcomes of pull_one / promote_one / remove_one.
+PULLED = "pulled"
+ALREADY = "already on disk, confirmed"
+PROMOTED = "filed as reviewed"
 REJECTED_NOW = "rejected"
 PREVIOUSLY_REJECTED = "previously rejected"
 REMOVED = "removed"
@@ -447,45 +511,76 @@ FAILED = "failed"
 DRY_RUN = "dry run"
 
 
-def mark_done(api: IngestApi, share_id: str, where: Path) -> str | None:
+def mark_done(api: IngestApi, share_id: str, reviewed: bool, where: Path) -> str | None:
     """``ingest_done``; returns FAILED if the call failed (the next run retries)."""
     try:
-        api.done(share_id)
+        api.done(share_id, reviewed)
     except ApiError as e:
-        log.error("%s: stored in %s, but marking it backed up failed: %s", share_id, where, e)
+        log.error("%s: stored in %s, but confirming it failed: %s", share_id, where, e)
         return FAILED
     return None
 
 
 def resume_stored(
-    api: IngestApi, share_id: str, final: Path, files: list[FileEntry], dry_run: bool
+    api: IngestApi,
+    share_id: str,
+    held: Path,
+    home: Path,
+    files: list[FileEntry],
+    reviewed: bool,
+    dry_run: bool,
 ) -> str:
-    """A share whose folder already exists: check it, then only mark it backed up."""
+    """A share whose folder already exists: check it, file it in ``home``, confirm it."""
     if dry_run:
-        log.info("%s: already in %s, would check it and mark it backed up", share_id, final)
+        log.info("%s: already in %s, would check and confirm it", share_id, held)
         return DRY_RUN
-    why = stored_mismatch(final, files)
-    if why:
-        log.error("%s: %s exists but is not complete (%s); check it by hand", share_id, final, why)
+    if held.is_symlink() or not held.is_dir():
+        log.error("%s: %s is not a folder; check it by hand", share_id, held)
         return FAILED
-    lock_down(final)  # in case a crash came between the rename and the chmod
-    log.info("%s: already complete in %s, marking it backed up", share_id, final)
-    return mark_done(api, share_id, final) or ALREADY
+    why = stored_mismatch(held, files)
+    if why:
+        log.error("%s: %s exists but is not complete (%s); check it by hand", share_id, held, why)
+        return FAILED
+    if held != home:
+        if not reviewed:
+            log.error("%s: in %s, but not approved; check it by hand", share_id, held)
+            return FAILED
+        refile(held, home)  # pulled unreviewed, approved before it was confirmed
+    lock_down(home)  # in case a crash came between the rename and the chmod
+    log.info("%s: already complete in %s, confirming it", share_id, home)
+    return mark_done(api, share_id, reviewed, home) or ALREADY
 
 
 def fetch_all(
     api: IngestApi, share_id: str, files: list[FileEntry], incoming: Path, row: dict[str, Any]
 ) -> None:
-    """Download and verify every file into ``incoming``; raises Verification/ApiError."""
+    """Download and verify every file into ``incoming``; raises Verification/ApiError.
+
+    Each file is checked as it arrives, and again read back from disk: after
+    this pull the copy here is the only one.
+    """
     for entry in files:
         req = api.download_request(share_id, entry.name)
         download(api.opener, req, incoming / entry.name, entry)
         log.debug("%s: %s ok (%s bytes)", share_id, entry.name, entry.size)
+    why = stored_mismatch(incoming, files)
+    if why:
+        raise VerificationError(f"read back from disk: {why}")
     write_row(incoming, row)
 
 
-def backup_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: bool = False) -> str:
-    """Back up one approved share; returns one of the outcome strings above."""
+def pull_one(
+    api: IngestApi,
+    row: dict[str, Any],
+    layout: Layout,
+    min_free_bytes: int = 0,
+    dry_run: bool = False,
+) -> str:
+    """Pull one finished share from R2; returns one of the outcome strings above.
+
+    The disk keeps ``min_free_bytes`` free after the download, or the share is
+    left in R2.
+    """
     share_id = str(row.get("id", ""))
     if not UUID.match(share_id):
         log.error("skipping a share with a malformed id %r", share_id)
@@ -503,20 +598,28 @@ def backup_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: boo
             reject(incoming, rejected, row, str(e))
         log.error("%s: rejected before download: %s", share_id, e)
         return REJECTED_NOW
-    final = layout.final(owner, share_id)
+    reviewed = row.get("reviewed") is True
+    home = layout.home(owner, share_id, reviewed)
     total = sum(f.size for f in files)
 
-    if final.exists():
-        return resume_stored(api, share_id, final, files, dry_run)
+    held = layout.held(owner, share_id)
+    if held is not None:
+        return resume_stored(api, share_id, held, home, files, reviewed, dry_run)
     if dry_run:
         log.info(
-            "%s: would download %s file(s), %s bytes, into %s", share_id, len(files), total, final
+            "%s: would download %s file(s), %s bytes, into %s", share_id, len(files), total, home
         )
         return DRY_RUN
 
     free = shutil.disk_usage(layout.dest).free
-    if free < total + DISK_MARGIN_BYTES:
-        log.error("%s: not enough disk space (%s bytes free, needs %s)", share_id, free, total)
+    if free - total < min_free_bytes:
+        log.error(
+            "%s: not enough disk space: %s bytes free, the share needs %s and %s must stay free",
+            share_id,
+            free,
+            total,
+            min_free_bytes,
+        )
         return FAILED
     clear(layout.dest, incoming)
     incoming.mkdir(parents=True)
@@ -531,18 +634,49 @@ def backup_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: boo
         log.error("%s: will retry next run: %s", share_id, e)
         return FAILED
 
-    publish(incoming, final)
-    log.info("%s: verified %s file(s), %s bytes, stored in %s", share_id, len(files), total, final)
-    return mark_done(api, share_id, final) or BACKED_UP
+    publish(incoming, home)
+    log.info("%s: verified %s file(s), %s bytes, stored in %s", share_id, len(files), total, home)
+    return mark_done(api, share_id, reviewed, home) or PULLED
 
 
 # ---------------------------------------------------------------------------
-# One deleted share
+# One share approved after its pull
+# ---------------------------------------------------------------------------
+
+
+def promote_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: bool = False) -> str:
+    """Move a share approved after its pull to the reviewed shares, then confirm it."""
+    share_id = str(row.get("id", ""))
+    if not UUID.match(share_id):
+        log.error("skipping an approved share with a malformed id %r", share_id)
+        return FAILED
+    try:
+        owner = owner_folder(row)
+    except VerificationError as e:
+        log.error("%s: approved share, %s; check it by hand", share_id, e)
+        return FAILED
+    final, waiting = layout.final(owner, share_id), layout.unreviewed(owner, share_id)
+    if dry_run:
+        log.info("%s: approved, would move %s to %s", share_id, waiting, final)
+        return DRY_RUN
+    if final.is_dir() and not final.is_symlink():
+        lock_down(final)  # moved by an earlier run that could not confirm it
+    elif waiting.is_dir() and not waiting.is_symlink():
+        refile(waiting, final)
+        log.info("%s: approved, moved to %s", share_id, final)
+    else:
+        log.error("%s: approved, but there is no copy in %s; check it by hand", share_id, waiting)
+        return FAILED
+    return mark_done(api, share_id, True, final) or PROMOTED
+
+
+# ---------------------------------------------------------------------------
+# One deleted or rejected share
 # ---------------------------------------------------------------------------
 
 
 def remove_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: bool = False) -> str:
-    """Remove every copy of a deleted share under ``dest``, then confirm with ingest_removed."""
+    """Remove every copy of a deleted or rejected share under ``dest``, then confirm it."""
     share_id = str(row.get("id", ""))
     if not UUID.match(share_id):
         log.error("skipping a deleted share with a malformed id %r", share_id)
@@ -568,21 +702,41 @@ def remove_one(api: IngestApi, row: dict[str, Any], layout: Layout, dry_run: boo
 # ---------------------------------------------------------------------------
 
 
-def run(api: IngestApi, dest: Path, dry_run: bool = False) -> dict[str, str]:
-    """Remove deleted shares (frees space first), then back up approved ones; id -> outcome."""
-    approved, deleted = api.list_shares()
-    log.info("%s approved, %s deleted share(s)", len(approved), len(deleted))
+def run(
+    api: IngestApi, dest: Path, min_free_bytes: int = 0, dry_run: bool = False
+) -> dict[str, str]:
+    """Remove (frees space first), promote, then pull; share id -> outcome."""
+    listing = api.list_shares()
+    log.info(
+        "%s share(s) to pull, %s to file as reviewed, %s to remove",
+        len(listing.pull),
+        len(listing.promote),
+        len(listing.remove),
+    )
     layout = Layout(dest)
+    steps: list[tuple[Callable[[dict[str, Any]], str], list[dict[str, Any]]]] = [
+        (lambda row: remove_one(api, row, layout, dry_run), listing.remove),
+        (lambda row: promote_one(api, row, layout, dry_run), listing.promote),
+        (lambda row: pull_one(api, row, layout, min_free_bytes, dry_run), listing.pull),
+    ]
     outcomes: dict[str, str] = {}
-    for step, rows in ((remove_one, deleted), (backup_one, approved)):
+    for step, rows in steps:
         for row in rows:
             share_id = str(row.get("id", ""))
             try:
-                outcomes[share_id] = step(api, row, layout, dry_run)
+                outcomes[share_id] = step(row)
             except (ApiError, OSError, RuntimeError) as e:
                 log.error("%s: %s", share_id, e)
                 outcomes[share_id] = FAILED
     return outcomes
+
+
+def min_free_gb(text: str) -> float:
+    """A size in GiB, zero or more."""
+    value = float(text)
+    if not value >= 0:
+        raise argparse.ArgumentTypeError(f"{text!r} is not a size of zero or more")
+    return value
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -594,7 +748,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help=f"backup root (env {DEST_ENV}, default {DEFAULT_DEST})",
     )
     p.add_argument("--supabase-url", default=os.environ.get("SUPABASE_URL"))
-    p.add_argument("--anon-key", default=os.environ.get("SUPABASE_ANON_KEY"))
+    p.add_argument(
+        "--min-free-gb",
+        type=min_free_gb,
+        default=os.environ.get(MIN_FREE_ENV) or str(DEFAULT_MIN_FREE_GB),
+        help=f"GiB the disk keeps free after a pull (env {MIN_FREE_ENV}, "
+        f"default {DEFAULT_MIN_FREE_GB:g})",
+    )
     p.add_argument("--timeout", type=float, default=120.0, help="seconds per HTTP request")
     p.add_argument("--dry-run", action="store_true", help="list what would be done, write nothing")
     p.add_argument("-v", "--verbose", action="store_true")
@@ -604,7 +764,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def missing_config(args: argparse.Namespace, token: str | None) -> list[str]:
     pairs = [
         ("SUPABASE_URL", args.supabase_url),
-        ("SUPABASE_ANON_KEY", args.anon_key),
         ("INGEST_TOKEN", token),
     ]
     return [name for name, value in pairs if not value]
@@ -625,14 +784,14 @@ def main(argv: list[str] | None = None, opener: Opener | None = None) -> int:
     if not args.dest.is_dir():
         log.error("%s is not a directory", args.dest)
         return 2
-    api = IngestApi(args.supabase_url, args.anon_key, token, opener or default_opener(args.timeout))
+    api = IngestApi(args.supabase_url, token, opener or default_opener(args.timeout))
 
     with run_lock(args.dest) as locked:
         if not locked:
             log.info("another run holds %s; exiting", args.dest / LOCK_FILE)
             return 0
         try:
-            outcomes = run(api, args.dest, args.dry_run)
+            outcomes = run(api, args.dest, int(args.min_free_gb * 1024**3), args.dry_run)
         except ApiError as e:
             log.error("%s", e)
             return 1

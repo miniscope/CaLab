@@ -44,6 +44,11 @@ export interface RunCells {
    */
   settleFraction?: number;
   /**
+   * With `settleFraction`: the level reads its share spread evenly over the plan (`spreadPlan`,
+   * `windowPlan`) instead of the first part in plan order.
+   */
+  settleSpread?: true;
+  /**
    * With `lookback`, a Joint run: the first stream frame of sessions 1.. (the plan's boundaries).
    * While Discover runs, look-back re-reads frames of the current session
    * only (`SlowLoop.setLookbackFloor`); the Final settle covers every session.
@@ -62,24 +67,22 @@ export interface RunCells {
    */
   settleVisitRate?: number;
   /**
-   * A repeatable run (recordings; absent = off, as for live streams): while paced, the slow
-   * worker hands out visits and look-back requests at batch ends only and applies their results
-   * a fixed number of frames later, in hand-out order (`ApplyBarrier`), and the fast loop adopts
-   * each library at the frame it is stamped with. Off: results are applied as they arrive.
+   * The frame-indexed schedule (every recording; absent for a live stream): at any speed, the fast
+   * loop forwards every batch (waiting for a free buffer, `FastLoop.forwardRoom`) and adopts each
+   * library at the frame it is stamped with; the slow worker hands out visits and look-back
+   * requests at batch ends only, on fixed logical slots and lanes, and applies their results a
+   * fixed number of frames later in hand-out order (`ApplyBarrier`), waiting for a late one; stage
+   * A feeds every batch to the flat-field estimator and puts each map in force at a frame fixed by
+   * the data (`FLAT_APPLY_LAG`). So results depend on the input and settings only. Absent: results
+   * are applied as they arrive and a batch is dropped when the slow loop is busy.
    */
   repeatable?: boolean;
-  /**
-   * A repeatable run that starts at a target speed: stage A feeds every batch to the flat-field
-   * estimator and puts each map in force at a frame fixed by the data (`FLAT_APPLY_LAG`). Absent
-   * at Max (stage A never waits for the estimator there), as the slow worker's barrier is off.
-   */
-  repeatableFlat?: boolean;
 }
 
 /**
  * The run options with their rules applied: `factorSettle` only without `factorFile`;
- * `factorFile`, `lookbackFactors` and `sessionStarts` only with `lookback`; `settleFraction` only with
- * `lookback` or `factorSettle` and below 1; `settleVisitRate` only above 0.
+ * `factorFile`, `lookbackFactors` and `sessionStarts` only with `lookback`; `settleFraction` (and
+ * `settleSpread`) only with `lookback` or `factorSettle` and below 1; `settleVisitRate` only above 0.
  * Fields that are off or at their default are absent. Idempotent; other keys of `c` are dropped.
  */
 export function normalizeRunCells(c: RunCells): RunCells {
@@ -92,7 +95,7 @@ export function normalizeRunCells(c: RunCells): RunCells {
     ...(factorFile ? { factorFile } : {}),
     ...(lookback && c.lookbackFactors === true ? { lookbackFactors: true } : {}),
     ...((lookback || factorSettle) && c.settleFraction !== undefined && c.settleFraction < 1
-      ? { settleFraction: c.settleFraction }
+      ? { settleFraction: c.settleFraction, ...(c.settleSpread ? { settleSpread: true } : {}) }
       : {}),
     ...(lookback && c.sessionStarts?.length ? { sessionStarts: [...c.sessionStarts] } : {}),
     ...(c.visitSchedule ? { visitSchedule: c.visitSchedule } : {}),
@@ -102,7 +105,6 @@ export function normalizeRunCells(c: RunCells): RunCells {
       ? { settleVisitRate: c.settleVisitRate }
       : {}),
     ...(c.repeatable === true ? { repeatable: true } : {}),
-    ...(c.repeatable === true && c.repeatableFlat === true ? { repeatableFlat: true } : {}),
   };
 }
 

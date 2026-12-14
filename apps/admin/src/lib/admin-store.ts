@@ -3,8 +3,15 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js';
 // user/authLoading come from the shared community store, so the admin app runs
 // a single auth subscription (started by initCommunityStore() in index.tsx).
-import { user, authLoading, isAuthReturnFragment } from '@calab/community';
+import {
+  user,
+  authLoading,
+  donationUser,
+  isAuthReturnFragment,
+  separateDonationProject,
+} from '@calab/community';
 import type { AdminView, EventRow, SessionRow } from './types.ts';
+import { hasAdminRole, openView, viewsFor } from './access.ts';
 import {
   type Filters,
   applySessionFilters,
@@ -22,12 +29,23 @@ import { discoverApps, discoverVersions, eventsOf } from './metrics.ts';
 import { compareVersions } from './stats.ts';
 import { FIXTURE_MODE, fixtureOptions } from './fixture/flag.ts';
 
+/** Admin of the community project: every view. */
 function isAdmin(): boolean {
-  return user()?.app_metadata?.role === 'admin';
+  return hasAdminRole(user());
 }
+
+/** Admin of the separate donation project (false when donations use the community project). */
+function isDonationAdmin(): boolean {
+  return separateDonationProject && hasAdminRole(donationUser());
+}
+
+/** The views this viewer may open (empty until a sign-in grants some). */
+const allowedViews = createMemo(() => viewsFor(FIXTURE_MODE || isAdmin(), isDonationAdmin()));
 
 const initial = parseHash(typeof location === 'undefined' ? '' : location.hash);
 const [view, setView] = createSignal<AdminView>(initial.view);
+/** The view on screen: the requested one, or one the viewer may open instead. */
+const activeView = createMemo(() => openView(view(), allowedViews()));
 const [filters, setFilters] = createSignal<Filters>(initial.filters);
 const [nowMs, setNowMs] = createSignal(Date.now());
 
@@ -209,7 +227,7 @@ function refresh(): void {
 // through every filter click) and follow manual hash edits.
 if (typeof window !== 'undefined') {
   createEffect(() => {
-    const h = toHash(view(), filters());
+    const h = toHash(activeView(), filters());
     // A sign-in link lands with the session in the fragment; Supabase loads
     // lazily, so rewriting the fragment here would drop the sign-in.
     if (isAuthReturnFragment(location.hash)) return;
@@ -228,7 +246,8 @@ export {
   user,
   authLoading,
   isAdmin,
-  view as activeView,
+  allowedViews,
+  activeView,
   setView as setActiveView,
   filters,
   setFilters,

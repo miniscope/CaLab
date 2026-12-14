@@ -51,6 +51,11 @@ describe('signed out', () => {
     const text = root.textContent ?? '';
     expect(text).toContain('Nothing is public');
     expect(text).toContain('500 GB of storage per account');
+    // A first share is small, and the page says so before sign-in.
+    const first = q('[data-testid="first-share-limit"]')!.textContent ?? '';
+    expect(first).toContain('Your first share: up to 25 GB, one share at a time.');
+    expect(first).toContain('Start with something small');
+    expect(text).toContain('Your files move to the lab server');
     expect(text).not.toMatch(/personal space|lab manager|members of/i);
     expect(text).not.toContain('3 TB'); // bucket-wide figures are for the CaLab team
     // The sharing terms, folded: title in the summary, every numbered point; no public contact link.
@@ -80,13 +85,31 @@ describe('signed out', () => {
       new Event('submit', { bubbles: true, cancelable: true }),
     );
     await flush();
-    expect(mocks.signInForDonation).toHaveBeenCalledWith('new@lab.edu');
+    expect(mocks.signInForDonation).toHaveBeenCalledWith('new@lab.edu', undefined);
   });
 });
 
 describe('signed in', () => {
   beforeEach(() => {
     auth.user = ME;
+  });
+
+  it('tells a new account what it starts with and when the rest opens', async () => {
+    mocks.getShareLimits.mockResolvedValue({
+      ...LIMITS,
+      tier: 'new',
+      max_share_bytes: 25 * GiB,
+      open_max: 1,
+      user: { limit: 25 * GiB, used: 0 },
+      full_user_limit: 500 * GiB,
+      new_pool_free: 200 * GiB,
+    });
+    mount();
+    await flush();
+    expect(q('[data-testid="usage-user"]')!.textContent).toContain('0 B of 25.0 GB');
+    expect(q('[data-testid="new-account-note"]')!.textContent).toBe(
+      'New accounts start with 25.0 GB, so start with a small share. The full 500.0 GB opens once the CaLab team has approved your first share.',
+    );
   });
 
   it('shows the usage and the own shares with readable statuses', async () => {
@@ -108,6 +131,7 @@ describe('signed in', () => {
     // Bucket-wide usage is admin information: no bar, no free-space figure.
     expect(q('[data-testid="usage-all"]')).toBeNull();
     expect(q('[data-testid="global-low"]')).toBeNull();
+    expect(q('[data-testid="new-account-note"]')).toBeNull();
     expect(root.textContent).not.toContain('2.00 TB');
     expect(mocks.listShares).toHaveBeenCalledWith();
     // Deleted shares and other users' shares (an admin's RLS view) are left out.
@@ -129,7 +153,7 @@ describe('signed in', () => {
   });
 
   it('says CaLab storage is nearly full below 10 % free, without figures', async () => {
-    mocks.getShareLimits.mockResolvedValue({ ...LIMITS, global_free: 200 * GiB });
+    mocks.getShareLimits.mockResolvedValue({ ...LIMITS, global_free: 50 * GiB });
     mount();
     await flush();
     expect(q('[data-testid="global-low"]')!.textContent).toContain('CaLab storage is nearly full');

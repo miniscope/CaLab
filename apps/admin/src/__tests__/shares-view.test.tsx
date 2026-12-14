@@ -96,7 +96,13 @@ describe('SharesView', () => {
         files: [{ name: 'pose_dlc.csv', bytes: 300000, sha256: 'cd', kind: 'behavior' }],
         declared_bytes: 300000,
       }),
-      share({ id: 'cccccccc-0000', title: 'Old approved', status: 'approved' }),
+      // Pulled by the lab server before its review, approved since.
+      share({
+        id: 'cccccccc-0000',
+        title: 'Old approved',
+        status: 'approved',
+        backed_up_at: '2026-12-08T11:00:00Z',
+      }),
       share({
         id: 'dddddddd-0000',
         title: 'Rejected',
@@ -132,9 +138,13 @@ describe('SharesView', () => {
     expect(el.textContent).toContain('alice@lab.example');
   });
 
-  it('sums storage for the bucket and per uploader, leaving out rejected shares', () => {
+  it('sums what R2 still holds and the storage per uploader, leaving out rejected shares', () => {
     const usage = el.querySelector('[data-testid="share-usage"]')!;
-    expect(usage.textContent).toMatch(/Storage: 297\.0 KB of 3\.0 TB/);
+    // The pulled share left R2 but still counts for its uploader.
+    expect(usage.textContent).toMatch(/In R2, waiting for the lab server: 295\.0 KB of 1\.0 TB/);
+    expect(usage.querySelector('[data-testid="share-usage-all"]')!.textContent).toContain(
+      'All shares: 297.0 KB',
+    );
     const items = Array.from(usage.querySelectorAll('li')).map((li) => li.textContent);
     expect(items).toEqual([
       'ada@lab.example 293.0 KB of 500.0 GB',
@@ -214,6 +224,22 @@ describe('SharesView', () => {
     buttons(document.body, 'Reject')[0].click();
     await flush();
     expect(api.reviewShare).toHaveBeenLastCalledWith('aaaaaaaa-0000', 'reject', 'motion artefacts');
+  });
+
+  it('shows where a pulled share is on the lab server instead of download links', async () => {
+    await choose(select(el, 'Status'), 'all');
+    const row = Array.from(el.querySelectorAll('tbody tr')).find((r) =>
+      r.textContent?.includes('Old approved'),
+    )!;
+    expect(row.textContent).toContain('lab server');
+    await openRow(el, 'Old approved');
+    const note = document.querySelector('[data-testid="share-files-note"]')!;
+    expect(note.textContent).toMatch(
+      /The lab server holds these files, in unreviewed\/\S+\/cccccccc-0000 /,
+    );
+    expect(note.textContent).toContain('R2 no longer has them');
+    expect(buttons(document.body, 'Preview')).toHaveLength(0);
+    expect(buttons(document.body, 'Download')).toHaveLength(0);
   });
 
   it('previews a text file from its first bytes with a Range header', async () => {

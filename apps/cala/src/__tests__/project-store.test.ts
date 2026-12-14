@@ -19,6 +19,9 @@ import {
   createMemoryDraftStore,
   createOpfsRunCopyStore,
   createMemoryRunCopyStore,
+  createMemoryExportStore,
+  createIdbExportStore,
+  exportsOverBudget,
   projectKey,
   keyName,
   type DraftStore,
@@ -863,7 +866,7 @@ describe('settings layers', () => {
     expect(await store.saveParams('stream', { motion: { template_tau_s: 40 } })).toBe(true);
     const saved = savedProject(root);
     expect(saved.defaults.cala).toEqual({
-      params_version: 10,
+      params_version: CALA_PARAMS_VERSION,
       params: { scales: { cell_diameter_px: 16 } },
     });
     expect(saved.sessions[0].streams[0].overrides).toEqual({
@@ -916,7 +919,7 @@ describe('settings layers', () => {
       defaults: { cala: { params_version: CALA_PARAMS_VERSION, params: { zz: 1 } } },
     };
     expect(layerWarnings(unknown)[0]).toContain('/zz is not a cala setting');
-    // Defaults of an older params version are never migrated: none of them is used.
+    // Defaults of a params version this build does not read: none of them is used.
     const v1: ProjectFile = {
       ...proj,
       defaults: {
@@ -925,6 +928,29 @@ describe('settings layers', () => {
     };
     expect(baseLayers(v1, null, [])).toEqual([]);
     expect(layerWarnings(v1)[0]).toContain('params version 1');
+    // Defaults of params version 10 are read without its Speed block, Repeatable switch and
+    // `lookback.enabled`; version 11's without it. With it false they read as `lookback.rate` 0.
+    for (const version of [10, 11]) {
+      const old: ProjectFile = {
+        ...proj,
+        defaults: {
+          cala: {
+            params_version: version,
+            params: {
+              ...(version === 10
+                ? { compute: { repeatable: true, speed: { mode: 'fixed', fps: 45 } } }
+                : {}),
+              lookback: { enabled: false, rate: 0.5 },
+              motion: { template_tau_s: 30 },
+            },
+          },
+        },
+      };
+      expect(layerWarnings(old)).toEqual([]);
+      expect(baseLayers(old, null, []).map((l) => l.layer)).toEqual([
+        { lookback: { rate: 0 }, motion: { template_tau_s: 30 } },
+      ]);
+    }
     // Defaults that set a removed field keep the rest; the field is named as unknown.
     const removed: ProjectFile = {
       ...proj,
@@ -1128,5 +1154,68 @@ describe('browser storage', () => {
     await c.save('k', 'r', '{}');
     expect(await c.list('k')).toEqual([]);
     await c.remove('k', 'r');
+  });
+
+  it('View results opens the export of a run that went into a zip, from browser storage', async () => {
+    const exports = createMemoryExportStore();
+    const { entries, sessions } = animal();
+    const fake = fakeRunner();
+    const store = createRoot(() =>
+      createProjectStore({
+        probe: async (s) => s.map(() => ({ info: INFO })),
+        multiRun: fake.runner,
+        version: 'test',
+        drafts: createMemoryDraftStore(),
+        exports,
+      }),
+    );
+    await store.open({ rootName: 'mouse1', entries, handle: null, sessions });
+    store.toggle(ids[0], true);
+    store.addToPlan('separate');
+    await vi.waitFor(() => expect(store.plan()).toHaveLength(1));
+    expect(await store.startPlan()).toBe(true);
+    const plan = fake.plans[0];
+    const run = await plan.openRun(0);
+    expect(run.sink.method).toBe('zip');
+    const rec = plan.sessions[0].resultsPath;
+    const at = (p: string) => (rec === '.' || rec === '' ? p : `${rec}/${p}`);
+    await run.sink.writeFile(at('cala-export.npz'), async (s) => {
+      await s.write(new Uint8Array([1, 2]));
+      await s.write(new Uint8Array([3]));
+    });
+    await run.sink.writeText(at('notes.txt'), 'not kept');
+    await plan.onProgress!({
+      run: runDoc(plan, run, 'finished'),
+      folder: run.folder,
+      sink: run.sink,
+    });
+    // Back to project: the run is in no folder the page can read, its export in browser storage.
+    await store.refresh();
+    const result = store.tableRows().find((r) => r.session.id === ids[0])!.status.current!;
+    expect(result.export_path).toBe(`${run.folder}/${at('cala-export.npz')}`);
+    const file = await store.resultFile(result);
+    expect([...new Uint8Array(await file.arrayBuffer())]).toEqual([1, 2, 3]);
+    // Without a kept copy the error still says to pick the folder again.
+    await expect(store.resultFile({ export_path: 'runs/x/cala-export.npz' })).rejects.toThrow(
+      /pick the animal folder again/,
+    );
+  });
+
+  it('keeps the newest exports within the budget (the newest always)', async () => {
+    const recs = [
+      { id: 'a', saved: 1, size: 5 },
+      { id: 'b', saved: 3, size: 5 },
+      { id: 'c', saved: 2, size: 5 },
+    ];
+    expect(exportsOverBudget(recs, 10)).toEqual(['a']);
+    expect(exportsOverBudget(recs, 1)).toEqual(['c', 'a']);
+    const m = createMemoryExportStore(6);
+    await m.save('k', 'one', new Blob([new Uint8Array(4)]));
+    await m.save('k', 'two', new Blob([new Uint8Array(4)]));
+    expect(await m.get('k', 'one')).toBeNull();
+    expect((await m.get('k', 'two'))!.size).toBe(4);
+    const idb = createIdbExportStore(undefined);
+    await idb.save('k', 'p', new Blob([]));
+    expect(await idb.get('k', 'p')).toBeNull();
   });
 });

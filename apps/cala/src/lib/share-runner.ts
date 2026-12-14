@@ -30,6 +30,7 @@ import type {
   Sha256FileOptions,
   UploadShareFileOptions,
 } from '@calab/community';
+import { newPoolError } from '@calab/community';
 import { calarawChunkName } from '@calab/io';
 import type { FrameSourceInfo } from './frame-source.ts';
 import type {
@@ -238,7 +239,7 @@ export function limitsError(limits: ShareLimits, bytes: number, about = false): 
   if (bytes > limits.global_free) {
     return 'CaLab storage is nearly full; please contact the CaLab team.';
   }
-  return null;
+  return newPoolError(limits, bytes);
 }
 
 /** "1.2 TB", "1.2 GB", "340 MB", "12 kB" (binary units). */

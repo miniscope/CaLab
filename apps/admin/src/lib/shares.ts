@@ -13,8 +13,8 @@ const GiB = 1024 ** 3;
 const TiB = 1024 * GiB;
 /** `SHARE_USER_LIMIT_BYTES` default: each login's storage. */
 export const USER_LIMIT_BYTES = 500 * GiB;
-/** `SHARE_GLOBAL_CAP_BYTES` default: the whole bucket. */
-export const BUCKET_CAP_BYTES = 3 * TiB;
+/** `SHARE_GLOBAL_CAP_BYTES` default: what R2 may hold at once, waiting for the lab server. */
+export const BUCKET_CAP_BYTES = 1 * TiB;
 
 // ---------------------------------------------------------------------------
 // Statuses and filters
@@ -78,9 +78,35 @@ export function canReviewShare(r: Pick<Share, 'status'>): boolean {
   return r.status === 'uploaded';
 }
 
-/** The edge function signs downloads only for these statuses. */
-export function canDownloadShare(r: Pick<Share, 'status'>): boolean {
-  return r.status === 'uploaded' || r.status === 'approved' || r.status === 'backed_up';
+/** The lab server holds the share's files, and R2 does not. */
+export function onLabServer(r: Pick<Share, 'status' | 'backed_up_at'>): boolean {
+  return holdsStorage(r) && r.backed_up_at !== null && r.backed_up_at !== undefined;
+}
+
+/** The edge function signs downloads for a finished share while R2 holds its files. */
+export function canDownloadShare(r: Pick<Share, 'status' | 'backed_up_at'>): boolean {
+  const finished = r.status === 'uploaded' || r.status === 'approved' || r.status === 'backed_up';
+  return finished && !onLabServer(r);
+}
+
+/**
+ * The share's folder under the lab server's backup root, or null while R2
+ * holds the files: unreviewed shares sit apart until the lab server files an
+ * approved one with the reviewed shares (status `backed_up`).
+ */
+export function labServerFolder(
+  r: Pick<Share, 'id' | 'user_id' | 'status' | 'backed_up_at'>,
+): string | null {
+  if (!onLabServer(r)) return null;
+  const folder = `${r.user_id}/${r.id}`;
+  return r.status === 'backed_up' ? folder : `unreviewed/${folder}`;
+}
+
+/** Where a share's files are, for the table. */
+export function whereText(r: Pick<Share, 'status' | 'backed_up_at'>): string {
+  if (!holdsStorage(r)) return '-';
+  if (onLabServer(r)) return 'lab server';
+  return r.status === 'uploading' ? 'R2 (uploading)' : 'R2';
 }
 
 export function canDeleteShare(r: Pick<Share, 'status'>): boolean {
@@ -99,6 +125,13 @@ export function holdsStorage(r: Pick<Share, 'status'>): boolean {
 export function totalUsage(rows: readonly Share[]): number {
   let n = 0;
   for (const r of rows) if (holdsStorage(r)) n += r.declared_bytes ?? 0;
+  return n;
+}
+
+/** Declared bytes R2 holds: the shares the lab server has not pulled yet (the bucket cap counts these). */
+export function bucketUsage(rows: readonly Share[]): number {
+  let n = 0;
+  for (const r of rows) if (holdsStorage(r) && !onLabServer(r)) n += r.declared_bytes ?? 0;
   return n;
 }
 

@@ -17,7 +17,9 @@ import {
   donationAuthLoading,
   donationUser,
   fieldOptions,
+  donationCaptchaSiteKey,
   loadFieldOptions,
+  newAccountNote,
   signInForDonation,
   signOutDonation,
   type Share,
@@ -93,6 +95,7 @@ function SignIn(props: { prompt: string }): JSX.Element {
         user={donationUser}
         authLoading={donationAuthLoading}
         signInWithEmail={signInForDonation}
+        captchaSiteKey={donationCaptchaSiteKey}
         signOut={signOutDonation}
         prompt="Sign in to share or to see your shared recordings"
       />
@@ -407,7 +410,7 @@ export function ShareFormView(props: SharePanelProps & { onClose: () => void }):
           {(l) => (
             <p class="cala-muted" data-testid="share-usage">
               Your storage: {formatBytes(l().user.used)} of {formatBytes(l().user.limit)}. Shares
-              awaiting review: {l().open_used} of {l().open_max}.
+              awaiting review: {l().open_used} of {l().open_max}. {newAccountNote(l(), formatBytes)}
             </p>
           )}
         </Show>

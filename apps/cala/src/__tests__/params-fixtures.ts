@@ -32,6 +32,13 @@ export const DEFAULT_PARAMS: string = JSON.stringify({
 /** `DEFAULT_PARAMS`, parsed. */
 export const DEFAULT_RUN: RunParams = runParams(DEFAULT_PARAMS);
 
+/** The default run params at playback speed `playback` (`compute.playback`). */
+export function runAtPlayback(playback: RunParams['params']['compute']['playback']): RunParams {
+  const v = JSON.parse(DEFAULT_PARAMS) as { params: RunParams['params'] };
+  v.params.compute.playback = playback;
+  return runParams(JSON.stringify(v));
+}
+
 /** The engine view of the default params at `fps` on a 600 x 600 frame (the engine's golden file). */
 export function engineGolden(fps: number): Record<string, unknown> {
   return JSON.parse(
@@ -68,7 +75,7 @@ export function resolvedParams(layer: ParamsLayer, fps = 20, width = 64, height 
 export function engineLayer(d: number): ParamsLayer {
   return {
     scales: { cell_diameter_px: d },
-    lookback: { enabled: false },
+    lookback: { rate: 0 },
     discover: {
       cluster: { update: 'off' },
       merge: { guard_min_sep_d: null },

@@ -1,4 +1,5 @@
 import { Show, type JSX } from 'solid-js';
+import { newAccountNote } from '@calab/community';
 import { MeterRow } from '@calab/ui';
 import { formatBytes } from '../lib/format.ts';
 import type { StorageStore } from '../lib/storage-store.ts';
@@ -50,6 +51,13 @@ export function UsageBar(props: { store: StorageStore }): JSX.Element {
                 Shares still uploading count as awaiting review. One share holds at most{' '}
                 {formatBytes(l().max_share_bytes)}.
               </p>
+              <Show when={newAccountNote(l(), formatBytes)}>
+                {(note) => (
+                  <p class="storage-muted storage-usage__note" data-testid="new-account-note">
+                    {note()}
+                  </p>
+                )}
+              </Show>
               <Show
                 when={l().global_cap > 0 && l().global_free < GLOBAL_LOW_SHARE * l().global_cap}
               >

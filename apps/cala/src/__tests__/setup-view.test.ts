@@ -78,10 +78,11 @@ describe('stagePreview', () => {
       'Discover → Final settle → Extract',
     );
     expect(stageWords({ finalSettle: false, extract: false, live: false })).toBe('Discover only');
-    // A live stream's Extract is its source's to decide: not shown as planned.
+    // A factor stream finishes both stages after the last frame.
     const live = { finalSettle: true, extract: true, live: true };
-    expect(stagePreview(live).map((x) => x.state)).toEqual(['waiting', 'off', 'off']);
-    expect(stageWords(live)).toBe('Discover, live');
+    expect(stagePreview(live).map((x) => x.state)).toEqual(['waiting', 'waiting', 'waiting']);
+    expect(stageWords(live)).toBe('Discover live → Final settle → Extract');
+    expect(stageWords({ ...live, extract: false, finalSettle: false })).toBe('Discover, live');
   });
 });
 
@@ -188,6 +189,8 @@ describe('runTitle', () => {
     expect(runTitle({ ...plan, extract: false, finalSettle: false })).toBe(
       'Run Discover only with these settings',
     );
-    expect(runTitle({ ...plan, live: true })).toBe('Run Discover, live with these settings');
+    expect(runTitle({ ...plan, live: true })).toBe(
+      'Run Discover live → Final settle → Extract with these settings',
+    );
   });
 });

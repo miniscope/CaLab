@@ -23,6 +23,8 @@ import {
   type TextHead,
   canDeleteShare,
   canDownloadShare,
+  labServerFolder,
+  onLabServer,
   canReviewShare,
   expectedHeader,
   fetchHead,
@@ -80,7 +82,8 @@ function fields(s: Share): [string, string | JSX.Element][] {
     ['Created', when(s.created_at)],
     ['Uploaded', when(s.uploaded_at)],
     ['Reviewed', when(s.reviewed_at)],
-    ['Backed up', when(s.backed_up_at)],
+    ['On the lab server since', when(s.backed_up_at)],
+    ['Lab server folder', orDash(labServerFolder(s))],
     ['Deleted', when(s.deleted_at)],
     ['Declared size', `${formatBytes(s.declared_bytes)} in ${s.files.length} files`],
     ['Benchmark OK', yesNo(s.benchmark_ok)],
@@ -163,7 +166,11 @@ function FilesPanel(props: { share: Share }): JSX.Element {
     <section class="donation-section">
       <h4>Files</h4>
       <Show when={!downloadable()}>
-        <p class="note">Downloads and previews are available once the upload has finished.</p>
+        <p class="note" data-testid="share-files-note">
+          {onLabServer(props.share)
+            ? `The lab server holds these files, in ${labServerFolder(props.share)} under its backup folder. R2 no longer has them, so there is nothing to download or preview here.`
+            : 'Downloads and previews are available once the upload has finished.'}
+        </p>
       </Show>
       <ul class="share-files">
         <For each={props.share.files}>
@@ -312,10 +319,9 @@ function DeletePanel(props: { share: Share; onChanged: () => void }): JSX.Elemen
   const [error, setError] = createSignal<string | null>(null);
 
   const remove = async () => {
-    const backedUp = props.share.status === 'backed_up' ? ' and the solaris backup' : '';
     if (
       !confirm(
-        `Delete share "${props.share.title}"? Its files in R2${backedUp} are deleted; this cannot be undone.`,
+        `Delete share "${props.share.title}"? Its files are deleted from R2 and from the lab server; this cannot be undone.`,
       )
     ) {
       return;

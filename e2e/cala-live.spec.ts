@@ -67,7 +67,9 @@ test('Cala: a live source streams through the pipeline to the end, as a one-sess
   // A stream has no folder: its run (project file, run file, export) is a zip at the end.
   const download = page.waitForEvent('download', { timeout: 60_000 });
   // `factors=0`: the stream as before the factor default (it ends at Discover's library).
-  await page.goto(`Cala/?live=ws://127.0.0.1:${PORT}&factors=0&debug`);
+  // `visitrate=off`: the visit rate is per 600 x 600 native px, so this 32 x 24 field would earn
+  // under one visit in the whole stream; the cap is off and its one cell is found.
+  await page.goto(`Cala/?live=ws://127.0.0.1:${PORT}&factors=0&debug&visitrate=off`);
   const header = page.getByRole('banner');
   await expect(header.getByText('32 × 24')).toBeVisible();
   await expect(header.getByText('live', { exact: true })).toBeVisible();

@@ -1,14 +1,21 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
 import { createSignal } from 'solid-js';
-import type { AdminView } from '../lib/types.ts';
+import { ADMIN_VIEWS, type AdminView } from '../lib/types.ts';
 
-const store = vi.hoisted(() => ({ view: null as null | (() => AdminView), set: vi.fn() }));
+const store = vi.hoisted(() => ({
+  view: null as null | (() => AdminView),
+  set: vi.fn(),
+  setAllowed: null as unknown as (v: readonly AdminView[]) => void,
+}));
 vi.mock('../lib/admin-store.ts', () => {
   const [view, setView] = createSignal<AdminView>('overview');
+  const [allowed, setAllowed] = createSignal<readonly AdminView[]>([]);
   store.view = view;
+  store.setAllowed = setAllowed;
   return {
     activeView: view,
+    allowedViews: allowed,
     setActiveView: (v: AdminView) => {
       store.set(v);
       setView(v);
@@ -27,7 +34,16 @@ describe('NavBar', () => {
     el.remove();
   });
 
+  it('shows an admin of the donation project alone only its two tabs', () => {
+    store.setAllowed(['shares', 'donations']);
+    document.body.appendChild(el);
+    dispose = render(() => <NavBar />, el);
+    const labels = Array.from(el.querySelectorAll('button')).map((b) => b.textContent);
+    expect(labels).toEqual(['Shares', 'Legacy donations']);
+  });
+
   it('has a Shares tab, no Labs tab, and keeps the old donations as Legacy donations', () => {
+    store.setAllowed(ADMIN_VIEWS);
     document.body.appendChild(el);
     dispose = render(() => <NavBar />, el);
     const labels = Array.from(el.querySelectorAll('button')).map((b) => b.textContent);

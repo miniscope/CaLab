@@ -66,12 +66,12 @@ describe('probe progress', () => {
   });
 });
 
-describe('a GPU factor run waiting for the GPU compressor', () => {
+describe('a run waiting in the trace worker (GPU ring or forward buffer)', () => {
   function pipelined() {
     const trace = inertWorker();
     const client = frameClientOn(inertWorker(), { trace });
     const released = () =>
-      vi.mocked(trace.postMessage).mock.calls.filter(([m]) => m.type === 'release-compress').length;
+      vi.mocked(trace.postMessage).mock.calls.filter(([m]) => m.type === 'release-waits').length;
     return { client, trace, released };
   }
 
@@ -97,6 +97,19 @@ describe('a GPU factor run waiting for the GPU compressor', () => {
     expect(released()).toBe(2); // a new run without a Stop
     void client.open([]).catch(() => {});
     expect(released()).toBe(3); // a new source
+    client.dispose();
+  });
+
+  it("is released on Stop for a recording's frame-indexed run, never for Extract", () => {
+    const { client, released } = pipelined();
+    void client.startPipeline({}, { session: 1, discover: true, repeatable: true }).catch(() => {});
+    void client.stopPipeline().catch(() => {});
+    expect(released()).toBe(1);
+    void client
+      .startPipeline({}, { session: 2, discover: false, repeatable: true }, {} as never)
+      .catch(() => {});
+    void client.stopPipeline().catch(() => {});
+    expect(released()).toBe(1);
     client.dispose();
   });
 });

@@ -8,7 +8,11 @@
       "default": {
         "seed": 0,
         "n_shuffles": 1000,
+        "min_shift_rule": "autocorrelation",
         "min_shift_s": 20.0,
+        "min_shift_multiple": 3.0,
+        "min_shift_floor_s": 5.0,
+        "min_shift_max_fraction": 0.25,
         "quick_look_shuffles": 50
       }
     },
@@ -18,7 +22,6 @@
       "description": "How p-values are read.",
       "default": {
         "alpha": 0.05,
-        "correction": "benjamini_hochberg",
         "short_session_s": 600.0
       }
     },
@@ -74,12 +77,15 @@
       "title": "Place cells",
       "description": "The place-cell analysis.",
       "default": {
-        "min_occupancy_s": 0.2,
+        "min_occupancy_s": 0.05,
+        "smooth_rule": "held_out",
         "smooth_sigma_cm": 3.0,
-        "stability_split": "interleaved",
+        "stability_split": "first_second_half",
         "stability_block_s": 30.0,
         "rule": "information_and_stability",
+        "correction": "none",
         "field_threshold": 0.5,
+        "field_min_occupancy_s": 0.1,
         "min_field_area_cm2": 12.5
       }
     },
@@ -96,9 +102,17 @@
         "speed_strata": false,
         "speed_stratum_cm_s": 2.0,
         "speed_confound_ks": 0.1,
+        "null": "circular",
+        "speed_balance": "mean",
+        "speed_balance_tolerance": 0.5,
+        "speed_match_min_s": 1.0,
+        "speed_match_max_tries": 100,
+        "speed_match_min_distinct": 1000,
+        "bout_gap_s": 2.0,
         "time_bin_s": 0.0,
         "mixed_bins": "drop_mixed",
-        "label_max_gap_s": 0.5
+        "label_max_gap_s": 0.5,
+        "correction": "max_stat"
       }
     },
     "peth": {
@@ -106,18 +120,21 @@
       "title": "Peri-event responses",
       "description": "The peri-event time histogram (PETH) analysis.",
       "default": {
-        "pre_s": 5.0,
-        "post_s": 5.0,
-        "baseline_start_s": -2.0,
-        "baseline_end_s": 0.0,
+        "pre_s": 4.0,
+        "post_s": 4.0,
+        "baseline_start_s": -4.0,
+        "baseline_end_s": -1.0,
         "response_start_s": 0.0,
-        "response_end_s": 2.0,
+        "response_end_s": 1.5,
         "bin_s": 0.1,
         "direction": "two",
-        "min_events": 5,
+        "min_events": 3,
         "overlap": "drop",
         "latency_hold_s": 0.2,
-        "min_epoch_s": 0.0
+        "min_epoch_s": 1.5,
+        "min_gap_s": 1.0,
+        "statistic": "studentized",
+        "correction": "none"
       }
     }
   },
@@ -150,14 +167,57 @@
           "x-unit": "count",
           "x-level": "main"
         },
+        "min_shift_rule": {
+          "$ref": "#/$defs/MinShiftRule",
+          "title": "Smallest shift rule",
+          "description": "How the smallest circular shift of the neural signal against the behavior is set. It must exceed the slowest autocorrelation in either, or shifted copies overlap the real alignment.",
+          "default": "autocorrelation",
+          "x-unit": "none",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
         "min_shift_s": {
           "type": "number",
           "format": "double",
-          "title": "Smallest shift",
-          "description": "The smallest circular shift of the activity against the behaviour. It must exceed the slowest autocorrelation worth preserving.",
+          "title": "Fixed smallest shift",
+          "description": "The smallest shift under the fixed rule, and under the autocorrelation rule when neither the neural signal nor the behavior has an autocorrelation time.",
           "minimum": 0.0,
           "default": 20.0,
           "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_shift_multiple": {
+          "type": "number",
+          "format": "double",
+          "title": "Shift per autocorrelation time",
+          "description": "Autocorrelation rule: the smallest shift is this many times the longer autocorrelation time of the neural signal and the behavior.",
+          "minimum": 0.0,
+          "default": 3.0,
+          "x-unit": "ratio",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_shift_floor_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Shift floor",
+          "description": "Autocorrelation rule: the smallest shift is at least this long.",
+          "minimum": 0.0,
+          "default": 5.0,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_shift_max_fraction": {
+          "type": "number",
+          "format": "double",
+          "title": "Shift cap",
+          "description": "Autocorrelation rule: the smallest shift is at most this fraction of the session, so enough shifts remain.",
+          "minimum": 0.0,
+          "maximum": 0.5,
+          "default": 0.25,
+          "x-unit": "ratio",
           "x-level": "advanced",
           "x-changes-test": true
         },
@@ -175,6 +235,23 @@
       },
       "description": "How null values are drawn."
     },
+    "MinShiftRule": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "autocorrelation",
+          "title": "From the autocorrelation",
+          "description": "From the data, as the CaBaNA framework does: `min_shift_multiple` × the longer autocorrelation time of the neural signal (median over cells) and the behavior, between `min_shift_floor_s` and `min_shift_max_fraction` of the session. The results report the chosen shift."
+        },
+        {
+          "type": "string",
+          "const": "fixed",
+          "title": "Fixed",
+          "description": "`min_shift_s` for every session."
+        }
+      ],
+      "description": "How the smallest circular shift is set."
+    },
     "Inference": {
       "type": "object",
       "properties": {
@@ -189,15 +266,6 @@
           "x-unit": "ratio",
           "x-level": "main"
         },
-        "correction": {
-          "$ref": "#/$defs/Correction",
-          "title": "Correction across cells",
-          "description": "The correction across cells applied to each statistic's p-values before a cell is classified.",
-          "default": "benjamini_hochberg",
-          "x-unit": "none",
-          "x-level": "main",
-          "x-changes-test": true
-        },
         "short_session_s": {
           "type": "number",
           "format": "double",
@@ -211,36 +279,13 @@
       },
       "description": "How p-values are read."
     },
-    "Correction": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "none",
-          "title": "None",
-          "description": "No correction: each cell is tested at the significance level."
-        },
-        {
-          "type": "string",
-          "const": "bonferroni",
-          "title": "Bonferroni",
-          "description": "Bonferroni: controls the chance of any false positive among the cells."
-        },
-        {
-          "type": "string",
-          "const": "benjamini_hochberg",
-          "title": "Benjamini-Hochberg (false discovery rate)",
-          "description": "Benjamini-Hochberg: controls the expected fraction of false positives among the cells called significant."
-        }
-      ],
-      "description": "A correction of p-values across the cells of a session."
-    },
     "Preprocess": {
       "type": "object",
       "properties": {
         "clock": {
           "$ref": "#/$defs/ClockParams",
           "title": "Clock",
-          "description": "How the behaviour camera's clock maps to the neural clock.",
+          "description": "How the behavior camera's clock maps to the neural clock.",
           "default": {
             "offset_s": 0.0,
             "scale": 1.0
@@ -291,8 +336,8 @@
           }
         }
       },
-      "title": "Behaviour preprocessing",
-      "description": "All behaviour preprocessing parameters."
+      "title": "Behavior preprocessing",
+      "description": "All behavior preprocessing parameters."
     },
     "ClockParams": {
       "type": "object",
@@ -318,7 +363,7 @@
           "x-level": "advanced"
         }
       },
-      "description": "How the behaviour camera's clock maps to the neural clock."
+      "description": "How the behavior camera's clock maps to the neural clock."
     },
     "Tracking": {
       "type": "object",
@@ -568,8 +613,8 @@
         "event_merge_s": {
           "type": "number",
           "format": "double",
-          "title": "Event merge window",
-          "description": "Jumps or outliers closer together than this are one event (a jump out and the jump back).",
+          "title": "Problem merge window",
+          "description": "Jumps or outliers closer together than this are one problem (a jump out and the jump back).",
           "minimum": 0.0,
           "default": 0.5,
           "x-unit": "s",
@@ -587,16 +632,25 @@
           "title": "Minimum occupancy per bin",
           "description": "A bin counts in a map only when the animal spent at least this long in it (in each half, for stability); rates from shorter visits are too noisy.",
           "minimum": 0.0,
-          "default": 0.2,
+          "default": 0.05,
           "x-unit": "s",
           "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "smooth_rule": {
+          "$ref": "#/$defs/SmoothRule",
+          "title": "Smoothing rule",
+          "description": "How the width of the Gaussian that smooths every rate map is set.",
+          "default": "held_out",
+          "x-unit": "none",
+          "x-level": "main",
           "x-changes-test": true
         },
         "smooth_sigma_cm": {
           "type": "number",
           "format": "double",
-          "title": "Smoothing width",
-          "description": "Standard deviation of the Gaussian that smooths every rate map, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.",
+          "title": "Fixed smoothing width",
+          "description": "Standard deviation of the Gaussian that smooths every rate map under the fixed rule, and under the held-out rule when it cannot score, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.",
           "minimum": 0.0,
           "default": 3.0,
           "x-unit": "cm",
@@ -607,7 +661,7 @@
           "$ref": "#/$defs/StabilitySplit",
           "title": "Stability split",
           "description": "How the session is cut into the two halves whose maps the stability test correlates.",
-          "default": "interleaved",
+          "default": "first_second_half",
           "x-unit": "none",
           "x-level": "advanced",
           "x-changes-test": true
@@ -632,6 +686,15 @@
           "x-level": "main",
           "x-changes-test": true
         },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction",
+          "description": "The correction of the information and stability p-values. The CaBaNA framework uses none, the usual practice for place cells.",
+          "default": "none",
+          "x-unit": "none",
+          "x-level": "main",
+          "x-changes-test": true
+        },
         "field_threshold": {
           "type": "number",
           "format": "double",
@@ -642,6 +705,17 @@
           "default": 0.5,
           "x-unit": "ratio",
           "x-level": "advanced"
+        },
+        "field_min_occupancy_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Minimum occupancy for fields",
+          "description": "A bin counts in the field test's map only when the animal spent at least this long in it, as in the CaBaNA framework's field metric.",
+          "minimum": 0.0,
+          "default": 0.1,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
         },
         "min_field_area_cm2": {
           "type": "number",
@@ -656,6 +730,23 @@
       },
       "description": "The place-cell analysis: spatial information and map stability, each tested against the circular-shift null."
     },
+    "SmoothRule": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "held_out",
+          "title": "From held-out data",
+          "description": "From held-out data, as the CaBaNA framework does: of 0 to 4 bins, the smallest width whose held-out score is within one standard error of the best. The results report the chosen width."
+        },
+        {
+          "type": "string",
+          "const": "fixed",
+          "title": "Fixed",
+          "description": "`smooth_sigma_cm` for every session."
+        }
+      ],
+      "description": "How the width of the place maps' smoothing is set."
+    },
     "StabilitySplit": {
       "oneOf": [
         {
@@ -668,7 +759,7 @@
           "type": "string",
           "const": "first_second_half",
           "title": "First vs second half",
-          "description": "The first half of the session against the second."
+          "description": "The first half of the frames that count (moving, inside the arena) against the second, so a map that drifts or remaps is unstable."
         }
       ],
       "description": "How the session is cut into two halves for the stability test."
@@ -690,13 +781,42 @@
       ],
       "description": "Which tests a place cell must pass, each on its corrected p-value."
     },
+    "Correction": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "none",
+          "title": "None",
+          "description": "No correction: each test is read at the significance level."
+        },
+        {
+          "type": "string",
+          "const": "max_stat",
+          "title": "Max-statistic across behaviors, within each cell",
+          "description": "Max-statistic (Westfall–Young) across the behaviors tested within each cell: controls the chance that a cell is called responsive to any behavior by chance. No correction across cells. auROC only."
+        },
+        {
+          "type": "string",
+          "const": "bonferroni",
+          "title": "Bonferroni across cells",
+          "description": "Bonferroni across cells, for each behavior or statistic: controls the chance of any false positive among the cells."
+        },
+        {
+          "type": "string",
+          "const": "benjamini_hochberg",
+          "title": "Benjamini-Hochberg across cells (false discovery rate)",
+          "description": "Benjamini-Hochberg across cells, for each behavior or statistic: controls the expected fraction of false positives among the cells called significant."
+        }
+      ],
+      "description": "A correction of p-values for the many tests of a session."
+    },
     "Auroc": {
       "type": "object",
       "properties": {
         "each_vs_rest": {
           "type": "boolean",
-          "title": "Each state vs the rest",
-          "description": "Compare every state with the rest of the scored time.",
+          "title": "Each behavior vs the rest",
+          "description": "Compare every behavior with the rest of the scored time.",
           "default": true,
           "x-unit": "none",
           "x-level": "main",
@@ -712,8 +832,8 @@
             "minItems": 2,
             "maxItems": 2
           },
-          "title": "State pairs",
-          "description": "Pairs of states compared with each other, by name: the first state's time against the second's, so higher activity in the first gives an auROC above 0.5.",
+          "title": "Behavior pairs",
+          "description": "Pairs of behaviors compared with each other, by name: the first behavior's time against the second's, so higher neural signal in the first gives an auROC above 0.5.",
           "default": [],
           "x-unit": "none",
           "x-level": "main",
@@ -721,8 +841,8 @@
         },
         "overlap": {
           "$ref": "#/$defs/OverlapPolicy",
-          "title": "Overlapping states",
-          "description": "What happens to time in more than one state.",
+          "title": "Overlapping behaviors",
+          "description": "What happens to time in more than one behavior.",
           "default": "allow",
           "x-unit": "none",
           "x-level": "advanced",
@@ -751,7 +871,7 @@
         "speed_strata": {
           "type": "boolean",
           "title": "Speed-stratified auROC",
-          "description": "Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.",
+          "description": "Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look behavior-selective because the behaviors differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.",
           "default": false,
           "x-unit": "none",
           "x-level": "main",
@@ -779,11 +899,87 @@
           "x-unit": "ratio",
           "x-level": "advanced"
         },
+        "null": {
+          "$ref": "#/$defs/AurocNull",
+          "title": "Null",
+          "description": "The null each auROC is tested against.",
+          "default": "circular",
+          "x-unit": "none",
+          "x-level": "main",
+          "x-changes-test": true
+        },
+        "speed_balance": {
+          "$ref": "#/$defs/SpeedBalance",
+          "title": "Speed balance",
+          "description": "Speed-matched null: how the speed a shift brings to a behavior is compared with the observed speed there.",
+          "default": "mean",
+          "x-unit": "none",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_balance_tolerance": {
+          "type": "number",
+          "format": "double",
+          "title": "Speed balance tolerance",
+          "description": "Speed-matched null: a shift is kept when the speed balance of every matched behavior is at most this (the CaBaNA framework's speed-matched recipe uses 0.5 on the mean difference).",
+          "minimum": 0.0,
+          "default": 0.5,
+          "x-unit": "ratio",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_match_min_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Smallest matched behavior",
+          "description": "Speed-matched null: behaviors with less scored time are not matched and not tested. The framework counts frames (`min_frames`, 100) and tests smaller behaviors without speed control; a time stays the same when frames are binned.",
+          "minimum": 0.0,
+          "maximum": 100000.0,
+          "default": 1.0,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_match_max_tries": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Candidates per shift",
+          "description": "Speed-matched null: candidate shifts examined per shift kept before the search gives up on a behavior.",
+          "maximum": 100000,
+          "default": 100,
+          "x-unit": "count",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "speed_match_min_distinct": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "title": "Fewest distinct shifts",
+          "description": "Speed-matched null: while fewer distinct shifts than this (or than the shuffles, if fewer) pass, the behavior that passes fewest is left out of the matching and not tested. Kept shifts are reused to fill the shuffles, and in simulations any reuse let untuned cells pass the test 3 to 5 times as often as the significance level; the default, the default number of shuffles, allows none.",
+          "maximum": 1000000,
+          "default": 1000,
+          "x-unit": "count",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "bout_gap_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Gap between moved bouts",
+          "description": "Bout shuffle: the smallest gap between re-placed bouts, where there is room for it (the framework's `refractory_s`).",
+          "minimum": 0.0,
+          "default": 2.0,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
         "time_bin_s": {
           "type": "number",
           "format": "double",
           "title": "Time bin",
-          "description": "Activity is summed over bins of this length before the auROC, and states are read per bin; 0 keeps the frames.",
+          "description": "Neural signal is summed over bins of this length before the auROC, and behaviors are read per bin; 0 keeps the frames.",
           "minimum": 0.0,
           "default": 0.0,
           "x-unit": "s",
@@ -792,8 +988,8 @@
         },
         "mixed_bins": {
           "$ref": "#/$defs/MixedBinsPolicy",
-          "title": "Bins partly in a state",
-          "description": "What a time bin partly in a state becomes.",
+          "title": "Bins partly in a behavior",
+          "description": "What a time bin partly in a behavior becomes.",
           "default": "drop_mixed",
           "x-unit": "none",
           "x-level": "advanced",
@@ -803,38 +999,47 @@
           "type": "number",
           "format": "double",
           "title": "Longest label gap",
-          "description": "A per-frame behaviour label holds until the next one, but at most this long; later frames are unscored.",
+          "description": "A per-frame behavior label holds until the next one, but at most this long; later frames are unscored.",
           "minimum": 0.0,
           "default": 0.5,
           "x-unit": "s",
           "x-level": "advanced",
           "x-changes-test": true
+        },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction",
+          "description": "The correction of the p-values. The CaBaNA framework uses the max-statistic across the behaviors within each cell.",
+          "default": "max_stat",
+          "x-unit": "none",
+          "x-level": "main",
+          "x-changes-test": true
         }
       },
-      "description": "The auROC analysis: how well each cell's activity separates a behaviour state from the rest, or from another state."
+      "description": "The auROC analysis: how well each cell's neural signal separates one behavior from the rest, or from another behavior."
     },
     "OverlapPolicy": {
       "oneOf": [
         {
           "type": "string",
           "const": "allow",
-          "title": "Keep in each state",
-          "description": "Each state keeps all its time; a pair of states leaves out the time in both."
+          "title": "Keep in each behavior",
+          "description": "Each behavior keeps all its time; a pair of behaviors leaves out the time in both."
         },
         {
           "type": "string",
           "const": "exclude",
           "title": "Leave out",
-          "description": "Time in more than one state is left out of every comparison."
+          "description": "Time in more than one behavior is left out of every comparison."
         },
         {
           "type": "string",
           "const": "error",
           "title": "Refuse",
-          "description": "Overlapping states are an error."
+          "description": "Overlapping behaviors are an error."
         }
       ],
-      "description": "What happens to time in more than one state."
+      "description": "What happens to time in more than one behavior."
     },
     "AurocTail": {
       "oneOf": [
@@ -842,22 +1047,61 @@
           "type": "string",
           "const": "two_sided",
           "title": "Either",
-          "description": "Higher or lower activity in the state."
+          "description": "Higher or lower neural signal in the behavior."
         },
         {
           "type": "string",
           "const": "higher",
-          "title": "Higher in the state",
-          "description": "Higher activity in the state (the first of a pair)."
+          "title": "Higher in the behavior",
+          "description": "Higher neural signal in the behavior (the first of a pair)."
         },
         {
           "type": "string",
           "const": "lower",
-          "title": "Lower in the state",
-          "description": "Lower activity in the state (the first of a pair)."
+          "title": "Lower in the behavior",
+          "description": "Lower neural signal in the behavior (the first of a pair)."
+        }
+      ]
+    },
+    "AurocNull": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "circular",
+          "title": "Circular shift",
+          "description": "The neural data is shifted in time against the behavior."
+        },
+        {
+          "type": "string",
+          "const": "speed_matched",
+          "title": "Speed-matched shift",
+          "description": "Circular shifts kept only when the speed within every behavior is distributed as observed, so a cell that follows speed cannot beat the null because the behaviors differ in speed (the CaBaNA framework's covariate-matched shift). Needs the speed."
+        },
+        {
+          "type": "string",
+          "const": "bout_shuffle",
+          "title": "Bout shuffle",
+          "description": "The neural data stays and every bout of every behavior moves to a random onset in the scored frames, keeping the number and lengths of bouts (the CaBaNA framework's bout shuffle). It asks whether the timing of the bouts matters, with each cell's own time course intact."
         }
       ],
-      "description": "Which departures of the auROC from its null count."
+      "description": "Which departures of the auROC from its null count. The null of the auROC test."
+    },
+    "SpeedBalance": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "mean",
+          "title": "Mean difference",
+          "description": "The difference of mean speeds over their pooled standard deviation."
+        },
+        {
+          "type": "string",
+          "const": "ks",
+          "title": "KS distance",
+          "description": "The Kolmogorov-Smirnov distance between the speed distributions."
+        }
+      ],
+      "description": "How the speed-matched null compares speeds."
     },
     "MixedBinsPolicy": {
       "oneOf": [
@@ -865,16 +1109,16 @@
           "type": "string",
           "const": "drop_mixed",
           "title": "Leave out",
-          "description": "Left out: only bins wholly in or out of every state are compared."
+          "description": "Left out: only bins wholly in or out of every behavior are compared."
         },
         {
           "type": "string",
           "const": "majority",
           "title": "Majority",
-          "description": "In the state when at least half of the bin is."
+          "description": "In the behavior when at least half of the bin is."
         }
       ],
-      "description": "What a time bin partly in a state becomes."
+      "description": "What a time bin partly in a behavior becomes."
     },
     "Peth": {
       "type": "object",
@@ -885,7 +1129,7 @@
           "title": "Before the event",
           "description": "Seconds of the curve before each event.",
           "minimum": 0.0,
-          "default": 5.0,
+          "default": 4.0,
           "x-unit": "s",
           "x-level": "main"
         },
@@ -895,7 +1139,7 @@
           "title": "After the event",
           "description": "Seconds of the curve after each event.",
           "minimum": 0.0,
-          "default": 5.0,
+          "default": 4.0,
           "x-unit": "s",
           "x-level": "main"
         },
@@ -904,7 +1148,7 @@
           "format": "double",
           "title": "Baseline start",
           "description": "Start of the baseline window, relative to the event. Each event's response is measured against its own baseline, so slow changes of the activity cancel.",
-          "default": -2.0,
+          "default": -4.0,
           "x-unit": "s",
           "x-level": "main",
           "x-changes-test": true
@@ -914,7 +1158,7 @@
           "format": "double",
           "title": "Baseline end",
           "description": "End of the baseline window (excluded), relative to the event.",
-          "default": 0.0,
+          "default": -1.0,
           "x-unit": "s",
           "x-level": "main",
           "x-changes-test": true
@@ -934,7 +1178,7 @@
           "format": "double",
           "title": "Response end",
           "description": "End of the response window (excluded), relative to the event.",
-          "default": 2.0,
+          "default": 1.5,
           "x-unit": "s",
           "x-level": "main",
           "x-changes-test": true
@@ -965,7 +1209,7 @@
           "title": "Minimum events",
           "description": "Fewer events than this leave every result of the event set undefined.",
           "maximum": 100000,
-          "default": 5,
+          "default": 3,
           "x-unit": "count",
           "x-level": "advanced"
         },
@@ -994,9 +1238,38 @@
           "title": "Shortest epoch",
           "description": "Epochs shorter than this give no onset or offset event. Marker events are not filtered.",
           "minimum": 0.0,
-          "default": 0.0,
+          "default": 1.5,
           "x-unit": "s",
           "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "min_gap_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Shortest gap before an epoch",
+          "description": "Epochs that start less than this after the previous epoch of the same behavior ended give no time marker, so each time marker follows a quiet period; 0 keeps them. Time markers of a marker set are not filtered.",
+          "minimum": 0.0,
+          "default": 1.0,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "statistic": {
+          "$ref": "#/$defs/PethStatistic",
+          "title": "Tested statistic",
+          "description": "The value tested against the shift null for each cell.",
+          "default": "studentized",
+          "x-unit": "none",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
+        "correction": {
+          "$ref": "#/$defs/Correction",
+          "title": "Correction",
+          "description": "The correction of the response p-values across cells. A PETH run tests one behavior, so there is no family within a cell; the CaBaNA framework uses none.",
+          "default": "none",
+          "x-unit": "none",
+          "x-level": "main",
           "x-changes-test": true
         }
       },
@@ -1041,6 +1314,23 @@
         }
       ],
       "description": "What happens to events whose windows overlap."
+    },
+    "PethStatistic": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "studentized",
+          "title": "Response over its standard error",
+          "description": "The mean over time markers of response minus baseline, over its standard error across time markers: consistent responses count more than a few large ones."
+        },
+        {
+          "type": "string",
+          "const": "difference",
+          "title": "Response minus baseline",
+          "description": "The mean over time markers of response minus baseline, in neural signal units: the CaBaNA framework's default, for comparison with older results."
+        }
+      ],
+      "description": "The value the PETH tests against the shift null."
     }
   },
   "x-params-version": 1

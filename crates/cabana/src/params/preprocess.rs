@@ -1,5 +1,5 @@
-//! The behaviour preprocessing block of the params ([`Preprocess`]): how
-//! behaviour recorded on its own clock and in its own units becomes
+//! The behavior preprocessing block of the params ([`Preprocess`]): how
+//! behavior recorded on its own clock and in its own units becomes
 //! position, speed, grid bins and frame masks on the neural frame clock.
 //!
 //! Units are part of the schema: durations in seconds, arena lengths in cm,
@@ -10,12 +10,12 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// All behaviour preprocessing parameters.
+/// All behavior preprocessing parameters.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
-#[schemars(title = "Behaviour preprocessing")]
+#[schemars(title = "Behavior preprocessing")]
 pub struct Preprocess {
-    /// How the behaviour camera's clock maps to the neural clock.
+    /// How the behavior camera's clock maps to the neural clock.
     #[schemars(title = "Clock")]
     pub clock: ClockParams,
     /// How lost tracking is bridged and positions are smoothed.
@@ -32,7 +32,7 @@ pub struct Preprocess {
     pub grid: Grid,
 }
 
-/// How the behaviour camera's clock maps to the neural clock.
+/// How the behavior camera's clock maps to the neural clock.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct ClockParams {

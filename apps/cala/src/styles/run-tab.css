@@ -410,3 +410,9 @@
   padding-top: 0;
   border-top: 0;
 }
+
+.cala-reread-trace {
+  width: 100%;
+  min-width: 0;
+  height: 18px;
+}

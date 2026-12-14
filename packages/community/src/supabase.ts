@@ -24,6 +24,14 @@ export const supabaseEnabled: boolean = !!(supabaseUrl && supabaseAnonKey);
 export const donationSupabaseUrl = env.VITE_DONATION_SUPABASE_URL;
 export const donationSupabaseAnonKey = env.VITE_DONATION_SUPABASE_ANON_KEY;
 export const separateDonationProject: boolean = !!(donationSupabaseUrl && donationSupabaseAnonKey);
+/**
+ * Site key of the Cloudflare Turnstile widget the sharing project's sign-in
+ * asks for (VITE_DONATION_TURNSTILE_SITE_KEY), or undefined: no CAPTCHA. Set it
+ * exactly when CAPTCHA protection is on in that project's Auth settings.
+ */
+export const donationCaptchaSiteKey: string | undefined = separateDonationProject
+  ? env.VITE_DONATION_TURNSTILE_SITE_KEY || undefined
+  : undefined;
 export const DONATION_AUTH_PARAM = 'donation_auth';
 
 /** True on the page a donation sign-in link opens (separate donation project only). */

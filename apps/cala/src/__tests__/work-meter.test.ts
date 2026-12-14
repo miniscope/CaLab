@@ -798,13 +798,14 @@ describe('run history display series', () => {
   it('logs speed changes as setting events', () => {
     const h = createRunHistory();
     h.reset({ fps: 30, live: false, frameCount: 300, workers: 8 });
-    h.speedSetting('target_speed', 90, 0, 80);
-    h.speedSetting('speed_floor', 120, 30, 25, 'Floor 30 → 25');
+    h.speedSetting('target_speed', 90, 0, 80, undefined, 'playback');
+    h.speedSetting('target_speed', 120, 80, 0);
     const ev = h.events().ofKind('setting');
     expect(ev).toHaveLength(2);
     expect(ev[0]).toMatchObject({ key: 'target_speed', from: 0, to: 80, frame: 90, t: 3 });
-    expect(ev[0].detail).toBe('Speed target Max → 80 fps');
+    expect(ev[0].detail).toBe('Speed target full speed → 80 fps (playback)');
+    expect(ev[0].data).toEqual({ source: 'playback' });
     expect(ev[0].replay).toBe(false);
-    expect(ev[1].detail).toBe('Floor 30 → 25');
+    expect(ev[1].detail).toBe('Speed target 80 fps → full speed');
   });
 });

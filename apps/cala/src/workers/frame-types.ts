@@ -85,7 +85,7 @@ export interface ProbeProgress {
 
 /**
  * Main thread -> pipeline workers. `id` pairs a request with its response. The frame worker takes
- * all but `connect-slow`, `connect-compress`, `connect-solve`, `release-compress`,
+ * all but `connect-slow`, `connect-compress`, `connect-solve`, `release-waits`,
  * `set-discovery` and `set-residual`, which go to the trace worker (`frame-client.ts`).
  */
 export type FrameRequest =
@@ -132,9 +132,9 @@ export type FrameRequest =
   /**
    * Trace worker, answered at once: the run is stopped or replaced, so a batch
    * waiting for room in the GPU compressor's ring goes on without the run's
-   * factors, and none waits again.
+   * factors, one waiting for a forward buffer goes on, and none waits again.
    */
-  | { type: 'release-compress'; id: number }
+  | { type: 'release-waits'; id: number }
   /** Turn cell discovery on or off in the running pipeline. */
   | { type: 'set-discovery'; id: number; on: boolean }
   /** Return (or stop returning) the model residual preview in the running pipeline. */
@@ -159,7 +159,12 @@ export type FrameRequest =
    */
   | { type: 'link-front'; id: number; port?: MessagePort }
   /** The port to the flat-field worker (transferred; see `workers/flat-field-worker.ts`). */
-  | { type: 'link-flat'; id: number; port: MessagePort };
+  | { type: 'link-flat'; id: number; port: MessagePort }
+  /**
+   * Answered at once: the flat-field estimator of run `session` (-1: any run, a crash) failed, so a
+   * frame-indexed run stops waiting for it (`FrontStage.flatFailed`).
+   */
+  | { type: 'flat-failed'; id: number; session: number };
 
 /** A request before the client stamps it with an `id` (distributes over the union). */
 export type FrameRequestBody = FrameRequest extends infer R

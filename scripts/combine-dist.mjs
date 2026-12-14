@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { extname, join, relative, resolve } from 'node:path';
 import {
   MANIFEST_FILE,
   appsDir,
@@ -9,7 +9,7 @@ import {
   repoRoot as root,
   siteDir,
 } from './lib/apps.mjs';
-import { renderLandingPage } from './lib/landing.mjs';
+import { LANDING_ASSETS, renderLandingPage } from './lib/landing.mjs';
 
 // dist/<repo>: the Pages project name, derived like appBase in @calab/vite-config.
 const out = siteDir();
@@ -43,7 +43,8 @@ const apps = discoverApps().map((app) => {
   if (app.screenshot) {
     const screenshotPath = join(appsDir, app.dir, app.screenshot);
     if (existsSync(screenshotPath)) {
-      screenshotFile = `${app.dir}-screenshot.png`;
+      // Keep the source's extension: it decides the type the page is served as.
+      screenshotFile = `${app.dir}-screenshot${extname(app.screenshot)}`;
       cpSync(screenshotPath, join(out, screenshotFile));
     }
   }
@@ -57,6 +58,10 @@ for (const app of apps) {
 
 // Machine-readable list of the published apps (python/src/calab/_bridge reads it).
 writeFileSync(join(out, MANIFEST_FILE), JSON.stringify(buildManifest(apps), null, 2) + '\n');
+
+for (const file of LANDING_ASSETS) {
+  cpSync(join(root, 'scripts', 'landing-assets', file), join(out, file));
+}
 
 writeFileSync(
   resolve(out, 'index.html'),

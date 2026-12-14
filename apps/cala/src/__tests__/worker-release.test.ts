@@ -49,14 +49,13 @@ describe('slow client release', () => {
     expect(t.visit.made).toHaveLength(2);
   });
 
-  it('ready() starts and wires new workers, with the pace sent meanwhile', async () => {
+  it('ready() starts and wires new workers', async () => {
     const t = setup();
     t.client.release();
-    t.client.settlePace(30, false);
     await t.client.ready();
     expect(t.slow.made).toHaveLength(2);
     expect(t.visit.made).toHaveLength(4);
-    expect(t.slow.types(1)).toEqual(['connect', 'settle-pace']);
+    expect(t.slow.types(1)).toEqual(['connect']);
     expect(t.connectSlow).toHaveBeenCalledTimes(2);
     // Running already: nothing more is started.
     await t.client.ready();

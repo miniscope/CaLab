@@ -61,8 +61,6 @@ export interface StepInput {
   autoExtract: boolean;
   /** A `?factors` stream: its Final settle and Extract run on the stream's own factors. */
   factorRun?: boolean;
-  /** The Discover visit rate holds the run at this speed (fps; null or absent: not held). */
-  visitHold?: number | null;
 }
 
 const left = (framesLeft: number, fps: number): number | null =>
@@ -94,10 +92,6 @@ export function stepViews(i: StepInput): StepView[] {
     secondsLeft: dRun && !i.live ? left(i.total - i.processed, i.discoverFps) : null,
     note: i.live ? 'live stream' : i.lookbackRun && busy ? 'with look-back' : '',
   };
-  if (busy && !i.live && i.visitHold != null && i.visitHold > 0) {
-    const held = `held at ${Math.round(i.visitHold)} fps to keep refinement`;
-    discover.note = discover.note ? `${discover.note}; ${held}` : held;
-  }
 
   const settleOn =
     i.factorRun === true ||

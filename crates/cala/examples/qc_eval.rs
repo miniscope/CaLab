@@ -6362,8 +6362,7 @@ fn main() {
     // Discover's look-back reads the factors, as the app does (`--lookback-source file`: the
     // recording). Without `--factors-out` the windows go to `OUT/lookback-factors`, offset
     // tiling as the app's, and are removed when the run ends.
-    let lb_factors = params.lookback.enabled
-        && params.lookback.rate > 0.0
+    let lb_factors = params.lookback.rate > 0.0
         && lookback_source(&args).unwrap_or_else(|m| panic!("{m}")) == LookbackSource::Factors;
     let lb_factor_dir: Option<PathBuf> = (lb_factors
         && arg_value(&args, "--factors-out").is_none())
@@ -6728,7 +6727,7 @@ fn main() {
         )
     });
     // `--lookback R` / `--catchup X` (concurrent Refine, pass 1 only).
-    let lb_rate: f64 = ecfg.lookback.as_ref().map_or(0.0, |l| l.rate);
+    let lb_rate: f64 = ecfg.lookback.rate;
     let lb_catchup: usize = arg_value(&args, "--catchup").map_or(0, |s| s.parse().unwrap());
     let lb_double = args.iter().any(|a| a == "--catchup-double");
     let lb_newest = match arg_value(&args, "--lookback-order").as_deref() {
