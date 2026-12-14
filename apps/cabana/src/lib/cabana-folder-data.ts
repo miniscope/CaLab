@@ -14,7 +14,7 @@ import {
   type ProjectFolder,
 } from '@calab/project';
 import { cleanBouts, type CabanaSession } from './cabana-folder.ts';
-import { SessionInputError, type SessionActivity } from './session-data.ts';
+import { negativeSamples, SessionInputError, type SessionActivity } from './session-data.ts';
 
 /** A file a session was read from, as a run's `inputs` keep it. */
 export interface SourceFile {
@@ -99,6 +99,9 @@ export async function readCabanaActivity(
   }
   return {
     kind: 'CaBaNA file',
+    // Only deconvolved values are events; denoised and other values are traces.
+    signal: n.kind === 'deconvolved' ? 'events' : 'traces',
+    negative: negativeSamples(values, frames),
     values,
     cellIds: Uint32Array.from({ length: cells }, (_, i) => i),
     frames,

@@ -215,11 +215,6 @@ impl PlaceCells {
     pub fn grid_ny(&self) -> u32 {
         self.0.grid_ny as u32
     }
-    /// Negative activity samples read as 0.
-    #[wasm_bindgen(getter, js_name = negativeSamplesClipped)]
-    pub fn negative_samples_clipped(&self) -> f64 {
-        self.0.negative_samples_clipped as f64
-    }
     /// Cells with a non-finite sample.
     #[wasm_bindgen(getter, js_name = cellsNonfinite)]
     pub fn cells_nonfinite(&self) -> u32 {

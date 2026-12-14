@@ -86,7 +86,7 @@ export const placeCellsTutorial: Tutorial = {
       element: '[data-testid="place-details"]',
       title: 'The run record',
       description:
-        'The seed, the number of shuffles, the hash of the null plan and the count of negative samples read as 0 are kept with the run. The same data, settings and seed give the same p-values in the browser and in Python (calab.cabana).',
+        'The seed, the number of shuffles, the hash of the null plan and the neural signal are kept with the run. Place cells need deconvolved events (CaDecon): a session with only cala’s fluorescence traces cannot run them. The same data, settings and seed give the same p-values in the browser and in Python (calab.cabana).',
       side: 'top',
     },
     {

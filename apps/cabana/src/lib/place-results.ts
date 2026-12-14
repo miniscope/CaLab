@@ -32,8 +32,6 @@ export interface PlaceResults {
   nShuffles: number;
   /** Hash of the null plan, as the decimal string the run record keeps. */
   planHash: string;
-  /** Negative activity samples read as 0. */
-  negativeSamplesClipped: number;
   /** Cells with a non-finite sample (statistics `NaN`). */
   cellsNonfinite: number;
   information: Float64Array;
@@ -180,7 +178,6 @@ export interface PlaceRecordFields {
   n_shuffles: number;
   min_shift_frames: number;
   sigma_cm: number;
-  negative_samples_clipped: number;
   cells_nonfinite: number;
 }
 
@@ -214,7 +211,6 @@ export function readResultsNpz(
       minShiftFrames: record.min_shift_frames,
       nShuffles: record.n_shuffles,
       planHash: record.plan_hash,
-      negativeSamplesClipped: record.negative_samples_clipped,
       cellsNonfinite: record.cells_nonfinite,
       information: f64('information'),
       informationP: f64('information_p'),
