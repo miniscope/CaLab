@@ -213,9 +213,17 @@ export async function handleRequest(req: Request): Promise<Response> {
     return jsonResponse({ error: 'origin not allowed' }, 403, origin);
   }
 
+  // A malformed body is a client error (400), kept distinct from the 500
+  // catch-all below so a JSON parse failure never surfaces as a server error or
+  // leaks the parser message.
+  let body: SessionPayload;
   try {
-    const body: SessionPayload = await req.json();
+    body = await req.json();
+  } catch {
+    return jsonResponse({ error: 'request body must be valid JSON' }, 400, origin);
+  }
 
+  try {
     if (!body.anonymous_id || !body.app_name) {
       return jsonResponse({ error: 'anonymous_id and app_name are required' }, 400, origin);
     }

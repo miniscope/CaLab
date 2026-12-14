@@ -89,7 +89,6 @@ const px1 = (v: number): string => (Math.round(v * 10) / 10).toString();
 
 const FIELDS = new Map(schemaFields(PARAMS_SCHEMA).map((f) => [f.pointer, f]));
 
-const LOOKBACK_ENABLED = '/lookback/enabled';
 const LOOKBACK_RATE = '/lookback/rate';
 const LOOKBACK_LEVEL_KEYS = Object.keys(LOOKBACK_LEVELS) as LookbackLevel[];
 
@@ -113,7 +112,7 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
     running() &&
     (s().runLookbackLevel() !== s().lookbackLevel() ||
       (s().lookbackLevel() === 'custom' && s().runLookbackRate() !== s().lookbackRate()));
-  /** The Look-back level's field: one level of `LOOKBACK_LEVELS`, written as `enabled` and `rate`. */
+  /** The Look-back level's field: one level of `LOOKBACK_LEVELS`, written as its `rate`. */
   const lookbackPicker = (f: ParamField): JSX.Element => (
     <>
       <span class="param-form__label">{f.title}</span>
@@ -131,25 +130,17 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
         }))}
         onChange={(k) => {
           const p = lookbackLevelParams(k as LookbackLevel);
-          params().set(LOOKBACK_ENABLED, p.enabled);
           params().set(LOOKBACK_RATE, p.rate);
         }}
       />
     </>
   );
-  /**
-   * The level's source: `enabled`'s, or the rate's when only the rate is asked for; none while
-   * `?lookback=0` holds it (its note says so).
-   */
-  const fieldSource = (ptr: string): ReturnType<PipelineStore['params']['source']> => {
-    if (ptr === LOOKBACK_ENABLED && s().lookbackForcedOff() !== null) return 'default';
-    const src = params().source(ptr);
-    return ptr === LOOKBACK_ENABLED && src === 'default' ? params().source(LOOKBACK_RATE) : src;
-  };
+  /** The field's source; none for the level while `?lookback=0` holds it (its note says so). */
+  const fieldSource = (ptr: string): ReturnType<PipelineStore['params']['source']> =>
+    ptr === LOOKBACK_RATE && s().lookbackForcedOff() !== null ? 'default' : params().source(ptr);
   const fieldReset = (ptr: string): void => {
     if (props.opticsLocked && ptr.startsWith('/optics/')) return;
     params().reset(ptr);
-    if (ptr === LOOKBACK_ENABLED) params().reset(LOOKBACK_RATE);
   };
   const applies = () => appliesText(props.context);
   const plan = () => params().diameter(props.frameWidth);
@@ -161,7 +152,7 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
 
   const extras = (f: ParamField): ParamFieldExtras | undefined => {
     switch (f.pointer) {
-      case LOOKBACK_ENABLED:
+      case LOOKBACK_RATE:
         return {
           disabled: lookbackFixed(),
           note: (
@@ -295,7 +286,7 @@ export function SettingsForm(props: SettingsFormProps): JSX.Element {
       groupOrder={GROUP_ORDER}
       flat={props.section !== 'advanced'}
       extras={extras}
-      widgets={{ [LOOKBACK_ENABLED]: lookbackPicker }}
+      widgets={{ [LOOKBACK_RATE]: lookbackPicker }}
       testid={props.testid}
     />
   );
@@ -720,7 +711,6 @@ export function sourceText(src: string): string {
 
 /** The fields the summary line names with chips of its own. */
 const SUMMARY_OWN = new Set([
-  '/lookback/enabled',
   '/lookback/rate',
   '/settle/final/level',
   '/stages/extract',

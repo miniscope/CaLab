@@ -917,7 +917,9 @@ def analyze_peth_session(
     if res.baseline_gap_s > 0:
         warnings.append(
             f"The baseline window ends {res.baseline_gap_s:.1f} s before the response window "
-            "starts: a slow drift can then look like a response."
+            "starts. The gap keeps anticipatory activity out of the baseline, but a drift faster "
+            "than about 10 s can then look like a response (false positives up to 0.16 in "
+            "tools/cabana-eval/results/2026-12-01-peth.md); a baseline that ends at onset avoids this."
         )
     act = session.activity
     record = {
