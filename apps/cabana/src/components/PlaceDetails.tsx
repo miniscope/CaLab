@@ -16,6 +16,7 @@ export const PlaceDetails: Component<{ run: PlaceRunView }> = (props) => {
     ...shiftRows(rec(), `${rec().min_shift_frames} frames`),
     ['Correction', correctionText(correction())],
     ['Smoothing width', `${rec().sigma_cm} cm`],
+    ...(rec().smooth_note ? [['Smoothing rule', rec().smooth_note] as [string, string]] : []),
     ['Bin size', `${rec().bin_cm} cm`],
     ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],

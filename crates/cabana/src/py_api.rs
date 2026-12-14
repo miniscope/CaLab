@@ -367,6 +367,11 @@ impl PlaceCells {
     fn sigma_cm(&self) -> f64 {
         self.0.sigma_cm
     }
+    /// How the smoothing width was set.
+    #[getter]
+    fn smooth_note(&self) -> String {
+        self.0.smooth_note.clone()
+    }
     /// Smallest shift of the null plan, s, as the rule chose it.
     #[getter]
     fn min_shift_s(&self) -> f64 {
@@ -421,6 +426,21 @@ impl PlaceCells {
     #[getter]
     fn stability_p_adj<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
         PyArray1::from_slice(py, &self.0.stability_p_adj)
+    }
+    /// Field ratio per cell: mean rate in the fields over mean rate outside.
+    #[getter]
+    fn field_ratio<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_ratio)
+    }
+    /// Its p-values.
+    #[getter]
+    fn field_p<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_p)
+    }
+    /// Its corrected p-values.
+    #[getter]
+    fn field_p_adj<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_p_adj)
     }
     /// 1 for a place cell, 0 otherwise.
     #[getter]

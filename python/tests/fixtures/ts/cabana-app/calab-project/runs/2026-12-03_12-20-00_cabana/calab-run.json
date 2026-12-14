@@ -94,12 +94,14 @@
       },
       "place": {
         "min_occupancy_s": 0.05,
+        "smooth_rule": "held_out",
         "smooth_sigma_cm": 3,
         "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
         "correction": "none",
         "field_threshold": 0.5,
+        "field_min_occupancy_s": 0.1,
         "min_field_area_cm2": 12.5
       },
       "auroc": {
@@ -188,12 +190,14 @@
       },
       "place": {
         "min_occupancy_s": 0.05,
+        "smooth_rule": "held_out",
         "smooth_sigma_cm": 3,
         "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
         "correction": "none",
         "field_threshold": 0.5,
+        "field_min_occupancy_s": 0.1,
         "min_field_area_cm2": 12.5
       },
       "auroc": {

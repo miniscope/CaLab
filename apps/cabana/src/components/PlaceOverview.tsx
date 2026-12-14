@@ -39,6 +39,7 @@ export const PlaceOverview: Component<{ run: PlaceRunView }> = (props) => {
         <MetricTile title="With a place field" value={String(sum().withFields)} />
         <MetricTile title="Information significant" value={String(sum().informationSignificant)} />
         <MetricTile title="Stability significant" value={String(sum().stabilitySignificant)} />
+        <MetricTile title="Field test significant" value={String(sum().fieldSignificant)} />
         <MetricTile title="Not tested" value={String(sum().notTested)} />
       </div>
       <svg

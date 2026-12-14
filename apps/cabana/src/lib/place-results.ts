@@ -24,6 +24,8 @@ export interface PlaceResults {
   coreVersion: string;
   rngVersion: number;
   sigmaCm: number;
+  /** One line on how the smoothing width was set. */
+  smoothNote: string;
   binCm: number;
   /** Bins of the grid along x and y; a map is `gridNy` rows of `gridNx`. */
   gridNx: number;
@@ -43,6 +45,10 @@ export interface PlaceResults {
   stability: Float64Array;
   stabilityP: Float64Array;
   stabilityPAdj: Float64Array;
+  /** Field test: mean rate inside the place fields over the mean rate outside (NaN without a field). */
+  fieldRatio: Float64Array;
+  fieldP: Float64Array;
+  fieldPAdj: Float64Array;
   isPlace: Uint8Array;
   nFields: Uint32Array;
   fields: PlaceFieldRow[];
@@ -104,6 +110,9 @@ export function resultsArrays(
     stability: f(r.stability),
     stability_p: f(r.stabilityP),
     stability_p_adj: f(r.stabilityPAdj),
+    field_ratio: f(r.fieldRatio),
+    field_p: f(r.fieldP),
+    field_p_adj: f(r.fieldPAdj),
     is_place: { data: r.isPlace, shape: [n] },
     n_fields: { data: r.nFields, shape: [n] },
     rate_maps: { data: r.rateMaps, shape: [n, r.gridNy, r.gridNx] },
@@ -141,6 +150,9 @@ export function resultsCsv(r: PlaceResults, cellIds: Uint32Array): string {
     'stability',
     'stability_p',
     'stability_p_adj',
+    'field_ratio',
+    'field_p',
+    'field_p_adj',
     'n_fields',
     'is_place',
   ];
@@ -155,6 +167,9 @@ export function resultsCsv(r: PlaceResults, cellIds: Uint32Array): string {
         num(r.stability[c]),
         num(r.stabilityP[c]),
         num(r.stabilityPAdj[c]),
+        num(r.fieldRatio[c]),
+        num(r.fieldP[c]),
+        num(r.fieldPAdj[c]),
         r.nFields[c],
         r.isPlace[c] ? 1 : 0,
       ].join(','),
@@ -184,6 +199,8 @@ export interface PlaceRecordFields {
   min_shift_s?: number;
   min_shift_note?: string;
   sigma_cm: number;
+  /** Absent in records written before the smoothing rule existed. */
+  smooth_note?: string;
   cells_nonfinite: number;
 }
 
@@ -202,6 +219,10 @@ export function readResultsNpz(
     return a;
   };
   const f64 = (n: string) => Float64Array.from(get(n).data as ArrayLike<number>);
+  // Files written before the field test have no field arrays.
+  const f64OrNaN = (n: string, len: number) =>
+    npz.arrays[n] ? f64(n) : new Float64Array(len).fill(Number.NaN);
+  const nCells = get('information').data.length;
   const grid = get('grid').data as ArrayLike<number>;
   const bin = get('bin_cm').data as ArrayLike<number>;
   return {
@@ -211,6 +232,7 @@ export function readResultsNpz(
       coreVersion: record.core_version,
       rngVersion: record.rng_version,
       sigmaCm: record.sigma_cm,
+      smoothNote: record.smooth_note ?? '',
       binCm: bin[0],
       gridNx: grid[0],
       gridNy: grid[1],
@@ -226,6 +248,9 @@ export function readResultsNpz(
       stability: f64('stability'),
       stabilityP: f64('stability_p'),
       stabilityPAdj: f64('stability_p_adj'),
+      fieldRatio: f64OrNaN('field_ratio', nCells),
+      fieldP: f64OrNaN('field_p', nCells),
+      fieldPAdj: f64OrNaN('field_p_adj', nCells),
       isPlace: Uint8Array.from(get('is_place').data as ArrayLike<number>),
       nFields: Uint32Array.from(get('n_fields').data as ArrayLike<number>),
       fields: parseFields(get('fields').data as ArrayLike<number>),

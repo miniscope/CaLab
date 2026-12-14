@@ -3,13 +3,17 @@
 //! `scripts/export_calab_fixture.py` (repo, branch and commit in its `source`).
 //! It holds the framework defaults the port mirrors (place, auROC, PETH, the minimum-shift rule,
 //! the corrections) and seeded cases with the framework's outputs: split-half stability (rate maps
-//! and correlations), autocorrelation times, and the max-statistic correction.
+//! and correlations), autocorrelation times, the max-statistic correction, smoothed rate maps,
+//! held-out smoothing scores and the place-field ratio.
 
-use calab_cabana::kernels::grid::Arena;
+use calab_cabana::kernels::grid::{Arena, Grid};
+use calab_cabana::kernels::ratemap::OccupancyMap;
+use calab_cabana::kernels::smooth::Kernel;
 use calab_cabana::nullplan::timescale::{autocorrelation_time, neural_time, state_time};
 use calab_cabana::params::{CabanaParams, Place, StabilitySplit};
-use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_STABILITY};
+use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_FIELDS, STAT_STABILITY};
 use calab_cabana::shuffle::ShiftStatistic;
+use calab_cabana::smoothing::{heldout_scores, CANDIDATES_BINS};
 use calab_cabana::stats::{max_stat_p, Tail};
 use serde_json::Value;
 
@@ -128,7 +132,7 @@ fn split_half_stability_reproduces_the_framework() {
         let stat = PlaceStatistic::new(&input, &place, 1.0, 0.0).unwrap();
         let want_r = floats(&c["stability"]);
         let mut s = stat.scratch();
-        let mut out = [0.0; 2];
+        let mut out = [0.0; 3];
         for cell in 0..rows.len() {
             let (_, a, b) = stat.rate_maps(cell);
             assert_close(
@@ -221,5 +225,173 @@ fn max_stat_reproduces_the_framework() {
                 &floats(&case["p_adj"][c]),
             );
         }
+    }
+}
+
+fn ints(v: &Value) -> Vec<i64> {
+    v.as_array()
+        .expect("an array")
+        .iter()
+        .map(|x| x.as_i64().unwrap())
+        .collect()
+}
+
+/// Smoothing spreads the sums and occupancy of every bin, below the minimum
+/// occupancy too, before the division.
+#[test]
+fn smoothed_rate_maps_reproduce_the_framework() {
+    let f = fixture();
+    let c = &f["rate_maps"];
+    let (nx, ny) = (
+        c["nx"].as_u64().unwrap() as usize,
+        c["ny"].as_u64().unwrap() as usize,
+    );
+    let occ: Vec<u32> = ints(&c["occupancy_frames"])
+        .iter()
+        .map(|&v| v as u32)
+        .collect();
+    let fs = c["fs_hz"].as_f64().unwrap();
+    for m in c["maps"].as_array().unwrap() {
+        let sigma = m["sigma_bins"].as_f64().unwrap();
+        let k = Kernel::gaussian(sigma);
+        let map = OccupancyMap::new(
+            &occ,
+            1.0 / fs,
+            c["min_occupancy_s"].as_f64().unwrap(),
+            k.as_ref(),
+            nx,
+            ny,
+        );
+        for (cell, sums) in c["sums"].as_array().unwrap().iter().enumerate() {
+            let (mut tmp, mut out) = (vec![0.0; nx * ny], vec![0.0; nx * ny]);
+            map.rate_map(&floats(sums), k.as_ref(), &mut tmp, &mut out);
+            assert_close(
+                &format!("sigma {sigma} bins, cell {cell}"),
+                &out,
+                &floats(&m["rate"][cell]),
+            );
+        }
+    }
+}
+
+/// The `place_session` case: a walk on a grid of 1 cm bins, with its moving
+/// mask and cells.
+struct PlaceSession {
+    nx: usize,
+    ny: usize,
+    fs: f64,
+    labels: Vec<i64>,
+    moving: Vec<u8>,
+    rows: Vec<Vec<f64>>,
+}
+
+impl PlaceSession {
+    fn read(c: &Value) -> Self {
+        Self {
+            nx: c["nx"].as_u64().unwrap() as usize,
+            ny: c["ny"].as_u64().unwrap() as usize,
+            fs: c["fs_hz"].as_f64().unwrap(),
+            labels: ints(&c["labels"]),
+            moving: ints(&c["moving"]).iter().map(|&v| v as u8).collect(),
+            rows: c["activity"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(floats)
+                .collect(),
+        }
+    }
+
+    fn arena(&self) -> Arena {
+        Arena {
+            x_min_cm: 0.0,
+            x_max_cm: self.nx as f64,
+            y_min_cm: 0.0,
+            y_max_cm: self.ny as f64,
+        }
+    }
+}
+
+/// The scores add thousands of terms in another order, so they agree to
+/// 1e-9; the chosen width agrees exactly.
+#[test]
+fn heldout_smoothing_reproduces_the_framework() {
+    let f = fixture();
+    let c = &f["place_session"];
+    let p = PlaceSession::read(c);
+    assert_eq!(floats(&c["candidates_bins"]), CANDIDATES_BINS.to_vec());
+    let grid = Grid::new(p.arena(), 1.0).unwrap();
+    let counted: Vec<i32> = p
+        .labels
+        .iter()
+        .zip(&p.moving)
+        .map(|(&l, &m)| if m == 1 { l as i32 } else { -1 })
+        .collect();
+    let h = heldout_scores(
+        &p.rows.concat(),
+        p.rows.len(),
+        &counted,
+        &grid,
+        p.fs,
+        0.05,
+        &CANDIDATES_BINS,
+    )
+    .unwrap();
+    for (what, got, want) in [
+        ("mean", &h.mean, floats(&c["heldout_mean"])),
+        ("se", &h.se, floats(&c["heldout_se"])),
+    ] {
+        for (j, (g, w)) in got.iter().zip(&want).enumerate() {
+            assert!(
+                (g - w).abs() <= 1e-9 * w.abs(),
+                "{what}[{j}]: port {g}, framework {w}"
+            );
+        }
+    }
+    assert_eq!(h.one_se() as u64, c["pick"].as_u64().unwrap());
+}
+
+/// The field ratio of each cell, unsmoothed and smoothed by one bin.
+#[test]
+fn field_ratio_reproduces_the_framework() {
+    let f = fixture();
+    let c = &f["place_session"];
+    let p = PlaceSession::read(c);
+    let centre = |l: i64, along_x: bool| {
+        let l = l as usize;
+        (if along_x { l % p.nx } else { l / p.nx }) as f64 + 0.5
+    };
+    let x: Vec<f64> = p.labels.iter().map(|&l| centre(l, true)).collect();
+    let y: Vec<f64> = p.labels.iter().map(|&l| centre(l, false)).collect();
+    let activity = p.rows.concat();
+    let input = PlaceInput {
+        activity: &activity,
+        n_cells: p.rows.len(),
+        fs_hz: p.fs,
+        x_cm: &x,
+        y_cm: &y,
+        moving: &p.moving,
+        arena: p.arena(),
+    };
+    let place = Place {
+        field_min_occupancy_s: c["field_min_occupancy_s"].as_f64().unwrap(),
+        // 1 cm bins: the framework's smallest field in bins is this many cm².
+        min_field_area_cm2: c["min_field_bins"].as_f64().unwrap(),
+        ..Place::default()
+    };
+    for (sigma, want) in c["field_ratio"].as_object().unwrap() {
+        let stat = PlaceStatistic::new(&input, &place, 1.0, sigma.parse().unwrap()).unwrap();
+        let (mut s, mut out) = (stat.scratch(), [0.0; 3]);
+        let got: Vec<f64> = (0..p.rows.len())
+            .map(|cell| {
+                stat.eval(cell, 0, &mut s, &mut out);
+                out[STAT_FIELDS]
+            })
+            .collect();
+        assert_close(
+            &format!("field ratio, sigma {sigma} bins"),
+            &got,
+            &floats(want),
+        );
     }
 }

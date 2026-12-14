@@ -49,6 +49,7 @@ pub mod shuffle;
 pub mod sim_states;
 pub mod simulate;
 pub mod simulate_events;
+pub mod smoothing;
 pub mod states;
 pub mod stats;
 

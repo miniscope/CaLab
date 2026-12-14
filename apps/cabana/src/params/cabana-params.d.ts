@@ -293,7 +293,11 @@ export interface Place {
    */
   min_occupancy_s: number;
   /**
-   * Standard deviation of the Gaussian that smooths every rate map, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
+   * How the width of the Gaussian that smooths every rate map is set.
+   */
+  smooth_rule: SmoothRule;
+  /**
+   * Standard deviation of the Gaussian that smooths every rate map under the fixed rule, and under the held-out rule when it cannot score, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
    * Unit: cm.
    */
   smooth_sigma_cm: number;
@@ -320,11 +324,21 @@ export interface Place {
    */
   field_threshold: number;
   /**
+   * A bin counts in the field test's map only when the animal spent at least this long in it, as in the CaBaNA framework's field metric.
+   * Unit: s.
+   */
+  field_min_occupancy_s: number;
+  /**
    * Smaller connected sets of bins are not fields.
    * Unit: cm2.
    */
   min_field_area_cm2: number;
 }
+
+/**
+ * How the width of the place maps' smoothing is set.
+ */
+export type SmoothRule = 'held_out' | 'fixed';
 
 /**
  * How the session is cut into two halves for the stability test.

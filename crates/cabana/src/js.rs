@@ -195,6 +195,11 @@ impl PlaceCells {
     pub fn sigma_cm(&self) -> f64 {
         self.0.sigma_cm
     }
+    /// How the smoothing width was set.
+    #[wasm_bindgen(getter, js_name = smoothNote)]
+    pub fn smooth_note(&self) -> String {
+        self.0.smooth_note.clone()
+    }
     /// Shuffles run.
     #[wasm_bindgen(getter, js_name = nShuffles)]
     pub fn n_shuffles(&self) -> u32 {
@@ -306,6 +311,21 @@ impl PlaceCells {
     #[wasm_bindgen(getter, js_name = stabilityPAdj)]
     pub fn stability_p_adj(&self) -> Vec<f64> {
         self.0.stability_p_adj.clone()
+    }
+    /// Field ratio per cell: mean rate in the fields over mean rate outside.
+    #[wasm_bindgen(getter, js_name = fieldRatio)]
+    pub fn field_ratio(&self) -> Vec<f64> {
+        self.0.field_ratio.clone()
+    }
+    /// Its p-values.
+    #[wasm_bindgen(getter, js_name = fieldP)]
+    pub fn field_p(&self) -> Vec<f64> {
+        self.0.field_p.clone()
+    }
+    /// Its corrected p-values.
+    #[wasm_bindgen(getter, js_name = fieldPAdj)]
+    pub fn field_p_adj(&self) -> Vec<f64> {
+        self.0.field_p_adj.clone()
     }
     /// 1 for a place cell, 0 otherwise.
     #[wasm_bindgen(getter, js_name = isPlace)]
