@@ -3836,14 +3836,13 @@ Deno.test(
           : new Response(null, { status: 204 }),
       );
       await refused.store.deleteMany(['shares/x/a', 'shares/x/b']);
-      assertEquals(
-        refused.seen.map((r) => [r.method, new URL(r.url).pathname]),
-        [
-          ['POST', '/shares-bucket'],
-          ['DELETE', '/shares-bucket/shares/x/a'],
-          ['DELETE', '/shares-bucket/shares/x/b'],
-        ],
-      );
+      const calls = refused.seen.map((r) => `${r.method} ${new URL(r.url).pathname}`);
+      // The key-by-key deletes run concurrently, so only the bulk request's place is fixed.
+      assertEquals(calls[0], 'POST /shares-bucket');
+      assertEquals(calls.slice(1).sort(), [
+        'DELETE /shares-bucket/shares/x/a',
+        'DELETE /shares-bucket/shares/x/b',
+      ]);
       // 200 with a key it could not delete, and that key keeps failing: the error surfaces.
       const partly = fakeR2((req) =>
         req.method === 'POST'
