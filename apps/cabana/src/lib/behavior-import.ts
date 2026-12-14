@@ -1,5 +1,5 @@
 /**
- * Importing a session's behaviour files into a `calab-behavior` artifact and writing it into the
+ * Importing a session's behavior files into a `calab-behavior` artifact and writing it into the
  * project: the candidate files below the session's folder, the choices the files leave open, and
  * the write (artifact, run file, project file with the files registered, index).
  *
@@ -38,7 +38,7 @@ import {
   type BehaviorImportChoices,
 } from './behavior-run.ts';
 
-/** A file below the session's folder that might hold behaviour. */
+/** A file below the session's folder that might hold behavior. */
 export interface Candidate extends BehaviorFileInput {
   /** The reader its header selects, or null when none does. */
   format: BehaviorFormat | null;
@@ -49,7 +49,7 @@ export interface Candidate extends BehaviorFileInput {
 /** Candidates are text tables; larger files are not read. */
 const MAX_CANDIDATE_BYTES = 64 * 1024 * 1024;
 
-/** The CSV and text files below a session's folder, each read, hashed and recognised by its header. */
+/** The CSV and text files below a session's folder, each read, hashed and recognized by its header. */
 export async function findCandidates(folder: ProjectFolder, session: string): Promise<Candidate[]> {
   const found = await listDataFiles(folder, session, (n) => /\.(csv|tsv|txt)$/i.test(n));
   const out: Candidate[] = [];
@@ -74,7 +74,7 @@ export interface OpenQuestions {
   positionUnits: boolean;
   /** Epochs or markers are chosen: ask the clock they were scored on. */
   eventClock: boolean;
-  /** Paths of the time-stamp files when several are chosen: ask which is the behaviour camera's. */
+  /** Paths of the time-stamp files when several are chosen: ask which is the behavior camera's. */
   cameraTimestamps: string[] | null;
 }
 
@@ -101,7 +101,7 @@ export function unanswered(q: OpenQuestions, a: Answers): string[] {
   if (q.eventClock && !a.event_clock)
     out.push('Say which clock the epochs and markers were scored on.');
   if (q.cameraTimestamps && !a.camera_timestamps)
-    out.push('Say which time-stamp file is the behaviour camera’s.');
+    out.push('Say which time-stamp file is the behavior camera’s.');
   return out;
 }
 

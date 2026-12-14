@@ -34,14 +34,16 @@ export function headline(r: HeadlineRecord): string {
       return `${r.place_cells ?? 0} of ${plural(r.cells, 'cell')} are place cells.`;
     case 'auroc': {
       const k = r.comparisons?.length ?? 0;
-      return `${r.selective_cells ?? 0} of ${plural(r.cells, 'cell')} differ between states in at least one of ${plural(k, 'comparison')}.`;
+      return `${r.selective_cells ?? 0} of ${plural(r.cells, 'cell')} differ between behaviors in at least one of ${plural(k, 'comparison')}.`;
     }
     case 'peth': {
       const e = r.events;
-      const what = e ? `${e.value ?? e.set} (${SOURCE_TEXT[e.source] ?? e.source})` : 'the events';
+      const what = e
+        ? `${e.value ?? e.set} (${SOURCE_TEXT[e.source] ?? e.source})`
+        : 'the time markers';
       if (r.enough_events === false)
-        return `Too few events of ${what} were kept to test: no p-values.`;
-      return `${r.responsive_cells ?? 0} of ${plural(r.cells, 'cell')} respond to ${what}, over ${plural(r.n_events ?? 0, 'event')}.`;
+        return `Too few time markers of ${what} were kept to test: no p-values.`;
+      return `${r.responsive_cells ?? 0} of ${plural(r.cells, 'cell')} respond to ${what}, over ${plural(r.n_events ?? 0, 'time marker')}.`;
     }
     default:
       return '';

@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js';
+import { correctionText, shiftRows, signalText } from '../lib/run-file.ts';
 import { For, Show, createEffect, createMemo, createSignal } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile, SegmentedControl } from '@calab/ui';
@@ -41,7 +42,7 @@ const fmt = (v: number, d = 3): string => (Number.isFinite(v) ? v.toFixed(d) : '
 export const EventChooser: Component = () => (
   <div class="peth-events" data-testid="peth-events">
     <SegmentedControl
-      aria-label="Event source"
+      aria-label="Time-marker source"
       size="sm"
       value={eventSource()}
       onChange={chooseEventSource}
@@ -49,7 +50,7 @@ export const EventChooser: Component = () => (
     />
     <Show
       when={eventSets().length > 0}
-      fallback={<p data-testid="peth-no-sets">The behaviour has no set of this kind.</p>}
+      fallback={<p data-testid="peth-no-sets">The behavior has no set of this kind.</p>}
     >
       <label>
         Set{' '}
@@ -119,13 +120,16 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
   return (
     <div class="peth-overview" data-testid="peth-overview">
       <div class="place-overview__tiles" data-testid="peth-event-counts">
-        <MetricTile title="Events given" value={String(counts().given)} />
-        <MetricTile title="Events analysed" value={String(counts().kept)} />
+        <MetricTile title="Time markers given" value={String(counts().given)} />
+        <MetricTile title="Time markers analyzed" value={String(counts().kept)} />
         <MetricTile title="Dropped: outside the recording" value={String(counts().outside)} />
         <MetricTile title="Dropped: window past an edge" value={String(counts().edge)} />
         <MetricTile title="Dropped: overlapping" value={String(counts().overlap)} />
         <Show when={counts().short > 0}>
           <MetricTile title="Epochs too short" value={String(counts().short)} />
+        </Show>
+        <Show when={counts().close > 0}>
+          <MetricTile title="Epochs too close" value={String(counts().close)} />
         </Show>
         <MetricTile
           title="Responsive cells"
@@ -136,7 +140,7 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
         when={r().enoughEvents}
         fallback={
           <p data-testid="peth-too-few">
-            Too few events were kept to test (peth.min_events): no p-values.
+            Too few time markers were kept to test (peth.min_events): no p-values.
           </p>
         }
       >
@@ -153,7 +157,7 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
             ]}
           />
           <label>
-            Colour range ±{' '}
+            Color range ±{' '}
             <input
               type="number"
               min="0"
@@ -165,14 +169,14 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
                 if (v > 0) setLimit(v);
               }}
             />{' '}
-            (activity units, fixed)
+            (neural signal units, fixed)
           </label>
         </div>
         <div class="peth-heatmap" data-testid="peth-heatmap">
           <canvas
             ref={canvas}
             role="img"
-            aria-label="Baseline-subtracted response of every cell around the event, one row per cell"
+            aria-label="Baseline-subtracted response of every cell around the time marker, one row per cell"
             style={{
               width: '100%',
               height: `${Math.max(60, order().length * HEAT_ROW)}px`,
@@ -184,11 +188,11 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
               if (order()[row] !== undefined) setPethCell(order()[row]);
             }}
           />
-          <div class="peth-heatmap__zero" style={{ left: `${zeroX()}%` }} title="event" />
+          <div class="peth-heatmap__zero" style={{ left: `${zeroX()}%` }} title="time marker" />
         </div>
         <div class="peth-heatmap__axis">
           <span>{r().binTimesS[0].toFixed(1)} s</span>
-          <span>event</span>
+          <span>marker</span>
           <span>
             {(r().binTimesS[r().nBins - 1] + (r().binTimesS[1] - r().binTimesS[0])).toFixed(1)} s
           </span>
@@ -196,14 +200,14 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
         <HowToRead>
           One row per cell, sorted by{' '}
           {sort() === 'response'
-            ? 'tested response, strongest excitation first'
+            ? 'studentized response, strongest excitation first'
             : sort() === 'latency'
               ? 'latency'
               : 'cell id'}
           ; columns are bins from {r().binTimesS[0].toFixed(1)} s to{' '}
           {(r().binTimesS[r().nBins - 1] + (r().binTimesS[1] - r().binTimesS[0])).toFixed(1)} s
-          around the event (the event is the line); orange above and purple below baseline, range
-          fixed at ±{lim().toPrecision(3)}. Click a row to inspect that cell.
+          around the time marker (the line); orange above and purple below baseline, range fixed at
+          ±{lim().toPrecision(3)}. Click a row to inspect that cell.
         </HowToRead>
       </Show>
     </div>
@@ -224,7 +228,7 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
     if (cell === null || l.state !== 'ready' || !l.activity) return null;
     return l.activity.values.subarray(cell * l.activity.frames, (cell + 1) * l.activity.frames);
   };
-  /** The top of the trial raster's one colour range: the session's highest finite activity over every cell. */
+  /** The top of the trial raster's one color range: the session's highest finite activity over every cell. */
   const sessionTop = createMemo(() => {
     const l = load();
     if (l.state !== 'ready' || !l.activity) return 1;
@@ -380,7 +384,7 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
                 )}
               </For>
               <text x={W / 2} y={H - 8} text-anchor="middle" class="axis-label">
-                time from the event, s ({x0().toFixed(1)} to {x1().toFixed(1)})
+                time from the marker, s ({x0().toFixed(1)} to {x1().toFixed(1)})
               </text>
               <text
                 x={12}
@@ -389,25 +393,25 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
                 transform={`rotate(-90 12 ${H / 2})`}
                 text-anchor="middle"
               >
-                activity change, {g().a.toPrecision(2)} to {g().z.toPrecision(2)}
+                neural signal change, {g().a.toPrecision(2)} to {g().z.toPrecision(2)}
               </text>
             </svg>
           )}
         </Show>
         <p class="place-overview__legend">
-          Line: mean change from the baseline window; shaded: standard error over events. Dashed:
-          the 1 - alpha pointwise band of the shifted (null) curves. Grey area: the simultaneous
-          threshold, the curve counts as responding only after it leaves this area for the hold time
-          (orange line: latency).
+          Line: mean change from the baseline window; shaded: standard error over time markers.
+          Dashed: the 1 - alpha pointwise band of the shifted (null) curves. Gray area: the
+          simultaneous threshold, the curve counts as responding only after it leaves this area for
+          the hold time (orange line: latency).
         </p>
         <table class="place-inspector__table" data-testid="peth-cell-table">
           <tbody>
             <tr>
-              <th>Response (activity units)</th>
+              <th>Response (neural signal units)</th>
               <td>{fmt(r().response[c() as number], 4)}</td>
             </tr>
             <tr>
-              <th>Tested response (response / standard error)</th>
+              <th>Response / standard error</th>
               <td>{fmt(r().responseT[c() as number])}</td>
             </tr>
             <tr>
@@ -441,7 +445,7 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
               ref={canvas}
               data-testid="peth-trials"
               role="img"
-              aria-label="Raw activity of this cell around each event, one row per event"
+              aria-label="Raw neural signal of this cell around each time marker, one row per time marker"
               style={{
                 width: '100%',
                 height: `${Math.max(40, r().eventFrames.length * 5)}px`,
@@ -449,9 +453,10 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
               }}
             />
             <figcaption>
-              One row per analysed event (in time order), the cell's raw activity per bin from 0 to
-              the session's highest activity over all cells ({sessionTop().toPrecision(3)}), the
-              same range for every cell; red cells lie outside the recording.
+              One row per analyzed time marker (in time order), the cell's raw neural signal per bin
+              from 0 to the session's highest neural signal over all cells (
+              {sessionTop().toPrecision(3)}), the same range for every cell; red cells lie outside
+              the recording.
             </figcaption>
           </figure>
         </Show>
@@ -464,8 +469,8 @@ export const PethDetails: Component<{ run: PethRunView }> = (props) => {
   const rec = () => props.run.record;
   const prm = () =>
     props.run.params as {
-      null: { min_shift_s: number };
       peth: {
+        correction: string;
         pre_s: number;
         post_s: number;
         baseline_start_s: number;
@@ -483,23 +488,24 @@ export const PethDetails: Component<{ run: PethRunView }> = (props) => {
     ['Shuffles', String(rec().n_shuffles)],
     ['Null plan hash', rec().plan_hash],
     ['Analysis id', String(rec().analysis_id)],
-    ['Smallest shift', `${prm().null.min_shift_s} s (${rec().min_shift_frames} frames)`],
+    ...shiftRows(rec(), `${rec().min_shift_frames} frames`),
+    ['Correction', correctionText(prm().peth.correction)],
     [
-      'Events',
+      'Time markers',
       `${ev().source.replace('_', ' ')} of ${ev().set}${ev().value === null ? '' : `: ${ev().value}`}`,
     ],
     ['Window', `${-w().pre_s} to ${w().post_s} s`],
     ['Baseline window', `${w().baseline_start_s} to ${w().baseline_end_s} s`],
     ['Response window', `${w().response_start_s} to ${w().response_end_s} s`],
     ['Bin', `${w().bin_s} s`],
-    ['Events given', String(rec().n_events_given)],
-    ['Events analysed', String(rec().n_events)],
+    ['Time markers given', String(rec().n_events_given)],
+    ['Time markers analyzed', String(rec().n_events)],
     ['Dropped: outside, edge, overlap', `${rec().n_outside}, ${rec().n_edge}, ${rec().n_overlap}`],
     [
       'Strict period',
       rec().period_s === null ? 'none' : `${(rec().period_s as number).toFixed(2)} s`,
     ],
-    ['Activity', rec().activity_source],
+    ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Responsive cells', String(rec().responsive_cells)],
     ['Run', props.run.savedAs ?? 'not saved into the project'],

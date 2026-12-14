@@ -34,6 +34,9 @@ const CITATION_URL = `${REPO_URL}/blob/main/CITATION.cff`;
 const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
 const MINISCOPE_URL = 'https://github.com/miniscope';
 
+/** Files in `scripts/landing-assets/` that the page links to; combine-dist copies them beside it. */
+export const LANDING_ASSETS = ['miniscope-logo.png'];
+
 const STATUS_LABEL = { stable: 'Stable', beta: 'Beta', 'coming-soon': 'Coming soon' };
 
 /** Section heading of each stage of analysis, by `calab.pipeline.step`. */
@@ -302,27 +305,42 @@ ${designTokens()}
     }
     .intro__sub { margin-top: var(--space-sm); color: var(--text-secondary); max-width: 72ch; }
     .intro__sub code { white-space: nowrap; }
+    /* The intro text, and the Miniscope logo centred over the Data sharing column */
+    .intro { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-xl); align-items: center; }
+    .intro__logo { justify-self: center; display: block; }
+    .intro__logo img { display: block; width: 240px; height: auto; }
 
-    /* Stages on the left, the Data sharing panel beside them, centred */
+    /* Stages on the left, the Data sharing panel beside them */
     .layout {
-      display: grid; grid-template-columns: minmax(0, 1fr) 300px;
-      gap: var(--space-xl); align-items: stretch;
+      display: grid; grid-template-columns: minmax(0, 1fr) 340px;
+      gap: var(--space-xl); align-items: start;
     }
     .layout > :only-child { grid-column: 1 / -1; }
     /* An earthy green, set apart from the blue of the analysis apps */
     .share {
       --share-bg: #eef2e6; --share-border: #c3cfae; --share-ink: #3d5229;
       background: var(--share-bg); border: 1px solid var(--share-border);
-      border-radius: var(--radius-lg); padding: var(--space-lg);
+      border-radius: var(--radius-lg); padding: var(--space-md) var(--space-lg);
       font-size: 0.95rem; color: var(--text-secondary);
     }
-    /* The panel spans every stage, its content centred in that height */
-    .share { display: flex; flex-direction: column; justify-content: center; }
+    /*
+     * Its top lines up with the first stage's cards (below the stage title), and it is as
+     * tall as a collapsed app card. While the page scrolls it stays in view, centred in the
+     * window, but never lower than where it starts, so a tall window does not push it down
+     * out of line with the cards. --card-h and --card-start (the first card's top, from the
+     * top of the page) are set by the script at the end of the page.
+     */
+    .share {
+      display: flex; flex-direction: column; justify-content: center;
+      margin-top: calc(1.75rem + var(--space-md)); min-height: var(--card-h, auto);
+      position: sticky;
+      top: max(var(--space-lg), min(calc(50vh - var(--card-h, 0px) / 2), var(--card-start, 100vh)));
+    }
     .share__inner {
       display: flex; flex-direction: column; align-items: center; text-align: center;
       gap: var(--space-sm);
     }
-    .share__picture { width: 100%; height: auto; margin-bottom: var(--space-xs); }
+    .share__picture { width: 100%; max-width: 180px; height: auto; margin-bottom: var(--space-xs); }
     .share__icon {
       width: 56px; height: 56px; margin-bottom: var(--space-xs);
       fill: none; stroke: var(--share-ink); stroke-width: 2.2;
@@ -390,9 +408,9 @@ ${designTokens()}
       padding: 0 7px; border: 1px solid var(--border-default); border-radius: var(--radius-sm);
       color: var(--text-secondary);
     }
-    /* Two lines reserved, so collapsed cards in a row line up */
-    .card__desc { color: var(--text-secondary); font-size: 0.95rem; min-height: 3em; }
-    .card__io { font-size: 0.85rem; color: var(--text-secondary); }
+    /* Three lines reserved for each, so every collapsed card on the page is the same height */
+    .card__desc { color: var(--text-secondary); font-size: 0.95rem; min-height: 4.5em; }
+    .card__io { font-size: 0.85rem; color: var(--text-secondary); min-height: 4.5em; }
     .card__io [aria-hidden] { color: var(--text-tertiary); }
     .card__foot {
       display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm);
@@ -463,6 +481,9 @@ ${designTokens()}
     @media (max-width: 820px) {
       .intro { padding-top: var(--space-lg); }
       .layout { grid-template-columns: minmax(0, 1fr); }
+      .intro { grid-template-columns: minmax(0, 1fr); }
+      .intro__logo { display: none; }
+      .share { position: static; margin-top: 0; min-height: 0; }
       .lede { font-size: 1.3rem; }
     }
     @media (max-width: 560px) {
@@ -546,8 +567,11 @@ ${designTokens()}
   </header>
   <main class="page">
     <div class="intro">
+      <div class="intro__text">
       <p class="lede">Calcium imaging analysis in the browser, from raw Miniscope video to cell traces and spikes.</p>
       <p class="intro__sub">Nothing to install, and your recordings never leave your computer: every app runs locally on a Rust solver compiled to WebAssembly. In scripts, the <a href="${DOCS_URL}">Python package</a> runs the same solver: <code>pip install calab</code>. Built by the Aharoni Lab at UCLA as part of the <a href="${MINISCOPE_URL}">Miniscope project</a>.</p>
+      </div>
+      <a class="intro__logo" href="${MINISCOPE_URL}"><img src="miniscope-logo.png" alt="Miniscope" width="480" height="245" /></a>
     </div>
     <div class="layout">
       <div id="apps" class="stages">
@@ -600,6 +624,28 @@ ${renderStages(released)}
         panel.hidden = !open;
       });
     }
+    // --card-h and --card-start on the page: the height of the first app card without its
+    // open details, and its top from the top of the page, which the Data sharing panel takes
+    // as its height and its highest sticky offset. Runs after the Details buttons show.
+    (() => {
+      const card = document.querySelector('.card');
+      const layout = document.querySelector('.layout');
+      if (!card || !layout || !document.querySelector('.share')) return;
+      const main = card.querySelector('.card__main');
+      const foot = card.querySelector('.card__foot');
+      const border = card.offsetHeight - card.clientHeight;
+      const h = (el) => el.getBoundingClientRect().height;
+      const set = () => {
+        layout.style.setProperty('--card-h', \`\${h(main) + h(foot) + border}px\`);
+        layout.style.setProperty('--card-start', \`\${card.getBoundingClientRect().top + window.scrollY}px\`);
+      };
+      const watch = new ResizeObserver(set);
+      watch.observe(main);
+      watch.observe(foot);
+      watch.observe(document.querySelector('.intro') ?? main);
+      window.addEventListener('resize', set);
+      set();
+    })();
   </script>
   ${authEnabled ? authLoader(authScript, { supabaseUrl, supabaseAnonKey }) : ''}
 </body>
