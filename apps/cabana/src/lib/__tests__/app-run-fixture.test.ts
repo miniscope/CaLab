@@ -25,6 +25,17 @@ import { exampleAnimalFiles, SESSION_A } from '../examples/example-project.ts';
 import { exampleOpened } from './example-folder.ts';
 import { preparedSession, run, sessionInputs } from './place-session.ts';
 
+/** PETH windows and event rules these tests were written for, kept fixed when the defaults change. */
+const PETH_WINDOWS = {
+  pre_s: 3,
+  post_s: 3,
+  baseline_start_s: -2,
+  baseline_end_s: 0,
+  response_end_s: 2,
+  min_events: 5,
+  min_epoch_s: 0,
+};
+
 const root = resolve(import.meta.dirname, '../../../../../');
 const wasm = resolve(root, 'crates/cabana/pkg/calab_cabana_bg.wasm');
 const OUT = resolve(root, 'python/tests/fixtures/ts/cabana-app');
@@ -44,13 +55,13 @@ function analysisPart(text: string): unknown {
     config: { resolved: Record<string, Record<string, unknown>> };
   };
   const p = doc.config.resolved;
-  const inference = p.inference as { alpha: number; correction: string };
+  const inference = p.inference as { alpha: number };
   return {
     record: doc.record,
     params: {
       null: p.null,
       preprocess: p.preprocess,
-      inference: { alpha: inference.alpha, correction: inference.correction },
+      inference: { alpha: inference.alpha },
       [doc.record.analysis]: p[doc.record.analysis],
     },
   };
@@ -86,6 +97,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
     framesMoving: i.pre.info.n_moving,
     fsHz: a.fs,
     links: base.links,
+    files: [],
   };
   const out = new Map<string, Uint8Array>();
   const enc = (t: string) => new TextEncoder().encode(t);
@@ -148,10 +160,14 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         plan_hash: auroc.comparisons[0].planHash,
         n_shuffles: i.params.null.n_shuffles,
         min_shift_samples: auroc.minShiftSamples,
+        min_shift_s: auroc.minShiftS,
+        min_shift_note: auroc.minShiftNote,
+        speed_match: auroc.speedMatch,
+        bout_shuffle: auroc.boutShuffle,
         frames_per_bin: auroc.framesPerBin,
         n_samples: auroc.nSamples,
         n_mixed_dropped: auroc.nMixedDropped,
-        activity_source: activitySourceOf(a.kind),
+        activity_source: activitySourceOf(a),
         cells: inputs.cells,
         frames: inputs.frames,
         states,
@@ -169,7 +185,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
   );
 
   // PETH: onsets of the center epochs, a 3 s window so it fits the 10 s smallest shift.
-  const pethParams = { ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3 } };
+  const pethParams = { ...i.params, peth: { ...i.params.peth, ...PETH_WINDOWS } };
   const events = { source: 'epoch_onsets' as const, set: 'zone_annotations', value: 'center' };
   const peth = handle({
     type: 'peth',
@@ -197,7 +213,9 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         n_shuffles: i.params.null.n_shuffles,
         fs_hz: peth.fsHz,
         min_shift_frames: peth.minShiftFrames,
-        activity_source: activitySourceOf(a.kind),
+        min_shift_s: peth.minShiftS,
+        min_shift_note: peth.minShiftNote,
+        activity_source: activitySourceOf(a),
         cells: inputs.cells,
         frames: inputs.frames,
         events,

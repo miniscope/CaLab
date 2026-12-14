@@ -142,5 +142,5 @@ def test_refusals_are_value_errors() -> None:
     act = np.arange(4.0)
     with pytest.raises(ValueError, match="speed"):
         cabana.auroc(act, 10.0, s, params={"auroc": {"speed_strata": True}})
-    with pytest.raises(ValueError, match="no state"):
+    with pytest.raises(ValueError, match="no behavior is named"):
         cabana.auroc(act, 10.0, s, params={"auroc": {"pairs": [["a", "z"]]}})

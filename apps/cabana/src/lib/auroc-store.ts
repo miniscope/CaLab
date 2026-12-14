@@ -16,8 +16,8 @@ import {
   type RunViewBase,
 } from './run-slot.ts';
 import { params, setParam } from './settings-store.ts';
-import { load, prepared, session } from './project-store.ts';
-import { activitySourceOf, inputLinks, sessionSeconds } from './run-file.ts';
+import { load, prepared, session, sourceFiles } from './project-store.ts';
+import { activitySourceOf, inputLinks, sessionSeconds, withShiftFields } from './run-file.ts';
 import {
   epochSets,
   labelColumns,
@@ -32,6 +32,8 @@ import {
   type AurocComparisonRecord,
   type AurocRecordFields,
   type AurocResults,
+  type BoutShuffle,
+  type SpeedMatch,
 } from './auroc-results.ts';
 import { CALCIUM_BANDS_NOTE, aurocWarnings, shortSessionWarning } from './run-warnings.ts';
 
@@ -39,6 +41,11 @@ import { CALCIUM_BANDS_NOTE, aurocWarnings, shortSessionWarning } from './run-wa
 export interface AurocRecord extends AurocRecordFields {
   analysis: 'auroc';
   seed: number;
+  min_shift_s: number;
+  min_shift_note: string;
+  /** The speed-matched null's summary; null under the circular shift. */
+  speed_match: SpeedMatch | null;
+  bout_shuffle: BoutShuffle | null;
   plan_hash: string;
   n_shuffles: number;
   activity_source: string;
@@ -74,7 +81,7 @@ export interface StateOption {
   set: SourceSet;
 }
 
-/** Every source of states of the prepared behaviour. */
+/** Every source of states of the prepared behavior. */
 export const stateOptions = createMemo<StateOption[]>(() => {
   const p = prepared();
   if (!p) return [];
@@ -161,11 +168,12 @@ export const aurocBlock = createMemo<string | null>(() => {
   if (slot.state().state === 'running') return 'A run is going.';
   const l = load();
   if (l.state !== 'ready') return 'The session is still being read.';
-  if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
-  if (!l.behavior) return l.behaviorError ?? 'The session has no behaviour: import it first.';
-  if (!prepared()) return 'The behaviour is being prepared on the neural frames.';
-  if (!stateOption()) return 'The behaviour has no epoch set or label column to take states from.';
-  if (chosenValues().length < 2) return 'Choose at least two states.';
+  if (!l.activity) return l.activityError ?? 'The session has no neural data.';
+  if (!l.behavior) return l.behaviorError ?? 'The session has no behavior: import it first.';
+  if (!prepared()) return 'The behavior is being prepared on the neural frames.';
+  if (!stateOption())
+    return 'The behavior has no epoch set or label column to take behaviors from.';
+  if (chosenValues().length < 2) return 'Choose at least two behaviors.';
   return null;
 });
 
@@ -181,7 +189,7 @@ export const aurocLiveWarnings = createMemo<string[]>(() => {
     a.speed_strata &&
     a.time_bin_s === 0 &&
     l.state === 'ready' &&
-    l.activity?.kind !== 'CaDecon activity'
+    l.activity?.kind !== 'CaDecon deconvolved events'
   )
     out.push(CALCIUM_BANDS_NOTE);
   return out;
@@ -218,11 +226,12 @@ export async function startAurocRun(opts: RunOptions = {}): Promise<void> {
     const inputs: RunInputs = {
       session: s.session,
       stream: s.stream,
-      activitySource: activitySourceOf(a.kind),
+      activitySource: activitySourceOf(a),
       cells: a.cellIds.length,
       frames: a.frames,
       fsHz: a.fs,
       links: inputLinks(s),
+      files: [...(sourceFiles().get(s.session) ?? [])],
     };
     let selective = 0;
     for (let i = 0; i < aurocCellCount(results); i++)
@@ -239,6 +248,10 @@ export async function startAurocRun(opts: RunOptions = {}): Promise<void> {
         plan_hash: results.comparisons[0]?.planHash ?? '0',
         n_shuffles: prm.null.n_shuffles,
         min_shift_samples: results.minShiftSamples,
+        min_shift_s: results.minShiftS,
+        min_shift_note: results.minShiftNote,
+        speed_match: results.speedMatch,
+        bout_shuffle: results.boutShuffle,
         frames_per_bin: results.framesPerBin,
         n_samples: results.nSamples,
         n_mixed_dropped: results.nMixedDropped,
@@ -277,7 +290,10 @@ export async function openSavedAurocRun(runId: string): Promise<void> {
   try {
     const read = await slot.readSaved(runId);
     if (!read) return;
-    const record = read.run.record as unknown as AurocRecord;
+    const record = withShiftFields(
+      read.run.record as unknown as AurocRecord,
+      read.run.config.resolved,
+    );
     const { results, cellIds } = readAurocNpz(read.results, record);
     slot.setRun({
       results,
@@ -292,6 +308,7 @@ export async function openSavedAurocRun(runId: string): Promise<void> {
         frames: record.frames,
         fsHz: 0,
         links: read.run.links,
+        files: [],
       },
       started: read.run.run.created,
       savedAs: runId,

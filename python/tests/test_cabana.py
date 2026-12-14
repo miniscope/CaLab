@@ -106,16 +106,16 @@ QUICK = {
 def test_project_session_run_is_repeatable_and_finds_planted_cells(tmp_path):
     project, sim = simulated_project(tmp_path)
     s = cabana.load_session(project, ".")
-    assert s.activity_source == "cala:traces"
+    assert s.activity_source == "cadecon"
     assert s.cell_ids.tolist() == list(range(100, 100 + sim.n_cells))
-    assert set(s.links) == {"traces", "behavior"}
+    assert set(s.links) == {"traces", "activity", "behavior"}
     a = cabana.analyze_session(s, QUICK)
     b = cabana.analyze_session(cabana.load_session(tmp_path, "."), QUICK)
     for name in ("information_p", "stability_p", "information_p_adj", "is_place"):
         assert bits(getattr(a.place, name)) == bits(getattr(b.place, name)), name
     assert a.place.plan_hash == b.place.plan_hash
     assert a.record["seed"] == 3 and a.record["place_cells"] == int(a.place.is_place.sum())
-    assert a.record["cells"] == 12 and a.record["negative_samples_clipped"] == 0
+    assert a.record["cells"] == 12
     # the planted cells are the last six: the analysis sees most of them and few of the others
     called = a.place.is_place.astype(bool)
     assert called[6:].sum() >= 3
@@ -137,7 +137,7 @@ def test_results_are_written_as_a_run(tmp_path):
         assert bits(z["information_p"]) == bits(run.place.information_p)
     doc = json.loads((folder / "calab-run.json").read_text())
     assert doc["record"]["plan_hash"] == str(run.place.plan_hash)
-    assert {x["role"] for x in doc["links"]} == {"traces", "behavior"}
+    assert {x["role"] for x in doc["links"]} == {"traces", "activity", "behavior"}
 
 
 def test_cli_place(tmp_path, capsys, monkeypatch):
@@ -154,6 +154,17 @@ def test_cli_place(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr("sys.argv", ["calab", "cabana", "place", str(tmp_path), ".", "--no-write"])
     main()
     assert len(Project.open(tmp_path).results("cabana")) == 1
+
+
+def test_place_cells_need_events(tmp_path):
+    project, sim = simulated_project(tmp_path, cadecon=False)
+    s = cabana.load_session(project, ".")
+    assert s.activity_source == "cala:traces"
+    with pytest.raises(ValueError, match="need deconvolved events"):
+        cabana.analyze_session(s, QUICK)
+    act = sim.activity.reshape(sim.n_cells, -1) - 0.5
+    with pytest.raises(ValueError, match="negative"):
+        cabana.place_cells(act, sim.fs_hz, sim.x_cm, sim.y_cm, sim.moving, (0, 60, 0, 60), QUICK)
 
 
 def test_session_needs_its_inputs(tmp_path):

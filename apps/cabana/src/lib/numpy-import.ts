@@ -1,7 +1,7 @@
 /**
- * Behaviour from NumPy arrays: `.npy` and `.npz` files read with `@calab/io`, arrays the user maps
+ * Behavior from NumPy arrays: `.npy` and `.npz` files read with `@calab/io`, arrays the user maps
  * to roles (position x/y or N x 2, times or a sample rate, per-frame labels, epoch starts and
- * stops, marker times), checked for matching lengths and normalised into the same `calab-behavior`
+ * stops, marker times), checked for matching lengths and normalized into the same `calab-behavior`
  * artifact the CSV importers make. Pure apart from reading the files; no role or unit is guessed.
  */
 import { parseNpy, parseNpz, sha256Hex } from '@calab/io';
@@ -213,7 +213,7 @@ function values(a: NumpyArray): number[] {
 }
 
 /**
- * Normalise mapped arrays into a `calab-behavior` artifact for `session`. `units` and `clock` are
+ * Normalize mapped arrays into a `calab-behavior` artifact for `session`. `units` and `clock` are
  * the user's answers: the clock applies to the position and to every epoch and marker set. Throws
  * {@link BehaviorImportError} with the first problem when the mapping does not fit the arrays.
  */
