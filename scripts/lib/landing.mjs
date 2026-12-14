@@ -9,11 +9,14 @@
  *
  * Everything about an app comes from its `calab` block (discoverApps() in
  * scripts/lib/apps.mjs); nothing here names an app. Released apps (stable,
- * beta) get a card: screenshot, description, and a Details disclosure with
- * longDescription and features. Coming-soon apps get an unlinked row under
- * "In development". Apps that set `calab.pipeline` appear in the "How the apps
- * fit together" panel. The grid fills by width, so it takes more apps without
- * layout changes.
+ * beta) get a card: screenshot, description, `input → output`, and a Details
+ * disclosure with longDescription and features. Cards sit in one numbered
+ * section per stage of analysis (`calab.pipeline.step`, headings in STAGES);
+ * apps with no step, or a step STAGES does not name, share a last section.
+ * Apps with `calab.aside` go in the Data sharing panel to the right of the
+ * stages instead (below them on narrow screens).
+ * Coming-soon apps get an unlinked row under "In development". Each section's
+ * grid fills by width, so it takes more apps without layout changes.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -28,6 +31,17 @@ const LICENSE_URL = `${REPO_URL}/blob/main/LICENSE`;
 const MINISCOPE_URL = 'https://github.com/miniscope';
 
 const STATUS_LABEL = { stable: 'Stable', beta: 'Beta', 'coming-soon': 'Coming soon' };
+
+/** Section heading of each stage of analysis, by `calab.pipeline.step`. */
+const STAGES = new Map([
+  [1, 'Find cells in one-photon calcium imaging'],
+  [2, 'Find the underlying neural activity in cells'],
+  [3, 'Combine neural activity with behaviour'],
+]);
+/** Heading of the side panel for `calab.aside` apps. */
+const ASIDE_TITLE = 'Data sharing';
+/** Heading of the section for apps outside every stage. */
+const OTHER_STAGE = 'More apps';
 
 /** Escape a string for safe embedding in HTML content/attributes. */
 export function escapeHtml(str) {
@@ -61,6 +75,12 @@ function renderCard(app) {
   const about = app.longDescription
     ? `\n            <p>${escapeHtml(app.longDescription)}</p>`
     : '';
+  const approach = app.pipeline?.approach
+    ? `\n                  <span class="chip">${escapeHtml(app.pipeline.approach)}</span>`
+    : '';
+  const io = app.pipeline
+    ? `\n                <p class="card__io">${escapeHtml(app.pipeline.input)} <span aria-hidden="true">&rarr;</span><span class="sr-only">in,</span> ${escapeHtml(app.pipeline.output)}<span class="sr-only"> out</span></p>`
+    : '';
   const features = app.features.length
     ? `\n            <ul>\n${app.features.map((f) => `              <li>${escapeHtml(f)}</li>`).join('\n')}\n            </ul>`
     : '';
@@ -84,10 +104,10 @@ function renderCard(app) {
               <div class="card__thumb">${thumb}</div>
               <div class="card__body">
                 <div class="card__title">
-                  <h2>${name}</h2>
+                  <h3>${name}</h3>${approach}
                   ${badge(app.status)}
                 </div>
-                <p class="card__desc">${escapeHtml(app.description)}</p>
+                <p class="card__desc">${escapeHtml(app.description)}</p>${io}
               </div>
             </a>
             <div class="card__foot">
@@ -105,40 +125,62 @@ function renderUpcoming(app) {
 }
 
 /**
- * Released apps with a `calab.pipeline`, grouped into stages of use by
- * `pipeline.step` (a coarse stage number, lower is earlier). Apps sharing a
- * step are alternatives and share one bracketed row; within a stage, and for
- * apps without a step (each its own stage, last), landing order holds.
+ * Released apps in one section per stage: STAGES order, then a last section
+ * for the rest. Within a section, landing order holds. Stage numbers count
+ * the sections shown, so a stage with no released app leaves no gap.
  */
-function renderWorkflow(released) {
-  const stages = new Map();
-  for (const app of released.filter((a) => a.pipeline)) {
-    const key = app.pipeline.step ?? `solo:${app.id}`;
-    if (!stages.has(key)) stages.set(key, []);
-    stages.get(key).push(app);
+function renderStages(released) {
+  const groups = new Map([...STAGES.keys()].map((step) => [step, []]));
+  const other = [];
+  for (const app of released) {
+    const step = app.pipeline?.step;
+    (groups.has(step) ? groups.get(step) : other).push(app);
   }
-  const rank = (key) => (typeof key === 'number' ? key : Infinity);
-  const line = (app) => `              <div class="flow__line">
-                <a href="${escapeHtml(app.path)}/">${escapeHtml(app.displayName)}</a>
-                <span class="flow__io">${escapeHtml(app.pipeline.input)} <span aria-hidden="true">&rarr;</span><span class="sr-only">in,</span> ${escapeHtml(app.pipeline.output)}<span class="sr-only"> out</span></span>
-              </div>`;
-  const steps = [...stages.entries()]
-    .sort(([a], [b]) => rank(a) - rank(b))
-    .map(([, group]) => {
-      const alt = group.length > 1;
-      const body = group.map(line).join('\n              <span class="flow__or">or</span>\n');
-      return `          <li class="flow__stage${alt ? ' flow__stage--alt' : ''}">
-${body}
-          </li>`;
-    });
-  if (steps.length === 0) return '';
-  return `      <section class="flow" aria-labelledby="flow-heading">
-        <h2 id="flow-heading">How the apps fit together</h2>
-        <ul>
-${steps.join('\n')}
+  const sections = [...groups.entries()]
+    .filter(([, apps]) => apps.length > 0)
+    .map(([step, apps]) => ({ title: STAGES.get(step), apps }));
+  if (other.length > 0) sections.push({ title: OTHER_STAGE, apps: other });
+  const numbered = sections.length > 1;
+  return sections
+    .map(
+      ({ title, apps }, i) => `      <section class="stage" aria-labelledby="stage-${i + 1}">
+        <h2 class="stage__title" id="stage-${i + 1}">${numbered && title !== OTHER_STAGE ? `<span class="stage__num" aria-hidden="true">${i + 1}</span>` : ''}${escapeHtml(title)}</h2>
+        <ul class="cards">
+${apps.map(renderCard).join('\n')}
         </ul>
-        <p class="flow__python">In scripts, the <a href="${DOCS_URL}">Python package</a> runs the same solver: <code>pip install calab</code></p>
-      </section>`;
+      </section>`,
+    )
+    .join('\n');
+}
+
+/** One `calab.aside` app in the Data sharing panel: its longDescription and a link. */
+function renderAsideApp(app) {
+  const href = `${escapeHtml(app.path)}/`;
+  return `        <div class="share__app">
+          <p class="share__desc">${escapeHtml(app.longDescription || app.description)}</p>
+          <a class="share__cta" href="${href}">Open ${escapeHtml(app.displayName)} <span aria-hidden="true">&rarr;</span></a>
+        </div>`;
+}
+
+function renderAside(apps) {
+  if (apps.length === 0) return '';
+  // The first app's card picture, or an upload icon when it has none.
+  const shot = apps[0].screenshotFile;
+  const picture = shot
+    ? `        <img class="share__picture" src="${escapeHtml(shot)}" alt="" decoding="async" />`
+    : `        <svg class="share__icon" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+          <path d="M14 34h-1.5a8.5 8.5 0 0 1-1-16.94A12 12 0 0 1 34.6 14.5 9.5 9.5 0 0 1 36 34h-2" />
+          <path d="M24 38V22m-6 6 6-6 6 6" />
+        </svg>`;
+  return `
+    <aside class="share" aria-labelledby="share-heading">
+      <div class="share__inner">
+${picture}
+        <p class="share__for">For every step</p>
+        <h2 id="share-heading">${ASIDE_TITLE}</h2>
+${apps.map(renderAsideApp).join('\n')}
+      </div>
+    </aside>`;
 }
 
 /**
@@ -150,7 +192,8 @@ ${steps.join('\n')}
  */
 export function renderLandingPage({ apps, version, supabaseUrl, supabaseAnonKey }) {
   const listed = apps.filter((a) => !a.hidden);
-  const released = listed.filter((a) => a.status !== 'coming-soon');
+  const released = listed.filter((a) => a.status !== 'coming-soon' && !a.aside);
+  const aside = listed.filter((a) => a.status !== 'coming-soon' && a.aside);
   const upcoming = listed.filter((a) => a.status === 'coming-soon');
   const authEnabled = !!(supabaseUrl && supabaseAnonKey);
 
@@ -239,44 +282,64 @@ ${designTokens()}
     }
     .bar nav a:hover { color: var(--accent); }
 
-    /* Intro: what CaLab is, beside how the apps chain */
-    .intro {
-      display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-      gap: var(--space-xl); align-items: start;
-      padding: var(--space-xl) 0 var(--space-lg);
-    }
+    /* Intro: what CaLab is */
+    .intro { padding: var(--space-xl) 0 var(--space-lg); }
     .lede {
       font-size: 1.5rem; line-height: 1.3; letter-spacing: -0.015em;
-      font-weight: var(--font-weight-semibold); max-width: 26ch;
+      font-weight: var(--font-weight-semibold); max-width: 40ch;
     }
-    .intro__sub { margin-top: var(--space-sm); color: var(--text-secondary); max-width: 52ch; }
+    .intro__sub { margin-top: var(--space-sm); color: var(--text-secondary); max-width: 72ch; }
+    .intro__sub code { white-space: nowrap; }
 
-    .flow {
-      background: var(--bg-primary); border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-lg); padding: var(--space-md) var(--space-lg);
-      font-size: 0.9rem;
+    /* Stages on the left, the Data sharing panel beside them, centred */
+    .layout {
+      display: grid; grid-template-columns: minmax(0, 1fr) 300px;
+      gap: var(--space-xl); align-items: stretch;
     }
-    .flow h2 { font-size: 0.95rem; font-weight: var(--font-weight-semibold); margin-bottom: var(--space-sm); }
-    .flow ul { list-style: none; display: flex; flex-direction: column; gap: 6px; }
-    .flow__stage { display: flex; flex-direction: column; gap: 2px; }
-    /* Alternatives for the same stage share a bracket */
-    .flow__stage--alt {
-      border-left: 2px solid var(--border-default);
-      padding-left: calc(var(--space-sm) + 2px); margin-left: calc(-1 * var(--space-sm) - 4px);
+    .layout > :only-child { grid-column: 1 / -1; }
+    /* An earthy green, set apart from the blue of the analysis apps */
+    .share {
+      --share-bg: #eef2e6; --share-border: #c3cfae; --share-ink: #3d5229;
+      background: var(--share-bg); border: 1px solid var(--share-border);
+      border-radius: var(--radius-lg); padding: var(--space-lg);
+      font-size: 0.95rem; color: var(--text-secondary);
     }
-    .flow__line {
-      display: grid; grid-template-columns: 5.5rem minmax(0, 1fr);
-      column-gap: var(--space-sm); align-items: baseline;
+    /* The panel spans every stage, its content centred in that height */
+    .share { display: flex; flex-direction: column; justify-content: center; }
+    .share__inner {
+      display: flex; flex-direction: column; align-items: center; text-align: center;
+      gap: var(--space-sm);
     }
-    .flow__or { font-size: 0.75rem; color: var(--text-secondary); line-height: 1; }
-    .flow li a { font-weight: var(--font-weight-semibold); text-decoration: none; }
-    .flow li a:hover { text-decoration: underline; }
-    .flow__io { color: var(--text-secondary); }
-    .flow__io [aria-hidden] { color: var(--text-tertiary); }
-    .flow code { white-space: nowrap; }
-    .flow__python {
-      margin-top: var(--space-sm); padding-top: var(--space-sm);
-      border-top: 1px solid var(--border-subtle); color: var(--text-secondary);
+    .share__picture { width: 100%; height: auto; margin-bottom: var(--space-xs); }
+    .share__icon {
+      width: 56px; height: 56px; margin-bottom: var(--space-xs);
+      fill: none; stroke: var(--share-ink); stroke-width: 2.2;
+      stroke-linecap: round; stroke-linejoin: round; opacity: 0.85;
+    }
+    .share__for {
+      font-size: 0.72rem; font-weight: var(--font-weight-semibold);
+      text-transform: uppercase; letter-spacing: 0.06em; color: var(--share-ink); opacity: 0.75;
+    }
+    .share h2 { font-size: 1.35rem; font-weight: var(--font-weight-semibold); color: var(--share-ink); letter-spacing: -0.01em; }
+    .share__app { display: flex; flex-direction: column; gap: var(--space-sm); }
+    .share__cta {
+      align-self: center; margin-top: var(--space-sm);
+      background: var(--share-ink); color: #fff; text-decoration: none;
+      font-weight: var(--font-weight-medium); padding: 6px 14px; border-radius: var(--radius-md);
+    }
+    .share__cta:hover { color: #fff; background: color-mix(in srgb, var(--share-ink) 85%, #000); }
+
+    /* One section per stage of analysis, numbered in reading order */
+    .stages { display: flex; flex-direction: column; gap: var(--space-xl); }
+    .stage__title {
+      display: flex; align-items: center; gap: var(--space-sm);
+      font-size: 1.1rem; font-weight: var(--font-weight-semibold); letter-spacing: -0.01em;
+      margin-bottom: var(--space-md);
+    }
+    .stage__num {
+      flex: none; width: 1.75rem; height: 1.75rem; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: var(--accent); color: #fff; font-size: 0.9rem; line-height: 1;
     }
 
     /* App cards: the grid fills by width, so 3 to 8 apps need no changes */
@@ -309,9 +372,16 @@ ${designTokens()}
       padding: var(--space-md) var(--space-md) 0;
     }
     .card__title { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); }
-    .card__title h2 { font-size: 1.15rem; font-weight: var(--font-weight-semibold); letter-spacing: -0.01em; }
+    .card__title h3 { font-size: 1.15rem; font-weight: var(--font-weight-semibold); letter-spacing: -0.01em; margin-right: auto; }
+    .chip {
+      font-size: 0.72rem; font-weight: var(--font-weight-medium); white-space: nowrap;
+      padding: 0 7px; border: 1px solid var(--border-default); border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+    }
     /* Two lines reserved, so collapsed cards in a row line up */
     .card__desc { color: var(--text-secondary); font-size: 0.95rem; min-height: 3em; }
+    .card__io { font-size: 0.85rem; color: var(--text-secondary); }
+    .card__io [aria-hidden] { color: var(--text-tertiary); }
     .card__foot {
       display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm);
       padding: var(--space-sm) var(--space-md) var(--space-md);
@@ -379,7 +449,8 @@ ${designTokens()}
     .version { font-family: var(--font-mono); }
 
     @media (max-width: 820px) {
-      .intro { grid-template-columns: minmax(0, 1fr); gap: var(--space-lg); padding-top: var(--space-lg); }
+      .intro { padding-top: var(--space-lg); }
+      .layout { grid-template-columns: minmax(0, 1fr); }
       .lede { font-size: 1.3rem; }
     }
     @media (max-width: 560px) {
@@ -463,17 +534,14 @@ ${designTokens()}
   </header>
   <main class="page">
     <div class="intro">
-      <div>
-        <p class="lede">Calcium imaging analysis in the browser, from raw Miniscope video to cell traces and spikes.</p>
-        <p class="intro__sub">Nothing to install, and your recordings never leave your computer: every app runs locally on a Rust solver compiled to WebAssembly. Built by the Aharoni Lab at UCLA as part of the <a href="${MINISCOPE_URL}">Miniscope project</a>.</p>
-      </div>
-${renderWorkflow(released)}
+      <p class="lede">Calcium imaging analysis in the browser, from raw Miniscope video to cell traces and spikes.</p>
+      <p class="intro__sub">Nothing to install, and your recordings never leave your computer: every app runs locally on a Rust solver compiled to WebAssembly. In scripts, the <a href="${DOCS_URL}">Python package</a> runs the same solver: <code>pip install calab</code>. Built by the Aharoni Lab at UCLA as part of the <a href="${MINISCOPE_URL}">Miniscope project</a>.</p>
     </div>
-    <section id="apps" aria-label="Apps">
-      <ul class="cards">
-${released.map(renderCard).join('\n')}
-      </ul>
-    </section>${upcomingHtml}
+    <div class="layout">
+      <div id="apps" class="stages">
+${renderStages(released)}
+      </div>${renderAside(aside)}
+    </div>${upcomingHtml}
   </main>
   <footer>
     <div class="page">
