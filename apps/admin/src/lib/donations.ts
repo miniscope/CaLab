@@ -18,7 +18,6 @@ export const DONATION_STATUSES: readonly DonationStatus[] = [
   'rejected',
   'ingested',
   'withdrawn',
-  'published',
 ];
 
 export function filterDonations(rows: readonly DonationRow[], status: StatusFilter): DonationRow[] {
@@ -56,10 +55,6 @@ export function formatDuration(nFrames: number, fps: number): string {
   return s % 60 === 0 ? `${m} min` : `${m} min ${s % 60} s`;
 }
 
-export function formatSharing(r: Pick<DonationRow, 'sharing'>): string {
-  return r.sharing === 'public' ? 'public (DANDI)' : 'CaLab only';
-}
-
 export function formatCredit(r: Pick<DonationRow, 'credit_name' | 'credit_lab'>): string {
   return [r.credit_name, r.credit_lab].filter((x) => x && x.trim()).join(', ');
 }
@@ -87,22 +82,28 @@ export interface PreviewHeader {
   fps: number;
 }
 
+/**
+ * Recording fields a row declares, for checking a chunk header. A share
+ * declares them in `meta`, possibly only some of them: missing ones are not
+ * checked.
+ */
+export type DeclaredRecording = Partial<
+  Pick<DonationRow, 'width' | 'height' | 'n_frames' | 'bytes_per_pixel' | 'fps'>
+>;
+
 /** Differences between the first chunk's header and the donor's declared metadata. */
-export function headerMismatches(
-  h: PreviewHeader,
-  r: Pick<DonationRow, 'width' | 'height' | 'n_frames' | 'bytes_per_pixel' | 'fps'>,
-): string[] {
+export function headerMismatches(h: PreviewHeader, r: DeclaredRecording): string[] {
   const out: string[] = [];
-  const pairs: [string, number, number][] = [
+  const pairs: [string, number, number | undefined][] = [
     ['width', h.width, r.width],
     ['height', h.height, r.height],
     ['frames', h.totalFrames, r.n_frames],
     ['bytes per pixel', h.bytesPerPixel, r.bytes_per_pixel],
   ];
   for (const [name, file, row] of pairs) {
-    if (file !== row) out.push(`${name}: file ${file}, row ${row}`);
+    if (row !== undefined && file !== row) out.push(`${name}: file ${file}, row ${row}`);
   }
-  if (Math.abs(h.fps - r.fps) > 1e-6 * Math.max(1, Math.abs(r.fps))) {
+  if (r.fps !== undefined && Math.abs(h.fps - r.fps) > 1e-6 * Math.max(1, Math.abs(r.fps))) {
     out.push(`fps: file ${h.fps}, row ${r.fps}`);
   }
   return out;
@@ -194,7 +195,7 @@ export interface DonationPreview {
  */
 export async function buildPreview(
   gz: Uint8Array<ArrayBuffer>,
-  row: Pick<DonationRow, 'width' | 'height' | 'n_frames' | 'bytes_per_pixel' | 'fps'>,
+  row: DeclaredRecording,
 ): Promise<DonationPreview> {
   const { header, frames } = await decodeCalarawChunk(gz);
   return {

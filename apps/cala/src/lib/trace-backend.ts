@@ -19,6 +19,7 @@ export const traceBackend: TraceBackend = {
       processFramesShifted: (engine, frames, count, dy, dx) =>
         qc.processFramesShifted(engine as TraceEngine, frames, count, dy, dx),
       setNoise: (noise) => qc.setNoise(noise),
+      setKeep: (keep) => qc.setKeep(keep),
       cellMetrics: () => qc.cellMetrics(),
       globalMetrics: () => qc.globalMetrics(),
       neighbours: (slot) => qc.neighbours(slot),

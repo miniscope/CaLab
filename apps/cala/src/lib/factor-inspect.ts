@@ -87,12 +87,15 @@ export function factorsUnavailable(o: {
   result: { run?: string; session?: string };
   /** Windows the held run compressed. */
   windows: number;
+  /** The compressor has written the held run's last window (before that, `windows` may grow). */
+  final: boolean;
 }): string | null {
   if (!o.compressing) return 'This page runs without factors (?factors=0).';
   const h = o.held;
   if (!h || o.result.run !== h.run || !h.streams.includes(o.result.session ?? ''))
     return 'The factors are kept only for the newest run, in the page that ran it, until the next run starts; this result is from another run or an earlier page.';
-  if (o.windows === 0) return 'This run kept no factors: its Final settle read the file.';
+  if (o.windows === 0 && o.final)
+    return 'This run kept no factors: its Final settle read the file.';
   return null;
 }
 

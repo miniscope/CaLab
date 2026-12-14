@@ -40,8 +40,6 @@ import {
 } from '../lib/rail-view.ts';
 import { StepClock, type StepKey } from '../lib/step-view.ts';
 import { createSampled } from '../lib/sampled.ts';
-import { achievedSpeed } from '../lib/speed-track.ts';
-import { visitHoldText } from '../lib/visit-rate.ts';
 import { squareWork } from '../lib/work-meter.ts';
 import { busyWorkers, plannedSettleFrames } from '../lib/work-display.ts';
 import { createSteps } from './Steps.tsx';
@@ -107,11 +105,9 @@ interface Snapshot {
   libraryVersion: number;
   lag: number | null;
   conv: { state: ConvergenceState; reason: string };
-  speed: { fps: number | null; read: number | null; target: number | null; floor: number | null };
+  speed: { fps: number | null; read: number | null; target: number | null };
   /** cala's busy workers over the last second, while a stage runs (null: none runs). */
   busy: number | null;
-  /** The Discover visit rate holds the run's speed (the ⚠ on Speed), and at which fps. */
-  hold: { holding: boolean; fps: number | null };
   memory: number;
 }
 
@@ -155,16 +151,13 @@ export function RunRail(props: RunRailProps): JSX.Element {
     const st = steps();
     const running = s().status() === 'running' || s().status() === 'paused';
     const target = s().paceTarget();
-    const gov = c().status()?.lookback?.csettle?.governor ?? null;
     const cur = st.find((v) => v.state === 'running' || v.state === 'paused');
     const discoverNow = cur?.key === 'discover';
-    const achieved = discoverNow
-      ? achievedSpeed({ running, target, governor: gov, maxFps: s().workMaxFps() })
-      : null;
+    // At full speed while Discover runs: the live top-speed estimate (paced: the stage's rate).
+    const achieved =
+      discoverNow && running && !(target > 0) && s().workMaxFps() > 0 ? s().workMaxFps() : null;
     const work = s().work();
     const by = work ? squareWork(work) : null;
-    const visitOn = discoverNow && s().visitMode() === 'on';
-    const hold = s().visitHold();
     const lag = c().metrics().lag.at(-1);
     const now = achieved ?? cur?.fps ?? null;
     if (!cur || cur.state === 'paused') lastRate = null;
@@ -197,11 +190,9 @@ export function RunRail(props: RunRailProps): JSX.Element {
         fps,
         read: cur?.fps ?? null,
         target: discoverNow && !props.live ? target : null,
-        floor: discoverNow && !props.live ? Math.round(s().floor().fps) : null,
       },
       // Busy only while a stage runs: after the run the last reading is not a measurement.
       busy: by && cur ? busyWorkers(by.totals, by.count) : null,
-      hold: { holding: visitOn && visitHoldText(hold, target) !== null, fps: hold },
       memory: totalWasmHeapBytes(),
     };
   };
@@ -723,7 +714,7 @@ function SpeedFigure(p: {
   const sp = () => p.snap.speed;
   const targetWord = () => {
     const t = sp().target;
-    return t === null ? '' : t > 0 ? `target ${n0(t)}` : 'target Max';
+    return t === null ? '' : t > 0 ? `target ${n0(t)}` : 'full speed';
   };
   const title = () => {
     const parts: string[] = [];
@@ -733,14 +724,7 @@ function SpeedFigure(p: {
       parts.push(`${(f / p.recordingFps).toFixed(1)}× real time`);
     if (sp().read !== null && sp().read !== f) parts.push(`${sp().read!.toFixed(1)} frames/s read`);
     if (sp().target !== null)
-      parts.push(sp().target! > 0 ? `target ${sp().target} fps` : 'target Max (unpaced)');
-    if (sp().floor !== null && sp().floor! > 0)
-      parts.push(
-        `floor ${sp().floor} fps (the slowest speed that still gains anything; grey tick)`,
-      );
-    const h = p.snap.hold;
-    if (h.holding && h.fps !== null)
-      parts.push(`held at ${n0(h.fps)} fps to keep the Discover visit rate up (amber ⚠)`);
+      parts.push(sp().target! > 0 ? `playback target ${sp().target} fps` : 'full speed (unpaced)');
     parts.push('fixed range 10 to 500 fps, log');
     return parts.join(' · ');
   };
@@ -751,12 +735,6 @@ function SpeedFigure(p: {
       name={
         <>
           Speed
-          <Show when={p.snap.hold.holding}>
-            <span class="cala-fig__warn" data-testid="run-rail-visit-hold">
-              <Icon name="warning" size={12} />
-              <span class="cala-visually-hidden">held to keep the visit rate up</span>
-            </span>
-          </Show>
           <span class="cala-fig__sub">{targetWord()}</span>
         </>
       }
@@ -771,8 +749,7 @@ function SpeedFigure(p: {
         max={RAIL_SPEED_RANGE.max}
         scale="log"
         target={sp().target !== null && sp().target! > 0 ? sp().target! : undefined}
-        marks={sp().floor !== null && sp().floor! > 0 ? [sp().floor!] : undefined}
-        tone={p.snap.hold.holding ? 'warning' : tone()}
+        tone={tone()}
         label="Speed"
         format={(v) => `${v.toFixed(1)} fps`}
       />

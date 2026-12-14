@@ -195,6 +195,11 @@ impl PlaceCells {
     pub fn sigma_cm(&self) -> f64 {
         self.0.sigma_cm
     }
+    /// How the smoothing width was set.
+    #[wasm_bindgen(getter, js_name = smoothNote)]
+    pub fn smooth_note(&self) -> String {
+        self.0.smooth_note.clone()
+    }
     /// Shuffles run.
     #[wasm_bindgen(getter, js_name = nShuffles)]
     pub fn n_shuffles(&self) -> u32 {
@@ -214,11 +219,6 @@ impl PlaceCells {
     #[wasm_bindgen(getter, js_name = gridNy)]
     pub fn grid_ny(&self) -> u32 {
         self.0.grid_ny as u32
-    }
-    /// Negative activity samples read as 0.
-    #[wasm_bindgen(getter, js_name = negativeSamplesClipped)]
-    pub fn negative_samples_clipped(&self) -> f64 {
-        self.0.negative_samples_clipped as f64
     }
     /// Cells with a non-finite sample.
     #[wasm_bindgen(getter, js_name = cellsNonfinite)]
@@ -262,6 +262,16 @@ impl PlaceCells {
         }
         out
     }
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    #[wasm_bindgen(getter, js_name = minShiftS)]
+    pub fn min_shift_s(&self) -> f64 {
+        self.0.min_shift_s
+    }
+    /// How the smallest shift was set.
+    #[wasm_bindgen(getter, js_name = minShiftNote)]
+    pub fn min_shift_note(&self) -> String {
+        self.0.min_shift_note.clone()
+    }
     /// Smallest shift of the null plan, frames.
     #[wasm_bindgen(getter, js_name = minShiftFrames)]
     pub fn min_shift_frames(&self) -> u32 {
@@ -301,6 +311,21 @@ impl PlaceCells {
     #[wasm_bindgen(getter, js_name = stabilityPAdj)]
     pub fn stability_p_adj(&self) -> Vec<f64> {
         self.0.stability_p_adj.clone()
+    }
+    /// Field ratio per cell: mean rate in the fields over mean rate outside.
+    #[wasm_bindgen(getter, js_name = fieldRatio)]
+    pub fn field_ratio(&self) -> Vec<f64> {
+        self.0.field_ratio.clone()
+    }
+    /// Its p-values.
+    #[wasm_bindgen(getter, js_name = fieldP)]
+    pub fn field_p(&self) -> Vec<f64> {
+        self.0.field_p.clone()
+    }
+    /// Its corrected p-values.
+    #[wasm_bindgen(getter, js_name = fieldPAdj)]
+    pub fn field_p_adj(&self) -> Vec<f64> {
+        self.0.field_p_adj.clone()
     }
     /// 1 for a place cell, 0 otherwise.
     #[wasm_bindgen(getter, js_name = isPlace)]

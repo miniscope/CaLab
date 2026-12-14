@@ -391,6 +391,16 @@ impl HeldOutScore {
         &self.cfg
     }
 
+    /// Replace the FOV mask with the keep region (`h * w`, 1 = kept; see
+    /// [`crate::motion::KeepRegion`]); the whitening follows it.
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), TraceError> {
+        check_len("keep mask", self.dims.pixels(), keep.len())?;
+        self.fov.clear();
+        self.fov.extend(keep.iter().map(|&k| u8::from(k != 0)));
+        let noise = std::mem::take(&mut self.noise);
+        self.set_noise(noise)
+    }
+
     /// Replace the noise map. The placebo library is rebuilt at the next
     /// frame (its trace-noise units follow the map).
     pub fn set_noise(&mut self, noise: Vec<f32>) -> Result<(), TraceError> {

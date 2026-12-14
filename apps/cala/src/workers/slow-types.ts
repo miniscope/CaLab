@@ -25,8 +25,10 @@ export type EditScopeName = 'all' | 'refine' | 'refine-prune' | 'refine-merge';
 export interface SlowInit extends RunCells {
   width: number;
   height: number;
-  /** FOV mask of the preprocessor (1 = inside). */
+  /** The keep region in force when the slow loop starts (1 = kept; the sensor FOV mask before any shrink). */
   fov: Uint8Array;
+  /** `KeepRegion.version` of `fov` (absent: 0, the sensor FOV mask). */
+  keepVersion?: number;
   /** Per-pixel noise sigma of the preprocessed frames. */
   noise: Float32Array;
   /** The run's resolved params (`run-params.ts`): the slow loop and its visit workers are built from them. */
@@ -89,6 +91,13 @@ export type FastToSlow =
       pins?: LookbackPins;
     }
   /**
+   * Stage C's keep region changed (`KeepRegion.version` `version`; 1 = kept): the slow loop takes
+   * it (`SlowLoop.setKeep`) before the next batch, whose frames were solved under it. A copy,
+   * not transferred (the fast loop keeps its own). `sessionStart`: the change came with the
+   * start of that session (1-based) of a Joint run.
+   */
+  | { type: 'keep'; session: number; version: number; mask: Uint8Array; sessionStart?: number }
+  /**
    * The recording ended: publish what is pending. `frames`: stream frames Discover read (the
    * fast loop solved them), whether or not their batches were forwarded; absent: the end of the
    * last batch forwarded.
@@ -115,6 +124,17 @@ export type SlowToFast =
    * (`FastLoop.adoptFrame`). Absent: adopted at the next batch.
    */
   | { type: 'library'; session: number; version: number; bytes: Uint8Array; frame?: number };
+
+/**
+ * The keep region's counters: cells removed because their centre left it
+ * (`SlowLoop.cellsDroppedByCrop`), those removed when a Joint session start shrank it (by session
+ * index, 1-based), and the frames the look-back workers' trace solves met with a non-finite pixel.
+ */
+export interface SlowKeepCounters {
+  cellsDropped: number;
+  sessionDrops: { index: number; dropped: number }[];
+  lookbackFramesWithMissing: number;
+}
 
 /** Slow-loop counters (`SlowLoop.stats()`). */
 export interface SlowCounters {
@@ -163,9 +183,8 @@ export interface VisitRateCounters {
   dueTiles: number;
   /** Credit earned so far, visits (absent with a short counter array, as test fakes send). */
   earned?: number;
-  /** The schedule's target in force and the hold's floor under it, visits per frame (0: no schedule). */
+  /** The schedule's target in force, visits per frame (0: no schedule). */
   target?: number;
-  holdFloor?: number;
   /** Auto (true) or fixed. */
   auto?: boolean;
   /** The rung in force (0: the top target). */
@@ -179,7 +198,7 @@ export interface VisitRateCounters {
   rungChanges?: number;
   /**
    * The schedule's parameters (`SlowLoop.visitSchedule`; absent: none): `[auto, target, steps,
-   * fullYield, slowHalfLife, fastHalfLife, warmupVisitsPerTile, capRatio, floor, holdFloorRatio]`.
+   * fullYield, slowHalfLife, fastHalfLife, warmupVisitsPerTile, capRatio, floor, areaFactor]`.
    */
   schedule?: number[];
 }
@@ -197,17 +216,16 @@ export function visitRateCounters(
     cappedFrames: s[4] ?? 0,
     dueTiles: s[5] ?? 0,
   };
-  if (s.length >= 16) {
+  if (s.length >= 15) {
     c.earned = s[6];
     c.target = s[7];
-    c.holdFloor = s[8];
-    c.auto = s[9] === 1;
-    c.rung = s[10];
-    c.yieldSlow = s[11];
-    c.yieldFast = s[12];
-    c.fedVisits = s[13];
-    c.fedNew = s[14];
-    c.rungChanges = s[15];
+    c.auto = s[8] === 1;
+    c.rung = s[9];
+    c.yieldSlow = s[10];
+    c.yieldFast = s[11];
+    c.fedVisits = s[12];
+    c.fedNew = s[13];
+    c.rungChanges = s[14];
   }
   if (schedule && schedule.length > 0) c.schedule = Array.from(schedule);
   return c;
@@ -236,6 +254,8 @@ export interface SlowStatus {
    * run had reached, in every run.
    */
   drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[];
+  /** The keep region's counters (absent: not reported). */
+  keep?: SlowKeepCounters;
   /** Stream index after the last observed frame. */
   frame: number;
   /** Stream index after the last batch received, observed or not (a Refine run's backpressure). */
@@ -371,26 +391,6 @@ export interface SlowLookbackPort {
 }
 
 /**
- * Main thread -> slow worker: the pacer's target live fps (0: unpaced, Max)
- * and whether the run is paused. Kept across runs; only the settle governor
- * reads it.
- */
-export interface SlowSettlePace {
-  type: 'settle-pace';
-  fps: number;
-  paused: boolean;
-}
-
-/**
- * Main thread -> slow worker: the settle's cap, re-read frames per live
- * frame (0 = Off). Kept across runs; takes effect during a run too.
- */
-export interface SlowSettleCap {
-  type: 'settle-cap';
-  cap: number;
-}
-
-/**
  * Main thread -> slow worker: look-back worker 0 crashed or reported an error outside any
  * request of `session`'s run; look-back is off for the rest of the run, with `message` as the cause.
  */
@@ -511,8 +511,6 @@ export type MainToSlow =
   | SlowConnect
   | SlowLookbackPort
   | SlowStopSettling
-  | SlowSettlePace
-  | SlowSettleCap
   | SlowLookbackFailed
   | SlowSettlePool;
 
@@ -530,6 +528,8 @@ export interface VisitConnect {
 export type OwnerToVisit =
   | ({ type: 'init'; session: number } & SlowInit)
   | { type: 'noise'; session: number; noise: Float32Array }
+  /** The keep region the slow loop took (`SlowLoop.setKeep`); a copy each. */
+  | { type: 'keep'; session: number; mask: Uint8Array }
   /** `SlowLoop.takeJob()` bytes (transferred). */
   | { type: 'job'; session: number; bytes: Uint8Array }
   | { type: 'reset'; session: number };

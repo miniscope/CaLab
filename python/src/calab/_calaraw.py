@@ -1,4 +1,4 @@
-"""Reader for CALARAW1 recordings (data donation, ``apps/cala/docs/data-donation.md``).
+"""Reader for CALARAW1 recordings (data sharing, ``apps/cala/docs/data-sharing.md``).
 
 A recording is a folder of gzip chunk files ``frames-0000.calaraw.gz``, ... that
 the browser writes with ``packages/io/src/calaraw.ts``; that file documents the

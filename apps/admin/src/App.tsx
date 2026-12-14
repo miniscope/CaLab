@@ -18,6 +18,7 @@ import { UsageView } from './components/UsageView.tsx';
 import { GeographyView } from './components/GeographyView.tsx';
 import { SubmissionsView } from './components/SubmissionsView.tsx';
 import { DonationsView } from './components/DonationsView.tsx';
+import { SharesView } from './components/SharesView.tsx';
 import { ExportPanel } from './components/ExportPanel.tsx';
 import { TooltipLayer } from './components/charts/tooltip.tsx';
 import { DataGate } from './components/DataGate.tsx';
@@ -35,7 +36,10 @@ import {
   user,
 } from './lib/admin-store.ts';
 import { DEFAULT_FILTERS } from './lib/filters.ts';
+import { OWN_DATA_VIEWS } from './lib/types.ts';
 import { cycleTheme, theme } from './lib/theme.ts';
+
+const ownData = () => OWN_DATA_VIEWS.includes(activeView());
 
 const App: Component = () => {
   // Magic-link callback: show lightweight confirmation instead of full app.
@@ -71,8 +75,8 @@ const App: Component = () => {
         <div class="admin-layout">
           <NavBar />
           <div class="admin-content">
-            {/* Donations load on their own and ignore the analytics filters. */}
-            <Show when={activeView() !== 'donations'}>
+            {/* Shares and donations load on their own and ignore the analytics filters. */}
+            <Show when={!ownData()}>
               <FilterBar />
             </Show>
             <main id="main">
@@ -96,7 +100,7 @@ const App: Component = () => {
                 )}
               >
                 <Show
-                  when={activeView() === 'donations'}
+                  when={ownData()}
                   fallback={
                     <DataGate
                       tables={tables}
@@ -135,7 +139,14 @@ const App: Component = () => {
                     </DataGate>
                   }
                 >
-                  <DonationsView />
+                  <Switch>
+                    <Match when={activeView() === 'shares'}>
+                      <SharesView />
+                    </Match>
+                    <Match when={activeView() === 'donations'}>
+                      <DonationsView />
+                    </Match>
+                  </Switch>
                 </Show>
               </ErrorBoundary>
             </main>

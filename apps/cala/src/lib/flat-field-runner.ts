@@ -36,8 +36,9 @@ export interface FlatFieldBatch {
 
 /**
  * Where stage A sends batches. `ready()` says whether a batch would be taken
- * now (a bounded queue: when the estimator falls behind, A drops frames for
- * it instead of waiting, so the fast loop is never blocked).
+ * now (a bounded queue). On a live stream, when the estimator falls behind, A drops frames for it
+ * instead of waiting; on the frame-indexed schedule A feeds every batch and waits for the map due
+ * (`FrontStage.flatSchedule`).
  */
 export interface FlatFieldSink {
   start(msg: FlatFieldStart): void;

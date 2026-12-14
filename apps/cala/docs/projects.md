@@ -206,9 +206,12 @@ fields it sets (the last action wins). The run file's `config.sources` names
 the layer of each requested value (`detected:<id>`, `project`, `step`, `stream`,
 `preset:<id>`, `file:<name>`, `ui`). With no optics from any layer, a Miniscope V4
 is assumed (1.6 µm per pixel). Project files store params at their `params_version`;
-params of any other version than this build's are never migrated: such
-defaults are named in the project's warnings and not used, and such a config
-file is refused. On the
+params of the version before this build's are read without the fields that version dropped
+(`dropped` in `src/lib/cala-app.ts`: version 10's `compute.speed` and `compute.repeatable`, and
+version 10's and 11's `lookback.enabled`, which when false is first read as `lookback.rate` 0);
+params of any other version are never migrated: such defaults are named in the project's
+warnings and not used, and such a config file is refused. Step params and stream overrides
+carry no version: an old Speed field there is named as not a cala setting and not used. On the
 setup page, **Save as project defaults** merges the edits, the preset's and a
 loaded file's values into
 `defaults` (and, in a one-session project, drops those keys from its session's
@@ -328,6 +331,14 @@ QC it holds what downstream apps align on:
   `fov_shape`, the FOV images, the flat-field map and the motion shifts are on the
   binned grid (`fov_width` × `fov_height`, px); `meta_json.recorded_width` and
   `recorded_height` give the recording's frame as saved.
+- `keep_mask` (uint8 [H, W], 1 = kept): the run's final keep region, the pixels
+  of the registered frame that held data in every frame of Discover
+  ([stages.md](stages.md), Keep region). Footprints are 0 outside it, and Extract
+  solved every frame inside it. `meta_json.keep` gives `area_px`, `fov_px`,
+  `bounds_px` (`top`, `bottom`, `left`, `right`: the band lost at each side) and
+  `cells_dropped` (cells removed because their centre left keep; null: not known).
+  Every session of a Joint run carries the run's keep. Absent when the run
+  reported none.
 
 A result is `written`, with a `path`, only once its file is on disk. When a
 write fails, the run stops: the session whose file failed, and in a Joint run
@@ -443,6 +454,8 @@ folder's handle, or among the files of a folder picked through a file input).
     `StreamHistory.fromExport`. A Joint run's sessions each hold the whole
     run's history, on the run's time axis.
   - Stages: `meta_json.stages`. Flat field: `flat_field_gain` (format 5).
+  - Keep region: `keep_mask`, drawn as an outline over the FOV images and the
+    factors inspector's frame views.
   - Recording: the export's own facts (length, rate, cells, app version,
     format).
 - **Only format 10 opens.** An export of format 9 or older is refused with

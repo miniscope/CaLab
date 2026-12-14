@@ -50,6 +50,9 @@
  *   sampling_rate_hz    float32 [1]      frame rate (0: unknown)
  *   frame_times_s       float64 [T]      time of each frame, seconds on the session clock
  *   um_per_pixel        float64 [1]      size of one frame pixel at the sample, µm (NaN: unknown)
+ *   keep_mask           uint8   [H, W]   the final keep region: 1 where the registered frame held data
+ *                                        in every frame of Discover (Extract solved every frame inside
+ *                                        it and nothing outside); absent when the run reported none
  *   meta_json           uint8   [bytes]  UTF-8 JSON: provenance and the cell table
  *
  * Frame times. `frame_times_s` is the recording's `timeStamps.csv` (ms ÷ 1000, as recorded:
@@ -96,6 +99,11 @@
  *                                        (every cell that fired)
  *   flat_field_gain     float32 [H, W]   the sensor gain map Extract divided out (1 = nominal);
  *                                        present when a flat field was applied
+ *
+ * `meta_json.keep` describes `keep_mask`: `area_px` (pixels kept), `fov_px` (pixels of the sensor
+ * FOV mask), `bounds_px` (band lost per side of the frame: `top`, `bottom`, `left`, `right`) and
+ * `cells_dropped` (cells the slow loop removed because their centre left keep; null: not known).
+ * Every session of a Joint run carries the run's keep.
  *
  * `meta_json.fov_images` describes them: per image its `key`, `domain`,
  * `frames` and `display_range` [lo, hi] (the fixed transfer the viewer
@@ -255,6 +263,8 @@ export interface ExportInput {
   liveTraces?: TraceFile;
   /** Lines for `meta_json.notes`. */
   notes?: readonly string[];
+  /** Cells the slow loop removed because their centre left keep (`meta_json.keep.cells_dropped`; omit or null: not known). */
+  keepCellsDropped?: number | null;
   /** Discover's per-frame motion and flicker (at least `result.frames` long). */
   run: RunSpan;
   /**
@@ -528,7 +538,7 @@ export function calaExportBytes(input: ExportInput): number {
     8 * nnz +
     17 * result.frames +
     1000 * result.ids.length +
-    12 * input.width * input.height +
+    13 * input.width * input.height +
     (input.history
       ? input.history.bins.levels.reduce((a, l) => a + l.data.byteLength, 0) +
         input.history.eventsJson.length
@@ -571,6 +581,7 @@ export async function writeCalaExport(
       ? input.flatFieldMap
       : null;
   const ranges = fovDisplayRanges(input.bitDepth ?? 8);
+  const keep = run.keep && run.keep.mask.length === width * height ? run.keep : null;
   const meta = {
     format: CALA_EXPORT_FORMAT,
     format_version: EXPORT_FORMAT_VERSION,
@@ -659,6 +670,22 @@ export async function writeCalaExport(
           },
         }
       : {}),
+    ...(keep
+      ? {
+          keep: {
+            mask: 'keep_mask',
+            area_px: keep.areaPx,
+            fov_px: keep.fovPx,
+            bounds_px: {
+              top: keep.bounds[0],
+              bottom: keep.bounds[1],
+              left: keep.bounds[2],
+              right: keep.bounds[3],
+            },
+            cells_dropped: input.keepCellsDropped ?? null,
+          },
+        }
+      : {}),
     bit_depth: input.bitDepth ?? null,
     ...(input.history ? { history: input.history.bins.meta } : {}),
     ...(input.session ? { session: input.session } : {}),
@@ -701,6 +728,7 @@ export async function writeCalaExport(
         }
       : {}),
     ...(gain ? { 'flat_field_gain.npy': npy(gain.gain, [height, width]) } : {}),
+    ...(keep ? { 'keep_mask.npy': npy(keep.mask, [height, width]) } : {}),
   };
   const zip = new ZipStreamWriter(sink, { forceZip64: options.forceZip64 });
   const matrices: [string, TraceFile][] = [['traces.npy', result.traces]];

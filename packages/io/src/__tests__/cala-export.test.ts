@@ -17,6 +17,23 @@ describe('openCalaExport on the fixture export', () => {
     expect(Array.from(await x.readCellMajor('traces_signed'))).toEqual(Array.from(signed));
   });
 
+  it('reads keep_mask when present and null without it', async () => {
+    const base = {
+      ids: [1],
+      frames: 2,
+      fps: 20,
+      traces: rampTraces(1, 2),
+      fov: [2, 3] as [number, number],
+    };
+    const keepMask = Uint8Array.of(0, 1, 1, 0, 1, 0);
+    const withKeep = await openCalaExport(
+      bytesSource(await buildCalaExport({ ...base, keepMask })),
+    );
+    expect(Array.from(withKeep.keepMask ?? [])).toEqual([0, 1, 1, 0, 1, 0]);
+    const without = await openCalaExport(bytesSource(await buildCalaExport(base)));
+    expect(without.keepMask).toBeNull();
+  });
+
   it('refuses another format version', async () => {
     const bytes = await buildCalaExport({
       ids: [1],

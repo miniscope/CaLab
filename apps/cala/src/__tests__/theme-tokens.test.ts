@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { BG_SETTLE_GROUND, IDLE_COLOR, KIND_COLOR } from '../lib/work-meter.ts';
+import { IDLE_COLOR, KIND_COLOR } from '../lib/work-meter.ts';
 
 const css = readFileSync(resolve(import.meta.dirname, '../styles/global.css'), 'utf8');
 const tokens = readFileSync(
@@ -32,7 +32,7 @@ describe('cala theme tokens', () => {
     const dark =
       block(css, ":root[data-theme='dark']").join(';') +
       block(tokens, ":root[data-theme='dark']").join(';');
-    for (const c of [...Object.values(KIND_COLOR), IDLE_COLOR, BG_SETTLE_GROUND]) {
+    for (const c of [...Object.values(KIND_COLOR), IDLE_COLOR]) {
       const name = /^var\((--[\w-]+)\)$/.exec(c)?.[1];
       expect(name, c).toBeDefined();
       expect(light).toContain(`${name}:`);

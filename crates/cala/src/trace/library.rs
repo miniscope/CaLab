@@ -13,6 +13,16 @@ use crate::timing::{count, part, BuildTiming, Lap};
 /// Source of library version numbers when the caller gives none.
 static NEXT_VERSION: AtomicU64 = AtomicU64::new(1);
 
+/// The version of published library `version` cropped to keep region
+/// version `keep_version` ([`Library::cropped_for_keep`]): the published
+/// version (the low 32 bits of `version`, so a cropped library cropped again
+/// names its published one) plus `keep_version * 2^32`. Published versions
+/// stay below `2^32`, so a cropped version never equals a published one, and
+/// both stay exact in a JS number for keep versions below `2^21`.
+pub fn keep_crop_version(version: u64, keep_version: u32) -> u64 {
+    (version & 0xFFFF_FFFF) | (u64::from(keep_version) << 32)
+}
+
 /// One cell's footprint in the **unfiltered** image: a non-negative patch
 /// whose top-left corner sits at `(y0, x0)` of the frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -1608,6 +1618,17 @@ impl Library {
         )
     }
 
+    /// [`Self::cropped`] under the version [`keep_crop_version`] gives for
+    /// this library's published version and `keep_version` (the keep
+    /// region's version, from 1). Workers that crop the same published
+    /// library to the same keep get the same version, so a frame solved with
+    /// one worker's copy is looked up by version in another's.
+    pub fn cropped_for_keep(&self, keep: &[u8], keep_version: u32) -> Result<Library, TraceError> {
+        let mut lib = self.cropped(keep)?;
+        lib.version = keep_crop_version(self.version, keep_version);
+        Ok(lib)
+    }
+
     pub fn version(&self) -> u64 {
         self.version
     }
@@ -1800,6 +1821,19 @@ impl Library {
     /// The FOV mask the library was built with.
     pub fn fov_mask(&self) -> &[u8] {
         &self.core.fov
+    }
+
+    /// Whether every pixel of the field of view is kept (`keep[q] != 0`):
+    /// no functional of the library reads a pixel outside `keep`. `false`
+    /// for a mask of another size.
+    pub fn fov_within(&self, keep: &[u8]) -> bool {
+        keep.len() == self.core.fov.len()
+            && self
+                .core
+                .fov
+                .iter()
+                .zip(keep)
+                .all(|(&f, &k)| f == 0 || k != 0)
     }
 
     /// The noise map (σ per pixel) the library was built with.

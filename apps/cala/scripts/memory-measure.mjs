@@ -10,40 +10,40 @@
  *        [--lookback [--toggle] [--csettle-yield N] [--csrate R] [--csettle-off]
  *        [--pacefps F] [--pace-after S:N] [--lbpool S] [--needfirst]] [--extract]
  *   `--query '&a=b'`: extra URL parameters (e.g. `--query '&visitrate=off'`, the visit rate off).
- *   `--single`: one recording folder (Discover only, no export; `--discover-only`: stop after Discover).
+ *   `--single`: one recording folder (Discover only, no export; `--discover-only`: stop once Discover's
+ *   frames are done, while its Final settle may still run).
  *   `--smooth 0`: smooth playback off (the comparison run). Every run saves the displayed-frame times
  *   and a once-a-second processing readout as `<tag>-display.json`.
- *   Look-back (with its Final settle) is the app's default now and there is no Refine stage, so a run
- *   opens with `?lookback=0` unless `--lookback` is given: plain `--single` measures plain Discover.
- *   `--lookback` (with `--single`): leaves look-back on, and stops once Discover has
- *   settled (the final library); it samples the look-back counters
- *   (`__cala.lookback()`) and fails unless frames were re-read and the
- *   settle pass fed its whole plan (or was stopped). `--toggle`: instead of leaving it on from the start, open with
- *   `?lookback=0`, tick the look-back checkbox once Discover runs and restart it. `--extract`:
- *   then press Extract once and wait for it.
- *   Background settle (settle during Discover) is on by default under look-back and runs only
- *   below Max; `--csettle` adds a bare `&csettle`, which changes nothing now (kept so old
- *   command lines run). `--csettle-yield N` (`&csettle=yieldN`): answers fed N frames at a
- *   time; `--csrate R`: the cap. Every look-back run also logs exact
+ *   A run opens with `?lookback=0` (the Look-back level Off: Discover re-reads nothing; the look-back
+ *   workers and the Final settle run as at every level) unless `--lookback` is given: plain `--single`
+ *   measures Discover at Off and stops once its Final settle has ended.
+ *   `--lookback` (with `--single`): leaves look-back on and picks the Look-back level Standard on the
+ *   setup page before Run (a recording's default level is Off, which re-reads nothing during
+ *   Discover), and stops once Discover has settled (the final library); it samples the look-back
+ *   counters (`__cala.lookback()`) and fails unless frames were re-read and the
+ *   settle pass fed its whole plan (or was stopped). `--toggle`: first load a config file with
+ *   `lookback.rate` 0 (the Look-back level Off), so picking Standard turns it on. `--extract`
+ *   (with `--single`, at any Look-back level): once Discover has settled, press Extract once and wait
+ *   for it. Every `--single` run writes the QC it ends with as `<tag>-cellqc.json` (`saveQc`), on
+ *   Extract's basis after `--extract`.
+ *   `--csettle`, `--csettle-yield N`, `--csrate R`, `--csettle-off` and `--needfirst` add
+ *   `&csettle`, `&csettle=yieldN`, `&csrate=R`, `&csettle=0` and `&needfirst`: the app records
+ *   them and they change nothing (they set older builds' Background settle; kept so old command
+ *   lines run). Every look-back run also logs exact
  *   times (an in-page probe every 100 ms: last frame, settled, the longest
  *   stretch without a new frame, every settle checkpoint), the frames
  *   dropped for the slow loop, and how far the end settle moved the library
  *   Discover ended with; both libraries are written as `<tag>-live.json` and
  *   `<tag>-final.json`.
- *   `--pace-after S:N`: set the target to N fps (0 = Max) once Discover has run S seconds; logs
- *   `POOL_JOINED` with the seconds from that change to the first `settleWorkers` >= 1 and the
- *   frames dropped for the slow loop by then (total, and since the change).
+ *   `--pace-after S:N`: set the target to N fps (0 = Max) once Discover has run S seconds (the
+ *   `POOL_JOINED` line it logs needs older builds' Background settle status, so it never fires).
  *   `--finish-after S`: press "End Discover" once Discover has run S seconds (a short run: the end
  *   settle then covers the frames read so far). `--stop-settle-after S`: press "Stop Final
  *   settle" once the settle has run S seconds; `--restart-after-settle S`: once settled, start
  *   Discover again and log look-back after S seconds (smoke tests). Every run also records the work readout
  *   (`__cala.pipeline.work()`, once a second) as `<tag>-work.json` and logs the `?debug` text
  *   readout at each sample.
- *   Background settle (the settle governor) runs by default in a look-back run below Max
- *   (`--pacefps`), with the settle pool from the core count; the governor's state is kept with
- *   each work reading and logged. `--lbpool S` overrides the pool size (`?debug&lbpool=S`, 0
- *   included); `--needfirst`: one worker, need-driven look-back first (`?debug&needfirst`);
- *   `--csettle-off`: no Background settle (`&csettle=0`).
+ *   `--lbpool S` overrides the settle pool size (`?debug&lbpool=S`, 0 included).
  *   `--detlog`: the slow worker's determinism log (`?debug&detlog`), saved as `<tag>-detlog.json`
  *   once Discover has settled (`scripts/detlog-diff.mjs` names where two runs first differ).
  *   Every run prints the page URL it opened and fails when `--pacefps`, `visits=` or `--lbpool`
@@ -66,7 +66,9 @@
  *   names need a WASM build that keeps its name section: add `-g` to the `wasm-opt` list in
  *   `crates/cala/Cargo.toml` locally and rebuild; release builds strip it.
  *   At Extract's end every run logs `EXTRACT_INFO` (seconds, cells, route) and writes the final
- *   library (`<tag>-library.bin`) and the motion and flicker record (`<tag>-record.json`).
+ *   library (`<tag>-library.bin`) and the motion and flicker record (`<tag>-record.json`). Every
+ *   run writes its run record at the end (`<tag>-runrecord.json`, as `__cala.runRecord()` gives
+ *   it), and `--detlog` saves the determinism log at Look-back Off too, once the Final settle ends.
  *
  * Opens `<folder>` through the folder input with `?debug`. With `--single` it is one recording
  * folder. Otherwise (`--project`, the default) it is a parent of several session folders: the
@@ -239,8 +241,8 @@ if (burners.length) L(`BURN ${burners.length} nice ${burnNice}`);
 process.on('exit', () => burners.forEach((b) => b.kill()));
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130));
 await page.addInitScript(() => {
-  // The Speed block saves its target and cap in the browser and applies them at page load: a
-  // measurement run takes its speed from the URL (`--pacefps`, `--csrate`) only.
+  // Builds with a Speed block save its target and cap in the browser and apply them at page load:
+  // a measurement run takes its speed from the URL (`--pacefps`, `--csrate`) or `--params` only.
   try {
     localStorage.removeItem('cala.speed.v1');
   } catch {
@@ -488,7 +490,9 @@ const fmt = (r) => {
 };
 
 let t0 = Date.now();
-const pageUrl = `${url}?debug${lookback && !toggle ? '' : '&lookback=0'}${csQuery}`;
+// `?lookback=0` holds the Look-back level at Off for every start (the picker cannot change it), so
+// `--toggle` opens without it and starts from a config file with look-back off instead.
+const pageUrl = `${url}?debug${lookback ? '' : '&lookback=0'}${csQuery}`;
 L(`URL ${pageUrl}`);
 await page.goto(pageUrl);
 const pageHref = await page.evaluate(() => window.location.href);
@@ -677,7 +681,8 @@ await page.evaluate((withRelease) => {
         p.lastFrameAt = now;
       }
       p.frames = n;
-      // The Discover visit rate's hold (null: not held), its time and lowest value.
+      // The Discover visit rate's hold, in builds that have one (null: not held), its time and
+      // lowest value.
       const hold = c.pipeline.visitHold?.() ?? null;
       if (hold !== null) {
         p.heldMs = (p.heldMs ?? 0) + 100;
@@ -732,11 +737,12 @@ const single = args.includes('--single');
 /** Runs the plan writes (one results zip each): 1 for a Joint step, one per session for Separate. */
 let planRuns = 1;
 await page.setInputFiles('[data-testid=folder-input]', data);
-if (single && (settleEngine || paramsOpt)) {
+if (single && (settleEngine || paramsOpt || (lookback && toggle))) {
   // Settings the URL has no flag for (`settle.on_factors.engine`, ...):
   // a config file sets them, as Load config does.
   const params = paramsOpt ? JSON.parse(paramsOpt) : {};
   if (settleEngine) params.settle = { ...params.settle, on_factors: { engine: settleEngine } };
+  if (lookback && toggle) params.lookback = { ...params.lookback, rate: 0 };
   const cfg = join(out, `${tag}-config.json`);
   writeFileSync(cfg, JSON.stringify({ params }));
   const sheet = page.getByTestId('setup-settings');
@@ -749,11 +755,15 @@ if (single && (settleEngine || paramsOpt)) {
 }
 if (single) {
   // One recording folder: it opens on its setup page; Run opens the run page and starts.
-  if (lookback && toggle) {
-    // The user's path: tick the checkbox on the setup page before Run.
-    await page.waitForSelector('[data-testid=lookback-toggle]', { timeout: 120000 });
-    await page.check('[data-testid=lookback-toggle]', { timeout: 10000 });
-    L('toggle: look-back ticked on the setup page');
+  if (lookback) {
+    // The user's path: pick the Look-back level Standard on the setup page before Run (over a
+    // recording's default, Off, and with `--toggle` over the config file's look-back off).
+    const standard = page.getByTestId('lookback-level-standard');
+    await standard.click({ timeout: 120000 });
+    await page
+      .locator('[data-testid=lookback-level-standard][aria-checked=true]')
+      .waitFor({ timeout: 10000 });
+    L(`${toggle ? 'toggle: ' : ''}Look-back Standard picked on the setup page`);
   }
   await page.click('[data-testid=run-start]', { timeout: 120000 });
   await page.waitForFunction(() => window.__cala?.pipeline.status() === 'running', null, {
@@ -936,6 +946,50 @@ async function saveExtractDigest(kind) {
     .catch((e) => (L(`EXTRACT_DIGEST failed: ${e.message}`), null));
   L(`EXTRACT_DIGEST ${JSON.stringify(d)}`);
   if (d) writeFileSync(join(out, `${tag}-${kind}.json`), JSON.stringify(d));
+}
+
+/**
+ * The QC snapshot the page holds (`__cala.cells.qc()`), summed up as `<tag>-cellqc.json`: its basis
+ * (`provisional`, `discover` or `extract`), the cells measured and passing, the flag counts and the
+ * peak SNR quartiles of the passing cells, and per cell `[id, pass, flags, peak SNR]`. With `extract`, waits up to 60 s for Extract's QC.
+ */
+async function saveQc(extract = false) {
+  if (extract)
+    await page
+      .waitForFunction(() => window.__cala.cells.qcBasis?.() === 'extract', null, {
+        timeout: 60_000,
+        polling: 500,
+      })
+      .catch(() => L('QC extract basis not reached'));
+  const q = await page
+    .evaluate(() => {
+      const c = window.__cala.cells;
+      const s = c.qc?.();
+      if (!s) return null;
+      const q = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : null);
+      const measured = s.rows.filter((r) => !(r.flags & 8));
+      const pass = measured.filter((r) => r.pass);
+      const snr = pass.map((r) => r.peakSnr).sort((a, b) => a - b);
+      const bit = (b) => measured.filter((r) => r.flags & b).length;
+      return {
+        basis: c.qcBasis?.() ?? null,
+        frame: s.frame,
+        cells: s.rows.length,
+        measured: measured.length,
+        pass: pass.length,
+        low_snr: bit(1),
+        correlated_pair: bit(2),
+        likely_duplicate: bit(4),
+        pass_snr_q25: q(snr, 0.25),
+        pass_snr_median: q(snr, 0.5),
+        pass_snr_q75: q(snr, 0.75),
+        global: s.global,
+        rows: s.rows.map((r) => [r.id, r.pass ? 1 : 0, r.flags, Math.round(r.peakSnr * 100) / 100]),
+      };
+    })
+    .catch((e) => (L(`QC failed: ${e.message}`), null));
+  L(`CELL_QC ${JSON.stringify({ ...q, rows: q?.rows.length })}`);
+  if (q) writeFileSync(join(out, `${tag}-cellqc.json`), JSON.stringify(q));
 }
 
 /** The work readings of the page, saved (also when a run stops without settling). */
@@ -1137,8 +1191,8 @@ while (!stop) {
   const key = `${r.st?.pst}|${r.st?.extract}`;
   if (key !== lastKey) lastKey = key;
   const run = r.st?.run ?? '';
-  if (single && lookback) {
-    // Discover runs look-back alongside and settles after its last frame.
+  if (single && (lookback || extract)) {
+    // Discover (with look-back alongside, if on) settles after its last frame; then Extract.
     if (r.st?.pst === 'done' && framesDoneAt === null) {
       framesDoneAt = r.t;
       L(`DISCOVER_FRAMES_DONE ${r.t.toFixed(1)}s`);
@@ -1182,6 +1236,7 @@ while (!stop) {
     if (extractClicked && r.st?.extract === 'done') {
       L(`EXTRACT_DONE ${r.t.toFixed(1)}s`);
       await saveExtractDigest(round === 1 ? 'extract' : 'extract2');
+      if (single && round === 1) await saveQc(true);
       if (reextract && round === 1) {
         // Extract once more with the same library (its helpers were ended after the first).
         round = 2;
@@ -1208,18 +1263,21 @@ while (!stop) {
     }
     if (r.st?.pst === 'error' || r.st?.extract === 'error') stop = 'error';
   } else if (single && args.includes('--discover-only')) {
-    // Discover only (with `--finish-after S` a short one): stop once it is done.
+    // Discover only (with `--finish-after S` a short one): stop once its frames are done (the Final
+    // settle may still run).
     if (r.st?.pst === 'done') {
       L(`DISCOVER_DONE ${r.t.toFixed(1)}s`);
       stop = 'done';
     }
     if (r.st?.pst === 'error') stop = 'error';
   } else if (single) {
-    // Plain Discover (look-back off): stop once it is done.
-    if (r.st?.pst === 'done') {
+    // Discover at the Look-back level Off: stop once its Final settle has ended.
+    if (r.st?.pst === 'done' && r.st?.final) {
       L(`DISCOVER_DONE ${r.t.toFixed(1)}s`);
       await saveLibrary('live');
       await saveLibrary('final');
+      await saveQc();
+      if (detlog) await saveDetlog();
       stop = 'done';
     }
     if (r.st?.pst === 'error') stop = 'error';
@@ -1267,6 +1325,9 @@ while (!stop) {
 }
 L('STOP ' + stop);
 await saveWork();
+// The run record as an export would write it (`__cala.runRecord`), as `<tag>-runrecord.json`.
+const record = await page.evaluate(() => window.__cala.runRecord?.() ?? null).catch(() => null);
+if (record) writeFileSync(join(out, `${tag}-runrecord.json`), JSON.stringify(record));
 const readouts = await page
   .$$eval('.cala-readout', (els) => els.map((e) => e.textContent?.trim()).filter(Boolean))
   .catch(() => []);

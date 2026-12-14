@@ -114,7 +114,6 @@ impl SlowLoop {
                 .collect();
             let id = self.next_id;
             let cand = self.fit_new(id, rect, resid, &mut c0, (py as f32, px as f32));
-            let mut lives = 0;
             // Model comparison on held-out frames: a new cell, or an existing
             // cell re-estimated to take the residual up (grown, or with the
             // candidate merged in). A new cell costs a column, so it must
@@ -127,7 +126,6 @@ impl SlowLoop {
                 let tomb = self
                     .tile_of(cell.center.0, cell.center.1)
                     .and_then(|t| self.tomb(t, cell.center.0, cell.center.1));
-                lives = tomb.map_or(0, |t| t.1);
                 let (mut alts, kinds) = {
                     let (resid, ..) = maps.as_ref().expect("computed");
                     self.alternatives(ti, &cell, &c0, resid, base, fits)
@@ -173,10 +171,6 @@ impl SlowLoop {
                     self.churn
                         .on_add(self.frames, cell.id, cell.center, &cell.pix, &cell.filt);
                     journal!(self, Op::ChurnAdd(cell.clone()));
-                    if lives > 0 {
-                        self.lives.insert(cell.id, lives);
-                        journal!(self, Op::LivesInsert(cell.id, lives));
-                    }
                     self.next_id += 1;
                     self.stats.adds += 1;
                     self.cells.push(cell.clone());

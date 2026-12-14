@@ -175,6 +175,8 @@ export type PipelineStepResult =
       boundaryNull?: number;
       /** Look-back runs: the back half's state after this batch, periodically (`BackStage`). */
       backState?: BackStateSnapshot;
+      /** Discover: the keep region changed at this batch, or a session of a Joint run started. */
+      keep?: KeepChange;
     }
   | {
       kind: 'done';
@@ -183,6 +185,26 @@ export type PipelineStepResult =
       /** Look-back runs: the back half's state after the last batch. */
       backState?: BackStateSnapshot;
     };
+
+/**
+ * Stage C's keep region (`KeepRegion`: the pixels that held data in every frame so far) after a
+ * change, in force from stream frame `frame` (the batch it changed at) on.
+ */
+export interface KeepChange {
+  /** `KeepRegion.version`: changes so far (the first shift and each Joint session start included). */
+  version: number;
+  /** First stream frame processed under it. */
+  frame: number;
+  /** Pixels kept, and pixels of the sensor FOV mask. */
+  areaPx: number;
+  fovPx: number;
+  /** Band lost per side of the processed frame, px: top, bottom, left, right. */
+  bounds: [number, number, number, number];
+  /** 1 = kept, `width * height` (transferred). */
+  mask: Uint8Array;
+  /** A Joint run: this batch starts the session of index `session` (as `SessionStart.index`); the keep is then that session's first. */
+  session?: number;
+}
 
 /** `Preprocessor.state()` of the live back half (stage C) after stream frame `frame`. */
 export interface BackStateSnapshot {
@@ -210,6 +232,7 @@ export function transferablesOf(r: PipelineStepResult): ArrayBuffer[] {
     ...(r.cells ? [r.cells.ids, r.cells.traces] : []),
     ...(r.cells?.signed ? [r.cells.signed] : []),
     ...(r.backState ? [r.backState.state] : []),
+    ...(r.keep ? [r.keep.mask] : []),
   ]
     .map((a) => a.buffer as ArrayBuffer)
     .concat(r.cells?.qc ? qcTransferables(r.cells.qc) : []);

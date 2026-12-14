@@ -168,6 +168,20 @@ impl SlowLoop {
             return;
         }
         let r = self.tiles[ti].rect;
+        let w = self.dims.width;
+        let inside: Vec<bool> = (r.y0..r.y0 + r.h)
+            .flat_map(|y| {
+                self.fov[y * w + r.x0..y * w + r.x0 + r.w]
+                    .iter()
+                    .map(|&m| m != 0)
+            })
+            .collect();
+        // A patch that leaves the FOV mask gets its own basis, fitted to
+        // the data only (the frame is 0 outside the mask).
+        if inside.iter().any(|&i| !i) {
+            self.bgs[ti] = Some(BgBasis::masked(r, &inside));
+            return;
+        }
         let bg = match self.bg_shapes.iter().find(|e| e.0 == (r.h, r.w)) {
             Some(e) => e.1.clone(),
             None => {

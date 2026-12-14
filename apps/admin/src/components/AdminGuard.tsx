@@ -1,6 +1,16 @@
 import { Switch, Match, Show, type JSX, createSignal } from 'solid-js';
-import { signInWithEmail, supabaseEnabled } from '@calab/community';
-import { user, authLoading, isAdmin } from '../lib/admin-store.ts';
+import {
+  donationAuthLoading,
+  donationCaptchaSiteKey,
+  donationUser,
+  separateDonationProject,
+  signInForDonation,
+  signInWithEmail,
+  signOutDonation,
+  supabaseEnabled,
+} from '@calab/community';
+import { AuthGate } from '@calab/community-ui';
+import { user, authLoading, allowedViews, isAdmin } from '../lib/admin-store.ts';
 import { FIXTURE_MODE } from '../lib/fixture/flag.ts';
 
 interface AdminGuardProps {
@@ -39,7 +49,7 @@ function SignInForm(): JSX.Element {
   };
 
   return (
-    <GuardCard>
+    <>
       <h2>CaLab Admin</h2>
       <p>Sign in with your admin account.</p>
       <Show
@@ -64,7 +74,42 @@ function SignInForm(): JSX.Element {
           <p class="admin-guard__error">{error()}</p>
         </Show>
       </Show>
-    </GuardCard>
+    </>
+  );
+}
+
+/**
+ * Sign-in to the separate donation project, for an admin of that project who
+ * has no admin account of the community project. Renders nothing when
+ * donations use the community project.
+ */
+function DonationProjectSignIn(): JSX.Element {
+  return (
+    <Show when={separateDonationProject}>
+      <div class="admin-guard__alt" data-testid="donation-project-sign-in">
+        <h3>Shares only</h3>
+        <p>
+          Shares and legacy donations live in their own Supabase project. An admin of that project
+          can review them here without an admin account of the community project.
+        </p>
+        <Show when={donationUser()}>
+          {(account) => (
+            <p class="admin-guard__error" data-testid="donation-project-denied">
+              {account().email} is not an admin of that project. If the role was just granted, sign
+              out and sign in again.
+            </p>
+          )}
+        </Show>
+        <AuthGate
+          user={donationUser}
+          authLoading={donationAuthLoading}
+          signInWithEmail={signInForDonation}
+          captchaSiteKey={donationCaptchaSiteKey}
+          signOut={signOutDonation}
+          prompt="Sign in to review shares"
+        />
+      </div>
+    </Show>
   );
 }
 
@@ -74,25 +119,33 @@ export function AdminGuard(props: AdminGuardProps): JSX.Element {
   if (FIXTURE_MODE) return <>{props.children}</>;
   return (
     <Switch>
-      <Match when={authLoading()}>
+      {/* An admin of the community project does not wait for the donation sign-in state. */}
+      <Match
+        when={authLoading() || (!isAdmin() && separateDonationProject && donationAuthLoading())}
+      >
         <GuardCard>Loading...</GuardCard>
       </Match>
+      <Match when={allowedViews().length > 0}>{props.children}</Match>
       <Match when={!supabaseEnabled}>
         <GuardCard>
           <h2>Configuration Required</h2>
           <p>Supabase environment variables are not configured.</p>
+          <DonationProjectSignIn />
         </GuardCard>
       </Match>
       <Match when={!user()}>
-        <SignInForm />
+        <GuardCard>
+          <SignInForm />
+          <DonationProjectSignIn />
+        </GuardCard>
       </Match>
-      <Match when={!isAdmin()}>
+      <Match when={true}>
         <GuardCard>
           <h2>Access Denied</h2>
           <p>Your account ({user()?.email}) does not have admin privileges.</p>
+          <DonationProjectSignIn />
         </GuardCard>
       </Match>
-      <Match when={isAdmin()}>{props.children}</Match>
     </Switch>
   );
 }

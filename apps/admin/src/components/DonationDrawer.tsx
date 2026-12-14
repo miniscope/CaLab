@@ -1,7 +1,7 @@
 // Detail drawer for one donation: metadata, a decoded preview of the first
 // chunk, approve / reject, and the benchmark flag.
 
-import { type JSX, For, Show, createEffect, createSignal } from 'solid-js';
+import { type JSX, For, Show, createSignal } from 'solid-js';
 import {
   DONATION_MAX_CHUNK_BYTES,
   type DonationRow,
@@ -12,7 +12,6 @@ import {
 import { Drawer } from '@calab/ui';
 import {
   type DonationPreview,
-  type StretchedImage,
   buildPreview,
   canBenchmark,
   canReview,
@@ -20,8 +19,8 @@ import {
   formatBytes,
   formatCredit,
   formatDuration,
-  formatSharing,
 } from '../lib/donations.ts';
+import { CalarawPreview } from './CalarawPreview.tsx';
 
 interface Props {
   donation: DonationRow;
@@ -61,15 +60,6 @@ function fields(d: DonationRow): [string, string][] {
     ['cala version', d.cala_version],
     ['Dataset hash', orDash(d.dataset_hash)],
     ['License', d.license],
-    ['Sharing', formatSharing(d)],
-    [
-      'Animal',
-      `${orDash(d.subject_id)}, sex ${orDash(d.subject_sex)}, age ${orDash(d.subject_age)}`,
-    ],
-    ['Recording date', orDash(d.session_date)],
-    ['Genotype', orDash(d.genotype)],
-    ['DANDI path', orDash(d.dandi_path)],
-    ['Published', d.published_at ? d.published_at.slice(0, 19).replace('T', ' ') : '-'],
     ['Rights attested', d.rights_attested ? 'yes' : 'no'],
     ['Protocol attested', d.protocol_attested ? 'yes' : 'no'],
     ['Credit', formatCredit(d) || '-'],
@@ -81,35 +71,6 @@ function fields(d: DonationRow): [string, string][] {
 // ---------------------------------------------------------------------------
 // Preview
 // ---------------------------------------------------------------------------
-
-function ImageCanvas(props: {
-  label: string;
-  image: StretchedImage;
-  width: number;
-  height: number;
-}) {
-  let canvas!: HTMLCanvasElement;
-  createEffect(() => {
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.putImageData(new ImageData(props.image.rgba, props.width, props.height), 0, 0);
-  });
-  return (
-    <figure class="donation-preview__fig">
-      <canvas
-        ref={canvas}
-        class="donation-preview__canvas"
-        width={props.width}
-        height={props.height}
-        role="img"
-        aria-label={props.label}
-      />
-      <figcaption>
-        {props.label} (range {Math.round(props.image.min)} to {Math.round(props.image.max)})
-      </figcaption>
-    </figure>
-  );
-}
 
 function PreviewPanel(props: { donation: DonationRow }): JSX.Element {
   const [busy, setBusy] = createSignal(false);
@@ -142,36 +103,7 @@ function PreviewPanel(props: { donation: DonationRow }): JSX.Element {
           {error()}
         </div>
       </Show>
-      <Show when={preview()}>
-        {(p) => (
-          <>
-            <Show when={p().mismatches.length > 0}>
-              <div class="banner banner--warn" role="alert">
-                The chunk header disagrees with the declared metadata: {p().mismatches.join('; ')}
-              </div>
-            </Show>
-            <p class="note">
-              Frames {p().header.firstFrame} to {p().header.firstFrame + p().header.frames - 1} of{' '}
-              {p().header.totalFrames}, {p().width} x {p().height}, {8 * p().header.bytesPerPixel}
-              -bit. Contrast stretched min to max.
-            </p>
-            <div class="donation-preview">
-              <ImageCanvas
-                label={`Mean of ${p().header.frames} frames`}
-                image={p().mean}
-                width={p().width}
-                height={p().height}
-              />
-              <ImageCanvas
-                label="First frame"
-                image={p().first}
-                width={p().width}
-                height={p().height}
-              />
-            </div>
-          </>
-        )}
-      </Show>
+      <Show when={preview()}>{(p) => <CalarawPreview preview={p()} />}</Show>
     </section>
   );
 }

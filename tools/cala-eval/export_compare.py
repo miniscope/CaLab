@@ -11,6 +11,10 @@ cosine and trace Pearson r of the matches, and on the matched pairs the paired c
 BASE, median and the share of pairs where NEW is lower; the same for the QC peak SNR). Run the same build twice for
 the run-to-run null: a recording's Discover is not repeatable by default. Both exports must be on the same frame (`fov_shape`).
 
+`--keep EXPORT.npz`: only the cells of both exports whose rounded footprint centre (`centroids_yx`) lies inside that
+export's `keep_mask` are compared (the region a keep run solves in), so a run without keep and one with it are read on
+one region. Use the same file for every pair of a comparison, null included.
+
 Needs numpy and scipy (the minisim venv).
 """
 
@@ -36,7 +40,17 @@ def load(path: str) -> dict:
         "y": z["traces_signed"].astype(np.float64),
         "snr": z["qc_peak_snr"].astype(np.float64),
         "qc": z["qc_pass"].astype(bool),
+        "yx": z["centroids_yx"].astype(np.float64).reshape(n, 2),
     }
+
+
+def restrict(e: dict, keep: np.ndarray) -> dict:
+    """The cells of `e` whose rounded centre is inside `keep` (H x W, nonzero = kept)."""
+    h, w = e["shape"]
+    y = np.clip(np.rint(e["yx"][:, 0]).astype(int), 0, h - 1)
+    x = np.clip(np.rint(e["yx"][:, 1]).astype(int), 0, w - 1)
+    m = keep[y, x] != 0
+    return {**e, "A": e["A"][m], "y": e["y"][m], "snr": e["snr"][m], "qc": e["qc"][m], "yx": e["yx"][m]}
 
 
 def noise_over_amp(y: np.ndarray) -> np.ndarray:
@@ -51,9 +65,15 @@ def main() -> None:
     p.add_argument("base")
     p.add_argument("new")
     p.add_argument("--min-cos", type=float, default=0.5)
+    p.add_argument("--keep", help="compare only cells centred inside this export's keep_mask")
     a = p.parse_args()
     b, n = load(a.base), load(a.new)
     assert b["shape"] == n["shape"], "the exports are on different frames"
+    if a.keep:
+        keep = np.load(a.keep, allow_pickle=False)["keep_mask"]
+        assert keep.shape == b["shape"], "keep_mask is on another frame"
+        b, n = restrict(b, keep), restrict(n, keep)
+        print(f"cells centred inside keep_mask of {a.keep} ({int((keep != 0).sum())} px)\n")
     nb, nn = noise_over_amp(b["y"]), noise_over_amp(n["y"])
     print("| export | cells | passing QC | median QC peak SNR | median noise / amp |")
     print("|---|---|---|---|---|")

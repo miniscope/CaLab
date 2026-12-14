@@ -2,7 +2,7 @@
 
 The cala engine (`calab-cala`): raw 1-photon video to footprints and traces, compiled to WASM for
 `apps/cala`. Repo-wide rules (comment policy, PRs) are in `/CLAUDE.md`; the domain glossary
-(Discover, Final settle, Extract, look-back, Background settle, visits, factors) is in
+(Discover, Final settle, Extract, look-back, visits, factors) is in
 `apps/cala/CLAUDE.md`. Use those terms here too.
 
 ## Layout (`src/`, pipeline order; module docs in `src/lib.rs`)

@@ -1,7 +1,7 @@
 import { createSignal, For, Show, type JSX } from 'solid-js';
 import { BackToCalab } from '@calab/ui';
 import { ThemeMenu } from './ThemeMenu.tsx';
-import { NeuronSketch } from './NeuronSketch.tsx';
+import { TraceSketch } from './TraceSketch.tsx';
 import { ImportFeedbackLinks } from '@calab/community-ui';
 import { AnalyticsNotice } from './AnalyticsNotice.tsx';
 import { filesFromDrop } from '../lib/dropped-files.ts';
@@ -271,90 +271,176 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
   };
 
   return (
-    <div class="import-container cala-open">
+    <div class="import-container cala-open cala-start">
       <div class="app-header cala-app-header">
         <h1 class="app-header__title">Cala</h1>
         <span class="app-header__version">CaLab {import.meta.env.VITE_APP_VERSION || 'dev'}</span>
         <ThemeMenu />
         <BackToCalab />
-        <p class="app-header__subtitle">
-          Streaming calcium imaging from raw 1-photon Miniscope video
-        </p>
       </div>
-
-      <div class="drop-zone-wrapper">
-        <div
-          class="drop-zone"
-          classList={{ 'drop-zone--active': dragging() }}
-          role="button"
-          tabindex="0"
-          aria-label="Open a Miniscope folder"
-          onClick={openFolder}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              openFolder();
-            }
-          }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setDragging(true);
-          }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => {
-            e.preventDefault();
-            setDragging(false);
-            if (e.dataTransfer) {
-              void filesFromDrop(e.dataTransfer)
-                .then((files) => submitProject(files))
-                .catch((err: unknown) => {
-                  setPickError(`Could not open the files: ${errMsg(err)}`);
-                });
-            }
-          }}
-        >
-          <NeuronSketch class="cala-neuron--drop" />
-          <p class="drop-zone__text">
-            <strong>Open a Miniscope folder</strong> or drop it here
-          </p>
-          <p class="drop-zone__subtext">
-            A recording folder (0.avi, 1.avi, ... or msCam0.avi, ..., with metaData.json and
-            timeStamps.csv) or an animal folder of sessions. Either opens as a project; results go
-            to its <code>calab-project</code> folder. Videos are read frame by frame from disk and
-            never uploaded.
+      <section class="cala-intro">
+        <div>
+          <h2>
+            From Miniscope video <span>to cell traces</span>
+          </h2>
+          <p>
+            Discover cells, refine their footprints and extract calcium traces right in your
+            browser.
           </p>
         </div>
-        <input
-          ref={folderInput}
-          type="file"
-          class="cala-hidden-input"
-          data-testid="folder-input"
-          // @ts-expect-error webkitdirectory is not in lib.dom's input attributes
-          webkitdirectory=""
-          multiple
-          onChange={(e) => {
-            submitProject(entriesFromFiles(Array.from(e.currentTarget.files ?? []))).catch(
-              (err: unknown) => setPickError(`Could not open what was picked: ${errMsg(err)}`),
-            );
-            e.currentTarget.value = '';
-          }}
-        />
-        <input
-          ref={filesInput}
-          type="file"
-          class="cala-hidden-input"
-          data-testid="files-input"
-          multiple
-          accept=".avi,.json,.csv"
-          onChange={(e) => {
-            submitProject(entriesFromFiles(Array.from(e.currentTarget.files ?? []))).catch(
-              (err: unknown) => setPickError(`Could not open what was picked: ${errMsg(err)}`),
-            );
-            e.currentTarget.value = '';
-          }}
-        />
-      </div>
+        <TraceSketch />
+      </section>
 
+      <div class="cala-sources">
+        <section class="cala-source" aria-labelledby="recording-title">
+          <h2 id="recording-title">Recording</h2>
+          <div class="drop-zone-wrapper">
+            <div
+              class="drop-zone"
+              classList={{ 'drop-zone--active': dragging() }}
+              role="button"
+              tabindex="0"
+              aria-label="Open a Miniscope folder"
+              onClick={openFolder}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  openFolder();
+                }
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragging(true);
+              }}
+              onDragLeave={() => setDragging(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragging(false);
+                if (e.dataTransfer) {
+                  void filesFromDrop(e.dataTransfer)
+                    .then((files) => submitProject(files))
+                    .catch((err: unknown) => {
+                      setPickError(`Could not open the files: ${errMsg(err)}`);
+                    });
+                }
+              }}
+            >
+              <svg
+                aria-hidden="true"
+                width="36"
+                height="32"
+                viewBox="0 0 36 32"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linejoin="round"
+              >
+                <path d="M3 26V6q0-2 2-2h9l4 4h12q2 0 2 2v4M3 26l4-12h27l-4 13H3z" />
+              </svg>
+              <p class="drop-zone__text">
+                <strong>Open a Miniscope folder</strong> or drop it here
+              </p>
+              <p class="drop-zone__subtext">
+                One recording or an animal folder with multiple sessions
+              </p>
+            </div>
+            <input
+              ref={folderInput}
+              type="file"
+              class="cala-hidden-input"
+              data-testid="folder-input"
+              // @ts-expect-error webkitdirectory is not in lib.dom's input attributes
+              webkitdirectory=""
+              multiple
+              onChange={(e) => {
+                submitProject(entriesFromFiles(Array.from(e.currentTarget.files ?? []))).catch(
+                  (err: unknown) => setPickError(`Could not open what was picked: ${errMsg(err)}`),
+                );
+                e.currentTarget.value = '';
+              }}
+            />
+            <input
+              ref={filesInput}
+              type="file"
+              class="cala-hidden-input"
+              data-testid="files-input"
+              multiple
+              accept=".avi,.json,.csv"
+              onChange={(e) => {
+                submitProject(entriesFromFiles(Array.from(e.currentTarget.files ?? []))).catch(
+                  (err: unknown) => setPickError(`Could not open what was picked: ${errMsg(err)}`),
+                );
+                e.currentTarget.value = '';
+              }}
+            />
+          </div>
+
+          <div class="cala-file-actions">
+            {' '}
+            <p class="file-info">
+              <button type="button" class="btn-link btn-small" onClick={() => filesInput.click()}>
+                Choose individual files
+              </button>
+            </p>
+            <Show when={props.exampleUrl}>
+              {(base) => (
+                <p class="file-info" data-testid="example-entry">
+                  <button
+                    type="button"
+                    class="btn-link btn-small"
+                    data-testid="example-open"
+                    title="Stream a real Miniscope V4 mouse CA1 recording (CC0) from the web"
+                    disabled={exampleLoading() || props.loading}
+                    onClick={() => void openExample(base())}
+                  >
+                    Try example recording
+                  </button>{' '}
+                </p>
+              )}
+            </Show>
+          </div>
+        </section>
+        <Show when={props.onOpenLive}>
+          <form
+            class="file-info cala-live-open"
+            onSubmit={(e) => {
+              e.preventDefault();
+              const url = liveUrl().trim();
+              if (url) props.onOpenLive?.(url);
+            }}
+          >
+            <h2>Live stream</h2>
+            <p>Follow cells as they appear. The stream connects when you press Run.</p>
+            <label>
+              WebSocket URL
+              <input
+                type="text"
+                class="cala-live-open__url"
+                data-testid="live-url"
+                value={liveUrl()}
+                onInput={(e) => setLiveUrl(e.currentTarget.value)}
+                placeholder={LIVE_URL_PLACEHOLDER}
+                spellcheck={false}
+              />
+            </label>
+            <button
+              type="submit"
+              disabled={!liveUrl().trim() || props.loading}
+              class="btn-secondary"
+              data-testid="live-connect"
+            >
+              Set up stream
+            </button>
+            <a href={LIVE_HELP_URL} target="_blank" rel="noopener" data-testid="live-help">
+              Test with a simulated stream
+            </a>
+          </form>
+        </Show>
+      </div>
+      <p class="cala-local" data-testid="local-note">
+        Local videos never leave your computer. Cala reads AVI files in place and saves project
+        results in <code>calab-project</code> or a downloaded ZIP.
+      </p>
       <Show when={(props.recent ?? []).length > 0}>
         <section class="cala-projects-entry" aria-labelledby="projects-entry-title">
           <h2 id="projects-entry-title" class="cala-sessions__title">
@@ -424,64 +510,6 @@ export function OpenFolder(props: OpenFolderProps): JSX.Element {
             </button>
           </section>
         )}
-      </Show>
-
-      <p class="file-info">
-        <button type="button" class="btn-secondary btn-small" onClick={() => filesInput.click()}>
-          Choose individual files
-        </button>
-      </p>
-      <Show when={props.exampleUrl}>
-        {(base) => (
-          <p class="file-info" data-testid="example-entry">
-            <button
-              type="button"
-              class="btn-secondary btn-small"
-              data-testid="example-open"
-              disabled={exampleLoading() || props.loading}
-              onClick={() => void openExample(base())}
-            >
-              Open the example recording
-            </button>{' '}
-            <span class="cala-muted">
-              No data at hand? A real Miniscope V4 recording of mouse CA1 (CC0), streamed from the
-              web while it runs: slower than local files, depending on your connection.
-            </span>
-          </p>
-        )}
-      </Show>
-      <p class="file-info" data-testid="local-note">
-        Files are read locally and never leave your computer.
-      </p>
-
-      <Show when={props.onOpenLive}>
-        <form
-          class="file-info cala-live-open"
-          onSubmit={(e) => {
-            e.preventDefault();
-            const url = liveUrl().trim();
-            if (url) props.onOpenLive?.(url);
-          }}
-        >
-          <label>
-            Optional: stream from a live source{' '}
-            <input
-              type="text"
-              class="cala-live-open__url"
-              data-testid="live-url"
-              value={liveUrl()}
-              onInput={(e) => setLiveUrl(e.currentTarget.value)}
-              placeholder={LIVE_URL_PLACEHOLDER}
-              spellcheck={false}
-            />
-          </label>{' '}
-          <button type="submit" class="btn-secondary btn-small" data-testid="live-connect">
-            Connect
-          </button>{' '}
-          <a href={LIVE_HELP_URL} target="_blank" rel="noopener" data-testid="live-help">
-            How to test with a simulated stream
-          </a>
-        </form>
       </Show>
 
       <Show when={pending()}>

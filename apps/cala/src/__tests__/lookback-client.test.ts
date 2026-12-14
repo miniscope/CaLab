@@ -3,13 +3,15 @@ import { describe, expect, it } from 'vitest';
 import { createLookbackClient, type LookbackWorkerLike } from '../lib/lookback-client.ts';
 import type { MainToLookback } from '../workers/lookback-types.ts';
 
-function setup(blocked: string | null = null, pool = 0) {
+function setup(
+  blocked: string | null = null,
+  pool = 0,
+  live: { width: number; height: number } | null = null,
+) {
   const sent: { msg: MainToLookback; transfer: Transferable[]; worker: number }[] = [];
   let workers = 0;
   const ports: unknown[] = [];
   const indices: number[] = [];
-  const paces: [number, boolean][] = [];
-  const caps: number[] = [];
   const pools: [number, number][] = [];
   const terminated: number[] = [];
   /** Posts and wirings in the order they happened (`<worker> <type>`, `wired <index>`). */
@@ -21,12 +23,11 @@ function setup(blocked: string | null = null, pool = 0) {
         indices.push(i ?? 0);
         log.push(`wired ${i ?? 0}`);
       },
-      settlePace: (fps, paused) => paces.push([fps, paused]),
-      settleCap: (cap) => caps.push(cap),
       settlePool: (session, workers) => pools.push([session, workers]),
     },
     pool,
-    source: () => ({ entries: [] }),
+    source: () => (live ? null : { entries: [] }),
+    stream: () => live,
     blocked: () => blocked,
     makeWorker: () => {
       const worker = workers++;
@@ -47,8 +48,6 @@ function setup(blocked: string | null = null, pool = 0) {
     sent,
     ports,
     indices,
-    paces,
-    caps,
     pools,
     terminated,
     log,
@@ -85,6 +84,26 @@ describe('look-back client', () => {
     expect(t.sent.at(-1)!.msg).toEqual({ type: 'reset', session: 7 });
     // Run 8 is still the client's: its pool can start.
     expect(t.client.startPool!(8)).toBe(2);
+  });
+
+  it('a live stream: worker 0 begins on the stream (its binned size), and no pool ever starts', () => {
+    const t = setup(null, 2, { width: 9, height: 7 });
+    expect(t.client.blocked()).toBeNull();
+    expect(t.client.begin(3, 2)).toBe(true);
+    expect(t.sent[0].msg).toEqual({
+      type: 'begin',
+      session: 3,
+      source: { stream: { width: 4, height: 3 } },
+    });
+    // What Discover records for re-reading a file is not fed to a stream's worker.
+    const before = t.sent.length;
+    t.client.rows(3, 0, [0], [0], [0], [0], [1]);
+    t.client.flatField(3, null, 1);
+    t.client.backState(3, { frame: 0, state: new Uint8Array(4) });
+    expect(t.sent.length).toBe(before);
+    expect(t.client.startPool!(3)).toBe(0);
+    expect(t.client.startFactorPool!(3, { folder: 'f', windows: [], width: 4, height: 3 })).toBe(0);
+    expect(t.workers()).toBe(1);
   });
 
   it('starts nothing while blocked', () => {
@@ -250,12 +269,6 @@ describe('look-back client', () => {
     expect(t.pools).toEqual([[1, 1]]);
   });
 
-  it('the cap goes to the slow worker', () => {
-    const t = setup();
-    t.client.cap?.(0.5);
-    expect(t.caps).toEqual([0.5]);
-  });
-
   it('a pool: S + 1 workers, each wired by index and fed its own copies', () => {
     const t = setup(null, 2);
     expect(t.client.begin(1)).toBe(true);
@@ -282,8 +295,6 @@ describe('look-back client', () => {
     t.client.reset(1);
     expect(t.sent.filter((x) => x.msg.type === 'reset').map((x) => x.worker)).toEqual([0]);
     expect(t.terminated).toEqual([1, 2]);
-    t.client.pace?.(60, false);
-    expect(t.paces).toEqual([[60, false]]);
     t.client.dispose();
     expect(t.terminated).toEqual([1, 2, 0]);
   });
@@ -293,7 +304,7 @@ describe('look-back client', () => {
     t.client.begin(1);
     t.client.startPool?.(1);
     t.client.reset(1);
-    // At Max: one worker only, nothing for the pool.
+    // No pool started: one worker only, nothing for the pool.
     t.client.begin(2);
     const dy = Float32Array.of(1);
     t.client.rows(2, 0, dy, dy, [0], dy, dy);
@@ -332,7 +343,7 @@ describe('look-back client', () => {
     expect(t.pools).toEqual([]);
   });
 
-  it('the Final settle on factors at Max: the pool opens the factors and joins at once, once', () => {
+  it('the Final settle on factors: the pool opens the factors and joins at once, once', () => {
     const factors = { folder: 'run-a', windows: [], width: 4, height: 3 };
     const t = setup(null, 1);
     t.client.begin(1);

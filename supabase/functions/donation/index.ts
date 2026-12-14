@@ -19,8 +19,6 @@
 //     ingest_list                           -> {donations: approved rows + contact_email}
 //     ingest_download_url {donation_id, name} -> presigned GET in approved/
 //     ingest_done  {donation_id}            -> objects deleted, status ingested
-//     ingest_published {donation_id, dandi_path, dry_run?} -> status published;
-//                                             dry_run runs every check, changes nothing
 //
 // Objects: pending/<id>/<name> until approved, then approved/<id>/<name>.
 //
@@ -36,10 +34,7 @@ import { AwsClient } from 'npm:aws4fetch@1.0.20';
 // ---------------------------------------------------------------------------
 
 export type DonationStatus =
-  'uploading' | 'uploaded' | 'approved' | 'rejected' | 'ingested' | 'withdrawn' | 'published';
-
-export type DonationSharing = 'public' | 'lab';
-export type SubjectSex = 'M' | 'F' | 'U' | 'O';
+  'uploading' | 'uploaded' | 'approved' | 'rejected' | 'ingested' | 'withdrawn';
 
 export interface DonationFile {
   name: string;
@@ -71,15 +66,14 @@ export interface DonationMeta {
   credit_name: string | null;
   credit_lab: string | null;
   notes: string | null;
-  sharing: DonationSharing;
-  subject_id: string;
-  subject_sex: SubjectSex;
-  subject_age: string;
-  session_date: string;
-  genotype: string | null;
 }
 
 export interface NewDonation extends DonationMeta {
+  /**
+   * Column from migration 021: every donation is CaLab only. Set explicitly so
+   * the row satisfies valid_sharing_license (sharing 'lab' or license cc-by-4.0).
+   */
+  sharing: 'lab';
   user_id: string;
   status: DonationStatus;
   declared_bytes: number;
@@ -95,15 +89,11 @@ export interface DonationRow extends NewDonation {
   in_benchmark: boolean;
   benchmark_note: string | null;
   review_note: string | null;
-  dandi_path: string | null;
-  published_at: string | null;
 }
 
 export interface DonationPatch {
   status: DonationStatus;
   review_note?: string | null;
-  dandi_path?: string;
-  published_at?: string;
 }
 
 export interface PresignedRequest {
@@ -231,12 +221,12 @@ export function readEnv(get: (k: string) => string | undefined): DonationEnv {
 // HTTP helpers
 // ---------------------------------------------------------------------------
 
-const DEFAULT_ALLOWED_ORIGINS = [
-  'https://miniscope.github.io',
-  'https://calab.miniscope.org',
-  'http://localhost:5173',
-  'http://127.0.0.1:5173',
-];
+/**
+ * Origins allowed to call this function: the deployed sites only. Other
+ * origins (a preview deploy, or localhost for a function served locally)
+ * come from `DONATION_EXTRA_ORIGINS`.
+ */
+const DEFAULT_ALLOWED_ORIGINS = ['https://miniscope.github.io', 'https://calab.miniscope.org'];
 
 export function allowedOrigins(env: DonationEnv): Set<string> {
   return new Set([...DEFAULT_ALLOWED_ORIGINS, ...env.extraOrigins]);
@@ -300,29 +290,6 @@ function intInRange(m: Body, key: string, min: number, max: number): number {
   return v as number;
 }
 
-export const SUBJECT_ID = /^[A-Za-z0-9-]{1,64}$/;
-export const SUBJECT_AGE = /^P(?=\d)(\d+Y)?(\d+M)?(\d+W)?(\d+D)?$/;
-const SUBJECT_SEXES = new Set(['M', 'F', 'U', 'O']);
-const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
-export const MIN_SESSION_DATE = '1990-01-01';
-/** Slack for donors in time zones ahead of UTC. */
-const SESSION_DATE_SLACK_MS = 86_400_000;
-export const DANDI_PATH = /^sub-[A-Za-z0-9-]+\/[A-Za-z0-9_.+-]+\.nwb$/;
-
-function sessionDate(m: Body, nowMs: number): string {
-  const v = m.session_date;
-  if (typeof v !== 'string' || !ISO_DATE.test(v)) {
-    return fail(400, 'meta.session_date must be a date YYYY-MM-DD');
-  }
-  const t = Date.parse(`${v}T00:00:00Z`);
-  if (!Number.isFinite(t) || new Date(t).toISOString().slice(0, 10) !== v) {
-    return fail(400, 'meta.session_date is not a real date');
-  }
-  if (v < MIN_SESSION_DATE) fail(400, `meta.session_date is before ${MIN_SESSION_DATE}`);
-  if (t > nowMs + SESSION_DATE_SLACK_MS) fail(400, 'meta.session_date is in the future');
-  return v;
-}
-
 const META_KEYS = new Set([
   'indicator',
   'species',
@@ -346,6 +313,14 @@ const META_KEYS = new Set([
   'credit_name',
   'credit_lab',
   'notes',
+]);
+
+/**
+ * Fields of the removed DANDI route that older cala versions (still served
+ * under /v<version>/) send: accepted and ignored. Only `sharing: 'lab'` is
+ * accepted, so nobody's recording is taken in under a public choice.
+ */
+const LEGACY_META_KEYS = new Set([
   'sharing',
   'subject_id',
   'subject_sex',
@@ -355,11 +330,16 @@ const META_KEYS = new Set([
 ]);
 
 /** Validate the donor's metadata against the 020 column constraints. */
-export function validateMeta(raw: unknown, nowMs: number = Date.now()): DonationMeta {
+export function validateMeta(raw: unknown): DonationMeta {
   if (!isObject(raw)) fail(400, 'meta must be an object');
   const m = raw as Body;
   for (const key of Object.keys(m)) {
-    if (!META_KEYS.has(key)) fail(400, `meta.${key} is not a known field`);
+    if (!META_KEYS.has(key) && !LEGACY_META_KEYS.has(key)) {
+      fail(400, `meta.${key} is not a known field`);
+    }
+  }
+  if (m.sharing !== undefined && m.sharing !== 'lab') {
+    fail(400, 'public sharing is no longer offered; reload CaLab to share with the CaLab team');
   }
 
   let depth: number | null = null;
@@ -380,23 +360,6 @@ export function validateMeta(raw: unknown, nowMs: number = Date.now()): Donation
   if (m.bytes_per_pixel !== 1 && m.bytes_per_pixel !== 2) {
     fail(400, 'meta.bytes_per_pixel must be 1 or 2');
   }
-  if (m.sharing !== 'public' && m.sharing !== 'lab') {
-    fail(400, "meta.sharing must be 'public' or 'lab'");
-  }
-  if (typeof m.subject_id !== 'string' || !SUBJECT_ID.test(m.subject_id)) {
-    fail(400, 'meta.subject_id must be 1-64 letters, digits or dashes');
-  }
-  if (typeof m.subject_sex !== 'string' || !SUBJECT_SEXES.has(m.subject_sex)) {
-    fail(400, "meta.subject_sex must be 'M', 'F', 'U' or 'O'");
-  }
-  if (
-    typeof m.subject_age !== 'string' ||
-    m.subject_age.length > 16 ||
-    !SUBJECT_AGE.test(m.subject_age)
-  ) {
-    fail(400, 'meta.subject_age must be an ISO 8601 duration such as P90D or P12W');
-  }
-  const sharing = m.sharing as DonationSharing;
   if (m.rights_attested !== true) fail(400, 'meta.rights_attested must be true');
   if (m.protocol_attested !== true) fail(400, 'meta.protocol_attested must be true');
   if (typeof m.contact_ok !== 'boolean') fail(400, 'meta.contact_ok must be true or false');
@@ -418,19 +381,14 @@ export function validateMeta(raw: unknown, nowMs: number = Date.now()): Donation
     bytes_per_pixel: m.bytes_per_pixel as 1 | 2,
     cala_version: requiredText(m, 'cala_version', 64),
     dataset_hash: optionalText(m, 'dataset_hash', 128),
-    license: sharing === 'public' ? 'cc-by-4.0' : 'lab-use-only',
+    // Every donation is CaLab only.
+    license: 'lab-use-only',
     rights_attested: true,
     protocol_attested: true,
     contact_ok: m.contact_ok as boolean,
     credit_name: requiredText(m, 'credit_name', 100),
     credit_lab: requiredText(m, 'credit_lab', 100),
     notes: optionalText(m, 'notes', 1000),
-    sharing,
-    subject_id: m.subject_id as string,
-    subject_sex: m.subject_sex as SubjectSex,
-    subject_age: m.subject_age as string,
-    session_date: sessionDate(m, nowMs),
-    genotype: optionalText(m, 'genotype', 128),
   };
 }
 
@@ -729,12 +687,7 @@ export async function verifyUpload(row: DonationRow, store: ObjectStore): Promis
 
 const DONOR_ACTIONS = new Set(['create', 'upload_url', 'finish', 'withdraw']);
 const ADMIN_ACTIONS = new Set(['preview_url', 'review']);
-const INGEST_ACTIONS = new Set([
-  'ingest_list',
-  'ingest_download_url',
-  'ingest_done',
-  'ingest_published',
-]);
+const INGEST_ACTIONS = new Set(['ingest_list', 'ingest_download_url', 'ingest_done']);
 
 export function createHandler(deps: DonationDeps): (req: Request) => Promise<Response> {
   const { db, store, env } = deps;
@@ -795,7 +748,7 @@ export function createHandler(deps: DonationDeps): (req: Request) => Promise<Res
   // ── donor ────────────────────────────────────────────────────────────────
 
   async function create(body: Body, user: DonationUser): Promise<Body> {
-    const meta = validateMeta(body.meta, now());
+    const meta = validateMeta(body.meta);
     const { files, nChunks, total } = validateFiles(body.files, env.maxBytes);
     await expireStaleUploads();
 
@@ -815,6 +768,7 @@ export function createHandler(deps: DonationDeps): (req: Request) => Promise<Res
 
     const id = await db.insert({
       ...meta,
+      sharing: 'lab',
       user_id: user.id,
       status: 'uploading',
       declared_bytes: total,
@@ -933,30 +887,6 @@ export function createHandler(deps: DonationDeps): (req: Request) => Promise<Res
         rows.map(async (row) => ({ ...row, contact_email: await contactEmail(row.user_id) })),
       );
       return { donations };
-    }
-    if (action === 'ingest_published') {
-      if (body.dry_run !== undefined && typeof body.dry_run !== 'boolean') {
-        fail(400, 'dry_run must be a boolean');
-      }
-      const row = await load(body);
-      if (row.sharing !== 'public')
-        fail(409, 'shared recording is CaLab only; it is never published');
-      if (row.status === 'published') fail(409, 'shared recording is already published');
-      requireStatus(row, ['ingested']);
-      if (!row.subject_id || !row.subject_sex || !row.subject_age || !row.session_date) {
-        fail(409, 'shared recording lacks the subject fields DANDI needs');
-      }
-      const path = body.dandi_path;
-      if (typeof path !== 'string' || path.length > 256 || !DANDI_PATH.test(path)) {
-        fail(400, 'dandi_path must look like sub-<subject>/<file>.nwb');
-      }
-      if (body.dry_run === true) return { status: 'ingested', dry_run: true };
-      await transitionOrConflict(row, ['ingested'], {
-        status: 'published',
-        dandi_path: path as string,
-        published_at: new Date(now()).toISOString(),
-      });
-      return { status: 'published' };
     }
     const row = await load(body);
     requireStatus(row, ['approved']);
@@ -1194,7 +1124,8 @@ export function supabaseResolveUser(client: SupabaseClient) {
       if (error || !data.user) return null;
       return {
         id: data.user.id,
-        isAnonymous: data.user.is_anonymous ?? false,
+        // Fail closed: only an explicit `false` counts as a real sign-in.
+        isAnonymous: data.user.is_anonymous !== false,
         isAdmin: data.user.app_metadata?.role === 'admin',
       };
     } catch {
@@ -1246,8 +1177,6 @@ export function notificationText(row: DonationRow, adminUrl: string | null) {
     'A new recording was donated and is waiting for review.',
     '',
     `Credit:     ${row.credit_name ?? '-'}, ${row.credit_lab ?? '-'}`,
-    `Sharing:    ${row.sharing === 'public' ? 'public on DANDI' : 'CaLab only'}`,
-    `Subject:    ${row.subject_id ?? '-'}, ${row.subject_sex ?? '-'}, ${row.subject_age ?? '-'}, session ${row.session_date ?? '-'}`,
     `Indicator:  ${row.indicator}`,
     `Species:    ${row.species}`,
     `Region:     ${row.brain_region}`,

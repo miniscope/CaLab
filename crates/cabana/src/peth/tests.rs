@@ -4,6 +4,7 @@ use proptest::prelude::*;
 
 use super::*;
 use crate::params::peth::{Direction, Overlap};
+use crate::params::MinShiftRule;
 use crate::simulate::{ActivityKind, Regime};
 use crate::simulate_events::{simulate_events, EventSimSpec, ResponseGroup};
 
@@ -12,12 +13,32 @@ fn times(n: usize, fs: f64) -> Vec<f64> {
     (0..n).map(|t| t as f64 / fs).collect()
 }
 
-/// 10 Hz; 5 s before and after; 1-frame bins; baseline [-2, 0) s, response
-/// [0, 2) s; 199 shuffles.
+/// The windows and event rules these tests were written for, kept fixed so
+/// a change of the defaults does not change what they check: 5 s before and
+/// after, baseline [-2, 0) s, response [0, 2) s, at least 5 events, no
+/// shortest epoch.
+fn peth() -> Peth {
+    Peth {
+        pre_s: 5.0,
+        post_s: 5.0,
+        baseline_start_s: -2.0,
+        baseline_end_s: 0.0,
+        response_start_s: 0.0,
+        response_end_s: 2.0,
+        min_events: 5,
+        min_epoch_s: 0.0,
+        ..Peth::default()
+    }
+}
+
+/// 10 Hz; the windows of [`peth`]; 1-frame bins; 199 shuffles.
 fn params() -> CabanaParams {
     let mut p = CabanaParams::default();
     p.null.n_shuffles = 199;
-    p.peth.bin_s = 0.1;
+    p.peth = Peth {
+        bin_s: 0.1,
+        ..peth()
+    };
     p
 }
 
@@ -177,6 +198,40 @@ fn planted_excited_and_inhibited_cells_are_found_with_their_latency() {
 }
 
 #[test]
+fn the_difference_statistic_tests_the_response_itself() {
+    let sim = simulate_events(&EventSimSpec {
+        seed: 2,
+        duration_s: 600.0,
+        regime: Regime::Poisson,
+        base_rate_hz: 3.0,
+        base_rate_log_sd: 0.0,
+        // Four responding cells and four untuned ones, whose p-values differ
+        // between the two statistics.
+        groups: [4.0, 0.0]
+            .map(|gain| ResponseGroup {
+                n: 4,
+                gain,
+                latency_s: 0.5,
+                duration_s: 1.5,
+            })
+            .to_vec(),
+        activity: ActivityKind::Calcium {
+            decay_s: 0.6,
+            noise_sd: 0.2,
+        },
+        ..EventSimSpec::default()
+    });
+    let mut p = params();
+    let t = go(&sim.activity, sim.n_cells, &sim.neural_t, &sim.events_s, &p);
+    p.peth.statistic = crate::params::peth::PethStatistic::Difference;
+    let d = go(&sim.activity, sim.n_cells, &sim.neural_t, &sim.events_s, &p);
+    // Same values reported, the same shifts; only the tested value changes.
+    assert_eq!((&t.response, &t.response_t), (&d.response, &d.response_t));
+    assert!((0..4).all(|c| d.responsive[c] && d.response[c] > 0.0));
+    assert_ne!(t.response_p, d.response_p);
+}
+
+#[test]
 fn the_event_plan_keeps_the_events_the_analysis_keeps() {
     let n = 3000;
     let t = times(n, 10.0);
@@ -254,6 +309,7 @@ fn too_few_events_leave_everything_undefined() {
 #[test]
 fn a_shift_shorter_than_the_window_is_refused() {
     let mut p = params();
+    p.null.min_shift_rule = MinShiftRule::Fixed;
     p.null.min_shift_s = 9.0;
     let t = times(3000, 10.0);
     let e = analyze(
@@ -308,7 +364,7 @@ fn events_go_to_the_nearest_frame_and_outside_ones_are_counted() {
 fn edge_and_overlap_rules_drop_and_count() {
     let p = Peth {
         bin_s: 0.1,
-        ..Peth::default()
+        ..peth()
     };
     let g = Geometry::new(&p, 10.0).unwrap();
     assert_eq!((g.start(), g.len()), (-50, 100));
@@ -327,7 +383,7 @@ fn edge_and_overlap_rules_drop_and_count() {
 #[test]
 fn bins_fit_inside_the_event_window_from_the_event_frame() {
     // 15 Hz, 0.1 s bins -> 2 frames; 5 s -> 75 frames -> 37 whole bins each side.
-    let g = Geometry::new(&Peth::default(), 15.0).unwrap();
+    let g = Geometry::new(&peth(), 15.0).unwrap();
     assert_eq!((g.pre_frames, g.post_frames, g.bin_frames), (75, 75, 2));
     assert_eq!((g.n_pre_bins, g.n_post_bins), (37, 37));
     assert_eq!((g.start(), g.len()), (-75, 150));
@@ -340,7 +396,7 @@ fn bins_fit_inside_the_event_window_from_the_event_frame() {
     let wide = Geometry::new(
         &Peth {
             bin_s: 0.7,
-            ..Peth::default()
+            ..peth()
         },
         15.0,
     )
@@ -357,25 +413,45 @@ fn bins_fit_inside_the_event_window_from_the_event_frame() {
 fn label_and_epoch_events() {
     let t = times(9, 1.0);
     let on = [1, 1, 0, 0, 1, 1, 1, 0, 1];
+    let found = |times_s: Vec<f64>, n_short, n_close| FoundEvents {
+        times_s,
+        n_short,
+        n_close,
+    };
+    let label =
+        |edge, min_epoch_s, min_gap_s| label_events(&on, &t, edge, min_epoch_s, min_gap_s).unwrap();
+    assert_eq!(label(Edge::Onset, 0.0, 0.0), found(vec![4.0, 8.0], 0, 0));
+    assert_eq!(label(Edge::Offset, 0.0, 0.0), found(vec![2.0, 7.0], 0, 0));
+    assert_eq!(label(Edge::Onset, 2.5, 0.0), found(vec![4.0], 1, 0));
+    // The run at 4 s starts 2 s after the first ended; the run at 8 s, 1 s
+    // after the second.
+    assert_eq!(label(Edge::Onset, 0.0, 1.5), found(vec![4.0], 0, 1));
+    assert_eq!(label(Edge::Onset, 0.0, 2.0), found(vec![4.0], 0, 1));
+    assert_eq!(label(Edge::Offset, 0.0, 2.5), found(vec![2.0], 0, 1));
+    let epochs = |starts: &[f64], stops: &[f64], edge, min_epoch_s, min_gap_s| {
+        epoch_events(starts, stops, edge, min_epoch_s, min_gap_s).unwrap()
+    };
     assert_eq!(
-        label_events(&on, &t, Edge::Onset, 0.0).unwrap(),
-        (vec![4.0, 8.0], 0)
+        epochs(&[1.0, 5.0, 9.0], &[2.0, 5.5, 12.0], Edge::Onset, 0.75, 0.0),
+        found(vec![1.0, 9.0], 1, 0)
     );
     assert_eq!(
-        label_events(&on, &t, Edge::Offset, 0.0).unwrap(),
-        (vec![2.0, 7.0], 0)
+        epochs(&[1.0, 5.0], &[2.0, 5.5], Edge::Offset, 0.0, 0.0).times_s,
+        vec![2.0, 5.5]
     );
+    // Unordered: the epoch at 4.5 s starts 0.5 s after [3, 4) ended; that
+    // short one still counts as the previous epoch.
     assert_eq!(
-        label_events(&on, &t, Edge::Onset, 2.5).unwrap(),
-        (vec![4.0], 1)
+        epochs(&[4.5, 1.0, 3.0], &[7.0, 2.5, 4.0], Edge::Onset, 1.5, 1.0),
+        found(vec![1.0], 1, 1)
     );
-    let (on_s, short) =
-        epoch_events(&[1.0, 5.0, 9.0], &[2.0, 5.5, 12.0], Edge::Onset, 0.75).unwrap();
-    assert_eq!((on_s, short), (vec![1.0, 9.0], 1));
-    let (off, _) = epoch_events(&[1.0, 5.0], &[2.0, 5.5], Edge::Offset, 0.0).unwrap();
-    assert_eq!(off, vec![2.0, 5.5]);
-    assert!(epoch_events(&[2.0], &[1.0], Edge::Onset, 0.0).is_err());
-    assert!(label_events(&[1, 0], &t, Edge::Onset, 0.0).is_err());
+    // An epoch inside a longer one overlaps it: a negative gap.
+    assert_eq!(
+        epochs(&[0.0, 2.0], &[10.0, 4.0], Edge::Onset, 0.0, 1.0),
+        found(vec![0.0], 0, 1)
+    );
+    assert!(epoch_events(&[2.0], &[1.0], Edge::Onset, 0.0, 0.0).is_err());
+    assert!(label_events(&[1, 0], &t, Edge::Onset, 0.0, 0.0).is_err());
 }
 
 #[test]
@@ -417,7 +493,7 @@ fn a_jittered_or_short_train_has_no_period() {
 
 #[test]
 fn the_baseline_gap_is_the_time_between_the_windows() {
-    let mut p = Peth::default();
+    let mut p = peth();
     assert_eq!(p.baseline_gap_s(), 0.0);
     p.baseline_start_s = -4.0;
     p.baseline_end_s = -1.0;
@@ -514,7 +590,7 @@ proptest! {
             response_start_s: 0.0,
             response_end_s: 1.0,
             bin_s: f64::from(bin) / 10.0,
-            ..Peth::default()
+            ..peth()
         };
         let g = Geometry::new(&p, 10.0).unwrap();
         let mut frames: Vec<u32> = ev.iter().map(|&e| (e % n) as u32).collect();
@@ -543,7 +619,7 @@ proptest! {
     ) {
         let n = raw.len();
         let p = Peth { pre_s: 1.0, post_s: 1.0, baseline_start_s: -1.0, baseline_end_s: 0.0,
-            response_start_s: 0.0, response_end_s: 1.0, bin_s: 0.1, ..Peth::default() };
+            response_start_s: 0.0, response_end_s: 1.0, bin_s: 0.1, ..peth() };
         let g = Geometry::new(&p, 10.0).unwrap();
         let events = select_events(&[30, 80, 150], n, &g, Overlap::Drop).frames;
         // Small integers: every sum is exact; only the divisions into means
@@ -571,7 +647,7 @@ proptest! {
         n in 100usize..2000,
     ) {
         frames.sort_unstable();
-        let g = Geometry::new(&Peth { bin_s: 0.1, ..Peth::default() }, 10.0).unwrap();
+        let g = Geometry::new(&Peth { bin_s: 0.1, ..peth() }, 10.0).unwrap();
         let s = select_events(&frames, n, &g, Overlap::Drop);
         prop_assert_eq!(s.frames.len() as u32 + s.n_edge + s.n_overlap, frames.len() as u32);
         for w in s.frames.windows(2) {

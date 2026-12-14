@@ -592,9 +592,14 @@ impl SourceMask {
         &self.point
     }
 
+    /// 1 where every tap of the kernel anchored at this pixel is inside.
+    pub(crate) fn core(&self) -> &[u8] {
+        &self.core
+    }
+
     /// Anchor index of a sample coordinate, and whether it is an integer one.
     #[inline]
-    fn anchor(s: f32) -> (isize, bool) {
+    pub(crate) fn anchor(s: f32) -> (isize, bool) {
         let f = s.floor();
         let t = s - f;
         if t < INTEGER_EPS {

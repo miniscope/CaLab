@@ -500,6 +500,15 @@ impl ClusterStore {
         a
     }
 
+    /// Make [`Self::covers`] false for every member: the next replay moves
+    /// the store to the members' current disks (on the current FOV mask),
+    /// keeping its history on the pixels both sets share.
+    pub fn invalidate_disks(&mut self) {
+        for d in &mut self.disks {
+            d.1 = f32::NEG_INFINITY;
+        }
+    }
+
     /// Whether every member's statistics disk `(center, radius)` still
     /// lies inside the disk the pixel set was built with.
     pub fn covers(&self, k: usize, center: (f32, f32), radius: f32) -> bool {

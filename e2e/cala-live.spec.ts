@@ -67,7 +67,9 @@ test('Cala: a live source streams through the pipeline to the end, as a one-sess
   // A stream has no folder: its run (project file, run file, export) is a zip at the end.
   const download = page.waitForEvent('download', { timeout: 60_000 });
   // `factors=0`: the stream as before the factor default (it ends at Discover's library).
-  await page.goto(`Cala/?live=ws://127.0.0.1:${PORT}&factors=0&debug`);
+  // `visitrate=off`: the visit rate is per 600 x 600 native px, so this 32 x 24 field would earn
+  // under one visit in the whole stream; the cap is off and its one cell is found.
+  await page.goto(`Cala/?live=ws://127.0.0.1:${PORT}&factors=0&debug&visitrate=off`);
   const header = page.getByRole('banner');
   await expect(header.getByText('32 × 24')).toBeVisible();
   await expect(header.getByText('live', { exact: true })).toBeVisible();
@@ -142,6 +144,10 @@ test('Cala: an unreachable live source reports an error', async ({ page, health 
   await page.getByTestId('live-connect').click();
   // Connecting opens the stream's setup page (its settings, then Run); Run tries the source.
   await expect(page.getByTestId('setup-settings')).toBeVisible();
+  // A live stream's Look-back level defaults to Standard before the stream connects.
+  await expect(
+    page.locator('[data-testid=lookback-level-standard][aria-checked=true]'),
+  ).toBeVisible();
   await page.getByTestId('run-start').click();
   await expect(page.getByTestId('run-refused')).toContainText('Could not connect', {
     timeout: 15_000,
@@ -159,7 +165,7 @@ test('Cala: an unreachable live source reports an error', async ({ page, health 
   await expect(page.getByRole('alert')).toHaveCount(0);
 });
 
-test('Cala: a live stream settles and extracts on its factors after it ends, by default', async ({
+test("Cala: a live stream runs Discover's look-back on its factors, then settles and extracts on them, by default", async ({
   page,
   browserName,
 }) => {
@@ -195,25 +201,56 @@ test('Cala: a live stream settles and extracts on its factors after it ends, by 
           cells: {
             status(): {
               final: boolean;
-              lookback?: { settle?: { source?: string; fed: number; done: boolean } };
+              lookback?: {
+                settle?: { source?: string; fed: number; done: boolean };
+                error?: string;
+              };
             } | null;
+          };
+          pipeline: {
+            live(): { received: number; missed: number; dropped: number } | null;
+            processed(): number;
           };
         };
       }
     ).__cala;
     const st = c.cells.status();
-    return { final: st?.final, settle: st?.lookback?.settle };
+    return {
+      final: st?.final,
+      settle: st?.lookback?.settle,
+      error: st?.lookback?.error ?? null,
+      live: c.pipeline.live(),
+      processed: c.pipeline.processed(),
+    };
   });
   expect(settle.final).toBe(true);
   expect(settle.settle).toMatchObject({ source: 'factors', done: true });
   expect(settle.settle!.fed).toBeGreaterThan(0);
+  // Look-back ran behind the stream without an error, and held no frame back: every frame sent
+  // was taken in.
+  expect(settle.error).toBeNull();
+  expect(settle.live).toMatchObject({ received: 1850, missed: 0, dropped: 0 });
   // The export: Extract's traces, the live traces, the sources and the note.
   const npz = await exportNpz(page);
-  for (const name of ['traces.npy', 'traces_signed.npy', 'traces_live.npy'])
-    expect(hasEntry(npz, name), name).toBe(true);
   const meta = metaText(npz);
+  for (const name of ['traces.npy', 'traces_signed.npy', 'traces_live.npy', 'keep_mask.npy'])
+    expect(hasEntry(npz, name), name).toBe(true);
   expect(meta).toContain('"format_version":10');
+  // The stream's keep region, and no trace solve met a missing sample in Discover or look-back.
+  expect(meta).toMatch(/"keep":\{"mask":"keep_mask","area_px":[1-9]/);
+  expect(meta).toMatch(/"frames_with_missing":\{"discover":0,"lookback":(0|null),/);
   expect(meta).toContain('"settle_source":"factors"');
+  // Discover's look-back read written factor windows (and maybe the open one), never a file.
+  const source = /"lookback_source":(\{[^}]*\})/.exec(meta);
+  expect(source, 'lookback_source').not.toBeNull();
+  const lb = JSON.parse(source![1]) as {
+    written: number;
+    open: number;
+    file: number;
+    file_reason: string | null;
+  };
+  expect(lb.written).toBeGreaterThan(0);
+  expect(lb).toMatchObject({ file: 0, file_reason: null });
   expect(meta).toContain('"source":"factors"');
   expect(meta).toContain('there was no file to re-read');
   // Extract solved the windows from the factors (the factor extractor).

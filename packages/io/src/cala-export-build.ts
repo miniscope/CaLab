@@ -33,6 +33,8 @@ export interface CalaExportContents {
   fov?: [number, number];
   /** Footprints, CSR over `row * width + column` (default: none). */
   footprints?: { starts: Uint32Array; pixels: Uint32Array; values: Float32Array };
+  /** `keep_mask`, `height * width` (1 = kept); absent: none written. */
+  keepMask?: Uint8Array;
 }
 
 const npy = (data: NpyWritable, shape: number[]) => new Uint8Array(writeNpy(data, shape));
@@ -88,6 +90,10 @@ export async function buildCalaExport(fx: CalaExportContents): Promise<Uint8Arra
   await add('qc_peak_snr', npy(new Float32Array(n).fill(10), [n]));
   await add('qc_pass', npy(fx.qcPass ? Int8Array.from(fx.qcPass) : new Int8Array(n).fill(1), [n]));
   await add('qc_flags', npy(new Uint32Array(n), [n]));
+  if (fx.keepMask) {
+    const [h, w] = fx.fov ?? [8, 8];
+    await add('keep_mask', npy(fx.keepMask, [h, w]));
+  }
   await add('traces', fortranNpy(fx.traces, n, t));
   if (fx.signed) await add('traces_signed', fortranNpy(fx.signed, n, t));
   await zip.finish();

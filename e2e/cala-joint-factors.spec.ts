@@ -11,6 +11,9 @@ import { extract, metaText, noFileSystemAccess, unzip, writeAnimal } from './cal
  * the session start (two sessions of 590 frames, shorter than one 600-frame window, so a window
  * without the cut would hold frames of both), and every session's export says the Final settle
  * read the factors and Extract replayed the file, with Extract's reason (`EXTRACT_FILE_REASON`).
+ * On the CPU route `fwait` makes the Final settle wait for the compressor's last window: without
+ * it a machine whose compressor is more than a window per worker behind at Discover's end (a
+ * 4-thread runner has one) re-reads the files.
  * With the factors given up mid-run (`?debug&cbacklog`, a backlog cap no window fits), every
  * session's export says the settle read the file too, with the reason. With too little browser
  * storage for its factors (`navigator.storage.estimate` stubbed), the run compresses nothing and
@@ -98,7 +101,7 @@ test('Cala: a Joint run with ?factors=file settles every session on its factors 
 }) => {
   skipWithoutOpfs(browserName);
   test.setTimeout(600_000);
-  const { metas, discover, extract: ext } = await jointRun(page, '?factors=file&debug');
+  const { metas, discover, extract: ext } = await jointRun(page, '?factors=file&debug&fwait');
   // The run file: what the measurement counts (the settle on the factors, Extract on the files).
   expect(discover.settle_source).toBe('factors');
   expect(ext.source).toBe('file');

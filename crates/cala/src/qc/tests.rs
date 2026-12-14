@@ -536,3 +536,26 @@ fn a_quiet_last_window_reads_low_while_the_session_does_not() {
     assert!(cfg.pass.low_snr(&win), "{win:?}");
     assert!(!cfg.pass.low_snr(&all) && all.peak_snr > 10.0, "{all:?}");
 }
+
+#[test]
+fn set_keep_counts_and_weighs_only_keep_pixels() {
+    let mut qc = QcMonitor::new(
+        dims(),
+        vec![1; W * H],
+        vec![2.0; W * H],
+        QcConfig::for_fps(20.0),
+    )
+    .unwrap();
+    let b = qc.cfg.block_px;
+    let full = qc.block_n[0];
+    let full_noise = qc.block_noise[0];
+    // Keep loses the first row of every block of the top row of blocks.
+    let keep: Vec<u8> = (0..W * H).map(|i| u8::from(i / W != 0)).collect();
+    qc.set_keep(&keep).unwrap();
+    assert_eq!(qc.fov, keep);
+    assert_eq!(qc.block_n[0], full - b as u32);
+    let n = f64::from(qc.block_n[0]);
+    assert!(((f64::from(qc.block_noise[0]) - 4.0 / n) / (4.0 / n)).abs() < 1e-6);
+    assert!(qc.block_noise[0] > full_noise);
+    assert!(qc.set_keep(&keep[1..]).is_err());
+}

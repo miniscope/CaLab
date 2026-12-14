@@ -107,6 +107,10 @@ class CalaExport:
     run: dict[str, Any] | None
     #: The trace matrices present (``traces`` is always there).
     trace_kinds: list[str] = field(default_factory=list)
+    #: The final keep region, shape (height, width), 1 = kept: the pixels of the registered frame
+    #: that held data in every frame of the run (``keep_mask``; ``meta["keep"]`` describes it).
+    #: ``None`` when the export has none.
+    keep_mask: NDArray[np.uint8] | None = None
 
     @property
     def n_cells(self) -> int:
@@ -163,11 +167,15 @@ def load_cala_export(path: str | os.PathLike[str]) -> CalaExport:
         kinds = [k for k in TRACE_KINDS if k in z.files]
         run = meta.get("run")
         n = len(ids)
+        height, width = int(shape[0]), int(shape[1])
+        keep = np.asarray(z["keep_mask"], dtype=np.uint8) if "keep_mask" in z.files else None
+        if keep is not None and keep.shape != (height, width):
+            raise FormatError(f"{p}: keep_mask has shape {keep.shape}, not {(height, width)}")
         return CalaExport(
             path=p,
             meta=meta,
-            height=int(shape[0]),
-            width=int(shape[1]),
+            height=height,
+            width=width,
             fps=rate if rate > 0 else 0.0,
             frame_times_s=times,
             frame_time_source=source if source in ("timestamps", "stream", "rate", "none") else "none",
@@ -185,6 +193,7 @@ def load_cala_export(path: str | os.PathLike[str]) -> CalaExport:
             qc_flags=np.asarray(z["qc_flags"], dtype=np.uint32),
             run=run if isinstance(run, dict) else None,
             trace_kinds=kinds,
+            keep_mask=keep,
         )
 
 

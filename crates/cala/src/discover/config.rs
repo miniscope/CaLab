@@ -117,7 +117,7 @@ impl EditScope {
     pub fn grows(self) -> bool {
         self == EditScope::All
     }
-    /// Whether cells may be removed by the keep tests and probation.
+    /// Whether cells may be removed by the keep tests.
     pub fn prunes(self) -> bool {
         self != EditScope::Refine
     }
@@ -176,6 +176,13 @@ pub struct SlowLoopConfig {
     pub smooth_sigma_px: f32,
     /// Tile side, px.
     pub tile_px: usize,
+    /// Spatial binning of the processed frame: one processed pixel covers
+    /// `binning`² native pixels (at least 1).
+    pub binning: usize,
+    /// Native pixels of the field the visit schedule's target is per
+    /// ([`super::SlowLoop::set_visit_schedule`] scales the target by the tiled
+    /// native area over this). 0: the target is not scaled.
+    pub visit_reference_px: f64,
     /// Extra margin stored around each tile, px. Supports have no upper
     /// bound, so a large cell near the core's edge can reach past its
     /// patch: the patch then sees it clipped, and reservoir refits leave
@@ -234,9 +241,6 @@ pub struct SlowLoopConfig {
     /// Transients after birth that move a cell from probation to
     /// established (with no more failed than passed probes).
     pub establish_events: u32,
-    /// A cell without a single transient this many frames after its birth
-    /// is deleted: no evidence since its birth.
-    pub probation_frames: u64,
     /// Keep test on probe frames (held-out frames after a cell's birth on
     /// which its fast-loop trace peaks beyond `event_z` σ): a probe passes
     /// when dropping the cell raises that frame's χ² by more than a noise
@@ -407,6 +411,8 @@ impl Default for SlowLoopConfig {
             psf_sigma_px: PSF_SIGMA_PX,
             smooth_sigma_px: 1.0,
             tile_px: 64,
+            binning: 1,
+            visit_reference_px: 0.0,
             margin_px: 24,
             frames_per_tile: 128,
             reservoir_max_bytes: 1536 << 20,
@@ -430,7 +436,6 @@ impl Default for SlowLoopConfig {
             ledger_scale_rate: 0.01,
             ledger_max_freeze_frames: 100,
             establish_events: 3,
-            probation_frames: 4800,
             keep_z: 2.0,
             delete_fails: 4,
             fail_ratio: 4.0,
@@ -493,6 +498,9 @@ impl SlowLoopConfig {
             && self.smooth_sigma_px.is_finite()
             && self.smooth_sigma_px > 0.0
             && self.tile_px >= 8
+            && self.binning >= 1
+            && self.visit_reference_px.is_finite()
+            && self.visit_reference_px >= 0.0
             && self.frames_per_tile >= 2
             && self.random_share >= 0.0
             && self.random_share < 1.0

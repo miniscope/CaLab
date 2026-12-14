@@ -87,6 +87,11 @@ export interface CalaExport {
   firstSeenFrame: Int32Array;
   /** QC columns: peak SNR (NaN: not measured), pass (1, 0, -1 not measured), flag bits. */
   qc: { peakSnr: Float32Array; pass: Int8Array; flags: Uint32Array };
+  /**
+   * The final keep region (`keep_mask`, `width * height`, 1 = kept): the pixels of the registered
+   * frame that held data in every frame of Discover; null when the export has none.
+   */
+  keepMask: Uint8Array | null;
   /** The run file the export was written with (`meta_json.run`, a `calab-run` v2 document). */
   run: Record<string, unknown> | null;
   /** The trace matrices present. `traces` is always there. */
@@ -163,6 +168,13 @@ async function frameReader(zip: ZipArchive, name: string, cells: number, frames:
       for (let j = 0; j < cells; j++) out[(f - from) * cells + j] = whole[j * frames + f];
     return out;
   };
+}
+
+/** `keep_mask`, or null when absent or not one byte per pixel of the frame. */
+async function readKeep(zip: ZipArchive, px: number): Promise<Uint8Array | null> {
+  if (!zip.has('keep_mask.npy')) return null;
+  const a = (await readNpy(zip, 'keep_mask')).data;
+  return a.length === px ? Uint8Array.from(a) : null;
 }
 
 /** Largest block of frames `readCellMajor` reads at once, bytes. */
@@ -270,6 +282,7 @@ export async function openCalaExport(src: ZipSource, label = ''): Promise<CalaEx
       pass: Int8Array.from((await readNpy(zip, 'qc_pass')).data),
       flags: asU32((await readNpy(zip, 'qc_flags')).data),
     },
+    keepMask: await readKeep(zip, width * height),
     run: isObj(meta.run) ? meta.run : null,
     traceKinds: [...kinds],
     has: (name) => zip.has(`${name}.npy`),

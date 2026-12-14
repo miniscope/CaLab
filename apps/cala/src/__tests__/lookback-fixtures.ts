@@ -3,7 +3,7 @@
  * look-back's replay path (`lookback-reader.test.ts`, `replay-frames.test.ts`).
  */
 import { entriesFromFiles, FrameSource } from '../lib/frame-source.ts';
-import type { PipelineStepResult } from '../lib/pipeline-types.ts';
+import type { KeepChange, PipelineStepResult } from '../lib/pipeline-types.ts';
 import { BackStage, FrontStage, MotionStage } from '../lib/pipeline-stages.ts';
 import { StagePool } from '../lib/stage-pool.ts';
 import { buildAvi, makeFile } from './synth-avi.ts';
@@ -59,4 +59,26 @@ export async function liveRun() {
   c.dispose();
   src.dispose();
   return { out, before, steps };
+}
+
+/** Stage C's keep reports among `steps` (`KeepChange`), in stream order. */
+export function discoverKeeps(steps: readonly PipelineStepResult[]): KeepChange[] {
+  return steps.flatMap((s) => (s.kind === 'batch' && s.keep ? [s.keep] : []));
+}
+
+/**
+ * Give `reader` every keep region of `steps` and serve its next requests under the one Discover
+ * had at stream frame `frame`, so it preprocesses that frame as Discover did. Returns its version.
+ */
+export function keepAsDiscoverAt(
+  reader: { setKeep(version: number, mask: Uint8Array): void; useKeep(version: number): void },
+  steps: readonly PipelineStepResult[],
+  frame: number,
+): number {
+  const keeps = discoverKeeps(steps);
+  for (const k of keeps) reader.setKeep(k.version, k.mask);
+  const at = keeps.filter((k) => k.frame <= frame).at(-1);
+  if (!at) throw new Error(`no keep reported by frame ${frame}`);
+  reader.useKeep(at.version);
+  return at.version;
 }

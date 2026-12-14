@@ -111,9 +111,14 @@ def add_run(project: Project, folder: str, doc: dict[str, Any]) -> Path:
 
 
 def write_cala_export(
-    path: Path, activity: np.ndarray, fs_hz: float, ids: np.ndarray | None = None
+    path: Path,
+    activity: np.ndarray,
+    fs_hz: float,
+    ids: np.ndarray | None = None,
+    keep_mask: np.ndarray | None = None,
 ) -> None:
-    """A cala export (format 10) with these traces (cells, frames); no footprints."""
+    """A cala export (format 10) with these traces (cells, frames) on an 8 x 8 field; no footprints.
+    ``keep_mask`` (8 x 8, 1 = kept) is written when given."""
     n, t = activity.shape
     ids = np.arange(n, dtype=np.uint32) if ids is None else ids
     meta = {
@@ -124,8 +129,10 @@ def write_cala_export(
         "um_per_pixel_source": "assumed:miniscope-v4",
         "run": None,
     }
+    extra = {} if keep_mask is None else {"keep_mask": np.asarray(keep_mask, dtype=np.uint8)}
     np.savez(
         path,
+        **extra,
         meta_json=np.frombuffer(json.dumps(meta).encode(), dtype=np.uint8),
         cell_ids=ids,
         fov_shape=np.array([8, 8], dtype=np.int32),
@@ -145,9 +152,30 @@ def write_cala_export(
     )
 
 
-def simulated_project(root: Path, seed: int = 5, duration_s: float = 1200.0) -> tuple[Project, Any]:
-    """A project whose session has a cala export of a simulated session (events, planted place
-    cells) and a behaviour artifact with its trajectory in cm. Returns it and the simulation."""
+def write_cadecon_activity(path: Path, activity: np.ndarray, fs_hz: float, ids: np.ndarray) -> None:
+    """A CaDecon activity file (format 1) with these events (cells, frames)."""
+    n, t = activity.shape
+    meta = {"format": "cadecon-activity", "format_version": 1, "run": None}
+    np.savez(
+        path,
+        meta_json=np.frombuffer(json.dumps(meta).encode(), dtype=np.uint8),
+        activity=np.asarray(activity, dtype=np.float32),
+        cell_ids=ids,
+        alpha=np.ones(n, dtype=np.float32),
+        baseline=np.zeros(n, dtype=np.float32),
+        pve=np.ones(n, dtype=np.float32),
+        sampling_rate_hz=np.array([fs_hz], dtype=np.float32),
+        frame_times_s=np.arange(t) / fs_hz,
+    )
+
+
+def simulated_project(
+    root: Path, seed: int = 5, duration_s: float = 1200.0, cadecon: bool = True
+) -> tuple[Project, Any]:
+    """A project whose session has a simulated session's events (planted place cells) as a
+    CaDecon result (and as the cala export's traces, which it is made from) and a behaviour
+    artifact with its trajectory in cm. ``cadecon=False`` leaves the cala export alone. Returns it
+    and the simulation."""
     project = make_project(root)
     sim = _cabana.simulate_place_session(
         seed,
@@ -168,7 +196,14 @@ def simulated_project(root: Path, seed: int = 5, duration_s: float = 1200.0) -> 
             [stream_result("cala-export", "cala-export.npz")],
         ),
     )
-    write_cala_export(run_dir / "cala-export.npz", act, sim.fs_hz, np.arange(100, 100 + sim.n_cells, dtype=np.uint32))
+    ids = np.arange(100, 100 + sim.n_cells, dtype=np.uint32)
+    write_cala_export(run_dir / "cala-export.npz", act, sim.fs_hz, ids)
+    if cadecon:
+        dec_id = "2026-12-01_09-30-00_cadecon"
+        dec_dir = add_run(
+            project, dec_id, run_doc(dec_id, "cadecon", [stream_result("cadecon-activity", "cadecon-activity.npz")])
+        )
+        write_cadecon_activity(dec_dir / "cadecon-activity.npz", act, sim.fs_hz, ids)
     artifact = behavior.build(
         SESSION,
         position=np.column_stack([sim.x_cm, sim.y_cm]),

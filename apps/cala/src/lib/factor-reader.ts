@@ -1,18 +1,24 @@
 /**
- * The Final settle's frame supply on a live stream with `?factors` (look-back
- * worker 0): the frames the slow loop asks for, rebuilt
- * from the factor windows Discover wrote (`rebuildFrames`) and solved with
- * the newest published library, as `LookbackReader` does for a recording.
- * It reads only windows the compress worker reported done, whole, through
- * `FactorFiles` (no lock, no create, list or removal). The Final settle's
- * window engine asks for whole windows instead (`serveWindow`), solved as
- * Extract on factors solves a window (`solveWindow`: by projection, or on
- * rebuilt frames where a pixel without data lies under the library).
+ * Frames from the factors, for look-back (look-back workers): the frames the slow loop asks for,
+ * rebuilt from the factor windows Discover wrote (`rebuildFrames`) and solved with the newest
+ * published library, as `LookbackReader` does for a recording. It reads only windows the compress
+ * worker reported done, whole, through `FactorFiles` (no lock, no create, list or removal).
+ *
+ * Two uses:
+ *  - the Final settle on factors: a fixed list of windows; its window engine asks for whole
+ *    windows instead (`serveWindow`), solved as Extract on factors solves a window
+ *    (`solveWindow`: by projection, or on rebuilt frames where a pixel without data lies under
+ *    the library);
+ *  - Discover's look-back on factors (a `FactorTap`): the list is the tap's, growing as windows
+ *    are written, and a request taken at `at` frames is routed frame by frame
+ *    (`FactorTap.route`): a closed window's frames rebuilt here, the open window's dequantized
+ *    from the tapped live frames.
  */
 import { factorName } from './compress-runner.ts';
 import { rebuildFrames, type FactorWindowLike } from './factor-frames.ts';
 import { solveWindow, type FactorExtractorLike } from './factor-solve.ts';
 import type { LookbackFrame, LookbackSolved } from './lookback-reader.ts';
+import { FactorsUnavailable, type FactorTap } from './factor-tap.ts';
 import type { FactorFiles } from './window-store.ts';
 import type { CompressedWindow } from '../workers/compress-types.ts';
 import type { LookbackTiming } from './work-meter.ts';
@@ -20,11 +26,9 @@ import type { LookbackTiming } from './work-meter.ts';
 /** What the look-back worker serves requests with (`LookbackReader` or `FactorReader`). */
 export interface FrameServer {
   setLibrary(version: number, bytes: Uint8Array): void;
-  serve(
-    frames: LookbackFrame[],
-    out: Float32Array,
-    skip?: ArrayLike<number>,
-  ): Promise<LookbackSolved>;
+  serve(frames: LookbackFrame[], out: Float32Array, opts?: ServeOptions): Promise<LookbackSolved>;
+  /** Discover's keep region `version` (1 = kept), ahead of the requests issued under it (absent: not used). */
+  setKeep?(version: number, mask: Uint8Array): void;
   /**
    * A whole factor window (the Final settle's window engine) solved with `library` (null: nothing
    * solved); absent: the server has no factors.
@@ -34,6 +38,19 @@ export interface FrameServer {
     library: { version: number; bytes: Uint8Array } | null,
   ): Promise<WindowSolved>;
   dispose(): void;
+}
+
+/** What a request adds to its frames (`FrameServer.serve`). */
+export interface ServeOptions {
+  /** Discover's look-back on factors: the stream frames the slow loop had seen when it was taken. */
+  at?: number;
+  /** Solve with this library version, not a newer one that came meanwhile (a repeatable run). */
+  version?: number;
+  /**
+   * Discover's keep region the request was issued under (`setKeep`): frames are 0 outside it and
+   * solved with the library cropped to it. Absent: the sensor FOV mask.
+   */
+  keepVersion?: number;
 }
 
 /** A factor window solved whole (`FrameServer.serveWindow`). */
@@ -82,14 +99,26 @@ export interface FactorSolver {
   free(): void;
 }
 
-/** Windows kept decoded: the settle reads in plan order, so the current and the next are enough. */
+/**
+ * Windows kept decoded: the settle reads in plan order, so the current and the next are enough;
+ * Discover's look-back reads 64-frame blocks one after another, so a block rarely spans more.
+ */
 export const FACTOR_CACHE = 2;
+/** Libraries kept until applied: a repeatable run's request may name one older than the newest. */
+const PENDING_MAX = 8;
+/** Keep regions kept: a request names the one it was issued under. */
+const KEEPS_MAX = 8;
 
 interface Cached {
   start: number;
   frames: number;
   win: FactorWindowLike;
   never: Uint8Array | null;
+}
+
+/** A request routed by a tap (`ServeOptions.at`): its answer counts the frames by source. */
+function route0(tap: FactorTap | undefined, at: number | undefined): boolean {
+  return tap !== undefined && at !== undefined;
 }
 
 export class FactorReader implements FrameServer {
@@ -103,34 +132,58 @@ export class FactorReader implements FrameServer {
    * nothing to leave out), taken at the first window served.
    */
   private keep: { mask: Uint8Array; px: number } | null | undefined = undefined;
-  private pending: { version: number; bytes: Uint8Array } | null = null;
+  /** Libraries not applied yet, oldest first. */
+  private pending: { version: number; bytes: Uint8Array }[] = [];
   private disposed = false;
+  /** Discover's keep regions by version (`setKeep`, the newest few), and the one the solver is cropped to. */
+  private readonly keeps = new Map<number, Uint8Array>();
+  private keepNow: { version: number; mask: Uint8Array } | null = null;
   /** Window files read (each cache miss, and each whole window). */
   reads = 0;
 
+  /**
+   * `windows`: the windows to read, in stream order; with `tap`, the tap's `written` list, which
+   * grows while the reader is in use.
+   */
   constructor(
     private readonly files: FactorFiles,
     private readonly windows: readonly CompressedWindow[],
     private readonly px: number,
     private readonly deps: {
       open(bytes: Uint8Array): FactorWindowLike;
-      solver(library: Uint8Array): FactorSolver;
+      /** `keep`: crop the library to it when it reads a pixel outside (Discover's keep region). */
+      solver(library: Uint8Array, keep?: { version: number; mask: Uint8Array }): FactorSolver;
       /** The window engine's solver (`FactorExtractor`) on one library. */
       extractor(library: Uint8Array): WindowSolverLike;
       /** An empty crop (`SettleCrop`). */
       crop(): SettleCropLike;
     },
+    /** Discover's look-back on factors: the tap that routes each frame (absent: windows only). */
+    private readonly tap?: FactorTap,
   ) {}
 
   setLibrary(version: number, bytes: Uint8Array): void {
-    if (version > (this.lib?.version ?? 0) && version > (this.pending?.version ?? 0))
-      this.pending = { version, bytes };
+    if (version <= (this.pending.at(-1)?.version ?? this.lib?.version ?? 0)) return;
+    this.pending.push({ version, bytes });
+    if (this.pending.length > PENDING_MAX) this.pending.shift();
   }
 
+  /** Discover's keep region `version` (1 = kept), ahead of the requests issued under it. */
+  setKeep(version: number, mask: Uint8Array): void {
+    this.keeps.set(version, mask);
+    for (const v of this.keeps.keys())
+      if (this.keeps.size > KEEPS_MAX && v !== version) this.keeps.delete(v);
+  }
+
+  /**
+   * `frames` rebuilt and solved. With a tap and `opts.at`, each frame comes from the source the
+   * tap routes it to (waiting for the tap to reach `at`, and for a closed window's file); a frame
+   * no source holds throws `FactorsUnavailable`.
+   */
   async serve(
     frames: LookbackFrame[],
     out: Float32Array,
-    skip?: ArrayLike<number>,
+    opts?: ServeOptions,
   ): Promise<LookbackSolved> {
     if (out.length < frames.length * this.px)
       throw new RangeError(`factors: a buffer of ${out.length} for ${frames.length} frames`);
@@ -142,22 +195,57 @@ export class FactorReader implements FrameServer {
       otherMs: 0,
       waitMs: 0,
     };
-    this.applyLibrary();
+    const at = this.tap ? opts?.at : undefined;
+    if (this.tap && at !== undefined) {
+      const w0 = performance.now();
+      await this.tap.reach(at);
+      timing.waitMs += performance.now() - w0;
+      if (this.tap.gone !== null)
+        throw new FactorsUnavailable(`the factors were given up (${this.tap.gone})`);
+    }
+    this.applyLibrary(opts?.version);
+    this.useKeep(opts?.keepVersion);
+    const keep = this.keepNow?.mask ?? null;
     const solver = this.frameSolver();
     const cells = solver?.cells ?? 0;
     const traces = new Float32Array(frames.length * cells);
     let background: Float32Array | undefined;
+    const from = { written: 0, open: 0 };
     for (let i = 0; i < frames.length; i++) {
       const f = frames[i].frame;
       const y = out.subarray(i * this.px, (i + 1) * this.px);
-      const r0 = performance.now();
-      const w = await this.window(f);
-      timing.readMs += performance.now() - r0;
-      if (this.disposed) throw new Error('look-back stopped');
-      const p0 = performance.now();
-      rebuildFrames(w.win, w.never, f - w.start, 1, y);
-      timing.preprocessMs += performance.now() - p0;
-      if (!solver || cells === 0 || skip?.[i]) continue;
+      const route = this.tap && at !== undefined ? this.tap.route(f, at) : null;
+      if (route?.kind === 'missing')
+        throw new FactorsUnavailable(`frame ${f} is in no factor window and not in the open one`);
+      if (route?.kind === 'open') {
+        const p0 = performance.now();
+        this.tap!.dequantize(route.data, y);
+        timing.preprocessMs += performance.now() - p0;
+        from.open++;
+      } else {
+        if (route) {
+          const w0 = performance.now();
+          const ok = await this.tap!.whenWritten(route.window);
+          timing.waitMs += performance.now() - w0;
+          if (!ok)
+            throw new FactorsUnavailable(
+              this.tap!.gone !== null
+                ? `the factors were given up (${this.tap!.gone})`
+                : 'look-back stopped',
+            );
+          from.written++;
+        }
+        const r0 = performance.now();
+        const w = await this.window(f);
+        timing.readMs += performance.now() - r0;
+        if (this.disposed) throw new Error('look-back stopped');
+        const p0 = performance.now();
+        rebuildFrames(w.win, w.never, f - w.start, 1, y);
+        timing.preprocessMs += performance.now() - p0;
+      }
+      // As the live frames under the keep: 0 outside it.
+      if (keep) for (let p = 0; p < keep.length; p++) if (!keep[p]) y[p] = 0;
+      if (!solver || cells === 0) continue;
       const s0 = performance.now();
       traces.set(solver.processFrames(y, 1), i * cells);
       const bg = solver.lastBackground();
@@ -167,7 +255,7 @@ export class FactorReader implements FrameServer {
     }
     timing.otherMs = Math.max(
       0,
-      performance.now() - t0 - timing.readMs - timing.preprocessMs - timing.solveMs,
+      performance.now() - t0 - timing.readMs - timing.preprocessMs - timing.solveMs - timing.waitMs,
     );
     return {
       version: solver ? this.lib!.version : 0,
@@ -175,6 +263,7 @@ export class FactorReader implements FrameServer {
       traces,
       ...(background ? { background } : {}),
       timing,
+      ...(route0(this.tap, at) ? { from } : {}),
     };
   }
 
@@ -258,22 +347,41 @@ export class FactorReader implements FrameServer {
   }
 
   /**
-   * The pending library becomes the one in hand (its solvers are built on first use), unless the
-   * one in hand is as new (a window request's own library).
+   * The newest pending library up to version `upTo` becomes the one in hand (its solvers are built
+   * on first use), unless the one in hand is as new (a window request's own library).
    */
-  private applyLibrary(): void {
-    const p = this.pending;
+  private applyLibrary(upTo = Infinity): void {
+    let p: { version: number; bytes: Uint8Array } | undefined;
+    while (this.pending.length > 0 && this.pending[0].version <= upTo) p = this.pending.shift();
     if (!p) return;
-    this.pending = null;
     if (p.version <= (this.lib?.version ?? 0)) return;
     this.dropSolvers();
     this.lib = p;
   }
 
+  /** Solve under keep region `version` from now on (undefined: none); a new keep needs a new solver. */
+  private useKeep(version: number | undefined): void {
+    if (version === undefined) {
+      if (this.keepNow) this.dropFrameSolver();
+      this.keepNow = null;
+      return;
+    }
+    if (this.keepNow?.version === version) return;
+    const mask = this.keeps.get(version);
+    if (!mask) throw new Error(`factors: keep region ${version} never arrived`);
+    this.dropFrameSolver();
+    this.keepNow = { version, mask };
+  }
+
+  private dropFrameSolver(): void {
+    this.solver?.free();
+    this.solver = null;
+  }
+
   /** The frame solver on the library in hand (null: none yet). */
   private frameSolver(): FactorSolver | null {
     if (!this.lib) return null;
-    this.solver ??= this.deps.solver(this.lib.bytes);
+    this.solver ??= this.deps.solver(this.lib.bytes, this.keepNow ?? undefined);
     return this.solver;
   }
 

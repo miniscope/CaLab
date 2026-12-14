@@ -3,8 +3,9 @@
  * noise map), the fast loop (library swaps, trace solve, QC) and the feed to
  * the slow worker. It answers the main thread with the `pipeline-step`
  * response of each request, so it owns the slow-worker port and discovery
- * switch in a pipelined run. It never waits for the slow worker (see
- * `FastLoop`). A recording on the GPU route (the default) waits before a batch while the GPU
+ * switch in a pipelined run. On the frame-indexed schedule (a recording) it waits before a batch
+ * for a free forward buffer (`FastLoop.forwardRoom`); a live stream never waits for the slow
+ * worker. A recording on the GPU route (the default) also waits before a batch while the GPU
  * compressor's ring is full (`CompressFeed.room`); holding the job holds its
  * pooled buffer, so the stages before this one wait too. See
  * `lib/pipeline-stages.ts`.
@@ -78,7 +79,7 @@ async function handle(msg: StageMsg): Promise<void> {
       if (msg.setup.replay && cells?.library && solvePort) {
         solveEpoch = msg.epoch;
         solvePort.postMessage({ type: 'start', epoch: msg.epoch, options } satisfies TraceToSolve);
-        stage = new BackStage(msg.setup, null, projector);
+        stage = new BackStage(msg.setup, null, projector, 0, cells.keep ?? null);
         break;
       }
       const fast = new FastLoop(
@@ -97,6 +98,7 @@ async function handle(msg: StageMsg): Promise<void> {
         fast,
         projector,
         options.lookback ? LOOKBACK_SNAPSHOT_EVERY : 0,
+        cells?.library ? (cells.keep ?? null) : null,
       );
       break;
     }
@@ -106,6 +108,9 @@ async function handle(msg: StageMsg): Promise<void> {
       if (s.phase === 'process') {
         const room = stage.fast?.compressRoom(s.start, s.count);
         if (room) await room;
+        // The frame-indexed schedule (a recording): a forward buffer for this batch, or wait.
+        const forward = stage.fast?.forwardRoom();
+        if (forward) await forward;
       }
       const step = stage.handle(msg.job);
       const corrected = msg.job.corrected;
@@ -198,9 +203,10 @@ workerScope.onmessage = (e) => {
       solvePort.onmessage = (ev: MessageEvent<StageFree>) =>
         up?.postMessage(ev.data, [ev.data.buffer.buffer as ArrayBuffer]);
     workerScope.postMessage({ type: 'ok', id: data.id });
-  } else if (data.type === 'release-compress') {
-    // Stop or a new run: answered at once, not in the queue (a batch may be waiting for the GPU there).
-    stage?.fast?.releaseCompress();
+  } else if (data.type === 'release-waits') {
+    // Stop or a new run: answered at once, not in the queue (a batch may be waiting there for the
+    // GPU's ring or for a forward buffer).
+    stage?.fast?.releaseWaits();
     workerScope.postMessage({ type: 'ok', id: data.id });
   } else if (data.type === 'set-discovery') {
     stage?.fast?.setDiscovery(data.on && slowPort !== null);

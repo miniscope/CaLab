@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, expect } from './fixtures.ts';
 import { buildAvi, pixelAt } from '../apps/cala/src/__tests__/synth-avi.ts';
-import { openMoreTab, startRun } from './cala-helpers.ts';
+import { noFileSystemAccess, openMoreTab, startRun } from './cala-helpers.ts';
 
 /**
  * Cala is a beta app: a landing card, built at /CaLab/Cala/. This drives
@@ -17,7 +17,7 @@ test('Cala: the landing page lists it as a beta and its start page loads cleanly
   await page.goto('./');
   const card = page
     .getByRole('link')
-    .filter({ has: page.getByRole('heading', { level: 2, name: 'Cala', exact: true }) });
+    .filter({ has: page.getByRole('heading', { level: 3, name: 'Cala', exact: true }) });
   await expect(card).toContainText('Beta');
   await card.click();
   await expect(page).toHaveURL(/\/CaLab\/Cala\/$/);
@@ -92,32 +92,10 @@ test('Cala: a Miniscope folder opens, scrubs and plays from the worker', async (
   // The cells panel is up; six frames are too few for the slow loop to start.
   await expect(page.getByTestId('cells-view')).toBeVisible();
   await expect(page.getByTestId('cells-readout')).toHaveText('0');
-  // The Speed block, in the Compute tab: Max by default; Fixed shows the target and persists.
+  // The Compute tab: the workers, with no speed control (a recording runs at full speed).
   await page.getByTestId('tab-compute').click();
-  const speed = page.getByTestId('speed-control');
-  await expect(speed).toHaveAttribute('data-mode', 'max');
+  await expect(page.getByTestId('speed-control')).toHaveCount(0);
   await expect(page.getByTestId('csettle-toggle')).toHaveCount(0);
-  await page.getByTestId('speed-mode-fixed').click();
-  await expect(speed).toHaveAttribute('data-mode', 'fixed');
-  await expect(page.getByTestId('speed-headline')).toContainText('fps');
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('cala.speed.v1')))
-    .toContain('"mode":"fixed"');
-  // Curve mode: a preset in place of the thumb, the plan drawn over the whole strip, and it persists.
-  await page.getByTestId('speed-mode-curve').click();
-  await expect(speed).toHaveAttribute('data-mode', 'curve');
-  await expect(page.getByTestId('speed-preset')).toHaveValue('find-fast');
-  await expect(page.getByTestId('speed-slider')).toHaveCount(0);
-  await expect(page.getByTestId('speed-status')).toContainText('Max to 50 %');
-  await expect(page.getByTestId('work-plan')).toHaveCount(1);
-  await page.getByTestId('speed-preset').selectOption('step-down');
-  await expect(page.getByTestId('speed-status')).toContainText('every frame seen');
-  await expect
-    .poll(() => page.evaluate(() => localStorage.getItem('cala.speed.v1')))
-    .toContain('"preset":"step-down"');
-  await page.getByTestId('speed-mode-max').click();
-  await expect(speed).toHaveAttribute('data-mode', 'max');
-  await expect(page.getByTestId('work-plan')).toHaveCount(0);
   // Quality control: the convergence strip, the cell table and the overlay modes.
   await expect(page.getByTestId('convergence-status')).toContainText('Waiting for cells');
   await page.getByRole('tab', { name: 'Cell', exact: true }).click();
@@ -316,16 +294,17 @@ test('Cala: a timeStamps.csv that does not match the frames is a warning on the 
   expect(record).toEqual([{ session: null, timestamp_rows: 5, frames: 6, times: 'rate' }]);
 });
 
-test('Cala: a target speed chosen on the setup page is what the run starts with', async ({
+test('Cala: a playback speed chosen under Advanced paces the run from its start', async ({
   page,
 }) => {
   await page.goto('Cala/?debug');
-  const folder = mkdtempSync(join(tmpdir(), 'cala-setup-speed-e2e-'));
+  const folder = mkdtempSync(join(tmpdir(), 'cala-setup-playback-e2e-'));
   writeFileSync(join(folder, '0.avi'), buildAvi({ width: 24, height: 16, frames: 6 }));
   writeFileSync(join(folder, 'metaData.json'), '{"frameRate":"20FPS"}');
   await page.getByTestId('folder-input').setInputFiles(folder);
-  const speed = page.getByTestId('setup-speed');
-  await speed.getByRole('radio', { name: 'Fixed' }).click();
+  await page.getByTestId('params-advanced').locator('summary').first().click();
+  await page.getByTestId('playback-speed').getByRole('radio', { name: '2×' }).click();
+  await expect(page.getByTestId('setup-run-playback')).toContainText('2×');
   await startRun(page);
   await expect(page.getByTestId('pipeline-status')).toHaveText(/^(Discover done|Done)$/);
   const first = await page.evaluate(() => {
@@ -334,7 +313,32 @@ test('Cala: a target speed chosen on the setup page is what the run starts with'
     );
     return /"target_speed":\{"changes":\[\{[^}]*"fps":([0-9.]+)/.exec(rec)?.[1] ?? null;
   });
-  expect(Number(first)).toBeGreaterThan(0);
+  // Twice the recording's 20 fps.
+  expect(Number(first)).toBe(40);
+});
+
+test('Cala: a run with Find new cells off and no seed still ends with its final library and export', async ({
+  page,
+}) => {
+  const folder = mkdtempSync(join(tmpdir(), 'cala-no-new-cells-e2e-'));
+  writeFileSync(join(folder, '0.avi'), buildAvi({ width: 24, height: 16, frames: 120 }));
+  writeFileSync(join(folder, 'metaData.json'), '{"frameRate":"20FPS"}');
+  await noFileSystemAccess(page);
+  await page.goto('Cala/?debug');
+  await page.getByTestId('folder-input').setInputFiles(folder);
+  await page.getByTestId('run-more-settings').uncheck();
+  // Without a file-system folder, the finished run's results arrive as a download.
+  const download = page.waitForEvent('download', { timeout: 60_000 });
+  await startRun(page);
+  await download;
+  expect(
+    await page.evaluate(
+      () =>
+        (
+          window as unknown as { __cala: { cells: { status(): { final: boolean } | null } } }
+        ).__cala.cells.status()?.final ?? null,
+    ),
+  ).toBe(true);
 });
 
 test('Cala: a folder without Miniscope videos reports an error', async ({ page }) => {
@@ -378,6 +382,8 @@ test('Cala: long-session cell overview stays compact and navigates beyond retain
         discovering: false,
         forwardedFrames: 0,
         droppedFrames: 0,
+        forwardWaits: 0,
+        forwardWaitMs: 0,
         slowFrame: 0,
         qcOn: false,
       },

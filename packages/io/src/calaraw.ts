@@ -1,5 +1,5 @@
-// CALARAW1: raw recording frames for data donation
-// (apps/cala/docs/data-donation.md).
+// CALARAW1: raw recording frames for data sharing
+// (apps/cala/docs/data-sharing.md).
 //
 // A recording is cut into chunks of whole frames. Each chunk is one gzip file
 // (`frames-0000.calaraw.gz`, ...) that holds, before compression:

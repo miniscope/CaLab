@@ -315,8 +315,10 @@ jobs:
       - name: Build site
         run: npm run build:e2e
 
-      # Browser binaries are cached by Playwright version; the OS packages
-      # the browser needs are installed every run (`--with-deps`), cache or not.
+      # Browser binaries are cached by Playwright version; the OS packages the
+      # browser needs are not cached. The install step installs both, cache or
+      # not, and retries an attempt that fails or stalls
+      # (scripts/install-playwright-browser.sh).
       - name: Cache Playwright browsers
         uses: actions/cache@v6
         with:
@@ -326,7 +328,7 @@ jobs:
             ${{ runner.os }}-playwright-${{ matrix.browser }}-
 
       - name: Install ${{ matrix.browser }}
-        run: npx playwright install --with-deps ${{ matrix.browser }}
+        run: ./scripts/install-playwright-browser.sh ${{ matrix.browser }}
 
       - name: Type check (e2e)
         run: npm run typecheck:e2e
@@ -392,8 +394,7 @@ jobs:
           # in the site's JavaScript); repo secrets of the same name override them.
           VITE_DONATION_SUPABASE_URL: ${{ secrets.DONATION_SUPABASE_URL || 'https://wdvqmppmevzqphcwobix.supabase.co' }}
           VITE_DONATION_SUPABASE_ANON_KEY: ${{ secrets.DONATION_SUPABASE_ANON_KEY || 'sb_publishable_Szs0UPItDRWn1XD_g1HSpA_17rCZUx-' }}
-          VITE_DONATION_DANDISET: ${{ vars.DONATION_DANDISET || '' }}
-          VITE_DONATION_DANDI_INSTANCE: ${{ vars.DONATION_DANDI_INSTANCE || 'dandi' }}
+          VITE_DONATION_TURNSTILE_SITE_KEY: ${{ vars.DONATION_TURNSTILE_SITE_KEY }}
           VITE_CALA_EXAMPLE_URL: ${{ vars.CALA_EXAMPLE_URL || 'https://pub-aa4fdf1d296542d09b15cebb96a04da3.r2.dev/ucla-v4-ca1/' }}
           VITE_APP_VERSION: ${{ github.ref_name }}
 
@@ -492,8 +493,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           VITE_DONATION_SUPABASE_URL: ${{ secrets.DONATION_SUPABASE_URL || 'https://wdvqmppmevzqphcwobix.supabase.co' }}
           VITE_DONATION_SUPABASE_ANON_KEY: ${{ secrets.DONATION_SUPABASE_ANON_KEY || 'sb_publishable_Szs0UPItDRWn1XD_g1HSpA_17rCZUx-' }}
-          VITE_DONATION_DANDISET: ${{ vars.DONATION_DANDISET || '' }}
-          VITE_DONATION_DANDI_INSTANCE: ${{ vars.DONATION_DANDI_INSTANCE || 'dandi' }}
+          VITE_DONATION_TURNSTILE_SITE_KEY: ${{ vars.DONATION_TURNSTILE_SITE_KEY }}
           VITE_CALA_EXAMPLE_URL: ${{ vars.CALA_EXAMPLE_URL || 'https://pub-aa4fdf1d296542d09b15cebb96a04da3.r2.dev/ucla-v4-ca1/' }}
           VITE_APP_VERSION: ${{ github.ref_name }}
 

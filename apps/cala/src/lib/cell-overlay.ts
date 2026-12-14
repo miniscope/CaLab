@@ -328,3 +328,44 @@ export function drawDeparted(
     rgba[o + 3] = a;
   }
 }
+
+/**
+ * The outline of a keep region (`mask`, 1 = kept, `width * height`): the kept pixels with a
+ * 4-neighbour outside keep, as flat indices `y * width + x`. A kept pixel on the frame's edge is
+ * not on the outline (the frame's edge already bounds it).
+ */
+export function keepOutline(mask: Uint8Array, width: number, height: number): Uint32Array {
+  const out: number[] = [];
+  if (mask.length !== width * height) return new Uint32Array(0);
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (!mask[i]) continue;
+      if (
+        (x > 0 && !mask[i - 1]) ||
+        (x + 1 < width && !mask[i + 1]) ||
+        (y > 0 && !mask[i - width]) ||
+        (y + 1 < height && !mask[i + width])
+      )
+        out.push(i);
+    }
+  return Uint32Array.from(out);
+}
+
+/** Draw every pixel of `outline` (flat indices) over the overlay in `color` at opacity `alpha` (0..1). */
+export function drawOutline(
+  rgba: Uint8ClampedArray,
+  outline: Uint32Array,
+  color: Rgb,
+  alpha: number,
+): void {
+  const a = Math.round(255 * Math.min(1, Math.max(0, alpha)));
+  for (const p of outline) {
+    const o = p * 4;
+    if (o + 3 >= rgba.length) continue;
+    rgba[o] = color[0];
+    rgba[o + 1] = color[1];
+    rgba[o + 2] = color[2];
+    rgba[o + 3] = a;
+  }
+}

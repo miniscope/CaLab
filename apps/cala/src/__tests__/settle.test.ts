@@ -1,8 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import {
-  BG_SETTLE,
-  bgSettleRate,
   movedAgainstNoise,
   noiseMap,
   planFrames,
@@ -165,16 +163,6 @@ describe('settle during Discover settings', () => {
     expect(settlePoolSize(4, 99)).toBe(SETTLE_POOL.maxWorkers);
     expect(settlePoolSize(18, null)).toBe(1);
   });
-
-  it('a ceiling is one of the offered values, else the default', () => {
-    expect(BG_SETTLE.rate).toBe(2);
-    expect(bgSettleRate(1)).toBe(1);
-    expect(bgSettleRate('0.5')).toBe(0.5);
-    expect(bgSettleRate(3)).toBe(2);
-    expect(bgSettleRate('')).toBe(2);
-    expect(bgSettleRate(NaN)).toBe(2);
-    expect(bgSettleRate(undefined)).toBe(2);
-  });
 });
 
 describe('settleChange', () => {
@@ -210,6 +198,10 @@ describe('Final-settle levels', () => {
     expect(FINAL_SETTLE_LEVELS.thorough.fraction).toBe(1);
     expect(FINAL_SETTLE_LEVELS.standard.fraction).toBe(0.87);
     expect(FINAL_SETTLE_LEVELS.quick.fraction).toBe(0.6);
+    // Quick reads its share spread over the recording; Standard stops in order.
+    expect(FINAL_SETTLE_LEVELS.quick.spread).toBe(true);
+    expect(FINAL_SETTLE_LEVELS.standard.spread).toBe(false);
+    expect(FINAL_SETTLE_LEVELS.thorough.spread).toBe(false);
     expect(finalSettleLevel('quick')).toBe('quick');
     expect(finalSettleLevel(undefined)).toBe('thorough');
     expect(finalSettleLevel('toString')).toBe('thorough');
@@ -220,6 +212,33 @@ describe('Final-settle levels', () => {
     const plan = settlePlan(23_700, CAP);
     expect(truncatePlan(plan, 1)).toBe(plan);
     expect(truncatePlan(plan, Number.NaN)).toBe(plan);
+  });
+
+  it('truncatePlan with spread keeps the share in whole blocks spread evenly, to the end of the plan', () => {
+    const plan = [{ start: 0, end: 1000 }];
+    const cut = truncatePlan(plan, 0.6, true, 100);
+    // Blocks 0, 1, 3, 5, 6, 8 of 10, adjacent ones merged.
+    expect(cut).toEqual([
+      { start: 0, end: 200 },
+      { start: 300, end: 400 },
+      { start: 500, end: 700 },
+      { start: 800, end: 900 },
+    ]);
+    expect(planFrames(cut)).toBe(600);
+    // Blocks never cross a gap of the plan; at least one block above 0, none at 0.
+    expect(
+      truncatePlan(
+        [
+          { start: 0, end: 150 },
+          { start: 500, end: 550 },
+        ],
+        0.01,
+        true,
+        100,
+      ),
+    ).toEqual([{ start: 0, end: 100 }]);
+    expect(truncatePlan(plan, 0, true, 100)).toEqual([]);
+    expect(truncatePlan(plan, 1, true, 100)).toBe(plan);
   });
 
   it('truncatePlan keeps the first share of the frames, in order', () => {

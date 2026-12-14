@@ -60,6 +60,13 @@ impl JsQcMonitor {
             .map_err(|e| js_err("setNoise", e))
     }
 
+    /// Replace the FOV mask with the keep region (`width * height`, 1 =
+    /// kept): residual blocks count and read only keep pixels.
+    #[wasm_bindgen(js_name = setKeep)]
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), JsError> {
+        self.inner.set_keep(keep).map_err(|e| js_err("setKeep", e))
+    }
+
     /// Solve `count` frames with `engine` and observe each; returns the
     /// traces (`count x cells`), as `TraceEngine.processFrames` does.
     #[wasm_bindgen(js_name = processFrames)]

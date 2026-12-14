@@ -28,12 +28,12 @@ export function PresetField(props: PresetFieldProps): JSX.Element {
   const selected = () => (other() ? OTHER : props.value);
 
   return (
-    <label class="cala-donate__field">
+    <label class="cala-share__field">
       <span>
         {props.label}
         {props.required ? ' *' : ''}
       </span>
-      <span class="cala-donate__preset">
+      <span class="cala-share__preset">
         <select
           value={selected()}
           aria-label={props.label}

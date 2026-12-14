@@ -284,9 +284,10 @@ needs no migration or edge-function change.
 (`npm run dev [app]`, matching directory, id or display name),
 `scripts/combine-dist.mjs` and `scripts/check-apps-manifest.mjs`. combine-dist
 copies each app's `dist/` to `dist/<repo>/<displayName>/`, renders the landing
-page from the metadata with `scripts/lib/landing.mjs` (non-hidden apps, ordered stable →
-beta → coming-soon; released apps as screenshot cards, coming-soon ones unlinked
-under "In development", and a workflow panel from the optional `calab.pipeline`;
+page from the metadata with `scripts/lib/landing.mjs` (non-hidden apps, ordered by
+`calab.pipeline.step`, then stable → beta → coming-soon; released apps as screenshot
+cards in one numbered section per step, `calab.aside` apps in a Data sharing panel
+beside them, coming-soon ones unlinked under "In development";
 colours and type from `packages/ui/src/styles/tokens.css`), and
 writes `dist/<repo>/apps.json` (`manifest_version`, `release`, `commit`,
 `generated_at`, and `id` / `displayName` / `path` / `description` / `status` per
@@ -456,8 +457,8 @@ workers), page error, same-origin 4xx/5xx, or request to another host. Per spec:
 `catune.spec.ts` loads demo data and waits for every visible card to show a solved
 `SNR x.x` label; `cadecon.spec.ts` generates data, runs to "Complete" and checks
 the raster canvas is painted; `cabana.spec.ts` opens a generated animal project and runs the three analyses, their Configure and Results windows; `admin.spec.ts` checks the auth guard blocks the
-dashboard without Supabase; `landing.spec.ts` checks one card per non-hidden app
-and that `apps.json` matches the cards. See [e2e/README.md](../e2e/README.md).
+dashboard without Supabase; `landing.spec.ts` checks a link to every released app
+(a card, or the Data sharing panel) and that `apps.json` matches the cards. See [e2e/README.md](../e2e/README.md).
 
 **CI (`.github/workflows/ci.yml`, every PR and push to main).**
 

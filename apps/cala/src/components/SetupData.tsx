@@ -13,13 +13,28 @@ import { frameTimesFallbackText, frameTimesFallbacks } from '../lib/frame-times-
 import type { PlannedSession } from '../lib/multi-run.ts';
 import type { PipelineStore } from '../lib/pipeline-store.ts';
 import type { ProbeProgress } from '../workers/frame-types.ts';
-import { assumedScopeLabel } from '../lib/param-layers.ts';
-import { assumedPreset } from '../params/presets.ts';
+import { nativeUmPerPx, scopeOf } from '../lib/microscope.ts';
 import { assumedShort, scaleBar } from '../lib/scale-bar.ts';
 import { FPS_OVERRIDE_POINTER, fmtClock } from '../lib/setup-view.ts';
 import { createDownloadProgress, DownloadStatus } from './DownloadStatus.tsx';
 import { NeuronSketch } from './NeuronSketch.tsx';
 import { FpsOverrideField } from './RunSettings.tsx';
+
+import type { ProbeThumb } from '../lib/probe-thumb.ts';
+
+/** Paint a grey first-frame thumbnail into `canvas`, at the thumbnail's own size. */
+export function paintThumb(canvas: HTMLCanvasElement, t: ProbeThumb): void {
+  canvas.width = t.width;
+  canvas.height = t.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const rgba = new Uint8ClampedArray(t.width * t.height * 4);
+  for (let i = 0; i < t.gray.length; i++) {
+    rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = t.gray[i];
+    rgba[4 * i + 3] = 255;
+  }
+  ctx.putImageData(new ImageData(rgba, t.width, t.height), 0, 0);
+}
 
 export interface SetupDataProps {
   /** The project's sessions, in table order. */
@@ -86,18 +101,11 @@ export function SetupData(props: SetupDataProps): JSX.Element {
   };
   const allRead = () => infos().length === props.sessions.length && infos().length > 0;
   const plan = () => props.pipeline.params.diameter(width());
-  const preset = () => props.pipeline.params.preset();
-  const detected = () => props.pipeline.params.detectedInForce();
   const assumed = () => plan().source === 'assumed';
-  /** The microscope's name and where it comes from: a picked preset, the recording's, or the assumed one. */
-  const scope = (): { name: string; source: string } | null => {
-    const pr = preset();
-    if (pr) return { name: pr.label, source: `preset:${pr.id}` };
-    const d = detected();
-    if (d) return { name: d.preset.label, source: `detected:${d.preset.id}` };
-    if (assumed()) return { name: assumedScopeLabel(), source: `assumed:${assumedPreset().id}` };
-    return plan().umPerPx !== null ? { name: 'Custom optics', source: 'ui' } : null;
-  };
+  /** The microscope's name and where it comes from (`scopeOf`). */
+  const scope = () => scopeOf(props.pipeline.params, plan());
+  /** µm per pixel of the recording as saved, whatever cala's spatial binning. */
+  const native = () => nativeUmPerPx(plan());
   const device = () => shared(infos().map((i) => i.device?.deviceType ?? ''));
   const failed = () => props.sessions.filter((s) => s.error);
   /** One line per session whose `timeStamps.csv` rows differ from its frames. */
@@ -116,28 +124,20 @@ export function SetupData(props: SetupDataProps): JSX.Element {
   createEffect(() => {
     const t = first()?.thumb;
     if (!t || !canvas) return;
-    canvas.width = t.width;
-    canvas.height = t.height;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    const rgba = new Uint8ClampedArray(t.width * t.height * 4);
-    for (let i = 0; i < t.gray.length; i++) {
-      rgba[4 * i] = rgba[4 * i + 1] = rgba[4 * i + 2] = t.gray[i];
-      rgba[4 * i + 3] = 255;
-    }
-    ctx.putImageData(new ImageData(rgba, t.width, t.height), 0, 0);
+    paintThumb(canvas, t);
   });
   /** The scale bar and the footprint circle of the pictured session, as shares of its width. */
   const marks = () => {
     const s = first();
     if (!s?.info) return null;
     const d = props.pipeline.params.diameter(s.info.width);
+    const per = nativeUmPerPx(d);
     return {
       bar: scaleBar(
         s.info.width,
-        d.umPerPx === null ? null : { umPerPx: d.umPerPx, assumed: d.source === 'assumed' },
+        per === null ? null : { umPerPx: per, assumed: d.source === 'assumed' },
       ),
-      footprint: d.issues.length > 0 ? null : d.px / s.info.width,
+      footprint: d.issues.length > 0 ? null : (d.px * d.spatialBinning) / s.info.width,
     };
   };
 
@@ -219,6 +219,12 @@ export function SetupData(props: SetupDataProps): JSX.Element {
         </Show>
       </figure>
       <div class="cala-setup__facts">
+        <div class="cala-source-line">
+          <span class="cala-mode" data-testid="source-mode">
+            {props.live ? 'Live stream' : 'Recording'}
+          </span>
+          {props.live ? 'Camera paced' : 'Automatic motion crop'}
+        </div>
         <div class="fact-tiles">
           <FactTile
             label="Sessions"
@@ -280,8 +286,8 @@ export function SetupData(props: SetupDataProps): JSX.Element {
                 ? infos().length > 1
                   ? 'differs between sessions'
                   : undefined
-                : plan().umPerPx !== null
-                  ? `${Math.round(infos()[0].width * plan().umPerPx!)} × ${Math.round(infos()[0].height * plan().umPerPx!)} µm${assumed() ? ` (assumed ${assumedShort()})` : ''}`
+                : native() !== null
+                  ? `${Math.round(infos()[0].width * native()!)} × ${Math.round(infos()[0].height * native()!)} µm${assumed() ? ` (assumed ${assumedShort()})` : ''}`
                   : 'µm per pixel not set'
             }
             tone={size() && plan().sensorMismatch ? 'warning' : undefined}
@@ -294,7 +300,7 @@ export function SetupData(props: SetupDataProps): JSX.Element {
             note={
               scope() ? (
                 <>
-                  {plan().umPerPx !== null ? `${plan().umPerPx!.toPrecision(3)} µm/px` : ''}
+                  {native() !== null ? `${native()!.toPrecision(3)} µm/px` : ''}
                   <ProvenanceBadge
                     source={scope()!.source}
                     title={scopeTitle(scope()!.source)}

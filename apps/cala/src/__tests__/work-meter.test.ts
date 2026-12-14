@@ -16,7 +16,6 @@ import {
   workText,
   type WorkStatus,
 } from '../lib/work-meter.ts';
-import { SettleGovernor } from '../lib/settle-governor.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
 import { createRunHistory, kindSeriesKey } from '../lib/run-history.ts';
 import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.ts';
@@ -134,7 +133,6 @@ describe('workRates', () => {
       w.busyMs.live = 200;
       w.busyMs.visit = 100;
       w.busyMs.need = 50;
-      w.busyMs.csettle = 100;
       w.busyMs.end = 50;
       w.busyMs.publish = 100;
       w.visitBusyMs = [900, 450];
@@ -146,34 +144,20 @@ describe('workRates', () => {
         preprocessMs: 300,
         solveMs: 100,
       };
-      w.lookback.csettle = {
-        ...emptyLookbackWork(),
-        answers: 1,
-        frames: 16,
-        readMs: 100,
-        preprocessMs: 200,
-        solveMs: 100,
-      };
       w.batchWait = { batches: 8, sumMs: 40, lastMs: 3, max1sMs: 11 };
     });
     const r = workRates(a, b)!;
     expect(r.slow.live).toBeCloseTo(0.2);
-    expect(r.slow.idle).toBeCloseTo(0.4);
+    expect(r.slow.idle).toBeCloseTo(0.5);
     const sum =
-      r.slow.live +
-      r.slow.visit +
-      r.slow.need +
-      r.slow.csettle +
-      r.slow.end +
-      r.slow.publish +
-      r.slow.idle;
+      r.slow.live + r.slow.visit + r.slow.need + r.slow.end + r.slow.publish + r.slow.idle;
     expect(sum).toBeCloseTo(1);
     expect(r.visit).toEqual([0.9, 0.45]);
     expect(r.lookback.kinds.need.busy).toBeCloseTo(0.5);
     expect(r.lookback.kinds.need.framesPerS).toBeCloseTo(40);
     expect(r.lookback.kinds.need.msPerAnswer).toEqual({ read: 50, preprocess: 150, solve: 50 });
     expect(r.lookback.kinds.end.msPerAnswer.solve).toBe(0);
-    expect(r.lookback.busy).toBeCloseTo(0.9);
+    expect(r.lookback.busy).toBeCloseTo(0.5);
     expect(r.batchWait).toEqual({ meanMs: 5, lastMs: 3, max1sMs: 11 });
     expect(workText(r, 212)).toContain('max ~212 fps');
   });
@@ -299,59 +283,33 @@ describe('WorkRater short interval', () => {
 });
 
 describe('WorkRater with a look-back pool', () => {
-  it('holds up to one share per worker: the settle by S, the total by S + 1, each worker by 1', () => {
+  it('holds each worker at one share and the total at the sum of the workers', () => {
     const rater = new WorkRater(1000);
     rater.push(snap(0, (w) => (w.lookbackWorkerBusyMs = [0, 0, 0])));
     const a = rater.push(
       snap(1000, (w) => {
-        w.lookback.csettle = { ...emptyLookbackWork(), answers: 4, frames: 64, solveMs: 1800 };
         w.lookback.need = { ...emptyLookbackWork(), answers: 1, frames: 16, solveMs: 900 };
         w.lookbackWorkerBusyMs = [900, 900, 900];
       }),
     )!;
-    expect(a.lookback.kinds.csettle.busy).toBeCloseTo(1.8);
-    expect(a.lookback.busy).toBeCloseTo(2.7);
+    expect(a.lookback.busy).toBeCloseTo(0.9);
     expect(a.lookback.workers.map((x) => +x.toFixed(2))).toEqual([0.9, 0.9, 0.9]);
     // Nothing carried, so nothing shows up next.
     const b = rater.push(
       snap(2000, (w) => {
-        w.lookback.csettle = { ...emptyLookbackWork(), answers: 4, frames: 64, solveMs: 1800 };
         w.lookback.need = { ...emptyLookbackWork(), answers: 1, frames: 16, solveMs: 900 };
         w.lookbackWorkerBusyMs = [900, 900, 900];
       }),
     )!;
     expect(b.lookback.busy).toBe(0);
-    expect(b.lookback.kinds.csettle.busy).toBe(0);
   });
 
-  it('after a pool worker fails the caps use the live count (one settle worker left of two)', () => {
-    const rater = new WorkRater(1000);
-    rater.push(snap(0, (w) => ((w.lookbackWorkerBusyMs = [0, 0, 0]), (w.settleWorkers = 1))));
-    const a = rater.push(
-      snap(1000, (w) => {
-        w.lookback.csettle = { ...emptyLookbackWork(), answers: 4, frames: 64, solveMs: 1800 };
-        w.lookback.need = { ...emptyLookbackWork(), answers: 1, frames: 16, solveMs: 900 };
-        w.lookbackWorkerBusyMs = [900, 900, 0];
-        w.settleWorkers = 1;
-      }),
-    )!;
-    expect(a.lookback.capacity).toBe(2);
-    expect(a.lookback.kinds.csettle.busy).toBe(1);
-    expect(a.lookback.busy).toBeCloseTo(2);
-  });
-
-  it('the readout shows each worker and the governor line', () => {
+  it('the readout shows each worker', () => {
     const r = workRates(
       snap(0, (w) => (w.lookbackWorkerBusyMs = [0, 0])),
       snap(1000, (w) => (w.lookbackWorkerBusyMs = [500, 800])),
     )!;
-    const g = new SettleGovernor(2);
-    g.setTarget(0, false);
-    const text = workText(r, 200, g.status());
-    expect(text).toMatch(/per worker\s+50%\s+80%/);
-    expect(text).toMatch(/governor 0 frames\/s · limit: off \(Max\)/);
-    expect(workText(null, 0, g.status())).toMatch(/governor/);
-    expect(workText(r, 200)).not.toMatch(/governor/);
+    expect(workText(r, 200)).toMatch(/per worker\s+50%\s+80%/);
   });
 });
 
@@ -542,7 +500,6 @@ describe('SlowRunner accounting', () => {
       otherMs: 2,
       waitMs: 1,
     });
-    expect(w.lookback.csettle.answers).toBe(0);
     expect(w.busyMs.need).toBe(4); // two observeLookback calls of 2 ms
   });
 
@@ -599,7 +556,6 @@ describe('workByKind', () => {
         w.busyMs.publish = 10;
         w.busyMs.setup = 20;
         w.busyMs.need = 100;
-        w.busyMs.csettle = 150;
         w.busyMs.end = 200;
         w.visitBusyMs = [500, 250];
       },
@@ -610,7 +566,6 @@ describe('workByKind', () => {
     expect(slow.shares.live).toBe(0);
     expect(slow.shares.discovery).toBeCloseTo(0.4);
     expect(slow.shares.lookback).toBeCloseTo(0.1);
-    expect(slow.shares.bgSettle).toBeCloseTo(0.15);
     expect(slow.shares.finalSettle).toBeCloseTo(0.2);
     const fast = k.workers.filter((w) => w.group === 'fast');
     expect(fast.map((w) => w.shares.live)).toEqual([0.9, 0.6, 0.3]);
@@ -620,62 +575,17 @@ describe('workByKind', () => {
     expect(k.totals.discovery).toBeCloseTo(0.4 + 0.75);
   });
 
-  it('splits the look-back workers: worker 0 need and end, the pool Background settle', () => {
+  it('splits the look-back worker into look-back and Final settle', () => {
     const r = rates((w) => {
-      w.lookbackWorkerBusyMs = [600, 400, 300];
+      w.lookbackWorkerBusyMs = [600];
       w.lookback.need.readMs = 300;
       w.lookback.end.solveMs = 300;
-      w.lookback.csettle.solveMs = 700;
     });
-    r.lookback.capacity = 3;
+    r.lookback.capacity = 1;
     const lb = workByKind(r).workers.filter((w) => w.group === 'lookback');
-    expect(lb).toHaveLength(3);
+    expect(lb).toHaveLength(1);
     expect(lb[0].shares.lookback).toBeCloseTo(0.3);
     expect(lb[0].shares.finalSettle).toBeCloseTo(0.3);
-    expect(lb[0].shares.bgSettle).toBe(0);
-    expect(lb[1].shares.bgSettle).toBeCloseTo(0.4);
-    expect(lb[2].shares.bgSettle).toBeCloseTo(0.3);
-  });
-
-  it('with no pool the one look-back worker also does Background settle, within its busy share', () => {
-    const r = rates((w) => {
-      w.lookbackWorkerBusyMs = [800];
-      w.lookback.need.readMs = 200;
-      w.lookback.csettle.solveMs = 600;
-    });
-    const [w] = workByKind(r).workers.filter((x) => x.group === 'lookback');
-    expect(w.shares.lookback).toBeCloseTo(0.2);
-    expect(w.shares.bgSettle).toBeCloseTo(0.6);
-  });
-
-  it('does not show Background settle left by a failed pool worker as Spare', () => {
-    const r = rates((w) => {
-      w.lookbackWorkerBusyMs = [100, 300];
-      w.lookback.need.readMs = 100;
-      w.lookback.csettle.solveMs = 600; // the pool worker did 300; the rest ran on worker 0
-    });
-    r.lookback.capacity = 2;
-    const [w0, w1] = workByKind(r).workers.filter((x) => x.group === 'lookback');
-    expect(w1.shares.bgSettle).toBeCloseTo(0.3);
-    expect(w0.shares.bgSettle).toBeGreaterThan(0);
-    expect(WORK_KINDS.reduce((a, k) => a + w0.shares[k], 0)).toBeLessThanOrEqual(1 + 1e-9);
-  });
-
-  it("files a pool worker's Final-settle answers as Final settle, the rest of its share as Background settle", () => {
-    const r = rates((w) => {
-      w.lookbackWorkerBusyMs = [500, 600, 400];
-      w.lookbackWorkerEndBusyMs = [500, 600, 100];
-      w.lookback.end.solveMs = 1200;
-      w.lookback.csettle.solveMs = 300;
-    });
-    r.lookback.capacity = 3;
-    const lb = workByKind(r).workers.filter((w) => w.group === 'lookback');
-    expect(lb[0].shares.finalSettle).toBeCloseTo(0.5);
-    expect(lb[0].shares.bgSettle).toBe(0);
-    expect(lb[1].shares.finalSettle).toBeCloseTo(0.6);
-    expect(lb[1].shares.bgSettle).toBe(0);
-    expect(lb[2].shares.finalSettle).toBeCloseTo(0.1);
-    expect(lb[2].shares.bgSettle).toBeCloseTo(0.3);
   });
 
   it('holds the pooled Final settle at one share per worker, not one in all', () => {
@@ -726,12 +636,10 @@ describe('workByKind', () => {
       (w) => {
         w.busyMs.live = 700;
         w.busyMs.need = 600; // over-claims: scaled to 1
-        w.busyMs.csettle = 100;
         w.visitBusyMs = [1200, 100];
         w.lookbackWorkerBusyMs = [1000, 200];
         w.lookback.need.readMs = 900;
         w.lookback.end.readMs = 400;
-        w.lookback.csettle.readMs = 200;
       },
       [1, 0.5, 0.25],
     );
@@ -850,11 +758,8 @@ describe('run history display series', () => {
       ['Work: Read frames', 'var(--work-read)'],
       ['Work: Find cells', 'var(--stage-discover)'],
       ['Work: Look-back', 'var(--work-lookback)'],
-      ['Work: Background settle', 'var(--stage-settle)'],
       ['Work: Final settle', 'var(--stage-settle)'],
     ]);
-    // Background settle shares the Final settle hue; only its dash tells the lines apart.
-    expect(hist.spec(kindSeriesKey('bgSettle'))!.dash).toEqual([4, 3]);
     expect(hist.spec(kindSeriesKey('finalSettle'))!.dash).toBeUndefined();
     expect(hist.spec('target_fps')!.range).toEqual([10, 500]);
     expect(hist.spec('births_per_kframe')!.rangeRule).toBe('fixed');
@@ -893,13 +798,14 @@ describe('run history display series', () => {
   it('logs speed changes as setting events', () => {
     const h = createRunHistory();
     h.reset({ fps: 30, live: false, frameCount: 300, workers: 8 });
-    h.speedSetting('target_speed', 90, 0, 80);
-    h.speedSetting('speed_floor', 120, 30, 25, 'Floor 30 → 25');
+    h.speedSetting('target_speed', 90, 0, 80, undefined, 'playback');
+    h.speedSetting('target_speed', 120, 80, 0);
     const ev = h.events().ofKind('setting');
     expect(ev).toHaveLength(2);
     expect(ev[0]).toMatchObject({ key: 'target_speed', from: 0, to: 80, frame: 90, t: 3 });
-    expect(ev[0].detail).toBe('Speed target Max → 80 fps');
+    expect(ev[0].detail).toBe('Speed target full speed → 80 fps (playback)');
+    expect(ev[0].data).toEqual({ source: 'playback' });
     expect(ev[0].replay).toBe(false);
-    expect(ev[1].detail).toBe('Floor 30 → 25');
+    expect(ev[1].detail).toBe('Speed target 80 fps → full speed');
   });
 });

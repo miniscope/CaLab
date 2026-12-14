@@ -75,10 +75,9 @@ pub(crate) enum Op {
         partner: Option<u64>,
     },
     /// `(kept, gone)`: the merged-away cell's evidence goes to the kept
-    /// cell; its lives and footprint statistics are dropped.
+    /// cell; its footprint statistics are dropped.
     LedgerAbsorb(u64, u64),
     ClearRedundant(u64),
-    LivesInsert(u64, u32),
     FpRemove(u64),
     MergeRejected(u64, u64, u64),
     ForcedRemove(u64, u64),
@@ -119,7 +118,6 @@ pub struct VisitJob {
     cells: Vec<Cell>,
     /// Cells with an evidence record (the visit only needs to know which).
     ledger: Vec<u64>,
-    lives: Vec<(u64, u32)>,
     /// The cells' running statistics, in plain form.
     fpstats: Vec<(u64, FpStats)>,
     merge_rejected: Vec<(u64, u64, u64)>,
@@ -219,11 +217,6 @@ impl VisitJob {
             w.cell(c);
         }
         w.u64s(&self.ledger);
-        w.usize(self.lives.len());
-        for &(id, n) in &self.lives {
-            w.u64(id);
-            w.u32(n);
-        }
         // The job's statistics are plain (`build_job`); a mean-field one
         // would need the owner's field and is left out (the visit then sees
         // no statistics for that cell).
@@ -280,10 +273,6 @@ impl VisitJob {
         let n = r.count(40)?;
         let cells = (0..n).map(|_| r.cell()).collect::<Option<_>>()?;
         let ledger = r.u64s()?;
-        let n = r.count(12)?;
-        let lives = (0..n)
-            .map(|_| Some((r.u64()?, r.u32()?)))
-            .collect::<Option<_>>()?;
         let n = r.count(40)?;
         let fpstats = (0..n)
             .map(|_| Some((r.u64()?, r.fpstats()?)))
@@ -314,7 +303,6 @@ impl VisitJob {
             others,
             cells,
             ledger,
-            lives,
             fpstats,
             merge_rejected,
             forced,
@@ -487,11 +475,6 @@ fn write_op(w: &mut Writer, op: &Op) {
             w.u8(8);
             w.u64(*id);
         }
-        Op::LivesInsert(id, n) => {
-            w.u8(9);
-            w.u64(*id);
-            w.u32(*n);
-        }
         Op::FpRemove(id) => {
             w.u8(10);
             w.u64(*id);
@@ -540,7 +523,6 @@ fn read_op(r: &mut Reader) -> Option<Op> {
         },
         7 => Op::LedgerAbsorb(r.u64()?, r.u64()?),
         8 => Op::ClearRedundant(r.u64()?),
-        9 => Op::LivesInsert(r.u64()?, r.u32()?),
         10 => Op::FpRemove(r.u64()?),
         11 => Op::MergeRejected(r.u64()?, r.u64()?, r.u64()?),
         12 => Op::ForcedRemove(r.u64()?, r.u64()?),
@@ -711,10 +693,6 @@ impl SlowLoop {
             .copied()
             .filter(|id| self.ledger.contains_key(id))
             .collect();
-        let lives = ids
-            .iter()
-            .filter_map(|id| self.lives.get(id).map(|&n| (*id, n)))
-            .collect();
         let fpstats = ids
             .iter()
             .filter_map(|id| self.stats_of(*id).map(|s| (*id, s.into_stats())))
@@ -742,7 +720,6 @@ impl SlowLoop {
             others,
             cells,
             ledger,
-            lives,
             fpstats,
             merge_rejected: self.merge_rejected.clone(),
             forced: self.forced.clone(),
@@ -825,7 +802,6 @@ impl SlowLoop {
                             .or_insert_with(Evidence::new)
                             .absorb(&ev);
                     }
-                    self.lives.remove(&gone);
                     self.fpstats.remove(&gone);
                 }
                 Op::ClearRedundant(id) => {
@@ -833,9 +809,6 @@ impl SlowLoop {
                         ev.redundant = 0;
                         ev.partner = None;
                     }
-                }
-                Op::LivesInsert(id, n) => {
-                    self.lives.insert(map(id), n);
                 }
                 Op::FpRemove(id) => {
                     self.stats_forget(map(id));
@@ -1044,6 +1017,13 @@ impl VisitRunner {
         self.inner.set_noise(noise)
     }
 
+    /// The keep region as the FOV mask of the visits run here
+    /// ([`SlowLoop::set_keep`]; the cells come with each job, cropped by the
+    /// loop that sent it).
+    pub fn set_keep(&mut self, keep: &[u8]) -> Result<(), TraceError> {
+        self.inner.set_fov(keep)
+    }
+
     /// The stage timers of the visits run here (feature `timing`).
     pub fn stage_timing(&self) -> &super::timing::StageTiming {
         &self.inner.stage
@@ -1105,7 +1085,6 @@ impl VisitRunner {
         s.next_id = job.id_base;
         s.cells = job.cells;
         s.ledger = job.ledger.iter().map(|&id| (id, Evidence::new())).collect();
-        s.lives = job.lives.iter().copied().collect::<HashMap<_, _>>();
         s.fpstats = job.fpstats.into_iter().collect::<HashMap<_, _>>();
         s.merge_rejected = job.merge_rejected;
         s.forced = job.forced;

@@ -15,10 +15,15 @@ import type { CompressToMain } from '../workers/compress-types.ts';
 import { DEFAULT_PARAMS } from './params-fixtures.ts';
 
 /** A runner writing to `store`, with what it posts to the main thread collected in `toMain`. */
-export function runner(store = memoryStore(), toFast?: CompressRunnerDeps['toFast']) {
+export function runner(
+  store = memoryStore(),
+  toFast?: CompressRunnerDeps['toFast'],
+  tap?: CompressRunnerDeps['tap'],
+) {
   const toMain: CompressToMain[] = [];
   const r = new CompressRunner({
     ...(toFast ? { toFast } : {}),
+    ...(tap ? { tap } : {}),
     store,
     quantize: quantizeTiles,
     layout: tileLayout,

@@ -1,5 +1,6 @@
 //! Per-frame input: the residual score that fills the reservoirs, and the
-//! frames the concurrent settle and look-back feed to the statistics.
+//! frames look-back and the concurrent settle (`qc_eval --csettle`) feed to
+//! the statistics.
 
 use super::local::Rect;
 use super::math::MAD_TO_SIGMA;
@@ -128,8 +129,8 @@ impl SlowLoop {
         self.res_frozen = frozen;
     }
 
-    /// Feed one *past* frame re-read from the saved recording (the
-    /// look-back cursor of concurrent Refine): only the running footprint
+    /// Feed one *past* frame, preprocessed as it was live (the look-back
+    /// cursor of concurrent Refine): only the running footprint
     /// statistics and the cluster stores take it, solved with the current
     /// library (`traces` from a separate trace engine on `lib`). Nothing
     /// else sees it: no frame counter, ledger, probes, reservoir or noise

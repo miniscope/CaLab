@@ -40,7 +40,7 @@
 //!                     apps/cala/scripts/compress-bench.mjs
 //!   --accept-z Z / --merge-corr R / --frames-per-tile N / --reservoir-max-mb M
 //!                     slow-loop settings
-//!   --probation N / --keep-z Z   slow loop probation and keep test
+//!   --keep-z Z        slow loop keep test
 //!   --joint           add test with the joint neighbour-trace check
 //!   --core-test off / --support-rule basin-skirt   accepted (the only
 //!                     values); any other value, and --basin-trim, panics
@@ -921,9 +921,6 @@ fn main() {
         !args.iter().any(|a| a == "--basin-trim"),
         "--basin-trim: not supported"
     );
-    if let Some(v) = arg_value(&args, "--probation") {
-        scfg.probation_frames = v.parse().unwrap();
-    }
     if let Some(v) = arg_value(&args, "--keep-z") {
         scfg.keep_z = v.parse().unwrap();
     }
