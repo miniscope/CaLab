@@ -9,7 +9,9 @@
 //! The arrival path (a live stream, or a recording that lost a batch) is the same driver with
 //! nothing issued on the ledger: an answer that is not out on it is applied as it arrives.
 //!
-//! Pure: no workers, no clocks. The caller owns the waiting and the applying.
+//! No workers, no clocks: a host ([`BatchHost`]) holds the answers, applies them and posts the
+//! visits, in the order [`DiscoverSchedule`] gives. The app's slow worker and `qc_eval` are two
+//! such hosts. The caller owns the waiting.
 
 /// Batch size of the frame loop in Discover, in frames.
 pub const PACE_BATCH: u32 = 8;
@@ -240,11 +242,16 @@ impl VisitSlots {
             .map(|i| i as u32)
     }
 
+    /// The worker `slot` posts to (needs a worker).
+    pub fn worker_of(&self, slot: u32) -> u32 {
+        slot % self.workers
+    }
+
     /// A visit goes out on `slot`: returns the worker it posts to. Needs [`Self::can_occupy`].
     pub fn occupy(&mut self, slot: u32) -> u32 {
         debug_assert!(self.can_occupy(slot));
         self.busy[slot as usize] = true;
-        let w = slot % self.workers;
+        let w = self.worker_of(slot);
         self.owed[w as usize].push_back(slot);
         w
     }
@@ -282,6 +289,18 @@ pub struct DiscoverSchedule {
     slots: VisitSlots,
     batch_end: f64,
     lost_at: Option<f64>,
+    /// Taken due by [`Self::apply_due`] and not yet applied (a look-back item stopped it).
+    due: std::collections::VecDeque<OutItem<()>>,
+}
+
+/// The host side of a batch end: it holds the answers and talks to the visit workers.
+pub trait BatchHost {
+    type Error;
+    /// Apply the answer held for the visit on `slot` (ledger item `seq`).
+    fn apply_visit(&mut self, slot: u32, seq: u64) -> Result<(), Self::Error>;
+    /// Take the next tile visit, if one is due, and post it to visit worker `worker` for `slot`;
+    /// `false`: none is due (nothing was posted).
+    fn post_visit(&mut self, slot: u32, worker: u32) -> Result<bool, Self::Error>;
 }
 
 /// What a visit worker's answer is for, and whether the schedule holds it.
@@ -305,6 +324,7 @@ impl DiscoverSchedule {
             slots: VisitSlots::default(),
             batch_end: 0.0,
             lost_at: None,
+            due: std::collections::VecDeque::new(),
         }
     }
 
@@ -415,6 +435,52 @@ impl DiscoverSchedule {
         Ok(due)
     }
 
+    /// Apply what is due by `frame` in hand-out order: each visit through `host`, up to the first
+    /// look-back request, which is returned for the host to apply before it calls again (`None`:
+    /// all of it is applied). The slots of the visits taken are free again. Errors when something
+    /// due is not back ([`Self::ready`] first).
+    pub fn apply_due<H: BatchHost>(
+        &mut self,
+        host: &mut H,
+        frame: f64,
+    ) -> Result<Option<OutItem<()>>, DueError<H::Error>> {
+        if self.due.is_empty() {
+            self.due = self.take_due(frame).map_err(DueError::NotBack)?.into();
+        }
+        while let Some(it) = self.due.pop_front() {
+            match it.kind {
+                OutKind::Visit => host.apply_visit(it.key, it.seq).map_err(DueError::Host)?,
+                OutKind::Lookback => return Ok(Some(it)),
+            }
+        }
+        Ok(None)
+    }
+
+    /// Hand out visits on the free slots in slot order, while one is due (at most `limit`);
+    /// returns how many went out.
+    pub fn hand_out<H: BatchHost>(
+        &mut self,
+        host: &mut H,
+        live: bool,
+        limit: usize,
+    ) -> Result<usize, H::Error> {
+        let mut handed = 0;
+        let mut from = 0;
+        while handed < limit {
+            let Some(slot) = self.slots.next_free(from) else {
+                break;
+            };
+            if !self.slots.can_occupy(slot) || !host.post_visit(slot, self.slots.worker_of(slot))? {
+                break;
+            }
+            self.visit_sent(slot, live)
+                .expect("a free slot with a worker takes a visit");
+            handed += 1;
+            from = slot + 1;
+        }
+        Ok(handed)
+    }
+
     /// The look-back requests out stop being waited for.
     pub fn drop_lookbacks(&mut self) -> Vec<OutItem<()>> {
         self.ledger.remove_kind(OutKind::Lookback)
@@ -439,7 +505,17 @@ impl DiscoverSchedule {
         );
         self.batch_end = 0.0;
         self.lost_at = None;
+        self.due.clear();
     }
+}
+
+/// Why [`DiscoverSchedule::apply_due`] stopped.
+#[derive(Debug)]
+pub enum DueError<E> {
+    /// Something due is not back.
+    NotBack(&'static str),
+    /// The host failed to apply a visit.
+    Host(E),
 }
 
 #[cfg(test)]
@@ -587,5 +663,79 @@ mod tests {
         d.visit_sent(2, true).unwrap();
         assert_eq!(d.visit_back(2).held, None);
         assert!(d.ledger().is_empty());
+    }
+
+    /// A host that records what it is asked to do; `due` jobs are left to hand out.
+    struct Log {
+        due: usize,
+        out: Vec<String>,
+    }
+
+    impl BatchHost for Log {
+        type Error = ();
+        fn apply_visit(&mut self, slot: u32, seq: u64) -> Result<(), ()> {
+            self.out.push(format!("apply {slot} #{seq}"));
+            Ok(())
+        }
+        fn post_visit(&mut self, slot: u32, worker: u32) -> Result<bool, ()> {
+            if self.due == 0 {
+                return Ok(false);
+            }
+            self.due -= 1;
+            self.out.push(format!("post {slot} to {worker}"));
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn a_batch_end_applies_in_hand_out_order_and_stops_at_look_back() {
+        let mut d = DiscoverSchedule::new(true);
+        d.set_slots(2).unwrap();
+        let mut h = Log {
+            due: 3,
+            out: Vec::new(),
+        };
+        // Two visits at batch end 8 (due 40), a look-back at 24 (due 40), a visit at 32 (due 64).
+        d.batch(0.0, 8.0, true);
+        assert_eq!(d.hand_out(&mut h, true, 2).unwrap(), 2);
+        d.batch(8.0, 8.0, true);
+        d.batch(16.0, 8.0, true);
+        let lb = d.lookback_sent(0, 9);
+        d.batch(24.0, 8.0, true);
+        assert_eq!(d.hand_out(&mut h, true, usize::MAX).unwrap(), 1);
+        assert_eq!(h.out, ["post 0 to 0", "post 1 to 1", "post 2 to 0"]);
+        assert_eq!(d.slots().busy_count(), 3);
+        // Worker 0 answers slots 0 and 2 in order, worker 1 slot 1; the look-back last.
+        for w in [1, 0, 0] {
+            assert!(d.visit_back(w).held.is_some());
+        }
+        assert_eq!(d.lookback_back(0, 9), Some(lb));
+        assert!(matches!(d.apply_due(&mut h, 39.0), Ok(None)));
+        h.out.clear();
+        let it = d.apply_due(&mut h, 40.0).unwrap().unwrap();
+        assert_eq!((it.kind, it.seq), (OutKind::Lookback, lb));
+        assert_eq!(h.out, ["apply 0 #1", "apply 1 #2"]);
+        assert!(d.apply_due(&mut h, 40.0).unwrap().is_none());
+        assert_eq!(d.slots().busy_count(), 1);
+        assert!(d.apply_due(&mut h, 64.0).unwrap().is_none());
+        assert_eq!(h.out, ["apply 0 #1", "apply 1 #2", "apply 2 #4"]);
+        assert_eq!(d.slots().busy_count(), 0);
+    }
+
+    #[test]
+    fn a_batch_end_waits_for_what_is_late() {
+        let mut d = DiscoverSchedule::new(true);
+        d.set_slots(1).unwrap();
+        let mut h = Log {
+            due: 1,
+            out: Vec::new(),
+        };
+        d.batch(0.0, 8.0, true);
+        d.hand_out(&mut h, true, 1).unwrap();
+        assert!(!d.ready(40.0));
+        assert!(matches!(
+            d.apply_due(&mut h, 40.0),
+            Err(DueError::NotBack(_))
+        ));
     }
 }

@@ -76,13 +76,15 @@ export interface BarrierItem<T> {
 
 const KIND_CODE: Record<BarrierKind, number> = { visit: 0, lookback: 1 };
 
+/** A hand-out applies nothing. */
+const noVisit = (): void => undefined;
+
 /** What a ledger in the engine answers (`ApplyLedger`, `DiscoverSchedule`). */
 interface EngineLedger {
   readonly size: number;
   readonly aborted: boolean;
   ready(frame: number): boolean;
   nextDue(): number;
-  takeDue(frame: number): Float64Array;
   abort(): void;
   free(): void;
 }
@@ -141,11 +143,6 @@ abstract class HeldAnswers<T, L extends EngineLedger> {
     });
   }
 
-  /** What is due by `frame`, in hand-out order, removed from the ledger (all of it must be back). */
-  takeDue(frame: number): BarrierItem<T>[] {
-    return this.unpack(this.ledger.takeDue(frame));
-  }
-
   /** Stop waiting (a reset, a new run or a failure): the waiter resolves, `ready` is true from now on. */
   abort(): void {
     if (this.ledgerObj) this.ledgerObj.abort();
@@ -175,6 +172,13 @@ abstract class HeldAnswers<T, L extends EngineLedger> {
     this.results.set(seq, result);
     this.wake();
     return true;
+  }
+
+  /** The answer held for item `seq`, taken out (the engine checked it is back). */
+  protected takeHeld(seq: number): T {
+    const r = this.results.get(seq);
+    this.results.delete(seq);
+    return r!;
   }
 
   /** Items from the engine's `[seq, due, kind, key, id]` rows, with their answers taken out. */
@@ -244,6 +248,11 @@ export class ApplyBarrier<T> extends HeldAnswers<T, ApplyLedger> {
     return this.hold(this.ledger.arrive(KIND_CODE[kind], key, id), result);
   }
 
+  /** What is due by `frame`, in hand-out order, removed from the ledger (all of it must be back). */
+  takeDue(frame: number): BarrierItem<T>[] {
+    return this.unpack(this.ledger.takeDue(frame));
+  }
+
   /** Remove the items of `kind` (all, arrived or not): the caller drops them; returns them. */
   removeKind(kind: BarrierKind): BarrierItem<T>[] {
     const out = this.unpack(this.ledger.removeKind(KIND_CODE[kind]));
@@ -310,11 +319,6 @@ export class DiscoverBarrier<T> extends HeldAnswers<T, DiscoverSchedule> {
     return this.ledger.busyCount();
   }
 
-  /** The first free slot at or after `from` (undefined: none). */
-  nextFree(from: number): number | undefined {
-    return this.ledger.nextFree(from);
-  }
-
   /** The last frame of the last batch, plus one (0: none yet). */
   get batchEnd(): number {
     return this.built?.batchEnd ?? 0;
@@ -335,9 +339,34 @@ export class DiscoverBarrier<T> extends HeldAnswers<T, DiscoverSchedule> {
     this.ledger.batch(start, count, live);
   }
 
-  /** A visit goes out on the free slot `slot`: returns the worker it posts to. */
-  visitSent(slot: number, live: boolean): number {
-    return this.ledger.visitSent(slot, live);
+  /**
+   * Hand out visits on the free slots in slot order, while one is due (at most `limit`): `post`
+   * takes the next tile visit and posts it to `worker` for `slot`, or returns false when none is
+   * due. Returns how many went out. `post` must not call this barrier.
+   */
+  handOut(live: boolean, limit: number, post: (slot: number, worker: number) => boolean): number {
+    return this.ledger.handOut({ applyVisit: noVisit, postVisit: post }, live, limit);
+  }
+
+  /**
+   * Apply what is due by `frame` in hand-out order (all of it must be back): each visit's answer
+   * through `visit`, each look-back answer through `lookback`, in its place. The visits' slots are
+   * free again. `visit` must not call this barrier.
+   */
+  applyDue(
+    frame: number,
+    visit: (slot: number, result: T) => void,
+    lookback: (item: BarrierItem<T>) => void,
+  ): void {
+    const host = {
+      applyVisit: (slot: number, seq: number) => visit(slot, this.takeHeld(seq)),
+      postVisit: () => false,
+    };
+    for (;;) {
+      const rows = this.ledger.applyDue(host, frame);
+      if (rows.length === 0) return;
+      lookback(this.unpack(rows)[0]);
+    }
   }
 
   /**
