@@ -22,8 +22,11 @@
 //! activity is summed per bin, speed averaged per bin and states read per bin
 //! ([`crate::rebin`]); every duration then converts at the bin rate.
 //!
-//! The null is the circular shift: one plan shared by every comparison
-//! (stream [`StreamKind::ShiftPlan`] of the analysis id).
+//! The null is the circular shift by default: one plan shared by every
+//! comparison (stream [`StreamKind::ShiftPlan`] of the analysis id). The
+//! speed-matched shift keeps only shifts that preserve each behavior's speed;
+//! the bout shuffle instead moves the bouts and keeps the neural data
+//! ([`crate::nullplan::bouts`], stream [`StreamKind::BoutPlacement`]).
 //! Its p-value runs above α on untuned cells in short sessions, more on
 //! calcium traces than on events, and BH discoveries in short sessions whose
 //! cells may all be untuned are unreliable on calcium. See
@@ -41,13 +44,17 @@ use crate::confound::speed_ks;
 use crate::kernels::rank::{auroc_of, two_u, Grouping, RankScratch, RankedTrace};
 use crate::nullplan::timescale::{min_shift, neural_time, state_time};
 use crate::nullplan::{
-    circular_shift_plan, matched_shift_plan, Balance, CircularSpec, MatchSpec, PlanError,
+    circular_shift_plan, matched_shift_plan, Balance, BoutPlan, CircularSpec, MatchSpec, PlanError,
 };
 use crate::params::auroc::{AurocNull, SpeedBalance};
 use crate::params::{CabanaParams, Correction};
 use crate::rebin::{bin_states, frames_per_bin, mean_bins, sum_bins, RebinError};
 use crate::rng::{stream, StreamKind};
-use crate::shuffle::{run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic};
+use crate::shuffle::{
+    run, run_relabel, Cancelled, Control, PlanSlice, Progress, RelabelStatistic, RunOptions,
+    ShiftStatistic,
+};
+use crate::states::Overlap;
 use crate::states::{groups, Comparison, States, StatesError};
 use crate::stats::{max_stat_p, Tail};
 
@@ -132,11 +139,75 @@ impl AurocStatistic {
     }
 
     fn value(&self, cell: usize, j: usize, shift: u32, s: &mut RankScratch) -> f64 {
+        self.value_in(cell, j, &self.groups[j], shift, s)
+    }
+
+    /// The auROC of comparison `j` of `cell` with the groups `g`.
+    fn value_in(
+        &self,
+        cell: usize,
+        j: usize,
+        g: &Grouping,
+        shift: u32,
+        s: &mut RankScratch,
+    ) -> f64 {
         let (Some(trace), true) = (&self.traces[cell], self.defined[j]) else {
             return f64::NAN;
         };
-        let g = &self.groups[j];
         auroc_of(two_u(trace, g, shift, s), g.pairs2())
+    }
+}
+
+/// The auROC under the bout shuffle: each surrogate's states, from the plan,
+/// grouped as the observed ones. A surrogate whose states cannot be grouped
+/// gives `NaN`.
+struct BoutAuroc<'a> {
+    stat: &'a AurocStatistic,
+    plan: &'a BoutPlan,
+    states: &'a States,
+    comparisons: &'a [Comparison],
+    overlap: Overlap,
+    stratum: &'a [u16],
+    n_strata: usize,
+}
+
+impl RelabelStatistic for BoutAuroc<'_> {
+    type Labels = Option<Vec<Grouping>>;
+    type Scratch = RankScratch;
+
+    fn n_cells(&self) -> usize {
+        self.stat.traces.len()
+    }
+
+    fn n_stats(&self) -> usize {
+        self.stat.groups.len()
+    }
+
+    fn scratch(&self) -> RankScratch {
+        RankScratch::default()
+    }
+
+    fn labels(&self, surrogate: Option<u32>) -> Self::Labels {
+        let Some(i) = surrogate else {
+            return Some(self.stat.groups.clone());
+        };
+        let st = self.plan.states_of(i as usize, self.states);
+        self.comparisons
+            .iter()
+            .map(|&c| {
+                groups(&st, c, self.overlap)
+                    .ok()
+                    .map(|(code, _, _)| Grouping::new(code, self.stratum.to_vec(), self.n_strata))
+            })
+            .collect()
+    }
+
+    fn eval(&self, cell: usize, g: &Self::Labels, s: &mut RankScratch, out: &mut [f64]) {
+        for (j, o) in out.iter_mut().enumerate() {
+            *o = g
+                .as_ref()
+                .map_or(f64::NAN, |g| self.stat.value_in(cell, j, &g[j], 0, s));
+        }
     }
 }
 
@@ -207,6 +278,20 @@ pub struct ComparisonResult {
     pub speed_unmatched: bool,
 }
 
+/// How the bout shuffle moved the bouts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BoutShuffleInfo {
+    /// Bouts moved in every surrogate.
+    pub n_moved: u32,
+    /// Bouts left in place: fewer than half of their samples are scored.
+    pub n_fixed: u32,
+    /// The gap kept between moved bouts where there was room, samples.
+    pub gap_samples: u32,
+    /// Surrogates in which a bout had to overlap another: the scored frames
+    /// are too full of bouts to place them all apart.
+    pub n_overlapped: u32,
+}
+
 /// How the speed-matched null was made.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SpeedMatch {
@@ -234,6 +319,21 @@ pub struct SpeedMatch {
 }
 
 impl AurocResult {
+    /// [`AurocResult::bout_shuffle`] as a JSON object, or `null` under the
+    /// shift nulls (the bindings' `bout_shuffle_json`).
+    pub fn bout_shuffle_json(&self) -> String {
+        match &self.bout_shuffle {
+            None => "null".into(),
+            Some(b) => serde_json::json!({
+                "n_moved": b.n_moved,
+                "n_fixed": b.n_fixed,
+                "gap_samples": b.gap_samples,
+                "n_overlapped": b.n_overlapped,
+            })
+            .to_string(),
+        }
+    }
+
     /// [`AurocResult::speed_match`] as a JSON object, or `null` under the
     /// circular shift (the bindings' `speed_match_json`; a `NaN` is `null`).
     pub fn speed_match_json(&self) -> String {
@@ -288,8 +388,10 @@ pub struct AurocResult {
     pub min_shift_s: f64,
     /// How the smallest shift was set.
     pub min_shift_note: String,
-    /// How the speed-matched null was made; `None` under the circular shift.
+    /// How the speed-matched null was made; `None` under the other nulls.
     pub speed_match: Option<SpeedMatch>,
+    /// How the bout shuffle moved the bouts; `None` under the shift nulls.
+    pub bout_shuffle: Option<BoutShuffleInfo>,
     /// One entry per comparison, in the order they were asked for.
     pub comparisons: Vec<ComparisonResult>,
 }
@@ -466,6 +568,7 @@ pub fn analyze(
                 shifts: plan.shifts,
                 speed_match: None,
                 unmatched: Vec::new(),
+                bouts: None,
             }
         }
         AurocNull::SpeedMatched => speed_matched_plan(
@@ -478,22 +581,51 @@ pub fn analyze(
             a,
             input.state_names,
         )?,
+        AurocNull::BoutShuffle => {
+            let gap = (a.bout_gap_s * fs).round() as usize;
+            let bst = stream(params.null.seed, analysis, StreamKind::BoutPlacement);
+            let plan = BoutPlan::new(&bst, &states, gap, params.null.n_shuffles);
+            NullPlan {
+                shifts: Vec::new(),
+                hash: plan.hash(),
+                speed_match: None,
+                unmatched: Vec::new(),
+                bouts: Some(plan),
+            }
+        }
     };
     // A comparison of a behavior the null could not match is not tested.
     for (d, &c) in defined.iter_mut().zip(comparisons) {
         *d &= !null.untested(c);
     }
     let stat = AurocStatistic::new(&activity, input.n_cells, grouped, defined.clone());
-    let r = run(
-        &stat,
-        0..input.n_cells,
-        PlanSlice {
-            shifts: &null.shifts,
-            first: 0,
-        },
-        options,
-        on_batch,
-    )
+    let r = match &null.bouts {
+        None => run(
+            &stat,
+            0..input.n_cells,
+            PlanSlice {
+                shifts: &null.shifts,
+                first: 0,
+            },
+            options,
+            on_batch,
+        ),
+        Some(plan) => run_relabel(
+            &BoutAuroc {
+                stat: &stat,
+                plan,
+                states: &states,
+                comparisons,
+                overlap: a.overlap.into(),
+                stratum: &stratum,
+                n_strata,
+            },
+            0..input.n_cells,
+            0..params.null.n_shuffles,
+            options,
+            on_batch,
+        ),
+    }
     .map_err(|_| AurocError::Cancelled)?;
 
     let alpha = params.inference.alpha;
@@ -555,6 +687,12 @@ pub fn analyze(
         min_shift_s: shift.s,
         min_shift_note: shift.note,
         speed_match: null.speed_match.clone(),
+        bout_shuffle: null.bouts.as_ref().map(|p| BoutShuffleInfo {
+            n_moved: p.moved.len() as u32,
+            n_fixed: p.fixed.len() as u32,
+            gap_samples: (a.bout_gap_s * fs).round() as u32,
+            n_overlapped: p.n_overlapped,
+        }),
         comparisons: out,
     })
 }
@@ -574,6 +712,8 @@ struct NullPlan {
     speed_match: Option<SpeedMatch>,
     /// States the speed-matched null could not match.
     unmatched: Vec<usize>,
+    /// The bout-shuffle plan; `None` for the shift nulls.
+    bouts: Option<BoutPlan>,
 }
 
 impl NullPlan {
@@ -678,6 +818,7 @@ fn speed_matched_plan(
         shifts: plan.shifts,
         speed_match: Some(summary),
         unmatched,
+        bouts: None,
     })
 }
 

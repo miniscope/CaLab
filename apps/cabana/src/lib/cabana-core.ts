@@ -23,7 +23,12 @@ import {
   rngVersion,
 } from './cabana-wasm.ts';
 import { parseFields, type PlaceResults } from './place-results.ts';
-import type { AurocComparisonResult, AurocResults, SpeedMatch } from './auroc-results.ts';
+import type {
+  AurocComparisonResult,
+  AurocResults,
+  BoutShuffle,
+  SpeedMatch,
+} from './auroc-results.ts';
 import type { PethResults } from './peth-results.ts';
 import type {
   AurocRequest,
@@ -188,6 +193,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
         minShiftS: r.minShiftS,
         minShiftNote: r.minShiftNote,
         speedMatch: JSON.parse(r.speedMatchJson) as SpeedMatch | null,
+        boutShuffle: JSON.parse(r.boutShuffleJson) as BoutShuffle | null,
         comparisons,
         stateNames: q.stateNames,
         nFrames: states.nFrames,

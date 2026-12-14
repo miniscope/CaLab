@@ -423,6 +423,11 @@ export interface Auroc {
    */
   speed_match_min_distinct: number;
   /**
+   * Bout shuffle: the smallest gap between re-placed bouts, where there is room for it (the framework's `refractory_s`).
+   * Unit: s.
+   */
+  bout_gap_s: number;
+  /**
    * Neural signal is summed over bins of this length before the auROC, and behaviors are read per bin; 0 keeps the frames.
    * Unit: s.
    */
@@ -452,7 +457,7 @@ export type AurocTail = 'two_sided' | 'higher' | 'lower';
 /**
  * Which departures of the auROC from its null count. The null of the auROC test.
  */
-export type AurocNull = 'circular' | 'speed_matched';
+export type AurocNull = 'circular' | 'speed_matched' | 'bout_shuffle';
 
 /**
  * How the speed-matched null compares speeds.

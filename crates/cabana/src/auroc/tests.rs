@@ -550,3 +550,30 @@ fn the_speed_matched_null_keeps_balanced_shifts_and_skips_what_it_cannot_match()
     )
     .is_err());
 }
+
+#[test]
+fn the_bout_shuffle_finds_state_cells_and_reports_its_bouts() {
+    let s = sim(
+        3,
+        vec![group(10, 0.0, 0.0), group(10, 2.0, 0.0)],
+        vec![5.0, 5.0],
+        600.0,
+    );
+    let mut p = params(199);
+    p.auroc.correction = Correction::None;
+    p.auroc.null = AurocNull::BoutShuffle;
+    let r = go(&s, &[Comparison::VsRest(1)], &p);
+    let b = r.bout_shuffle.as_ref().unwrap();
+    assert!(b.n_moved > 10 && b.gap_samples == 20, "{b:?}");
+    let c = &r.comparisons[0];
+    let called = |cells: std::ops::Range<usize>| cells.filter(|&i| c.p[i] < 0.05).count();
+    assert!(called(10..20) >= 9, "tuned: {}", called(10..20));
+    assert!(called(0..10) <= 2, "untuned: {}", called(0..10));
+    // The observed auROC does not depend on the null; the plan is replayable.
+    p.auroc.null = AurocNull::Circular;
+    let circ = go(&s, &[Comparison::VsRest(1)], &p);
+    assert_eq!(circ.comparisons[0].auroc, c.auroc);
+    assert!(circ.bout_shuffle.is_none());
+    p.auroc.null = AurocNull::BoutShuffle;
+    assert_eq!(go(&s, &[Comparison::VsRest(1)], &p).comparisons[0].p, c.p);
+}

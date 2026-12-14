@@ -6,6 +6,17 @@
 import { parseNpz } from '@calab/io';
 import { arraysNpz, csvNum, type NpzArray } from './npz-write.ts';
 
+/** What the bout shuffle did (`null` under the shift nulls). */
+export interface BoutShuffle {
+  /** Bouts moved, and bouts left in place because fewer than half their samples were scored. */
+  n_moved: number;
+  n_fixed: number;
+  /** The gap kept between moved bouts, in samples. */
+  gap_samples: number;
+  /** Surrogates in which a bout had to overlap another (scored frames too full of bouts). */
+  n_overlapped: number;
+}
+
 /** What the speed-matched null kept (`null` under the circular shift). */
 export interface SpeedMatch {
   acceptance_rate: number;
@@ -63,6 +74,8 @@ export interface AurocResults {
   minShiftNote: string;
   /** The speed-matched null's summary; null under the circular shift. */
   speedMatch: SpeedMatch | null;
+  /** The bout shuffle's summary; null under the shift nulls. */
+  boutShuffle: BoutShuffle | null;
   comparisons: AurocComparisonResult[];
   /** State names, in state order. */
   stateNames: string[];
@@ -106,6 +119,8 @@ export interface AurocRecordFields {
   min_shift_note?: string;
   /** Absent in records written before the speed-matched null existed. */
   speed_match?: SpeedMatch | null;
+  /** Absent in records written before the bout shuffle existed. */
+  bout_shuffle?: BoutShuffle | null;
   comparisons: AurocComparisonRecord[];
   states: { values: string[] };
 }
@@ -204,6 +219,7 @@ export function readAurocNpz(
       minShiftS: record.min_shift_s ?? Number.NaN,
       minShiftNote: record.min_shift_note ?? '',
       speedMatch: record.speed_match ?? null,
+      boutShuffle: record.bout_shuffle ?? null,
       stateNames: record.states.values,
       nFrames: Array.from(get('scored')).length,
       member: Uint8Array.from(get('state_member')),

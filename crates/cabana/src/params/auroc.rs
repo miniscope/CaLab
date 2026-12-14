@@ -130,6 +130,14 @@ pub struct Auroc {
         extend("x-unit" = "count", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub speed_match_min_distinct: u32,
+    /// Bout shuffle: the smallest gap between re-placed bouts, where there is
+    /// room for it (the framework's `refractory_s`).
+    #[schemars(
+        title = "Gap between moved bouts",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub bout_gap_s: f64,
     /// Neural signal is summed over bins of this length before the auROC, and
     /// behaviors are read per bin; 0 keeps the frames.
     #[schemars(
@@ -178,6 +186,7 @@ impl Default for Auroc {
             speed_match_min_s: 1.0,
             speed_match_max_tries: 100,
             speed_match_min_distinct: 1000,
+            bout_gap_s: 2.0,
             time_bin_s: 0.0,
             mixed_bins: MixedBinsPolicy::DropMixed,
             label_max_gap_s: 0.5,
@@ -226,6 +235,12 @@ impl Auroc {
                 "auroc.speed_match_max_tries and speed_match_min_distinct must be at least 1"
                     .into(),
             );
+        }
+        if !nonneg(self.bout_gap_s) {
+            return Err(format!(
+                "auroc.bout_gap_s = {} is not >= 0",
+                self.bout_gap_s
+            ));
         }
         if !nonneg(self.time_bin_s) {
             return Err(format!(
@@ -283,6 +298,12 @@ pub enum AurocNull {
     /// covariate-matched shift). Needs the speed.
     #[schemars(title = "Speed-matched shift")]
     SpeedMatched,
+    /// The neural data stays and every bout of every behavior moves to a
+    /// random onset in the scored frames, keeping the number and lengths of
+    /// bouts (the CaBaNA framework's bout shuffle). It asks whether the
+    /// timing of the bouts matters, with each cell's own time course intact.
+    #[schemars(title = "Bout shuffle")]
+    BoutShuffle,
 }
 
 /// How the speed-matched null compares speeds.

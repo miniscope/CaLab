@@ -9,6 +9,7 @@
 use calab_cabana::kernels::grid::{Arena, Grid};
 use calab_cabana::kernels::ratemap::OccupancyMap;
 use calab_cabana::kernels::smooth::Kernel;
+use calab_cabana::nullplan::bouts::{dilate, free_starts};
 use calab_cabana::nullplan::matched::{balance, Balance};
 use calab_cabana::nullplan::timescale::{autocorrelation_time, neural_time, state_time};
 use calab_cabana::params::peth::Peth;
@@ -529,5 +530,25 @@ fn speed_balance_reproduces_the_framework() {
             let col: Vec<f64> = want.iter().map(|row| row[g]).collect();
             assert_close(&format!("{name} balance, behavior {g}"), &got, &col);
         }
+    }
+}
+
+/// The onsets a bout of the bout shuffle chooses from: scored frames outside
+/// the occupied ones grown by the gap, as the framework's `_dilate` and
+/// `_free_starts`.
+#[test]
+fn bout_shuffle_free_onsets_reproduce_the_framework() {
+    let f = fixture();
+    for (i, c) in f["free_onsets"].as_array().unwrap().iter().enumerate() {
+        let flags = |k: &str| -> Vec<bool> { ints(&c[k]).iter().map(|&v| v != 0).collect() };
+        let (occupied, scored) = (flags("occupied"), flags("scored"));
+        let mut grown = Vec::new();
+        dilate(&occupied, c["gap"].as_u64().unwrap() as usize, &mut grown);
+        assert_eq!(grown, flags("dilated"), "case {i}: dilation");
+        let free: Vec<bool> = grown.iter().zip(&scored).map(|(&o, &m)| !o && m).collect();
+        let mut starts = Vec::new();
+        free_starts(&free, c["length"].as_u64().unwrap() as usize, &mut starts);
+        let want: Vec<u32> = ints(&c["starts"]).iter().map(|&v| v as u32).collect();
+        assert_eq!(starts, want, "case {i}: onsets");
     }
 }
