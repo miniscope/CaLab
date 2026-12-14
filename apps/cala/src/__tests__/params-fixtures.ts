@@ -75,7 +75,7 @@ export function resolvedParams(layer: ParamsLayer, fps = 20, width = 64, height 
 export function engineLayer(d: number): ParamsLayer {
   return {
     scales: { cell_diameter_px: d },
-    lookback: { enabled: false },
+    lookback: { rate: 0 },
     discover: {
       cluster: { update: 'off' },
       merge: { guard_min_sep_d: null },

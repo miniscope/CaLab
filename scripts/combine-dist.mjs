@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { extname, join, relative, resolve } from 'node:path';
 import {
   MANIFEST_FILE,
   appsDir,
@@ -43,7 +43,8 @@ const apps = discoverApps().map((app) => {
   if (app.screenshot) {
     const screenshotPath = join(appsDir, app.dir, app.screenshot);
     if (existsSync(screenshotPath)) {
-      screenshotFile = `${app.dir}-screenshot.png`;
+      // Keep the source's extension: it decides the type the page is served as.
+      screenshotFile = `${app.dir}-screenshot${extname(app.screenshot)}`;
       cpSync(screenshotPath, join(out, screenshotFile));
     }
   }

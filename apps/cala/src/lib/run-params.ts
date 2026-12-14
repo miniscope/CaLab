@@ -42,16 +42,11 @@ export const NOT_APPLIED: Record<string, string> = {
 export interface RunParamsSettings {
   /**
    * The run has look-back: its workers and the Final settle. Without it (an Apply run, a source
-   * that cannot be re-read) `lookback.enabled` is sent off, and Discover's slow loop also runs
+   * that cannot be re-read) `lookback.rate` is sent as 0, and Discover's slow loop also runs
    * without the cluster history replay and the merge guard (`discover.cluster.update`,
    * `discover.merge.guard_min_sep_d`): those are the options look-back is validated with.
    */
   lookback: boolean;
-  /**
-   * `lookback.enabled` as set (absent: on). Off, a run with look-back still has it and its Final
-   * settle; the engine runs Discover's look-back at rate 0.
-   */
-  lookbackEnabled?: boolean;
   /**
    * Look-back frames per Discover frame (`lookback.rate`, the Look-back level's; absent: the
    * base layer's, else the default).
@@ -108,10 +103,11 @@ export function runParamsLayer(s: RunParamsSettings): ParamsLayer {
       ? { update: onFactors.cluster_update, guard: onFactors.guard_min_sep_d ?? null }
       : { update: 'off', guard: null };
   const settings: ParamsLayer = {
-    lookback: {
-      enabled: s.lookback && s.lookbackEnabled !== false,
-      ...(s.lookbackRate !== undefined ? { rate: s.lookbackRate } : {}),
-    },
+    ...(!s.lookback
+      ? { lookback: { rate: 0 } }
+      : s.lookbackRate !== undefined
+        ? { lookback: { rate: s.lookbackRate } }
+        : {}),
     discover: {
       visit: { mode: s.visitMode },
       ...(replay

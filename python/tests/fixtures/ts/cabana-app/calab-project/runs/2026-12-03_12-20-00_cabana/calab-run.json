@@ -90,9 +90,9 @@
         "event_merge_s": 0.5
       },
       "place": {
-        "min_occupancy_s": 0.2,
+        "min_occupancy_s": 0.05,
         "smooth_sigma_cm": 3,
-        "stability_split": "interleaved",
+        "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
         "field_threshold": 0.5,
@@ -178,9 +178,9 @@
         "event_merge_s": 0.5
       },
       "place": {
-        "min_occupancy_s": 0.2,
+        "min_occupancy_s": 0.05,
         "smooth_sigma_cm": 3,
-        "stability_split": "interleaved",
+        "stability_split": "first_second_half",
         "stability_block_s": 10,
         "rule": "information_and_stability",
         "field_threshold": 0.5,
