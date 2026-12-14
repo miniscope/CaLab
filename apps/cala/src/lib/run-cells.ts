@@ -44,6 +44,11 @@ export interface RunCells {
    */
   settleFraction?: number;
   /**
+   * With `settleFraction`: the level reads its share spread evenly over the plan (`spreadPlan`,
+   * `windowPlan`) instead of the first part in plan order.
+   */
+  settleSpread?: true;
+  /**
    * With `lookback`, a Joint run: the first stream frame of sessions 1.. (the plan's boundaries).
    * While Discover runs, look-back re-reads frames of the current session
    * only (`SlowLoop.setLookbackFloor`); the Final settle covers every session.
@@ -76,8 +81,8 @@ export interface RunCells {
 
 /**
  * The run options with their rules applied: `factorSettle` only without `factorFile`;
- * `factorFile`, `lookbackFactors` and `sessionStarts` only with `lookback`; `settleFraction` only with
- * `lookback` or `factorSettle` and below 1; `settleVisitRate` only above 0.
+ * `factorFile`, `lookbackFactors` and `sessionStarts` only with `lookback`; `settleFraction` (and
+ * `settleSpread`) only with `lookback` or `factorSettle` and below 1; `settleVisitRate` only above 0.
  * Fields that are off or at their default are absent. Idempotent; other keys of `c` are dropped.
  */
 export function normalizeRunCells(c: RunCells): RunCells {
@@ -90,7 +95,7 @@ export function normalizeRunCells(c: RunCells): RunCells {
     ...(factorFile ? { factorFile } : {}),
     ...(lookback && c.lookbackFactors === true ? { lookbackFactors: true } : {}),
     ...((lookback || factorSettle) && c.settleFraction !== undefined && c.settleFraction < 1
-      ? { settleFraction: c.settleFraction }
+      ? { settleFraction: c.settleFraction, ...(c.settleSpread ? { settleSpread: true } : {}) }
       : {}),
     ...(lookback && c.sessionStarts?.length ? { sessionStarts: [...c.sessionStarts] } : {}),
     ...(c.visitSchedule ? { visitSchedule: c.visitSchedule } : {}),

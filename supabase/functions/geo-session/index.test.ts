@@ -296,6 +296,18 @@ Deno.test('POST missing app_name returns 400', async () => {
   assertEquals(res.status, 400);
 });
 
+Deno.test('POST with a malformed JSON body returns 400, not 500', async () => {
+  const req = new Request('https://edge.local/geo-session', {
+    method: 'POST',
+    headers: new Headers({ origin: ALLOWED_ORIGIN, 'content-type': 'application/json' }),
+    body: '{not json',
+  });
+  const res = await handleRequest(req);
+  assertEquals(res.status, 400);
+  // The generic message must not leak the parser error.
+  assertStringIncludes((await responseJson(res)).error as string, 'valid JSON');
+});
+
 Deno.test('APP_NAME_PATTERN accepts app slugs and rejects everything else', () => {
   for (const ok of ['catune', 'cabana', 'cadecon', 'admin', 'caview', 'ca-view', 'ca_view2']) {
     assertEquals(APP_NAME_PATTERN.test(ok), true, ok);

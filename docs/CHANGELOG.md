@@ -5,9 +5,33 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+## [2.27.0] - 2026-12-10
+
+Cala's Quick Final settle reads across the whole recording: its 60 % of the pass is spread evenly over the run instead of being its first 60 %, so it reaches the end of a long recording and every session of a Joint run; the Final settle keeps its 15-minute cap. The `lookback.enabled` param is gone (the Look-back level Off is `lookback.rate` 0), View results opens runs that downloaded as a zip in Safari and Firefox, and Storage accepts fewer file types. **Results change:** runs at the Quick Final settle give different results from v2.26.0; Thorough and Standard are unchanged. Cala's params are version 12; config files, project defaults and run files of versions 10 and 11 still load, and `lookback.enabled: false` in them reads as look-back Off. No database migrations.
+
+### Changed
+
+- Cala: **the Quick Final settle reads across the whole recording.** Quick still reads 60 % of the Final settle's pass, now spread evenly over it instead of the first 60 % in order, so it reaches the end of a long recording and every session of a Joint run (in order, it never read the fourth session of a 4-session Joint run). On 30,000-frame sims it keeps late-born cells better (footprint r +0.004) at the same cost. The Final settle keeps its cap: at most 15 min of the recording (`settle.final.max_s`), spread evenly over it; settling the whole run instead gained nothing and took 1.6–2.7× as long. Standard and Thorough are unchanged. Results note: `tools/cala-eval/results/2026-12-10-final-settle-cap.md`.
+
+- Storage: narrowed the accepted share file types — dropped `.pdf`, `.yaml`, `.abf`, `.rhd` and `.smr` from the "other" kind. They have no calcium-imaging use and carried parser-exploit or (for `.rhd`/`.smr`) unvalidated-content risk; every accepted type now has a content-sniff rule. See `docs/share-downstream-safe-handling.md` for how a share's bytes should be opened.
+
+- Cala: **the `lookback.enabled` param is removed** (params version 12): the Look-back level is `lookback.rate`, and a rate of 0 is **Off**. Config files, project defaults and run files of version 10 or 11 still load; one with `lookback.enabled: false` reads as look-back Off (`lookback.rate` 0). `qc_eval --lookback 0`, `?lookback=0` and `qc-eval-legacy.json` keep their effect at rate 0. The run record no longer writes `settings.lookback`; `lookback_level`, `lookback_rate` and `lookback_ran` say what ran.
+
+- Cala: the engine no longer computes the frame-loop hold's floor; it was unused since the hold went. Run records stop writing `work.visit_rate.schedule_params.hold_floor_ratio` (older records still hold it).
+
+### Fixed
+
+- Cala: **View results opens runs that downloaded as a zip** (Safari, Firefox): the export of such a run is also kept in browser storage (newest first, up to 2 GB over every project).
+
+## [2.26.0] - 2026-12-10
+
+Data sharing and a reorganised landing page. **Storage** (beta) shares recordings, behaviour, traces and results privately with the CaLab team: sign-in with a CAPTCHA, the server checks every share, new accounts start at 25 GB until the team approves their first share, and shares move to the lab server by themselves; Cala's Donate becomes **Share data** and the public DANDI route is gone. The landing page groups the apps by stage of analysis, with a Data sharing panel beside them, and every app header has **Back to CaLab**. Cala runs a recording on a frame-indexed schedule, so its results are the same at any speed and on any machine; **Playback speed** replaces the Speed control, a **Look-back level** sets how much Discover re-reads, every stage reads only the region always in view, Background settle is gone, and the setup page is organised by stage, with Spatial binning, a Miniscope Zero preset and a factors inspector (**Show factors**). CaDecon loads the sessions of a Cala Joint run together and fits its kernel only on each subset's valid window, with 8 subsets on every machine. **Results change:** Cala and CaDecon give different results from v2.25.0 on the same data. Cala's params are version 11; config files, project defaults and run files of version 10 still load. The database needs migrations `022`–`027` and the `share` edge function, applied by hand: the release does not apply them.
+
 ### Added
 
-- Storage: **a picture and a tab icon.** The Storage card on the CaLab landing page shows a neuron sending its calcium traces up to a cloud, and the Storage page has a cloud-upload icon in the browser tab. The card's Details say that files move to the lab server and that a first share is at most 25 GB.
+- Landing page: **apps grouped by what they do**, in three numbered sections: 1 Find cells in one-photon calcium imaging (Cala), 2 Find the underlying neural activity in cells (CaTune, tagged Manual, and CaDecon, tagged Automatic), 3 Combine neural activity with behaviour (CaBaNA). Each card shows its input → output. A green **Data sharing** panel beside the sections leads to Storage, for every step. The "How the apps fit together" panel is gone.
+
+- Storage: **a picture and a tab icon.** The Data sharing panel on the CaLab landing page shows a neuron sending its calcium traces up to a cloud, and the Storage page has a cloud-upload icon in the browser tab.
 
 - Cala: **the Visit rate is per 600 x 600 native-pixel field.** Discover's visit target (0.15 visits per frame) is multiplied by the native area its tiles cover over 600 x 600, so a cropped or small field gets the visits per frame its share of a full field gets (0.0375 on a 300 x 300 crop) and runs in a fraction of the time, with the same cells as the full field's run over that region, apart from some weak extra cells within about 30 px of the crop's edge. A full 600 x 600 field, binned 2 x 2 or not, is unchanged; a field with a masked rim has slightly fewer tiles and a slightly lower rate. The run record adds `work.visit_rate.area_factor` and `schedule_params.area_factor`; `work.per_frame.visit_rate` and `schedule_params.target` are the rate in force (the setting times the factor). Results note: `tools/cala-eval/results/2026-12-10-visit-rate-per-area.md`.
 
