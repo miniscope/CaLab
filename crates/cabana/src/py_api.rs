@@ -320,11 +320,6 @@ impl PlaceCells {
     fn grid_ny(&self) -> usize {
         self.0.grid_ny
     }
-    /// Negative activity samples read as 0.
-    #[getter]
-    fn negative_samples_clipped(&self) -> u64 {
-        self.0.negative_samples_clipped
-    }
     /// Cells with a non-finite sample.
     #[getter]
     fn cells_nonfinite(&self) -> u32 {
@@ -372,6 +367,21 @@ impl PlaceCells {
     fn sigma_cm(&self) -> f64 {
         self.0.sigma_cm
     }
+    /// How the smoothing width was set.
+    #[getter]
+    fn smooth_note(&self) -> String {
+        self.0.smooth_note.clone()
+    }
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    #[getter]
+    fn min_shift_s(&self) -> f64 {
+        self.0.min_shift_s
+    }
+    /// How the smallest shift was set.
+    #[getter]
+    fn min_shift_note(&self) -> String {
+        self.0.min_shift_note.clone()
+    }
     /// Smallest shift of the null plan, frames.
     #[getter]
     fn min_shift_frames(&self) -> u32 {
@@ -416,6 +426,21 @@ impl PlaceCells {
     #[getter]
     fn stability_p_adj<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
         PyArray1::from_slice(py, &self.0.stability_p_adj)
+    }
+    /// Field ratio per cell: mean rate in the fields over mean rate outside.
+    #[getter]
+    fn field_ratio<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_ratio)
+    }
+    /// Its p-values.
+    #[getter]
+    fn field_p<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_p)
+    }
+    /// Its corrected p-values.
+    #[getter]
+    fn field_p_adj<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_p_adj)
     }
     /// 1 for a place cell, 0 otherwise.
     #[getter]
@@ -498,6 +523,7 @@ pub fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(place_analysis_id, m)?)?;
     crate::py_auroc::register(m)?;
     crate::py_peth::register(m)?;
+    crate::py_qc::register(m)?;
     m.add("__version__", crate::CABANA_VERSION)?;
     Ok(())
 }
