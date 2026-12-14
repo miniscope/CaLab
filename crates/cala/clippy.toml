@@ -9,6 +9,7 @@ disallowed-methods = [
   { path = "f64::powf", reason = "use crate::pmath::Pm::ppowf" },
   { path = "f64::sin", reason = "use crate::pmath::Pm::psin" },
   { path = "f64::cos", reason = "use crate::pmath::Pm::pcos" },
+  { path = "f64::sin_cos", reason = "use crate::pmath::Pm::psin_cos" },
   { path = "f64::atan2", reason = "use crate::pmath::Pm::patan2" },
   { path = "f64::hypot", reason = "use crate::pmath::Pm::phypot" },
   { path = "f32::exp", reason = "use crate::pmath::Pm::pexp" },
@@ -19,6 +20,7 @@ disallowed-methods = [
   { path = "f32::powf", reason = "use crate::pmath::Pm::ppowf" },
   { path = "f32::sin", reason = "use crate::pmath::Pm::psin" },
   { path = "f32::cos", reason = "use crate::pmath::Pm::pcos" },
+  { path = "f32::sin_cos", reason = "use crate::pmath::Pm::psin_cos" },
   { path = "f32::atan2", reason = "use crate::pmath::Pm::patan2" },
   { path = "f32::hypot", reason = "use crate::pmath::Pm::phypot" },
 ]

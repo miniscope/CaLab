@@ -462,7 +462,7 @@ impl Correlator {
             let y = y0 + off(i);
             for (j, &k) in self.k_active.iter().enumerate() {
                 let ph = 2.0 * PI * signed_freq(k, h) as f64 * y / h as f64;
-                let (s, c) = ph.sin_cos();
+                let (s, c) = ph.psin_cos();
                 self.tw_y[i * nk + j] = Complex32::new(c as f32, s as f32);
             }
         }
@@ -471,7 +471,7 @@ impl Correlator {
             let x = x0 + off(j);
             for l in 0..nl {
                 let ph = 2.0 * PI * l as f64 * x / w as f64;
-                let (s, c) = ph.sin_cos();
+                let (s, c) = ph.psin_cos();
                 // Hermitian symmetry: columns 1..w/2 stand for themselves and
                 // their mirror (weight 2); DC and an even Nyquist count once.
                 let wt = if l == 0 || (w % 2 == 0 && l == w / 2) {

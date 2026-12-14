@@ -2,8 +2,10 @@
 //! crate on every target. std's differ by target: the wasm32 build has a port of musl's libm, a
 //! native build the platform's, which round some results differently. With these, a native build
 //! (`qc_eval`, the crate's tests) computes this crate's math as the app's wasm32 build does;
-//! `clippy.toml` keeps std's out of the engine. Not covered: the FFTs (`rustfft`), the GEMMs
-//! (`matrixmultiply`) and `calab-numerics` (its QR calls `hypot`).
+//! `clippy.toml` keeps std's out of the engine. Still target-dependent, so not bit-identical across
+//! hosts: the FFTs of motion registration (`rustfft`), the GEMMs of the compression
+//! (`matrixmultiply`, fused multiply-adds on native targets) and `calab-numerics` (its QR calls
+//! `hypot`). Discover and the trace solve on preprocessed frames use none of them.
 
 /// `libm` versions of the float methods the engine uses.
 pub(crate) trait Pm: Sized {
@@ -15,6 +17,7 @@ pub(crate) trait Pm: Sized {
     fn ppowf(self, y: Self) -> Self;
     fn psin(self) -> Self;
     fn pcos(self) -> Self;
+    fn psin_cos(self) -> (Self, Self);
     fn patan2(self, x: Self) -> Self;
     fn phypot(self, y: Self) -> Self;
 }
@@ -43,6 +46,9 @@ impl Pm for f64 {
     }
     fn pcos(self) -> f64 {
         libm::cos(self)
+    }
+    fn psin_cos(self) -> (f64, f64) {
+        (libm::sin(self), libm::cos(self))
     }
     fn patan2(self, x: f64) -> f64 {
         libm::atan2(self, x)
@@ -76,6 +82,9 @@ impl Pm for f32 {
     }
     fn pcos(self) -> f32 {
         libm::cosf(self)
+    }
+    fn psin_cos(self) -> (f32, f32) {
+        (libm::sinf(self), libm::cosf(self))
     }
     fn patan2(self, x: f32) -> f32 {
         libm::atan2f(self, x)
