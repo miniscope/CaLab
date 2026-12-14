@@ -19,6 +19,7 @@ import init, {
   cala_version,
   compressQuant,
   defaultParams,
+  DiscoverSchedule,
   FactorExtractor,
   FactorWindow,
   FlatFieldEstimator,
@@ -46,7 +47,6 @@ import init, {
   TraceEngine,
   TraceLibrary,
   TraceLibraryBuilder,
-  VisitSlots,
   VisitWorker,
 } from '../../../../crates/cala/pkg/calab_cala.js';
 
@@ -60,6 +60,7 @@ export {
   cala_version,
   compressQuant,
   defaultParams,
+  DiscoverSchedule,
   FactorExtractor,
   FactorWindow,
   FlatFieldEstimator,
@@ -87,7 +88,6 @@ export {
   TraceEngine,
   TraceLibrary,
   TraceLibraryBuilder,
-  VisitSlots,
   VisitWorker,
 };
 

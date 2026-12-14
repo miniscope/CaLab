@@ -55,7 +55,8 @@
  * The frame-indexed schedule (`SlowInit.repeatable`, every recording, at any speed): in Discover,
  * visits and look-back requests go out at batch ends only, on `VISIT_SLOTS` logical visit slots
  * (whatever the number of visit workers) and look-back worker 0, and what comes back is held and
- * applied at a fixed later batch end in the order it went out (`ApplyBarrier`); this worker waits
+ * applied at a fixed later batch end in the order it went out (`DiscoverBarrier`, over the engine's
+ * `DiscoverSchedule`, which also keeps the visit slots); this worker waits
  * there for anything late, with no timeout. Libraries are published at batch ends only and stamped
  * with that batch's last frame, so the fast loop adopts each at a fixed frame
  * (`FastLoop.adoptFrame`). At Discover's end everything out is waited for and applied in order.
@@ -87,13 +88,13 @@ import type {
   VisitToOwner,
 } from '../workers/slow-types.ts';
 import { libraryViewTransferables, seedReport, visitRateCounters } from '../workers/slow-types.ts';
-import { APPLY_LAG_BATCHES, ApplyBarrier, VISIT_SLOTS } from './apply-barrier.ts';
+import { APPLY_LAG_BATCHES, DiscoverBarrier } from './apply-barrier.ts';
 import { DetLog, fnvBytes } from './detlog.ts';
 import { errMsg } from './errors.ts';
 import { FinalSettleDriver, type FinalSettleHost, type Settle } from './final-settle-driver.ts';
 import { normalizeRunCells } from './run-cells.ts';
 import { runParams } from './run-params.ts';
-import { VisitSlots, type ResolvedParams } from './cala-wasm.ts';
+import type { ResolvedParams } from './cala-wasm.ts';
 import { paramsHandle } from './params-handle.ts';
 import {
   cellStatusView,
@@ -435,15 +436,6 @@ export class SlowRunner {
   private run = 0;
   private scope: EditScopeName = 'all';
   private statusAt = -Infinity;
-  /**
-   * The visit slots (the engine's `VisitSlots`): slot `i` posts to visit worker
-   * `i % visits.length`, and a worker's answer belongs to the oldest slot it owes. There is one
-   * slot per worker on a live stream; the frame-indexed schedule has `VISIT_SLOTS`
-   * (`resetVisitSlots`).
-   */
-  private slotsObj: VisitSlots | null = null;
-  /** Slots of the next `VisitSlots` built (`slots`). */
-  private slotCount: number;
   /** The Final settle's visit rate, visits per settle frame fed (`SlowInit.settleVisitRate`; 0: none). */
   private settleRate = 0;
   private jobs = 0;
@@ -553,7 +545,7 @@ export class SlowRunner {
   /** Per look-back worker: epoch ms the request out was sent (relay timing). */
   private lbSentAt: number[] = [];
   /** A repeatable run's visits and look-back requests out, and the answers held until due. */
-  private bar = new ApplyBarrier<BarrierResult>();
+  private bar = new DiscoverBarrier<BarrierResult>();
   /**
    * The look-back requests out under the barrier, by id. Worker 0 gets one at every batch end, so
    * up to `APPLY_LAG_BATCHES` are out on it at once (`lbReqs` holds the one request out on the
@@ -561,7 +553,10 @@ export class SlowRunner {
    */
   private lbBar = new Map<number, LookbackReq>();
   /** The last stream frame of the batch being observed (the barrier's clock). */
-  private batchEnd = 0;
+  private get batchEnd(): number {
+    return this.bar.batchEnd;
+  }
+
   /** The live inputs after that batch (`FastToSlow` `pins`), named by the requests issued at its end. */
   private pins: LookbackPins | null = null;
   /** A repeatable run: batch ends that waited for something late, and the wait, ms. */
@@ -574,7 +569,10 @@ export class SlowRunner {
    * gap was seen. From there results apply as they arrive, as on the arrival path (the run is not repeatable
    * any more, and waiting at the barrier would only drop more).
    */
-  private barrierLostAt: number | null = null;
+  private get barrierLostAt(): number | null {
+    return this.bar.lostAt;
+  }
+
   /** Look-back and settle work that was dropped (`SlowStatus.drops`). */
   private drops: { cause: 'lookback-timeout' | 'worker-failed'; frame: number }[] = [];
   private readonly defer: (fn: () => void) => void;
@@ -591,7 +589,7 @@ export class SlowRunner {
     this.clock = new DutyClock(SLOW_DUTIES, this.now, () => this.finalSettle?.state != null);
     this.workT0 = this.now();
     this.visits = deps.visits ?? [];
-    this.slotCount = this.visits.length;
+    this.bar.setWorkerSlots(this.visits.length);
     this.visitBusy = this.visits.map(() => 0);
     this.jobSettle = this.visits.map(() => false);
     this.settleVisitBusy = this.visits.map(() => 0);
@@ -628,7 +626,7 @@ export class SlowRunner {
         return r.parallel;
       },
       get busy() {
-        return Array.from(r.slots.busy(), (b) => b !== 0);
+        return r.bar.busy;
       },
       get visitWorkers() {
         return r.visits.length;
@@ -706,7 +704,7 @@ export class SlowRunner {
       housekeep: () => r.housekeep(),
       dispatch: (limit?: number) => r.dispatch(limit),
       applyVisit: (i: number, msg: VisitToOwner) => {
-        r.slots.release(i);
+        r.bar.release(i);
         if (msg.type === 'result') r.applyVisit(i, msg);
       },
       detAnswer: (req: LookbackReq, msg: Extract<LookbackToSlow, { type: 'frames' | 'window' }>) =>
@@ -863,12 +861,15 @@ export class SlowRunner {
 
   /**
    * Discover on the frame-indexed schedule, at any speed: hand-outs at batch ends, answers applied
-   * at the apply barrier (`ApplyBarrier`). Otherwise results apply as they arrive.
+   * at the apply barrier (`DiscoverBarrier`). Otherwise results apply as they arrive.
    */
   private get barrierOn(): boolean {
+    return this.bar.holding(this.liveDiscover);
+  }
+
+  /** Discover runs its own edit scope: not ending, draining, settling or waiting for factors. */
+  private get liveDiscover(): boolean {
     return (
-      this.init?.repeatable === true &&
-      this.barrierLostAt === null &&
       this.run === 1 &&
       this.scope === 'all' &&
       !this.ending &&
@@ -938,7 +939,6 @@ export class SlowRunner {
     for (const it of this.bar.takeDue(frame)) {
       const m = it.result!;
       if (it.kind === 'visit') {
-        this.slots.release(it.key);
         if (m.type === 'result') this.applyVisit(it.key, m);
         continue;
       }
@@ -1126,16 +1126,16 @@ export class SlowRunner {
     try {
       if (msg.type === 'error') throw new Error(`visit worker ${w}: ${msg.message}`);
       // The slot of the oldest job out on this worker (it answers in the order they were posted).
-      const i = this.slots.answered(w);
+      const { slot: i, held } = this.bar.visitBack(w, msg);
       // The frame-indexed schedule: held until its batch end (`applyDue`), or in the Final settle
       // until its frames-fed point (`FinalSettleDriver.visitArrived`, keyed by worker).
-      if (this.bar.arrive('visit', i, msg)) return;
+      if (held) return;
       if (this.finalSettle.visitArrived(w, msg)) return;
       if (this.draining) {
         this.drainArrived(i, msg);
         return;
       }
-      this.slots.release(i);
+      this.bar.release(i);
       this.busyDetail();
       this.applyVisit(i, msg);
       // (A visit handed out before a repeatable run's barrier began: nothing more on arrival.)
@@ -1152,25 +1152,13 @@ export class SlowRunner {
           if (d.holdSince !== null)
             this.clock.span('end', () => this.finalSettle.settleObserve(this.loop!, d));
           if (this.finalSettle.state === d) this.finalSettle.settlePump();
-        } else if (this.slots.busyCount() === 0) this.finalSettle.settlePump();
+        } else if (this.bar.busyCount === 0) this.finalSettle.settlePump();
       } else if (this.ending) {
-        if (this.slots.busyCount() === 0) this.finish();
+        if (this.bar.busyCount === 0) this.finish();
       } else this.dispatch();
     } catch (err) {
       this.fail(err);
     }
-  }
-
-  /** The visit slots, built on first use (the runner is built before the WASM module is ready). */
-  private get slots(): VisitSlots {
-    return (this.slotsObj ??= new VisitSlots(this.slotCount, this.visits.length));
-  }
-
-  /** Free slots, `n` of them, from the next use on. */
-  private setSlotCount(n: number): void {
-    this.slotsObj?.free();
-    this.slotsObj = null;
-    this.slotCount = n;
   }
 
   /**
@@ -1179,13 +1167,8 @@ export class SlowRunner {
    * slots would lose track of it).
    */
   private resetVisitSlots(): void {
-    if (this.slots.busyCount() > 0) throw new Error('visit slots changed with a visit out');
-    const n = !this.parallel
-      ? 0
-      : this.init?.repeatable === true
-        ? VISIT_SLOTS
-        : this.visits.length;
-    this.setSlotCount(n);
+    this.bar.startRun(this.init?.repeatable === true, this.parallel ? this.visits.length : 0);
+    const n = this.bar.busy.length;
     this.jobSettle = new Array<boolean>(n).fill(false);
     this.slotSeq = [];
   }
@@ -1237,9 +1220,7 @@ export class SlowRunner {
     const init = this.init;
     let observed = 0;
     // A gap before this batch: the fast loop dropped one, so the run cannot be repeated.
-    if (this.batchEnd > 0 && msg.start > this.batchEnd && this.barrierOn)
-      this.barrierLostAt = this.batchEnd;
-    this.batchEnd = msg.start + msg.count;
+    this.bar.batch(msg.start, msg.count, this.liveDiscover);
     this.pins = msg.pins ?? null;
     if (msg.lateLibraries !== undefined)
       this.lateLibraries = Math.max(this.lateLibraries, msg.lateLibraries);
@@ -1311,7 +1292,7 @@ export class SlowRunner {
           if (this.applyRun) continue;
           if (this.parallel) {
             // The Final settle only (scope `refine`): Discover keeps its timing (it drops batches instead).
-            if (this.scope !== 'all' && i + 1 < msg.count && this.slots.busyCount() > 0) {
+            if (this.scope !== 'all' && i + 1 < msg.count && this.bar.busyCount > 0) {
               endLive();
               yield;
               // A visit result failed meanwhile and dropped the loop (its clock was reset).
@@ -1403,9 +1384,9 @@ export class SlowRunner {
     return this.clock.span('visit', () => {
       let handed = 0;
       for (
-        let i = this.slots.nextFree(0);
+        let i = this.bar.nextFree(0);
         i !== undefined && handed < limit;
-        i = this.slots.nextFree(i + 1)
+        i = this.bar.nextFree(i + 1)
       ) {
         const t0 = this.now();
         const bytes = this.tm('visit.take', () => loop.takeJob());
@@ -1414,11 +1395,10 @@ export class SlowRunner {
           this.slotSeq[i] = ++this.takeSeq;
           this.det.row('take', this.detAt, this.takeSeq, i, fnvBytes(bytes));
         }
-        const w = this.slots.occupy(i);
+        const w = this.bar.visitSent(i, this.liveDiscover);
         this.jobSettle[i] = settling;
         if (settling && this.dt) this.visitDetail('bytes', bytes.byteLength);
         if (settling && this.dt) this.handOutDetail(loop, bytes.byteLength);
-        if (this.barrierOn) this.bar.issue('visit', i, this.batchEnd);
         handed++;
         const tp = this.now();
         this.visits[w].postMessage({ type: 'job', session: this.session, bytes }, [
@@ -1494,7 +1474,7 @@ export class SlowRunner {
     const now = this.now();
     if (this.busyAt > 0) this.dt.add(`end.busy${this.busyN}`, now - this.busyAt);
     this.busyAt = now;
-    this.busyN = this.slots.busyCount();
+    this.busyN = this.bar.busyCount;
   }
 
   // ---- look-back ----
@@ -1648,7 +1628,7 @@ export class SlowRunner {
   private awaitBarrier(req: LookbackReq): void {
     const { port, id } = req;
     this.lbBar.set(id, req);
-    this.bar.issue('lookback', port, this.batchEnd, id);
+    this.bar.lookbackSent(port, id);
     this.lbSentAt[port] = this.epochNow();
   }
 
@@ -1780,7 +1760,7 @@ export class SlowRunner {
     // A request out under the barrier: held until its batch end (`applyDue`).
     const held = msg.session === this.session ? this.lbBar.get(msg.id) : undefined;
     if (loop && held?.port === port) {
-      this.bar.arrive('lookback', port, msg, msg.id);
+      this.bar.lookbackBack(port, msg.id, msg);
       return;
     }
     if (msg.session !== this.session || !loop || !req || msg.id !== req.id) {
@@ -1942,7 +1922,7 @@ export class SlowRunner {
    * answers held give their buffers back, late ones are ignored on arrival.
    */
   private dropBarrierRequests(): void {
-    for (const it of this.bar.removeKind('lookback')) {
+    for (const it of this.bar.dropLookbacks()) {
       const m = it.result;
       if (m && m.type === 'frames') this.releaseFrames(m, it.key);
     }
@@ -1959,7 +1939,7 @@ export class SlowRunner {
       this.askTimer = null;
       this.settleStatus = { ...view, waiting: false, stopped: true, done: true };
       this.ending = true;
-      if (this.slots.busyCount() === 0) this.finish();
+      if (this.bar.busyCount === 0) this.finish();
       return;
     }
     const d = this.finalSettle.state;
@@ -2006,7 +1986,7 @@ export class SlowRunner {
   private drainRound(): boolean {
     const loop = this.loop;
     if (!loop) return false;
-    if (this.slots.busyCount() > 0) return true;
+    if (this.bar.busyCount > 0) return true;
     if (this.scope === 'all' && visitRateCounters(loop.visitRateStats()).rate > 0) {
       if (this.dispatch() > 0) return true;
     }
@@ -2021,8 +2001,8 @@ export class SlowRunner {
    */
   private drainArrived(i: number, msg: Extract<VisitToOwner, { type: 'result' }>): void {
     this.drainResults[i] = msg;
-    this.slots.release(i);
-    if (this.slots.busyCount() > 0) return;
+    this.bar.release(i);
+    if (this.bar.busyCount > 0) return;
     const round = this.drainResults;
     this.drainResults = [];
     round.forEach((m, k) => {
@@ -2069,7 +2049,7 @@ export class SlowRunner {
     }
     // No visit is out here (the drain applied them); `ending` stops any further hand-out.
     this.ending = true;
-    if (this.slots.busyCount() === 0) this.finish();
+    if (this.bar.busyCount === 0) this.finish();
   }
 
   /** The main thread on the stream's factors: settle on them, or end with Discover's library. */
@@ -2125,7 +2105,7 @@ export class SlowRunner {
           error: msg.reason,
         };
         this.ending = true;
-        if (this.slots.busyCount() === 0) this.finish();
+        if (this.bar.busyCount === 0) this.finish();
         return;
       }
       this.factorLive = true;
@@ -2313,7 +2293,7 @@ export class SlowRunner {
       maxStepMs,
       visitWorkers: this.visits.length,
       jobs: this.jobs,
-      jobsInFlight: this.slots.busyCount(),
+      jobsInFlight: this.bar.busyCount,
       visitMs: this.visitMsN > 0 ? this.visitMsSum / this.visitMsN : this.visitMs,
       jobOwnerMs: this.jobOwnerMs,
       work: loop.work,
@@ -2385,7 +2365,7 @@ export class SlowRunner {
     this.run = 0;
     this.scope = 'all';
     this.statusAt = -Infinity;
-    this.setSlotCount(this.visits.length);
+    this.bar.setWorkerSlots(this.visits.length);
     this.jobs = 0;
     this.visitMsSum = 0;
     this.visitMsN = 0;
@@ -2437,12 +2417,10 @@ export class SlowRunner {
     this.stillMoving = null;
     // A batch waiting at the barrier goes on (and sees the loop gone).
     this.bar.abort();
-    this.bar = new ApplyBarrier();
-    this.batchEnd = 0;
+    this.bar.reset();
     this.barrierWaits = 0;
     this.barrierWaitMs = 0;
     this.lateLibraries = 0;
-    this.barrierLostAt = null;
     this.drops = [];
   }
 }

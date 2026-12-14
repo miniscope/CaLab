@@ -266,6 +266,182 @@ impl VisitSlots {
     }
 }
 
+/// Discover's visit and look-back schedule on one slow loop: the visit slots, the ledger of what is
+/// out, and the mode.
+///
+/// On the frame-indexed schedule (a recording) a live Discover batch end hands visits and
+/// look-back requests out on the ledger and applies their answers at fixed later frames, in
+/// hand-out order. On the arrival path (a live stream; a recording that lost a batch, from the
+/// batch end before the gap on; and outside live Discover) nothing is issued and an answer is
+/// applied as it arrives. `live` is the caller's word that Discover is running its own edit scope
+/// (not ending, draining or settling).
+#[derive(Clone, Debug)]
+pub struct DiscoverSchedule {
+    frame_indexed: bool,
+    ledger: ApplyLedger<()>,
+    slots: VisitSlots,
+    batch_end: f64,
+    lost_at: Option<f64>,
+}
+
+/// What a visit worker's answer is for, and whether the schedule holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VisitBack {
+    /// The slot the answer belongs to.
+    pub slot: u32,
+    /// The ledger item it answers (held until due); `None`: apply it as it arrives.
+    pub held: Option<u64>,
+}
+
+impl DiscoverSchedule {
+    /// No slots yet ([`Self::set_slots`]); `frame_indexed`: a recording's schedule.
+    pub fn new(frame_indexed: bool) -> Self {
+        DiscoverSchedule {
+            frame_indexed,
+            ledger: ApplyLedger::new(
+                VISIT_APPLY_LAG_FRAMES as f64,
+                LOOKBACK_APPLY_LAG_FRAMES as f64,
+            ),
+            slots: VisitSlots::default(),
+            batch_end: 0.0,
+            lost_at: None,
+        }
+    }
+
+    /// The slots of a run on `workers` visit workers: none without workers, [`VISIT_SLOTS`] on the
+    /// frame-indexed schedule, one per worker otherwise. Errors with a visit out.
+    pub fn set_slots(&mut self, workers: u32) -> Result<(), &'static str> {
+        if self.slots.busy_count() > 0 {
+            return Err("visit slots changed with a visit out");
+        }
+        let n = match (workers, self.frame_indexed) {
+            (0, _) => 0,
+            (_, true) => VISIT_SLOTS,
+            (w, false) => w,
+        };
+        self.slots = VisitSlots::new(n, workers);
+        Ok(())
+    }
+
+    /// One slot per worker (a run's end, a reset), whatever the schedule.
+    pub fn set_worker_slots(&mut self, workers: u32) {
+        self.slots = VisitSlots::new(workers, workers);
+    }
+
+    /// The visit slots.
+    pub fn slots(&self) -> &VisitSlots {
+        &self.slots
+    }
+
+    /// The ledger.
+    pub fn ledger(&self) -> &ApplyLedger<()> {
+        &self.ledger
+    }
+
+    /// The last frame of the last batch, plus one (0: none yet).
+    pub fn batch_end(&self) -> f64 {
+        self.batch_end
+    }
+
+    /// The batch end before the first gap of a frame-indexed run (`None`: no gap).
+    pub fn lost_at(&self) -> Option<f64> {
+        self.lost_at
+    }
+
+    /// Answers are held on the ledger until due.
+    pub fn holding(&self, live: bool) -> bool {
+        self.frame_indexed && self.lost_at.is_none() && live
+    }
+
+    /// A batch of `count` frames from `start` came in. A gap before it ends holding for the run.
+    pub fn batch(&mut self, start: f64, count: f64, live: bool) {
+        if self.batch_end > 0.0 && start > self.batch_end && self.holding(live) {
+            self.lost_at = Some(self.batch_end);
+        }
+        self.batch_end = start + count;
+    }
+
+    /// A visit goes out on the free slot `slot` (see [`VisitSlots::next_free`]): returns the
+    /// worker it posts to. Held answers are due [`VISIT_APPLY_LAG_FRAMES`] after this batch end.
+    pub fn visit_sent(&mut self, slot: u32, live: bool) -> Result<u32, &'static str> {
+        if !self.slots.can_occupy(slot) {
+            return Err("visit slot busy or missing");
+        }
+        let w = self.slots.occupy(slot);
+        if self.holding(live) {
+            self.ledger.issue(OutKind::Visit, slot, self.batch_end, 0);
+        }
+        Ok(w)
+    }
+
+    /// Worker `worker` answered a visit. A held answer keeps its slot busy until it is taken due.
+    pub fn visit_back(&mut self, worker: u32) -> VisitBack {
+        let slot = self.slots.answered(worker);
+        let held = self.ledger.arrive(OutKind::Visit, slot, None, ());
+        VisitBack { slot, held }
+    }
+
+    /// The visit on `slot` was applied or dropped outside the ledger.
+    pub fn release(&mut self, slot: u32) {
+        self.slots.release(slot);
+    }
+
+    /// Look-back request `id` went out on worker `port` under the ledger, due
+    /// [`LOOKBACK_APPLY_LAG_FRAMES`] after this batch end; returns its `seq`.
+    pub fn lookback_sent(&mut self, port: u32, id: u32) -> u64 {
+        self.ledger
+            .issue(OutKind::Lookback, port, self.batch_end, id)
+    }
+
+    /// Worker `port` answered look-back request `id`: the `seq` it answers when held.
+    pub fn lookback_back(&mut self, port: u32, id: u32) -> Option<u64> {
+        self.ledger.arrive(OutKind::Lookback, port, Some(id), ())
+    }
+
+    /// Everything due by `frame` is back.
+    pub fn ready(&self, frame: f64) -> bool {
+        self.ledger.ready(frame)
+    }
+
+    /// What is due by `frame`, in hand-out order, to apply in that order; the slots of its visits
+    /// are free again. Errors when one of them is not back.
+    pub fn take_due(&mut self, frame: f64) -> Result<Vec<OutItem<()>>, &'static str> {
+        let due = self.ledger.take_due(frame)?;
+        for it in &due {
+            if it.kind == OutKind::Visit {
+                self.slots.release(it.key);
+            }
+        }
+        Ok(due)
+    }
+
+    /// The look-back requests out stop being waited for.
+    pub fn drop_lookbacks(&mut self) -> Vec<OutItem<()>> {
+        self.ledger.remove_kind(OutKind::Lookback)
+    }
+
+    /// Stop waiting: a reset, a new run or a failure.
+    pub fn abort(&mut self) {
+        self.ledger.abort();
+    }
+
+    /// The run's schedule: `true` for a recording's (set before [`Self::set_slots`]).
+    pub fn set_frame_indexed(&mut self, frame_indexed: bool) {
+        self.frame_indexed = frame_indexed;
+    }
+
+    /// The slow worker drops its run: an empty ledger, no batch, no gap. The slots and the schedule
+    /// stay as they are.
+    pub fn reset(&mut self) {
+        self.ledger = ApplyLedger::new(
+            VISIT_APPLY_LAG_FRAMES as f64,
+            LOOKBACK_APPLY_LAG_FRAMES as f64,
+        );
+        self.batch_end = 0.0;
+        self.lost_at = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,5 +518,74 @@ mod tests {
         assert_eq!(s.busy(), &[true, true, true, false]);
         s.release(2);
         assert_eq!(s.next_free(0), Some(2));
+    }
+
+    #[test]
+    fn a_recording_holds_answers_until_due_and_frees_slots_there() {
+        let mut d = DiscoverSchedule::new(true);
+        d.set_slots(2).unwrap();
+        assert_eq!(d.slots().busy().len(), VISIT_SLOTS as usize);
+        d.batch(0.0, 8.0, true);
+        assert_eq!(d.visit_sent(0, true), Ok(0));
+        assert_eq!(d.visit_sent(1, true), Ok(1));
+        assert_eq!(d.lookback_sent(0, 9), 3);
+        assert!(d.visit_sent(1, true).is_err());
+        assert_eq!(
+            d.visit_back(1),
+            VisitBack {
+                slot: 1,
+                held: Some(2)
+            }
+        );
+        assert!(!d.ready(40.0));
+        assert_eq!(
+            d.visit_back(0),
+            VisitBack {
+                slot: 0,
+                held: Some(1)
+            }
+        );
+        assert_eq!(d.lookback_back(0, 9), Some(3));
+        assert_eq!(d.slots().busy_count(), 2);
+        let due: Vec<_> = d.take_due(24.0).unwrap().iter().map(|it| it.seq).collect();
+        assert_eq!(due, vec![3]);
+        let due: Vec<_> = d.take_due(40.0).unwrap().iter().map(|it| it.seq).collect();
+        assert_eq!(due, vec![1, 2]);
+        assert_eq!(d.slots().busy_count(), 0);
+    }
+
+    #[test]
+    fn a_gap_switches_a_recording_to_arrival() {
+        let mut d = DiscoverSchedule::new(true);
+        d.set_slots(1).unwrap();
+        d.batch(0.0, 8.0, true);
+        d.batch(16.0, 8.0, true);
+        assert_eq!(d.lost_at(), Some(8.0));
+        assert!(!d.holding(true));
+        d.visit_sent(0, true).unwrap();
+        assert_eq!(
+            d.visit_back(0),
+            VisitBack {
+                slot: 0,
+                held: None
+            }
+        );
+        assert_eq!(d.slots().busy_count(), 1);
+        d.release(0);
+        d.reset();
+        assert_eq!(d.lost_at(), None);
+    }
+
+    #[test]
+    fn a_stream_has_a_slot_per_worker_and_holds_nothing() {
+        let mut d = DiscoverSchedule::new(false);
+        d.set_slots(3).unwrap();
+        assert_eq!(d.slots().busy().len(), 3);
+        d.batch(0.0, 8.0, true);
+        d.batch(24.0, 8.0, true);
+        assert_eq!(d.lost_at(), None);
+        d.visit_sent(2, true).unwrap();
+        assert_eq!(d.visit_back(2).held, None);
+        assert!(d.ledger().is_empty());
     }
 }
