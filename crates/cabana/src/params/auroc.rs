@@ -1,5 +1,5 @@
-//! The auROC block of the params ([`Auroc`]): which states are compared,
-//! how overlapping states and time bins are read, and how a speed confound
+//! The auROC block of the params ([`Auroc`]): which behaviors are compared,
+//! how overlapping behaviors and time bins are read, and how a speed confound
 //! is controlled.
 
 use schemars::JsonSchema;
@@ -9,28 +9,28 @@ use crate::rebin::MixedBins;
 use crate::states::Overlap;
 use crate::stats::Tail;
 
-/// The auROC analysis: how well each cell's activity separates a behaviour
-/// state from the rest, or from another state.
+/// The auROC analysis: how well each cell's neural signal separates one behavior
+/// from the rest, or from another behavior.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Auroc {
-    /// Compare every state with the rest of the scored time.
+    /// Compare every behavior with the rest of the scored time.
     #[schemars(
-        title = "Each state vs the rest",
+        title = "Each behavior vs the rest",
         extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub each_vs_rest: bool,
-    /// Pairs of states compared with each other, by name: the first state's
-    /// time against the second's, so higher activity in the first gives an
+    /// Pairs of behaviors compared with each other, by name: the first behavior's
+    /// time against the second's, so higher neural signal in the first gives an
     /// auROC above 0.5.
     #[schemars(
-        title = "State pairs",
+        title = "Behavior pairs",
         extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub pairs: Vec<[String; 2]>,
-    /// What happens to time in more than one state.
+    /// What happens to time in more than one behavior.
     #[schemars(
-        title = "Overlapping states",
+        title = "Overlapping behaviors",
         extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub overlap: OverlapPolicy,
@@ -50,7 +50,7 @@ pub struct Auroc {
     pub tail: AurocTail,
     /// Speed-stratified auROC, the control for a speed confound: only
     /// samples in the same speed band are compared, so a cell that follows
-    /// speed does not look state-selective because the states differ in
+    /// speed does not look behavior-selective because the behaviors differ in
     /// speed. It compares fewer pairs and so costs power. Calcium traces lag
     /// speed: to be calibrated under a confound they also need a time bin of
     /// 2 to 4 s (longer for a stronger confound). Off, every pair is
@@ -78,21 +78,81 @@ pub struct Auroc {
         extend("x-unit" = "ratio", "x-level" = "advanced")
     )]
     pub speed_confound_ks: f64,
-    /// Activity is summed over bins of this length before the auROC, and
-    /// states are read per bin; 0 keeps the frames.
+    /// The null each auROC is tested against.
+    #[schemars(
+        title = "Null",
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
+    )]
+    pub null: AurocNull,
+    /// Speed-matched null: how the speed a shift brings to a behavior is
+    /// compared with the observed speed there.
+    #[schemars(
+        title = "Speed balance",
+        extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_balance: SpeedBalance,
+    /// Speed-matched null: a shift is kept when the speed balance of every
+    /// matched behavior is at most this (the CaBaNA framework's speed-matched
+    /// recipe uses 0.5 on the mean difference).
+    #[schemars(
+        title = "Speed balance tolerance",
+        range(min = 0.0),
+        extend("x-unit" = "ratio", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_balance_tolerance: f64,
+    /// Speed-matched null: behaviors with less scored time are not matched
+    /// and not tested. The framework counts frames (`min_frames`, 100) and
+    /// tests smaller behaviors without speed control; a time stays the same
+    /// when frames are binned.
+    #[schemars(
+        title = "Smallest matched behavior",
+        range(min = 0.0, max = 100000.0),
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_match_min_s: f64,
+    /// Speed-matched null: candidate shifts examined per shift kept before
+    /// the search gives up on a behavior.
+    #[schemars(
+        title = "Candidates per shift",
+        range(min = 1, max = 100000),
+        extend("x-unit" = "count", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_match_max_tries: u32,
+    /// Speed-matched null: while fewer distinct shifts than this (or than the
+    /// shuffles, if fewer) pass, the behavior that passes fewest is left out
+    /// of the matching and not tested. Kept shifts are
+    /// reused to fill the shuffles, and in simulations any reuse let untuned
+    /// cells pass the test 3 to 5 times as often as the significance level;
+    /// the default, the default number of shuffles, allows none.
+    #[schemars(
+        title = "Fewest distinct shifts",
+        range(min = 1, max = 1000000),
+        extend("x-unit" = "count", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub speed_match_min_distinct: u32,
+    /// Bout shuffle: the smallest gap between re-placed bouts, where there is
+    /// room for it (the framework's `refractory_s`).
+    #[schemars(
+        title = "Gap between moved bouts",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub bout_gap_s: f64,
+    /// Neural signal is summed over bins of this length before the auROC, and
+    /// behaviors are read per bin; 0 keeps the frames.
     #[schemars(
         title = "Time bin",
         range(min = 0.0),
         extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub time_bin_s: f64,
-    /// What a time bin partly in a state becomes.
+    /// What a time bin partly in a behavior becomes.
     #[schemars(
-        title = "Bins partly in a state",
+        title = "Bins partly in a behavior",
         extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub mixed_bins: MixedBinsPolicy,
-    /// A per-frame behaviour label holds until the next one, but at most
+    /// A per-frame behavior label holds until the next one, but at most
     /// this long; later frames are unscored.
     #[schemars(
         title = "Longest label gap",
@@ -100,6 +160,13 @@ pub struct Auroc {
         extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub label_max_gap_s: f64,
+    /// The correction of the p-values. The CaBaNA framework uses the
+    /// max-statistic across the behaviors within each cell.
+    #[schemars(
+        title = "Correction",
+        extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
+    )]
+    pub correction: super::Correction,
 }
 
 impl Default for Auroc {
@@ -113,9 +180,17 @@ impl Default for Auroc {
             speed_strata: false,
             speed_stratum_cm_s: 2.0,
             speed_confound_ks: 0.1,
+            null: AurocNull::Circular,
+            speed_balance: SpeedBalance::Mean,
+            speed_balance_tolerance: 0.5,
+            speed_match_min_s: 1.0,
+            speed_match_max_tries: 100,
+            speed_match_min_distinct: 1000,
+            bout_gap_s: 2.0,
             time_bin_s: 0.0,
             mixed_bins: MixedBinsPolicy::DropMixed,
             label_max_gap_s: 0.5,
+            correction: super::Correction::MaxStat,
         }
     }
 }
@@ -143,6 +218,30 @@ impl Auroc {
                 self.speed_confound_ks
             ));
         }
+        if !(self.speed_balance_tolerance.is_finite() && self.speed_balance_tolerance > 0.0) {
+            return Err(format!(
+                "auroc.speed_balance_tolerance = {} is not > 0",
+                self.speed_balance_tolerance
+            ));
+        }
+        if !nonneg(self.speed_match_min_s) {
+            return Err(format!(
+                "auroc.speed_match_min_s = {} is not >= 0",
+                self.speed_match_min_s
+            ));
+        }
+        if self.speed_match_max_tries == 0 || self.speed_match_min_distinct == 0 {
+            return Err(
+                "auroc.speed_match_max_tries and speed_match_min_distinct must be at least 1"
+                    .into(),
+            );
+        }
+        if !nonneg(self.bout_gap_s) {
+            return Err(format!(
+                "auroc.bout_gap_s = {} is not >= 0",
+                self.bout_gap_s
+            ));
+        }
         if !nonneg(self.time_bin_s) {
             return Err(format!(
                 "auroc.time_bin_s = {} is not >= 0",
@@ -159,18 +258,18 @@ impl Auroc {
     }
 }
 
-/// What happens to time in more than one state.
+/// What happens to time in more than one behavior.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OverlapPolicy {
-    /// Each state keeps all its time; a pair of states leaves out the time
+    /// Each behavior keeps all its time; a pair of behaviors leaves out the time
     /// in both.
-    #[schemars(title = "Keep in each state")]
+    #[schemars(title = "Keep in each behavior")]
     Allow,
-    /// Time in more than one state is left out of every comparison.
+    /// Time in more than one behavior is left out of every comparison.
     #[schemars(title = "Leave out")]
     Exclude,
-    /// Overlapping states are an error.
+    /// Overlapping behaviors are an error.
     #[schemars(title = "Refuse")]
     Error,
 }
@@ -186,17 +285,50 @@ impl From<OverlapPolicy> for Overlap {
 }
 
 /// Which departures of the auROC from its null count.
+/// The null of the auROC test.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AurocNull {
+    /// The neural data is shifted in time against the behavior.
+    #[schemars(title = "Circular shift")]
+    Circular,
+    /// Circular shifts kept only when the speed within every behavior is
+    /// distributed as observed, so a cell that follows speed cannot beat the
+    /// null because the behaviors differ in speed (the CaBaNA framework's
+    /// covariate-matched shift). Needs the speed.
+    #[schemars(title = "Speed-matched shift")]
+    SpeedMatched,
+    /// The neural data stays and every bout of every behavior moves to a
+    /// random onset in the scored frames, keeping the number and lengths of
+    /// bouts (the CaBaNA framework's bout shuffle). It asks whether the
+    /// timing of the bouts matters, with each cell's own time course intact.
+    #[schemars(title = "Bout shuffle")]
+    BoutShuffle,
+}
+
+/// How the speed-matched null compares speeds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SpeedBalance {
+    /// The difference of mean speeds over their pooled standard deviation.
+    #[schemars(title = "Mean difference")]
+    Mean,
+    /// The Kolmogorov-Smirnov distance between the speed distributions.
+    #[schemars(title = "KS distance")]
+    Ks,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AurocTail {
-    /// Higher or lower activity in the state.
+    /// Higher or lower neural signal in the behavior.
     #[schemars(title = "Either")]
     TwoSided,
-    /// Higher activity in the state (the first of a pair).
-    #[schemars(title = "Higher in the state")]
+    /// Higher neural signal in the behavior (the first of a pair).
+    #[schemars(title = "Higher in the behavior")]
     Higher,
-    /// Lower activity in the state (the first of a pair).
-    #[schemars(title = "Lower in the state")]
+    /// Lower neural signal in the behavior (the first of a pair).
+    #[schemars(title = "Lower in the behavior")]
     Lower,
 }
 
@@ -210,14 +342,14 @@ impl From<AurocTail> for Tail {
     }
 }
 
-/// What a time bin partly in a state becomes.
+/// What a time bin partly in a behavior becomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MixedBinsPolicy {
-    /// Left out: only bins wholly in or out of every state are compared.
+    /// Left out: only bins wholly in or out of every behavior are compared.
     #[schemars(title = "Leave out")]
     DropMixed,
-    /// In the state when at least half of the bin is.
+    /// In the behavior when at least half of the bin is.
     #[schemars(title = "Majority")]
     Majority,
 }

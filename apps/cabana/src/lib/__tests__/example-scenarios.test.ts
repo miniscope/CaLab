@@ -1,5 +1,5 @@
 /**
- * The built-in examples: each opens from memory, its imported behaviour is what the importer
+ * The built-in examples: each opens from memory, its imported behavior is what the importer
  * writes from its files, and the app's own checks find what is planted in it.
  */
 import { readFileSync } from 'node:fs';
@@ -79,7 +79,7 @@ beforeAll(async () => {
 
 describe('the built-in examples', () => {
   it.each(EXAMPLE_SCENARIOS.map((s) => s.id))(
-    '%s: its imported behaviour is what the importer writes from its files',
+    '%s: its imported behavior is what the importer writes from its files',
     async (id) => {
       const { o } = await scenario(id);
       const files = (o.folder.handle as MemoryDir).allFiles();
@@ -193,7 +193,7 @@ describe('the built-in examples', () => {
       behavior: s.behavior,
       behaviorError: null,
     };
-    expect(placeInputsBlock(load, s.prepared)).toBe('The behaviour has no position.');
+    expect(placeInputsBlock(load, s.prepared)).toBe('The behavior has no position.');
     expect(placeInputsBlock(load, (await scenario('tuned')).prepared)).toBeNull();
     expect(s.prepared.epochs[0].bouts.length).toBeGreaterThan(0);
     expect(s.prepared.markers[0].events.length).toBeGreaterThan(0);

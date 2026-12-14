@@ -120,11 +120,9 @@ fn spec(a: &Args, seed: u64) -> Result<SimSpec, String> {
     };
     let activity = match a.activity.as_str() {
         "events" => ActivityKind::Events,
-        // GCaMP6f-like decay; noise of a fifth of one spike's amplitude.
-        "calcium" => ActivityKind::Calcium {
-            decay_s: 0.6,
-            noise_sd: 0.2,
-        },
+        "calcium" => {
+            return Err("place cells need deconvolved events: --activity calcium is refused".into())
+        }
         k => return Err(format!("unknown activity {k}")),
     };
     let modulated = match a.modulated.as_str() {
@@ -155,6 +153,7 @@ fn params(a: &Args, variant: &str) -> Result<CabanaParams, String> {
         "info_only" => p.place.rule = PlaceRule::Information,
         "null_seed" => p.null.seed = 1,
         v if v.starts_with("shift") => {
+            p.null.min_shift_rule = calab_cabana::params::MinShiftRule::Fixed;
             p.null.min_shift_s = v[5..].parse().map_err(|e| format!("{v}: {e}"))?
         }
         v if v.starts_with("block") => {

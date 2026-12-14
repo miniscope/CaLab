@@ -81,7 +81,7 @@ pub fn states_from_bouts(
     const F: &str = "statesFromBouts";
     let p = parse_params(F, params_json)?;
     if bout_state.len() != bout_start_s.len() || bout_state.len() != bout_stop_s.len() {
-        return Err(js_err(F, "one state, start and stop per bout"));
+        return Err(js_err(F, "one behavior, start and stop per bout"));
     }
     let bouts: Vec<Bout> = (0..bout_state.len())
         .map(|i| Bout {
@@ -145,6 +145,28 @@ impl AurocCells {
     #[wasm_bindgen(getter, js_name = nMixedDropped)]
     pub fn n_mixed_dropped(&self) -> u32 {
         self.0.n_mixed_dropped
+    }
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    #[wasm_bindgen(getter, js_name = minShiftS)]
+    pub fn min_shift_s(&self) -> f64 {
+        self.0.min_shift_s
+    }
+    /// How the smallest shift was set.
+    #[wasm_bindgen(getter, js_name = minShiftNote)]
+    pub fn min_shift_note(&self) -> String {
+        self.0.min_shift_note.clone()
+    }
+    /// How the speed-matched null was made, as JSON; `null` under the
+    /// circular shift.
+    #[wasm_bindgen(getter, js_name = speedMatchJson)]
+    pub fn speed_match_json(&self) -> String {
+        self.0.speed_match_json()
+    }
+    /// How the bout shuffle moved the bouts, as JSON; `null` under the shift
+    /// nulls.
+    #[wasm_bindgen(getter, js_name = boutShuffleJson)]
+    pub fn bout_shuffle_json(&self) -> String {
+        self.0.bout_shuffle_json()
     }
     /// Smallest shift of the null plans, samples.
     #[wasm_bindgen(getter, js_name = minShiftSamples)]
@@ -301,10 +323,10 @@ pub fn simulate_state_session(
 ) -> Result<SimulatedStateSession, JsError> {
     const F: &str = "simulateStateSession";
     if group_sizes.len() != state_gains.len() || group_sizes.len() != speed_gains.len() {
-        return Err(js_err(F, "one state gain and speed gain per group"));
+        return Err(js_err(F, "one behavior gain and speed gain per group"));
     }
     if speed_means.len() < 2 {
-        return Err(js_err(F, "at least two states"));
+        return Err(js_err(F, "at least two behaviors"));
     }
     if !(fs_hz > 0.0 && duration_s > 0.0) {
         return Err(js_err(F, "the frame rate and duration must be positive"));

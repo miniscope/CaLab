@@ -9,7 +9,7 @@ import {
   repoRoot as root,
   siteDir,
 } from './lib/apps.mjs';
-import { renderLandingPage } from './lib/landing.mjs';
+import { LANDING_ASSETS, renderLandingPage } from './lib/landing.mjs';
 
 // dist/<repo>: the Pages project name, derived like appBase in @calab/vite-config.
 const out = siteDir();
@@ -58,6 +58,10 @@ for (const app of apps) {
 
 // Machine-readable list of the published apps (python/src/calab/_bridge reads it).
 writeFileSync(join(out, MANIFEST_FILE), JSON.stringify(buildManifest(apps), null, 2) + '\n');
+
+for (const file of LANDING_ASSETS) {
+  cpSync(join(root, 'scripts', 'landing-assets', file), join(out, file));
+}
 
 writeFileSync(
   resolve(out, 'index.html'),

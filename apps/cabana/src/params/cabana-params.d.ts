@@ -52,16 +52,40 @@ export interface Null {
    */
   n_shuffles: number;
   /**
-   * The smallest circular shift of the activity against the behaviour. It must exceed the slowest autocorrelation worth preserving.
+   * How the smallest circular shift of the neural signal against the behavior is set. It must exceed the slowest autocorrelation in either, or shifted copies overlap the real alignment.
+   */
+  min_shift_rule: MinShiftRule;
+  /**
+   * The smallest shift under the fixed rule, and under the autocorrelation rule when neither the neural signal nor the behavior has an autocorrelation time.
    * Unit: s.
    */
   min_shift_s: number;
+  /**
+   * Autocorrelation rule: the smallest shift is this many times the longer autocorrelation time of the neural signal and the behavior.
+   * Unit: ratio.
+   */
+  min_shift_multiple: number;
+  /**
+   * Autocorrelation rule: the smallest shift is at least this long.
+   * Unit: s.
+   */
+  min_shift_floor_s: number;
+  /**
+   * Autocorrelation rule: the smallest shift is at most this fraction of the session, so enough shifts remain.
+   * Unit: ratio.
+   */
+  min_shift_max_fraction: number;
   /**
    * Shuffles of a quick look: a run the app shows but never saves, to check the inputs and settings before the full run. Its p-values are coarser than a full run's (the smallest is `1 / (shuffles + 1)`).
    * Unit: count.
    */
   quick_look_shuffles: number;
 }
+
+/**
+ * How the smallest circular shift is set.
+ */
+export type MinShiftRule = 'autocorrelation' | 'fixed';
 
 /**
  * How p-values are read.
@@ -73,10 +97,6 @@ export interface Inference {
    */
   alpha: number;
   /**
-   * The correction across cells applied to each statistic's p-values before a cell is classified.
-   */
-  correction: Correction;
-  /**
    * The auROC and PETH workspaces warn when the session is shorter than this: Benjamini-Hochberg discoveries are unreliable in short sessions where every cell may be untuned. A display setting: no statistic reads it. See `tools/cabana-eval/results/2026-12-01-shift-null-bursts.md`.
    * Unit: s.
    */
@@ -84,16 +104,11 @@ export interface Inference {
 }
 
 /**
- * A correction of p-values across the cells of a session.
- */
-export type Correction = 'none' | 'bonferroni' | 'benjamini_hochberg';
-
-/**
- * All behaviour preprocessing parameters.
+ * All behavior preprocessing parameters.
  */
 export interface Preprocess {
   /**
-   * How the behaviour camera's clock maps to the neural clock.
+   * How the behavior camera's clock maps to the neural clock.
    */
   clock: ClockParams;
   /**
@@ -115,7 +130,7 @@ export interface Preprocess {
 }
 
 /**
- * How the behaviour camera's clock maps to the neural clock.
+ * How the behavior camera's clock maps to the neural clock.
  */
 export interface ClockParams {
   /**
@@ -262,7 +277,7 @@ export interface PositionQc {
    */
   dropped_frame_factor: number;
   /**
-   * Jumps or outliers closer together than this are one event (a jump out and the jump back).
+   * Jumps or outliers closer together than this are one problem (a jump out and the jump back).
    * Unit: s.
    */
   event_merge_s: number;
@@ -278,7 +293,11 @@ export interface Place {
    */
   min_occupancy_s: number;
   /**
-   * Standard deviation of the Gaussian that smooths every rate map, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
+   * How the width of the Gaussian that smooths every rate map is set.
+   */
+  smooth_rule: SmoothRule;
+  /**
+   * Standard deviation of the Gaussian that smooths every rate map under the fixed rule, and under the held-out rule when it cannot score, in cm (the bins are `preprocess.grid.bin_cm` wide); 0 means no smoothing.
    * Unit: cm.
    */
   smooth_sigma_cm: number;
@@ -296,16 +315,30 @@ export interface Place {
    */
   rule: PlaceRule;
   /**
+   * The correction of the information and stability p-values. The CaBaNA framework uses none, the usual practice for place cells.
+   */
+  correction: Correction;
+  /**
    * A place field is a connected set of bins at or above this fraction of the map's peak rate.
    * Unit: ratio.
    */
   field_threshold: number;
+  /**
+   * A bin counts in the field test's map only when the animal spent at least this long in it, as in the CaBaNA framework's field metric.
+   * Unit: s.
+   */
+  field_min_occupancy_s: number;
   /**
    * Smaller connected sets of bins are not fields.
    * Unit: cm2.
    */
   min_field_area_cm2: number;
 }
+
+/**
+ * How the width of the place maps' smoothing is set.
+ */
+export type SmoothRule = 'held_out' | 'fixed';
 
 /**
  * How the session is cut into two halves for the stability test.
@@ -318,19 +351,24 @@ export type StabilitySplit = 'interleaved' | 'first_second_half';
 export type PlaceRule = 'information_and_stability' | 'information';
 
 /**
- * The auROC analysis: how well each cell's activity separates a behaviour state from the rest, or from another state.
+ * A correction of p-values for the many tests of a session.
+ */
+export type Correction = 'none' | 'max_stat' | 'bonferroni' | 'benjamini_hochberg';
+
+/**
+ * The auROC analysis: how well each cell's neural signal separates one behavior from the rest, or from another behavior.
  */
 export interface Auroc {
   /**
-   * Compare every state with the rest of the scored time.
+   * Compare every behavior with the rest of the scored time.
    */
   each_vs_rest: boolean;
   /**
-   * Pairs of states compared with each other, by name: the first state's time against the second's, so higher activity in the first gives an auROC above 0.5.
+   * Pairs of behaviors compared with each other, by name: the first behavior's time against the second's, so higher neural signal in the first gives an auROC above 0.5.
    */
   pairs: string[][];
   /**
-   * What happens to time in more than one state.
+   * What happens to time in more than one behavior.
    */
   overlap: OverlapPolicy;
   /**
@@ -343,7 +381,7 @@ export interface Auroc {
    */
   tail: AurocTail;
   /**
-   * Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.
+   * Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look behavior-selective because the behaviors differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.
    */
   speed_strata: boolean;
   /**
@@ -357,33 +395,77 @@ export interface Auroc {
    */
   speed_confound_ks: number;
   /**
-   * Activity is summed over bins of this length before the auROC, and states are read per bin; 0 keeps the frames.
+   * The null each auROC is tested against.
+   */
+  null: AurocNull;
+  /**
+   * Speed-matched null: how the speed a shift brings to a behavior is compared with the observed speed there.
+   */
+  speed_balance: SpeedBalance;
+  /**
+   * Speed-matched null: a shift is kept when the speed balance of every matched behavior is at most this (the CaBaNA framework's speed-matched recipe uses 0.5 on the mean difference).
+   * Unit: ratio.
+   */
+  speed_balance_tolerance: number;
+  /**
+   * Speed-matched null: behaviors with less scored time are not matched and not tested. The framework counts frames (`min_frames`, 100) and tests smaller behaviors without speed control; a time stays the same when frames are binned.
+   * Unit: s.
+   */
+  speed_match_min_s: number;
+  /**
+   * Speed-matched null: candidate shifts examined per shift kept before the search gives up on a behavior.
+   * Unit: count.
+   */
+  speed_match_max_tries: number;
+  /**
+   * Speed-matched null: while fewer distinct shifts than this (or than the shuffles, if fewer) pass, the behavior that passes fewest is left out of the matching and not tested. Kept shifts are reused to fill the shuffles, and in simulations any reuse let untuned cells pass the test 3 to 5 times as often as the significance level; the default, the default number of shuffles, allows none.
+   * Unit: count.
+   */
+  speed_match_min_distinct: number;
+  /**
+   * Bout shuffle: the smallest gap between re-placed bouts, where there is room for it (the framework's `refractory_s`).
+   * Unit: s.
+   */
+  bout_gap_s: number;
+  /**
+   * Neural signal is summed over bins of this length before the auROC, and behaviors are read per bin; 0 keeps the frames.
    * Unit: s.
    */
   time_bin_s: number;
   /**
-   * What a time bin partly in a state becomes.
+   * What a time bin partly in a behavior becomes.
    */
   mixed_bins: MixedBinsPolicy;
   /**
-   * A per-frame behaviour label holds until the next one, but at most this long; later frames are unscored.
+   * A per-frame behavior label holds until the next one, but at most this long; later frames are unscored.
    * Unit: s.
    */
   label_max_gap_s: number;
+  /**
+   * The correction of the p-values. The CaBaNA framework uses the max-statistic across the behaviors within each cell.
+   */
+  correction: Correction;
 }
 
 /**
- * What happens to time in more than one state.
+ * What happens to time in more than one behavior.
  */
 export type OverlapPolicy = 'allow' | 'exclude' | 'error';
 
-/**
- * Which departures of the auROC from its null count.
- */
 export type AurocTail = 'two_sided' | 'higher' | 'lower';
 
 /**
- * What a time bin partly in a state becomes.
+ * Which departures of the auROC from its null count. The null of the auROC test.
+ */
+export type AurocNull = 'circular' | 'speed_matched' | 'bout_shuffle';
+
+/**
+ * How the speed-matched null compares speeds.
+ */
+export type SpeedBalance = 'mean' | 'ks';
+
+/**
+ * What a time bin partly in a behavior becomes.
  */
 export type MixedBinsPolicy = 'drop_mixed' | 'majority';
 
@@ -449,6 +531,19 @@ export interface Peth {
    * Unit: s.
    */
   min_epoch_s: number;
+  /**
+   * Epochs that start less than this after the previous epoch of the same behavior ended give no time marker, so each time marker follows a quiet period; 0 keeps them. Time markers of a marker set are not filtered.
+   * Unit: s.
+   */
+  min_gap_s: number;
+  /**
+   * The value tested against the shift null for each cell.
+   */
+  statistic: PethStatistic;
+  /**
+   * The correction of the response p-values across cells. A PETH run tests one behavior, so there is no family within a cell; the CaBaNA framework uses none.
+   */
+  correction: Correction;
 }
 
 /**
@@ -460,3 +555,8 @@ export type Direction = 'two' | 'excited' | 'inhibited';
  * What happens to events whose windows overlap.
  */
 export type Overlap = 'drop' | 'keep';
+
+/**
+ * The value the PETH tests against the shift null.
+ */
+export type PethStatistic = 'studentized' | 'difference';
