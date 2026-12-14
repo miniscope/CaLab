@@ -1,5 +1,5 @@
-"""CaBaNA from Python: place cells, the auROC of behaviour states and peri-event responses through
-the Rust core, headless.
+"""CaBaNA from Python: place cells, the auROC of behaviour states, peri-event responses and the
+quality checks (timing, annotated behavior) through the Rust core, headless.
 
 The analysis is ``crates/cabana`` (``calab._native._cabana``), the same code the browser app
 runs; this module reads a session's inputs from a project, calls it and writes the results.
@@ -70,10 +70,13 @@ def resolve_params(params: dict[str, Any] | None = None) -> dict[str, Any]:
 class PlaceResult:
     """The place-cell results of one session: one entry per cell, in the row order of the activity."""
 
-    #: Smoothing width used, cm.
+    #: Smoothing width used, cm, and one line on how it was set.
     sigma_cm: float
-    #: Smallest shift of the null plan, frames.
+    smooth_note: str
+    #: Smallest shift of the null plan, frames, and in seconds with the reason it was chosen.
     min_shift_frames: int
+    min_shift_s: float
+    min_shift_note: str
     n_shuffles: int
     #: Hash of the null plan (what a run record keeps).
     plan_hash: int
@@ -85,6 +88,11 @@ class PlaceResult:
     stability: F64
     stability_p: F64
     stability_p_adj: F64
+    #: Field test: mean rate inside the place fields over the mean rate outside them (NaN without a
+    #: field); its p-values and corrected p-values.
+    field_ratio: F64
+    field_p: F64
+    field_p_adj: F64
     #: 1 for a place cell, 0 otherwise.
     is_place: NDArray[np.uint8]
     n_fields: NDArray[np.uint32]
@@ -92,8 +100,7 @@ class PlaceResult:
     bin_cm: float = 0.0
     grid_nx: int = 0
     grid_ny: int = 0
-    #: Negative activity samples read as 0, and cells with a non-finite sample.
-    negative_samples_clipped: int = 0
+    #: Cells with a non-finite sample.
     cells_nonfinite: int = 0
     #: Seconds in each bin, (grid_ny, grid_nx).
     occupancy_s: F64 = field(default_factory=lambda: np.empty(0))
@@ -123,8 +130,8 @@ def place_cells(
 
     ``activity`` is (cells, frames); position (cm, ``NaN`` when lost) and ``moving`` (1 where
     the speed mask holds) are per frame; ``arena`` is ``(x_min, x_max, y_min, y_max)`` in cm.
-    Negative activity counts as 0. A cell with a non-finite sample gets ``NaN`` statistics and
-    is never a place cell.
+    ``activity`` must be deconvolved events: a negative sample raises ``ValueError``. A cell with a
+    non-finite sample gets ``NaN`` statistics and is never a place cell.
     """
     a = np.atleast_2d(np.asarray(activity))
     n_cells = a.shape[0]
@@ -141,7 +148,10 @@ def place_cells(
     )
     return PlaceResult(
         sigma_cm=r.sigma_cm,
+        smooth_note=r.smooth_note,
         min_shift_frames=r.min_shift_frames,
+        min_shift_s=r.min_shift_s,
+        min_shift_note=r.min_shift_note,
         n_shuffles=r.n_shuffles,
         plan_hash=r.plan_hash,
         information=r.information,
@@ -150,12 +160,14 @@ def place_cells(
         stability=r.stability,
         stability_p=r.stability_p,
         stability_p_adj=r.stability_p_adj,
+        field_ratio=r.field_ratio,
+        field_p=r.field_p,
+        field_p_adj=r.field_p_adj,
         is_place=r.is_place,
         n_fields=r.n_fields,
         bin_cm=r.bin_cm,
         grid_nx=r.grid_nx,
         grid_ny=r.grid_ny,
-        negative_samples_clipped=int(r.negative_samples_clipped),
         cells_nonfinite=int(r.cells_nonfinite),
         occupancy_s=np.asarray(r.occupancy_s).reshape(r.grid_ny, r.grid_nx),
         rate_maps=np.asarray(r.rate_maps).reshape(n_cells, r.grid_ny, r.grid_nx),
@@ -201,11 +213,15 @@ class PethResult:
     #: baseline ends first, else 0: a slow drift can look like a response across the gap.
     baseline_gap_s: float
     min_shift_frames: int
+    #: The shift in seconds and the reason it was chosen.
+    min_shift_s: float
+    min_shift_note: str
     n_shuffles: int
     plan_hash: int
     #: Mean over events of (response-window mean − baseline-window mean), activity units.
     response: F64
-    #: The tested statistic: ``response`` over its standard error across events.
+    #: ``response`` over its standard error across events; tested unless ``peth.statistic`` is
+    #: ``"difference"``, which tests ``response``.
     response_t: F64
     response_p: F64
     response_p_adj: F64
@@ -230,38 +246,202 @@ class PethResult:
 
 
 def epoch_events(
-    starts_s: Any, stops_s: Any, edge: str = "onset", min_epoch_s: float = 0.0
-) -> tuple[F64, int]:
-    """Event times of epochs ``[start, stop)`` (s): their onsets or offsets.
+    starts_s: Any,
+    stops_s: Any,
+    edge: str = "onset",
+    min_epoch_s: float = 0.0,
+    min_gap_s: float = 0.0,
+) -> tuple[F64, int, int]:
+    """Event times of epochs ``[start, stop)`` (s), in any order: their onsets or offsets.
 
-    Returns the times and the number of epochs shorter than ``min_epoch_s`` (which give none).
+    An epoch gives none when it is shorter than ``min_epoch_s`` or starts less than
+    ``min_gap_s`` after an earlier epoch ended. Returns the times, in start order, and the
+    numbers of epochs dropped by each rule.
     """
-    t, n = _cabana.peth_epoch_events(
-        _f64(starts_s), _f64(stops_s), _EDGES[edge], float(min_epoch_s)
+    t, n_short, n_close = _cabana.peth_epoch_events(
+        _f64(starts_s), _f64(stops_s), _EDGES[edge], float(min_epoch_s), float(min_gap_s)
     )
-    return t, int(n)
+    return t, int(n_short), int(n_close)
 
 
 def label_events(
-    on: Any, neural_t: Any, edge: str = "onset", min_epoch_s: float = 0.0
-) -> tuple[F64, int]:
+    on: Any,
+    neural_t: Any,
+    edge: str = "onset",
+    min_epoch_s: float = 0.0,
+    min_gap_s: float = 0.0,
+) -> tuple[F64, int, int]:
     """Event times of the runs of a per-neural-frame label (1 = on): onsets or offsets.
 
     A run already on at the first frame has no onset, one still on at the last frame no offset.
-    Returns the times and the number of runs shorter than ``min_epoch_s``.
+    A run also gives none when it is shorter than ``min_epoch_s`` or starts less than
+    ``min_gap_s`` after the previous run ended. Returns the times and the numbers of runs
+    dropped by each rule.
     """
-    t, n = _cabana.peth_label_events(
+    t, n_short, n_close = _cabana.peth_label_events(
         np.ascontiguousarray(on, dtype=np.uint8).ravel(),
         _f64(neural_t),
         _EDGES[edge],
         float(min_epoch_s),
+        float(min_gap_s),
     )
-    return t, int(n)
+    return t, int(n_short), int(n_close)
 
 
 def camera_to_neural(times_s: Any, params: dict[str, Any] | None = None) -> F64:
     """Behaviour-camera times (s) on the neural clock, through ``preprocess.clock``."""
     out: F64 = _cabana.camera_to_neural(_f64(times_s), json.dumps(params or {}))
+    return out
+
+
+def timing_report(times_s: Any) -> dict[str, Any]:
+    """Dropped frames and jitter of one clock's frame times (s), with CaBaNA's verdict.
+
+    Keys as in ``crates/cabana/src/qc/timing.rs`` ``TimingReport``; ``verdict`` is
+    ``"pass"`` or ``"warn"`` (over 1% of frames dropped, or jitter over a quarter frame).
+    """
+    out: dict[str, Any] = json.loads(_cabana.timing_report(_f64(times_s)))
+    return out
+
+
+def frame_counts(n_timestamps: int, counts: list[int]) -> dict[str, Any]:
+    """Each neural file's frame count against the timestamp rows; ``"fail"`` if any differs."""
+    out: dict[str, Any] = json.loads(_cabana.frame_counts(int(n_timestamps), [int(c) for c in counts]))
+    return out
+
+
+def camera_coverage(neural_t: Any, camera_t: Any) -> dict[str, Any]:
+    """Neural frames outside the camera recording, both on the neural clock (s).
+
+    ``verdict`` is ``"warn"`` when over 1% of neural frames are outside: they get no position.
+    """
+    out: dict[str, Any] = json.loads(_cabana.camera_coverage(_f64(neural_t), _f64(camera_t)))
+    return out
+
+
+def clock_progress(a: Any, b: Any) -> dict[str, Any]:
+    """Two clocks merged on one time axis: ``t``, and each frame's percent through its own
+    recording in ``a_pct`` or ``b_pct`` (``None`` for the other clock's frames)."""
+    out: dict[str, Any] = json.loads(_cabana.clock_progress(_f64(a), _f64(b)))
+    return out
+
+
+def _plain(v: Any) -> Any:
+    """JSON-ready: numpy scalars to Python, NaN to ``None``."""
+    if isinstance(v, np.generic):
+        v = v.item()
+    return None if isinstance(v, float) and v != v else v
+
+
+def _column(values: Any) -> list[Any]:
+    return [_plain(v) for v in values]
+
+
+def pair_check(labels: list[str], starts_s: Any, stops_s: Any) -> dict[str, Any]:
+    """Annotation rows whose start and stop do not make a pair (a blank time is NaN).
+
+    ``issues`` lists each row's ``row``, ``label`` and ``kind`` (``no_start``, ``no_stop``,
+    ``reversed``, ``zero``); ``verdict`` is ``"warn"`` when there is any. Keys as in
+    ``crates/cabana/src/qc/behavior.rs`` ``PairCheck``.
+    """
+    out: dict[str, Any] = json.loads(
+        _cabana.pair_check(list(labels), _f64(starts_s), _f64(stops_s))
+    )
+    return out
+
+
+def annotation_qc(
+    labels: list[str],
+    starts_s: Any,
+    stops_s: Any,
+    duration_s: float,
+    limits: dict[str, float] | None = None,
+) -> dict[str, Any]:
+    """Flags and counts of annotated epochs in a session of ``duration_s``, with CaBaNA's verdicts.
+
+    A blank time must be given as 0, as CaBaNA reads it. ``limits`` may hold ``max_error_pct``
+    (5), ``min_bout_s`` (0.25) and ``merge_gap_s`` (0.5). Keys as in
+    ``crates/cabana/src/qc/behavior.rs`` ``AnnotationQc``: ``epochs`` has one entry per epoch
+    (``flags``, ``short``, ``gap_to_next_s``); ``total`` fails above ``max_error_pct``, the
+    other checks warn on any.
+    """
+    out: dict[str, Any] = json.loads(
+        _cabana.annotation_qc(
+            list(labels), _f64(starts_s), _f64(stops_s), float(duration_s), json.dumps(limits or {})
+        )
+    )
+    return out
+
+
+def merge_bouts(labels: list[str], starts_s: Any, stops_s: Any, gap_s: float = 0.5) -> dict[str, Any]:
+    """Bouts of one label that overlap or are less than ``gap_s`` apart merged into one bout.
+
+    Returns ``epochs`` (label, start_s, stop_s; ordered by start) and ``merged``, the bouts absorbed.
+    """
+    out: dict[str, Any] = json.loads(
+        _cabana.merge_bouts(list(labels), _f64(starts_s), _f64(stops_s), float(gap_s))
+    )
+    return out
+
+
+def drop_short_bouts(
+    labels: list[str], starts_s: Any, stops_s: Any, min_s: float = 0.25
+) -> dict[str, Any]:
+    """Bouts shorter than ``min_s`` removed: ``epochs`` kept, in order, and ``removed``."""
+    out: dict[str, Any] = json.loads(
+        _cabana.drop_short_bouts(list(labels), _f64(starts_s), _f64(stops_s), float(min_s))
+    )
+    return out
+
+
+def join_counts(label_frames: Any, camera_frames: Any) -> dict[str, int]:
+    """Camera frames with no row in a frame-label file (``unscored``) and rows that are no
+    camera frame (``not_in_camera``)."""
+    out: dict[str, int] = json.loads(
+        _cabana.join_counts([int(f) for f in label_frames], [int(f) for f in camera_frames])
+    )
+    return out
+
+
+def frame_agreement(
+    frames: Any, binary: dict[str, Any], categorical: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Where binary (0, 1 or ``None``) and categorical (text or ``None``) frame-label columns disagree.
+
+    One entry per binary column whose name is a value of a categorical column: ``label``,
+    ``conflicts``, ``first_frames`` (up to 5) and ``one_source_only``. A label with
+    conflicts is blocked in CaBaNA. Every column has one value per frame.
+    """
+    out: list[dict[str, Any]] = json.loads(
+        _cabana.frame_agreement(
+            [int(f) for f in frames],
+            json.dumps([[name, _column(v)] for name, v in binary.items()]),
+            json.dumps([_column(v) for v in categorical.values()]),
+        )
+    )
+    return out
+
+
+def markers_outside(times_s: Any, start_s: float, stop_s: float) -> list[int]:
+    """Indices of time markers (s) before ``start_s`` or after ``stop_s``, the neural time span."""
+    out: list[int] = json.loads(_cabana.markers_outside(_f64(times_s), float(start_s), float(stop_s)))
+    return out
+
+
+def label_registry(
+    inputs: list[dict[str, Any]], agreements: list[dict[str, Any]] | None = None
+) -> list[dict[str, Any]]:
+    """Every label of every loaded file, and what blocks it.
+
+    ``inputs`` are ``{"source", "file", "slot", "labels": [{"name", "count"}]}`` with ``source`` one
+    of ``epochs``, ``frame_binary``, ``frame_categorical``, ``markers``; ``agreements`` the output
+    of :func:`frame_agreement`. A name in two files is a duplicate in both entries
+    (``duplicate_in``); a frame-label label with conflicts has ``disagreements``; either
+    sets ``blocked``.
+    """
+    out: list[dict[str, Any]] = json.loads(
+        _cabana.label_registry(json.dumps(inputs), json.dumps(agreements or []))
+    )
     return out
 
 
@@ -298,6 +478,8 @@ def peth(
         period_s=float(r.period_s),
         baseline_gap_s=float(r.baseline_gap_s),
         min_shift_frames=r.min_shift_frames,
+        min_shift_s=r.min_shift_s,
+        min_shift_note=r.min_shift_note,
         n_shuffles=r.n_shuffles,
         plan_hash=r.plan_hash,
         response=r.response,
@@ -494,6 +676,9 @@ class PlaceRun:
                 "stability": float(p.stability[i]),
                 "stability_p": float(p.stability_p[i]),
                 "stability_p_adj": float(p.stability_p_adj[i]),
+                "field_ratio": float(p.field_ratio[i]),
+                "field_p": float(p.field_p[i]),
+                "field_p_adj": float(p.field_p_adj[i]),
                 "n_fields": int(p.n_fields[i]),
                 "is_place": bool(p.is_place[i]),
             }
@@ -540,8 +725,14 @@ def analyze_session(
 ) -> PlaceRun:
     """Preprocess the session's behaviour and run the place-cell analysis.
 
-    The position's clock maps to the neural clock by :func:`clock_params`.
+    The position's clock maps to the neural clock by :func:`clock_params`. Place cells need
+    deconvolved events: a session whose neural data is cala's traces raises ``ValueError``.
     """
+    if session.activity_source != "cadecon":
+        raise ValueError(
+            f"session {session.session!r}: place cells need deconvolved events, and the neural data "
+            f"is {session.activity_source}: run CaDecon on the stream first"
+        )
     full = resolve_params(params)
     pre = _preprocess_position(session, full)
     result = place_cells(
@@ -549,11 +740,6 @@ def analyze_session(
     )
     act = session.activity
     warnings = []
-    if result.negative_samples_clipped:
-        warnings.append(
-            f"{result.negative_samples_clipped} negative activity samples were read as 0 "
-            "(noise below a trace's baseline)."
-        )
     if result.cells_nonfinite:
         warnings.append(
             f"{result.cells_nonfinite} cells have a non-finite sample and are never called place cells."
@@ -566,14 +752,16 @@ def analyze_session(
         "plan_hash": str(result.plan_hash),
         "n_shuffles": result.n_shuffles,
         "min_shift_frames": result.min_shift_frames,
+        "min_shift_s": result.min_shift_s,
+        "min_shift_note": result.min_shift_note,
         "sigma_cm": result.sigma_cm,
+        "smooth_note": result.smooth_note,
         "activity_source": session.activity_source,
         "cells": int(act.shape[0]),
         "cells_nonfinite": result.cells_nonfinite,
         "bin_cm": result.bin_cm,
         "frames": int(act.shape[1]),
         "frames_moving": int(pre.moving.sum()),
-        "negative_samples_clipped": result.negative_samples_clipped,
         "place_cells": int(result.is_place.sum()),
         "preprocess": pre.info,
         "warnings": warnings,
@@ -602,6 +790,9 @@ def write_results(project: Project, run: PlaceRun) -> Path:
         stability=p.stability,
         stability_p=p.stability_p,
         stability_p_adj=p.stability_p_adj,
+        field_ratio=p.field_ratio,
+        field_p=p.field_p,
+        field_p_adj=p.field_p_adj,
         is_place=p.is_place,
         n_fields=p.n_fields,
         rate_maps=p.rate_maps,
@@ -736,8 +927,8 @@ def _short_session_warning(session: SessionData, full: dict[str, Any]) -> list[s
     if dur >= limit:
         return []
     return [
-        f"The session is {dur:.0f} s, shorter than {limit:.0f} s: Benjamini-Hochberg discoveries "
-        "are unreliable in short sessions where every cell may be untuned "
+        f"The session is {dur:.0f} s, shorter than {limit:.0f} s: in short sessions the shift test "
+        "calls slightly more untuned cells significant than the significance level "
         "(see tools/cabana-eval/results/2026-12-01-shift-null-bursts.md)."
     ]
 
@@ -801,7 +992,7 @@ def analyze_auroc_session(
     except ValueError:
         # No speed (no position, or one the settings cannot preprocess): the speed bands cannot
         # run and no confound is reported.
-        if full["auroc"]["speed_strata"]:
+        if full["auroc"]["speed_strata"] or full["auroc"]["null"] == "speed_matched":
             raise
     res = auroc(session.activity, session.fs_hz, st, speed, full, analysis)
     warnings = []
@@ -810,7 +1001,7 @@ def analyze_auroc_session(
             ks = c.speed_ks if c.speed_ks is not None else float("nan")
             warnings.append(
                 f"{c.name}: the two groups' speeds differ (KS distance {ks:.2f}); a cell that "
-                "follows speed can look selective. Compare within speed bands."
+                "follows speed can look selective. Compare within speed bands; the speed-matched null is the other control."
             )
     warnings += _short_session_warning(session, full)
     act = session.activity
@@ -821,6 +1012,10 @@ def analyze_auroc_session(
         "core_version": _cabana.cabana_version(),
         "analysis_id": analysis,
         "plan_hash": str(res.comparisons[0].plan_hash) if res.comparisons else "0",
+        "min_shift_s": res.min_shift_s,
+        "min_shift_note": res.min_shift_note,
+        "speed_match": res.speed_match,
+        "bout_shuffle": res.bout_shuffle,
         "comparisons": [
             {
                 "name": c.name,
@@ -830,6 +1025,7 @@ def analyze_auroc_session(
                 "defined": c.defined,
                 "speed_ks": _json_float(c.speed_ks),
                 "speed_confound_warn": c.speed_confound_warn,
+                "speed_unmatched": c.speed_unmatched,
             }
             for c in res.comparisons
         ],
@@ -863,14 +1059,14 @@ def _event_times(session: SessionData, full: dict[str, Any], events: dict[str, A
         ms = _find_set(b.markers, name, "marker set")
         ev = [e for e in ms["events"] if value is None or e["label"] == value]
         return _to_neural(session, full, [e["time_s"] for e in ev], ms["clock"])
-    min_epoch = float(full["peth"]["min_epoch_s"])
+    min_epoch, min_gap = float(full["peth"]["min_epoch_s"]), float(full["peth"]["min_gap_s"])
     edge = "offset" if source.endswith("offsets") else "onset"
     if source in ("epoch_onsets", "epoch_offsets"):
         es = _find_set(b.epochs, name, "epoch set")
         bouts = [x for x in es["bouts"] if value is None or x["label"] == value]
         starts = _to_neural(session, full, [x["start_s"] for x in bouts], es["clock"])
         stops = _to_neural(session, full, [x["stop_s"] for x in bouts], es["clock"])
-        return epoch_events(starts, stops, edge, min_epoch)[0]
+        return epoch_events(starts, stops, edge, min_epoch, min_gap)[0]
     if source in ("label_onsets", "label_offsets"):
         if value is None:
             raise ValueError("Choose the label value whose runs give the events.")
@@ -884,7 +1080,7 @@ def _event_times(session: SessionData, full: dict[str, Any], events: dict[str, A
             False,
             full,
         )
-        return label_events(st.member[0], session.frame_times_s, edge, min_epoch)[0]
+        return label_events(st.member[0], session.frame_times_s, edge, min_epoch, min_gap)[0]
     raise ValueError(f'Unknown event source "{source}".')
 
 
@@ -917,7 +1113,9 @@ def analyze_peth_session(
     if res.baseline_gap_s > 0:
         warnings.append(
             f"The baseline window ends {res.baseline_gap_s:.1f} s before the response window "
-            "starts: a slow drift can then look like a response."
+            "starts. The gap keeps anticipatory activity out of the baseline, but a drift faster "
+            "than about 10 s can then look like a response (false positives up to 0.16 in "
+            "tools/cabana-eval/results/2026-12-01-peth.md); a baseline that ends at onset avoids this."
         )
     act = session.activity
     record = {
@@ -927,6 +1125,8 @@ def analyze_peth_session(
         "core_version": _cabana.cabana_version(),
         "analysis_id": analysis,
         "plan_hash": str(res.plan_hash),
+        "min_shift_s": res.min_shift_s,
+        "min_shift_note": res.min_shift_note,
         "n_shuffles": full["null"]["n_shuffles"],
         "activity_source": session.activity_source,
         "cells": int(act.shape[0]),

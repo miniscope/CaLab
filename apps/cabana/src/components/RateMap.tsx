@@ -4,11 +4,11 @@ import { VIRIDIS_LUT } from '@calab/ui/chart';
 import { mapPixels } from '../lib/place-view-model.ts';
 
 export interface RateMapProps {
-  /** One rate map, `ny` rows of `nx` bins, activity per second; NaN at invalid bins (drawn grey). */
+  /** One rate map, `ny` rows of `nx` bins, activity per second; NaN at invalid bins (drawn gray). */
   map: ArrayLike<number>;
   nx: number;
   ny: number;
-  /** The colour range: 0 maps to the first colour, `hi` to the last. Declared by the caller. */
+  /** The color range: 0 maps to the first color, `hi` to the last. Declared by the caller. */
   hi: number;
   /** Displayed width, CSS px (the height follows the grid). */
   width: number;

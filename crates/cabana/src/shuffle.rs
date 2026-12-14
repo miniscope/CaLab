@@ -174,6 +174,92 @@ pub fn run<S: ShiftStatistic>(
     })
 }
 
+/// Statistics of one cell under relabelled behavior: the nulls that move the
+/// behavior and keep the neural data (the bout shuffle).
+pub trait RelabelStatistic {
+    /// The behavior of one surrogate, as the statistic reads it.
+    type Labels;
+    /// Per-thread working memory of [`RelabelStatistic::eval`].
+    type Scratch;
+    /// Cells the statistic is defined for.
+    fn n_cells(&self) -> usize;
+    /// Statistics per cell.
+    fn n_stats(&self) -> usize;
+    /// Fresh working memory.
+    fn scratch(&self) -> Self::Scratch;
+    /// The observed behavior (`None`) or that of surrogate `i` of the plan.
+    fn labels(&self, surrogate: Option<u32>) -> Self::Labels;
+    /// Writes the `n_stats` values of `cell` under `labels` into `out`.
+    fn eval(
+        &self,
+        cell: usize,
+        labels: &Self::Labels,
+        scratch: &mut Self::Scratch,
+        out: &mut [f64],
+    );
+}
+
+/// Runs surrogates `surrogates` (indices into the plan) of `stat` for
+/// `cells`: [`run`] for a statistic that relabels the behavior. Each
+/// surrogate's labels are made once and read by every cell; the results
+/// are laid out as [`run`]'s and merge with them the same way.
+pub fn run_relabel<S: RelabelStatistic>(
+    stat: &S,
+    cells: Range<usize>,
+    surrogates: Range<u32>,
+    options: RunOptions,
+    on_batch: &mut dyn FnMut(Progress) -> Control,
+) -> Result<ShuffleRun, Cancelled> {
+    let k = stat.n_stats();
+    let n_cells = cells.len();
+    let n_sur = surrogates.len();
+    let mut scratch = stat.scratch();
+    let mut observed = vec![0.0; n_cells * k];
+    let labels = stat.labels(None);
+    for (i, c) in cells.clone().enumerate() {
+        stat.eval(c, &labels, &mut scratch, &mut observed[i * k..(i + 1) * k]);
+    }
+    let mut counts = vec![NullCounts::default(); n_cells * k];
+    let mut null = options
+        .keep_null
+        .then(|| vec![f64::NAN; n_cells * k * n_sur]);
+    let mut values = vec![0.0; k];
+    let batch = options.batch.max(1) as usize;
+    let total = n_sur as u32;
+    if on_batch(Progress { done: 0, total }) == Control::Cancel {
+        return Err(Cancelled);
+    }
+    for (s, sur) in surrogates.clone().enumerate() {
+        let labels = stat.labels(Some(sur));
+        for (i, c) in cells.clone().enumerate() {
+            stat.eval(c, &labels, &mut scratch, &mut values);
+            for (j, &v) in values.iter().enumerate() {
+                counts[i * k + j].push(observed[i * k + j], v);
+                if let Some(null) = null.as_mut() {
+                    null[(i * k + j) * n_sur + s] = v;
+                }
+            }
+        }
+        let done = s + 1;
+        if (done % batch == 0 || done == n_sur)
+            && on_batch(Progress {
+                done: done as u32,
+                total,
+            }) == Control::Cancel
+        {
+            return Err(Cancelled);
+        }
+    }
+    Ok(ShuffleRun {
+        cells,
+        surrogates,
+        n_stats: k,
+        observed,
+        counts,
+        null,
+    })
+}
+
 impl ShuffleRun {
     fn n_sur(&self) -> usize {
         self.surrogates.len()
@@ -304,6 +390,56 @@ mod tests {
             out[0] = v;
             out[1] = -v;
         }
+    }
+
+    /// The probe read through relabelling: surrogate `i` is the shift
+    /// `shifts[i]`, so the relabel run must equal the shift run.
+    struct Relabel<'a>(&'a Probe, &'a [u32]);
+
+    impl RelabelStatistic for Relabel<'_> {
+        type Labels = u32;
+        type Scratch = ();
+        fn n_cells(&self) -> usize {
+            self.0.n_cells()
+        }
+        fn n_stats(&self) -> usize {
+            2
+        }
+        fn scratch(&self) {}
+        fn labels(&self, i: Option<u32>) -> u32 {
+            i.map_or(0, |i| self.1[i as usize])
+        }
+        fn eval(&self, cell: usize, shift: &u32, s: &mut (), out: &mut [f64]) {
+            self.0.eval(cell, *shift, s, out);
+        }
+    }
+
+    #[test]
+    fn a_relabel_run_equals_the_shift_run_it_mirrors() {
+        let p = Probe {
+            x: vec![vec![3.0, 1.0, 4.0, 1.0, 5.0], vec![9.0, 2.0, 6.0, 5.0, 3.0]],
+        };
+        let shifts = [1, 2, 3, 4, 2, 1, 3];
+        let opts = RunOptions {
+            batch: 3,
+            keep_null: true,
+        };
+        let mut reports = Vec::new();
+        let r = run_relabel(&Relabel(&p, &shifts), 0..2, 0..7, opts, &mut |pr| {
+            reports.push(pr.done);
+            Control::Continue
+        })
+        .unwrap();
+        assert_eq!(r, go_with(&p, 0..2, &shifts, 0, true));
+        assert_eq!(reports, [0, 3, 6, 7]);
+        let cancelled = run_relabel(&Relabel(&p, &shifts), 0..2, 0..7, opts, &mut |pr| {
+            if pr.done >= 3 {
+                Control::Cancel
+            } else {
+                Control::Continue
+            }
+        });
+        assert_eq!(cancelled, Err(Cancelled));
     }
 
     fn go(p: &Probe, cells: Range<usize>, shifts: &[u32], first: u32) -> ShuffleRun {
