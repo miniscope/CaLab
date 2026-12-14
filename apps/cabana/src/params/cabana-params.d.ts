@@ -104,11 +104,11 @@ export interface Inference {
 }
 
 /**
- * All behaviour preprocessing parameters.
+ * All behavior preprocessing parameters.
  */
 export interface Preprocess {
   /**
-   * How the behaviour camera's clock maps to the neural clock.
+   * How the behavior camera's clock maps to the neural clock.
    */
   clock: ClockParams;
   /**
@@ -130,7 +130,7 @@ export interface Preprocess {
 }
 
 /**
- * How the behaviour camera's clock maps to the neural clock.
+ * How the behavior camera's clock maps to the neural clock.
  */
 export interface ClockParams {
   /**
@@ -277,7 +277,7 @@ export interface PositionQc {
    */
   dropped_frame_factor: number;
   /**
-   * Jumps or outliers closer together than this are one event (a jump out and the jump back).
+   * Jumps or outliers closer together than this are one problem (a jump out and the jump back).
    * Unit: s.
    */
   event_merge_s: number;
@@ -356,19 +356,19 @@ export type PlaceRule = 'information_and_stability' | 'information';
 export type Correction = 'none' | 'max_stat' | 'bonferroni' | 'benjamini_hochberg';
 
 /**
- * The auROC analysis: how well each cell's activity separates a behaviour state from the rest, or from another state.
+ * The auROC analysis: how well each cell's neural signal separates one behavior from the rest, or from another behavior.
  */
 export interface Auroc {
   /**
-   * Compare every state with the rest of the scored time.
+   * Compare every behavior with the rest of the scored time.
    */
   each_vs_rest: boolean;
   /**
-   * Pairs of states compared with each other, by name: the first state's time against the second's, so higher activity in the first gives an auROC above 0.5.
+   * Pairs of behaviors compared with each other, by name: the first behavior's time against the second's, so higher neural signal in the first gives an auROC above 0.5.
    */
   pairs: string[][];
   /**
-   * What happens to time in more than one state.
+   * What happens to time in more than one behavior.
    */
   overlap: OverlapPolicy;
   /**
@@ -381,7 +381,7 @@ export interface Auroc {
    */
   tail: AurocTail;
   /**
-   * Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.
+   * Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look behavior-selective because the behaviors differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.
    */
   speed_strata: boolean;
   /**
@@ -395,16 +395,16 @@ export interface Auroc {
    */
   speed_confound_ks: number;
   /**
-   * Activity is summed over bins of this length before the auROC, and states are read per bin; 0 keeps the frames.
+   * Neural signal is summed over bins of this length before the auROC, and behaviors are read per bin; 0 keeps the frames.
    * Unit: s.
    */
   time_bin_s: number;
   /**
-   * What a time bin partly in a state becomes.
+   * What a time bin partly in a behavior becomes.
    */
   mixed_bins: MixedBinsPolicy;
   /**
-   * A per-frame behaviour label holds until the next one, but at most this long; later frames are unscored.
+   * A per-frame behavior label holds until the next one, but at most this long; later frames are unscored.
    * Unit: s.
    */
   label_max_gap_s: number;
@@ -415,7 +415,7 @@ export interface Auroc {
 }
 
 /**
- * What happens to time in more than one state.
+ * What happens to time in more than one behavior.
  */
 export type OverlapPolicy = 'allow' | 'exclude' | 'error';
 
@@ -425,7 +425,7 @@ export type OverlapPolicy = 'allow' | 'exclude' | 'error';
 export type AurocTail = 'two_sided' | 'higher' | 'lower';
 
 /**
- * What a time bin partly in a state becomes.
+ * What a time bin partly in a behavior becomes.
  */
 export type MixedBinsPolicy = 'drop_mixed' | 'majority';
 

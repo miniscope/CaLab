@@ -183,9 +183,8 @@ export interface VisitRateCounters {
   dueTiles: number;
   /** Credit earned so far, visits (absent with a short counter array, as test fakes send). */
   earned?: number;
-  /** The schedule's target in force and the engine's hold floor under it (unread by the app), visits per frame (0: no schedule). */
+  /** The schedule's target in force, visits per frame (0: no schedule). */
   target?: number;
-  holdFloor?: number;
   /** Auto (true) or fixed. */
   auto?: boolean;
   /** The rung in force (0: the top target). */
@@ -199,7 +198,7 @@ export interface VisitRateCounters {
   rungChanges?: number;
   /**
    * The schedule's parameters (`SlowLoop.visitSchedule`; absent: none): `[auto, target, steps,
-   * fullYield, slowHalfLife, fastHalfLife, warmupVisitsPerTile, capRatio, floor, holdFloorRatio]`.
+   * fullYield, slowHalfLife, fastHalfLife, warmupVisitsPerTile, capRatio, floor, areaFactor]`.
    */
   schedule?: number[];
 }
@@ -217,17 +216,16 @@ export function visitRateCounters(
     cappedFrames: s[4] ?? 0,
     dueTiles: s[5] ?? 0,
   };
-  if (s.length >= 16) {
+  if (s.length >= 15) {
     c.earned = s[6];
     c.target = s[7];
-    c.holdFloor = s[8];
-    c.auto = s[9] === 1;
-    c.rung = s[10];
-    c.yieldSlow = s[11];
-    c.yieldFast = s[12];
-    c.fedVisits = s[13];
-    c.fedNew = s[14];
-    c.rungChanges = s[15];
+    c.auto = s[8] === 1;
+    c.rung = s[9];
+    c.yieldSlow = s[10];
+    c.yieldFast = s[11];
+    c.fedVisits = s[12];
+    c.fedNew = s[13];
+    c.rungChanges = s[14];
   }
   if (schedule && schedule.length > 0) c.schedule = Array.from(schedule);
   return c;

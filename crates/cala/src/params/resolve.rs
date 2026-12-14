@@ -253,7 +253,6 @@ pub struct VisitView {
 /// The look-back settings.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct LookbackView {
-    pub enabled: bool,
     pub rate: f64,
     pub max_frames: u64,
 }
@@ -755,7 +754,6 @@ fn resolve_binned(p: &CalaParams, ctx: Context) -> Result<EngineView, ResolveErr
             target: dis.visit.target,
         },
         lookback: LookbackView {
-            enabled: p.lookback.enabled,
             rate: p.lookback.rate,
             max_frames: lf(p.lookback.horizon_s),
         },

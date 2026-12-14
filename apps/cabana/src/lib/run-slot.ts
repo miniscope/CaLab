@@ -3,6 +3,7 @@
  * failed, cancelled), the shown run, the selected cell, and the runs the project holds for the
  * session. One slot per analysis; the analyses' stores add what they compute.
  */
+import type { SourceFile } from './cabana-folder-data.ts';
 import { createMemo, createSignal } from 'solid-js';
 import {
   RUN_FILE,
@@ -58,6 +59,11 @@ export interface RunInputs {
   fsHz: number;
   /** The results the run was made from, by link role. */
   links: RunLink[];
+  /**
+   * The files of a CaBaNA folder the run's data was read from (session config included), with
+   * their hashes when they were read; empty for a cala project.
+   */
+  files: SourceFile[];
 }
 
 /** Where a run stands. */

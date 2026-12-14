@@ -2,7 +2,7 @@
 
 /** CaBaNA's app id: its key in every project file, the suffix of its run ids. */
 export const CABANA_APP = 'cabana';
-/** The behaviour import's app id. */
+/** The behavior import's app id. */
 export const BEHAVIOR_APP = 'behavior';
 /** The app id of cala's results. */
 export const CALA_APP = 'cala';
@@ -10,11 +10,11 @@ export const CALA_APP = 'cala';
 export const CADECON_APP = 'cadecon';
 /** The `config.schema` name of CaBaNA's params. */
 export const CABANA_PARAMS_SCHEMA_NAME = 'cabana-params';
-/** The `config.schema` name of the behaviour import's choices. */
+/** The `config.schema` name of the behavior import's choices. */
 export const BEHAVIOR_PARAMS_SCHEMA_NAME = 'behavior-import-params';
-/** The behaviour import's params layout version. */
+/** The behavior import's params layout version. */
 export const BEHAVIOR_PARAMS_VERSION = 1;
-/** The artifact kind of one session's behaviour. */
+/** The artifact kind of one session's behavior. */
 export const BEHAVIOR_ARTIFACT = 'calab-behavior';
 /** Its file name, in the session's folder below the run folder. */
 export const BEHAVIOR_ARTIFACT_FILE = 'calab-behavior.json';

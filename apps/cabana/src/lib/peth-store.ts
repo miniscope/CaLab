@@ -16,7 +16,7 @@ import {
   type RunViewBase,
 } from './run-slot.ts';
 import { params } from './settings-store.ts';
-import { load, prepared, session } from './project-store.ts';
+import { load, prepared, session, sourceFiles } from './project-store.ts';
 import { activitySourceOf, inputLinks, sessionSeconds, withShiftFields } from './run-file.ts';
 import {
   epochSets,
@@ -144,10 +144,10 @@ export const pethBlock = createMemo<string | null>(() => {
   if (slot.state().state === 'running') return 'A run is going.';
   const l = load();
   if (l.state !== 'ready') return 'The session is still being read.';
-  if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
-  if (!l.behavior) return l.behaviorError ?? 'The session has no behaviour: import it first.';
-  if (!prepared()) return 'The behaviour is being prepared on the neural frames.';
-  if (!eventSpec()) return 'The behaviour has no set of this kind to take events from.';
+  if (!l.activity) return l.activityError ?? 'The session has no neural data.';
+  if (!l.behavior) return l.behaviorError ?? 'The session has no behavior: import it first.';
+  if (!prepared()) return 'The behavior is being prepared on the neural frames.';
+  if (!eventSpec()) return 'The behavior has no set of this kind to take time markers from.';
   if (eventValue() === null && source().startsWith('label')) return 'Choose a label value.';
   return null;
 });
@@ -193,11 +193,12 @@ export async function startPethRun(opts: RunOptions = {}): Promise<void> {
     const inputs: RunInputs = {
       session: s.session,
       stream: s.stream,
-      activitySource: activitySourceOf(a.kind),
+      activitySource: activitySourceOf(a),
       cells: a.cellIds.length,
       frames: a.frames,
       fsHz: a.fs,
       links: inputLinks(s),
+      files: [...(sourceFiles().get(s.session) ?? [])],
     };
     slot.setRun({
       results,
@@ -268,6 +269,7 @@ export async function openSavedPethRun(runId: string): Promise<void> {
         frames: record.frames,
         fsHz: record.fs_hz,
         links: read.run.links,
+        files: [],
       },
       started: read.run.run.created,
       savedAs: runId,
