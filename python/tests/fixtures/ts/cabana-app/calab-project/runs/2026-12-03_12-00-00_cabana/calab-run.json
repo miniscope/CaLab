@@ -116,7 +116,7 @@
         "null": "circular",
         "speed_balance": "mean",
         "speed_balance_tolerance": 0.5,
-        "speed_match_min_s": 1.0,
+        "speed_match_min_s": 1,
         "speed_match_max_tries": 100,
         "speed_match_min_distinct": 1000,
         "bout_gap_s": 2,
@@ -221,7 +221,7 @@
         "null": "circular",
         "speed_balance": "mean",
         "speed_balance_tolerance": 0.5,
-        "speed_match_min_s": 1.0,
+        "speed_match_min_s": 1,
         "speed_match_max_tries": 100,
         "speed_match_min_distinct": 1000,
         "bout_gap_s": 2,
@@ -286,7 +286,6 @@
     "cells_nonfinite": 0,
     "frames": 3600,
     "frames_moving": 2063,
-    "negative_samples_clipped": 0,
     "place_cells": 8,
     "warnings": []
   }

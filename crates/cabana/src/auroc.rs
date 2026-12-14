@@ -409,7 +409,7 @@ pub fn comparisons_of(
         names
             .iter()
             .position(|n| n == name)
-            .ok_or_else(|| AurocError::Input(format!("no state is named {name:?}")))
+            .ok_or_else(|| AurocError::Input(format!("no behavior is named {name:?}")))
     };
     for [a, b] in &params.auroc.pairs {
         out.push(Comparison::Pair(index(a)?, index(b)?));
@@ -435,7 +435,7 @@ fn check(input: &AurocInput<'_>) -> Result<usize, AurocError> {
     }
     if input.state_names.len() != input.states.n_states {
         return Err(AurocError::Input(format!(
-            "{} state names for {} states",
+            "{} behavior names for {} behaviors",
             input.state_names.len(),
             input.states.n_states
         )));

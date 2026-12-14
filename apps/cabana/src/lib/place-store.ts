@@ -17,7 +17,7 @@ import {
   type RunViewBase,
 } from './run-slot.ts';
 import { params } from './settings-store.ts';
-import { load, prepared, session, type SessionLoad } from './project-store.ts';
+import { load, prepared, session, sourceFiles, type SessionLoad } from './project-store.ts';
 import type { PreparedBehavior } from './prepare-behavior.ts';
 import { readResultsNpz, type PlaceRecordFields, type PlaceResults } from './place-results.ts';
 import { activitySourceOf, inputLinks, withShiftFields } from './run-file.ts';
@@ -39,10 +39,15 @@ export { placeState, placeRun, selectedCell, setSelectedCell };
 /** Why a place run cannot start on the session read as `l` and prepared as `p`, or null. */
 export function placeInputsBlock(l: SessionLoad, p: PreparedBehavior | null): string | null {
   if (l.state !== 'ready') return 'The session is still being read.';
-  if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
-  if (!l.behavior) return l.behaviorError ?? 'The session has no behaviour: import it first.';
-  if (!p) return 'The behaviour is being prepared on the neural frames.';
-  if (!p.series) return 'The behaviour has no position.';
+  if (!l.activity) return l.activityError ?? 'The session has no neural data.';
+  if (l.activity.signal !== 'events')
+    return 'Place cells need deconvolved events, and this session has fluorescence traces: run CaDecon on its stream first.';
+  const neg = l.activity.negative;
+  if (neg.samples > 0)
+    return `The events have ${neg.samples} negative samples in ${neg.cells} cells; deconvolved events are never negative, so check the file.`;
+  if (!l.behavior) return l.behaviorError ?? 'The session has no behavior: import it first.';
+  if (!p) return 'The behavior is being prepared on the neural frames.';
+  if (!p.series) return 'The behavior has no position.';
   if (!p.pre) return p.preError ?? 'The position could not be prepared.';
   return null;
 }
@@ -83,12 +88,13 @@ export async function startPlaceRun(opts: RunOptions = {}): Promise<void> {
     const inputs: PlaceRunInputs = {
       session: s.session,
       stream: s.stream,
-      activitySource: activitySourceOf(a.kind),
+      activitySource: activitySourceOf(a),
       cells: a.cellIds.length,
       frames: a.frames,
       framesMoving: moving,
       fsHz: a.fs,
       links: inputLinks(s),
+      files: [...(sourceFiles().get(s.session) ?? [])],
     };
     slot.setRun({
       results,
@@ -121,10 +127,6 @@ export const INFORMATION_ONLY_WARNING =
 export function runWarnings(r: PlaceResults, rule?: string): string[] {
   const out: string[] = [];
   if (rule === 'information') out.push(INFORMATION_ONLY_WARNING);
-  if (r.negativeSamplesClipped > 0)
-    out.push(
-      `${r.negativeSamplesClipped} negative activity samples were read as 0 (noise below a trace's baseline).`,
-    );
   if (r.cellsNonfinite > 0)
     out.push(
       `${r.cellsNonfinite} cells have a non-finite sample and are never called place cells.`,
@@ -169,6 +171,7 @@ export async function openSavedRun(runId: string): Promise<void> {
         framesMoving: record.frames_moving,
         fsHz: 0,
         links: read.run.links,
+        files: [],
       },
       started: read.run.run.created,
       savedAs: runId,

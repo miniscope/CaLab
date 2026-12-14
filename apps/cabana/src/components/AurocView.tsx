@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js';
+import { signalText } from '../lib/run-file.ts';
 import { For, Show, createSignal } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
 import { Badge, MetricTile } from '@calab/ui';
@@ -63,10 +64,10 @@ export const StatesChooser: Component = () => {
     <div class="auroc-states" data-testid="auroc-states">
       <Show
         when={stateOptions().length > 0}
-        fallback={<p>The behaviour has no epoch set or label column to take states from.</p>}
+        fallback={<p>The behavior has no epoch set or label column to take behaviors from.</p>}
       >
         <label>
-          States from{' '}
+          Behaviors from{' '}
           <select
             data-testid="auroc-source"
             value={stateOption()?.key}
@@ -99,20 +100,20 @@ export const StatesChooser: Component = () => {
         <div class="auroc-states__pairs" data-testid="auroc-pairs">
           <span>Also compare</span>
           <select
-            aria-label="First state"
+            aria-label="First behavior"
             value={a()}
             onChange={(e) => setA(e.currentTarget.value)}
           >
-            <option value="">first state</option>
+            <option value="">first behavior</option>
             <For each={values()}>{(v) => <option value={v}>{v}</option>}</For>
           </select>
           <span>with</span>
           <select
-            aria-label="Second state"
+            aria-label="Second behavior"
             value={b()}
             onChange={(e) => setB(e.currentTarget.value)}
           >
-            <option value="">second state</option>
+            <option value="">second behavior</option>
             <For each={values()}>{(v) => <option value={v}>{v}</option>}</For>
           </select>
           <button
@@ -287,7 +288,7 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
         {cmp().name}: bars are cells; cells called higher
         <span class="auroc-legend__swatch" style={{ background: HIGHER_FILL }} /> or lower
         <span class="auroc-legend__swatch" style={{ background: LOWER_FILL }} /> in the first group
-        at the corrected significance level, the rest grey.
+        at the corrected significance level, the rest gray.
       </HowToRead>
     </div>
   );
@@ -349,7 +350,7 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
             viewBox={`0 0 ${W} ${20 + split().length * 26}`}
             class="auroc-inspector__split"
             role="img"
-            aria-label="Activity by state: mean, median and quartiles"
+            aria-label="Neural signal by behavior: mean, median and quartiles"
             data-testid="auroc-split"
           >
             <For each={split()}>
@@ -395,9 +396,9 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
             </For>
           </svg>
           <p class="place-overview__legend">
-            Per state, over its scored frames: the bar is the mean activity, the line the quartiles
-            with a tick at the median (spike activity is mostly 0, so the median and quartiles can
-            sit at 0). Every state shares one axis from 0 to {hi().toPrecision(3)}.
+            Per behavior, over its scored frames: the bar is the mean neural signal, the line the
+            quartiles with a tick at the median (deconvolved events are mostly 0, so the median and
+            quartiles can sit at 0). Every behavior shares one axis from 0 to {hi().toPrecision(3)}.
           </p>
         </Show>
         <table class="place-inspector__table" data-testid="auroc-cell-table">
@@ -499,7 +500,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
     ...speedMatchRows(rec().speed_match, rec().n_shuffles),
     ...boutShuffleRows(rec().bout_shuffle, rec().n_shuffles),
     ['Correction', correctionText(prm().auroc.correction)],
-    ['States', statesText(rec().states)],
+    ['Behaviors', statesText(rec().states)],
     [
       'Time bin',
       prm().auroc.time_bin_s > 0
@@ -509,7 +510,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
     ['Speed bands', prm().auroc.speed_strata ? `${prm().auroc.speed_stratum_cm_s} cm/s` : 'off'],
     ['Samples', String(rec().n_samples)],
     ['Mixed bins left out', String(rec().n_mixed_dropped)],
-    ['Activity', rec().activity_source],
+    ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Frames', String(rec().frames)],
     ['Core version', rec().core_version],

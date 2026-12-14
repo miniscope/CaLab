@@ -33,6 +33,19 @@ describe('normalizeRunCells', () => {
     });
   });
 
+  it('keeps settleSpread only with a settle fraction below 1', () => {
+    expect(normalizeRunCells({ lookback: true, settleFraction: 0.6, settleSpread: true })).toEqual({
+      lookback: true,
+      settleFraction: 0.6,
+      settleSpread: true,
+    });
+    expect(normalizeRunCells({ lookback: true, settleFraction: 1, settleSpread: true })).toEqual({
+      lookback: true,
+    });
+    expect(normalizeRunCells({ lookback: true, settleSpread: true })).toEqual({ lookback: true });
+    expect(normalizeRunCells({ settleFraction: 0.6, settleSpread: true })).toEqual({});
+  });
+
   it('drops values at their default or out of range', () => {
     expect(
       normalizeRunCells({

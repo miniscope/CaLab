@@ -404,7 +404,7 @@ the stages that will run, in order. The settings are grouped:
   description; the line under it describes the one picked. A level you pick, or one a config
   file, the project or the session sets (`lookback.rate`), wins over the default; Save config
   writes the level only when one is set this way. A config file that sets another
-  `lookback.rate` runs at that rate (shown as Custom); one with `lookback.enabled` off runs as
+  `lookback.rate` runs at that rate (shown as Custom); one with `lookback.rate` 0 runs as
   **Off**, a live stream too. `?lookback=0` holds the level at **Off** for every start (for
   measurements) and locks the setting; the Final settle still runs.
 - **Final settle** (Thorough, Standard, Quick), and under **Stages**,

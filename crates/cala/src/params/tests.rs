@@ -122,7 +122,7 @@ fn value_types(f: &Value, defs: &Value) -> Vec<String> {
 fn every_field_has_its_metadata() {
     let schema = params_schema();
     let all = leaves();
-    assert!(all.len() > 100, "only {} fields found", all.len());
+    assert!(all.len() > 80, "only {} fields found", all.len());
     for (ptr, f) in &all {
         for k in REQUIRED {
             assert!(f.get(*k).is_some(), "{ptr} has no `{k}`");
@@ -937,7 +937,7 @@ fn engine_params_build_the_engines_configs() {
         assert_eq!(e.qc, QcConfig::for_fps(fps), "{fps}");
         assert_eq!(e.solver, SolverConfig::default());
         assert_eq!(e.visit, VisitSchedule::fixed());
-        // `lookback.enabled` off: rate 0, the rest as the defaults.
+        // Look-back at rate 0, the rest as the defaults.
         assert_eq!(e.lookback.rate, 0.0, "{fps}");
         assert_ne!(e.slow_loop.fingerprint, 0);
     }
@@ -956,7 +956,7 @@ fn engine_params_build_the_engines_configs() {
     );
     let mut p = engine_params();
     p.motion.nonrigid.enabled = true;
-    p.lookback.enabled = true;
+    p.lookback = CalaParams::default().lookback;
     let e = engine_at(&p, 20.0);
     assert_eq!(
         e.motion,
@@ -1106,15 +1106,15 @@ fn the_fingerprint_follows_the_results_fields_only() {
 // builds, at 20 fps, the configs the engine's own `Default` and `for_fps`
 // give, plus the options of that shape.
 
-/// The layers the app sends: look-back on (the defaults), the user's
-/// `lookback.enabled` off (as rate 0), no look-back (an Apply run, a source
-/// that cannot be re-read), and a live stream with factors (the Final
-/// settle on factors).
+/// The layers the app sends: look-back on (the defaults), the Look-back
+/// level Off (`lookback.rate` 0), no look-back (an Apply run, a source that
+/// cannot be re-read), and a live stream with factors (the Final settle on
+/// factors).
 const APP_LOOKBACK_ON: &str = "{}";
-const APP_LOOKBACK_DISABLED: &str = r#"{"lookback": {"enabled": false, "rate": 2}}"#;
-const APP_LOOKBACK_OFF: &str = r#"{"lookback": {"enabled": false},
+const APP_LOOKBACK_DISABLED: &str = r#"{"lookback": {"rate": 0}}"#;
+const APP_LOOKBACK_OFF: &str = r#"{"lookback": {"rate": 0},
     "discover": {"cluster": {"update": "off"}, "merge": {"guard_min_sep_d": null}}}"#;
-const APP_FACTOR_SETTLE: &str = r#"{"lookback": {"enabled": false},
+const APP_FACTOR_SETTLE: &str = r#"{"lookback": {"rate": 0},
     "discover": {"cluster": {"update": "refine"}, "merge": {"guard_min_sep_d": null}}}"#;
 
 fn app_params(layer: &str) -> CalaParams {

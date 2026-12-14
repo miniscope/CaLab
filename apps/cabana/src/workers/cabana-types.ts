@@ -8,7 +8,7 @@ import type { AurocResults } from '../lib/auroc-results.ts';
 import type { PethResults } from '../lib/peth-results.ts';
 import type { EventsInput, StatesInput } from '../lib/behavior-sources.ts';
 
-/** Position units of a behaviour file. */
+/** Position units of a behavior file. */
 export type PositionUnitsName = 'px' | 'cm';
 
 /** Frame rate, counts, bin counts and extent of a preprocessing run (`PreprocessInfo`). */
@@ -25,7 +25,7 @@ export interface PreprocessInfo {
   extent_cm: [number, number, number, number];
 }
 
-/** Behaviour on the neural frames, one entry per neural frame in each array. */
+/** Behavior on the neural frames, one entry per neural frame in each array. */
 export interface PreprocessedArrays {
   /** Smoothed position, cm; NaN where untracked. */
   xCm: Float64Array;
@@ -99,7 +99,7 @@ export interface PositionSeries {
   units: PositionUnitsName;
 }
 
-/** What a place-cell run takes: one session's activity and behaviour on the neural frames. */
+/** What a place-cell run takes: one session's activity and behavior on the neural frames. */
 export interface PlaceRequest {
   /** Cells x frames, cell after cell. */
   activity: Float64Array;
@@ -145,7 +145,7 @@ export interface PethEventsRequest {
   params: string;
 }
 
-/** The events a PETH run would analyse, before the run (`crates/cabana` `plan_events`). */
+/** The events a PETH run would analyze, before the run (`crates/cabana` `plan_events`). */
 export interface PethEventCount {
   /** Events found (epochs and label runs: those long enough to give one). */
   given: number;

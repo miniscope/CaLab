@@ -24,7 +24,7 @@ export interface PethResults {
   nShort: number;
   /** Epochs or label runs that started less than `peth.min_gap_s` after the previous one ended (no event). */
   nClose: number;
-  /** Neural frames of the analysed events. */
+  /** Neural frames of the analyzed events. */
   eventFrames: Uint32Array;
   enoughEvents: boolean;
   minShiftFrames: number;
@@ -61,7 +61,7 @@ export interface PethResults {
 /** Cells in `r`. */
 export const pethCellCount = (r: PethResults): number => r.response.length;
 
-/** Events analysed. */
+/** Events analyzed. */
 export const pethEventCount = (r: PethResults): number => r.eventFrames.length;
 
 /** One cell's curve, band or latency row out of a cells x bins array (a view). */
