@@ -137,3 +137,21 @@ def test_bad_input_is_a_value_error():
         cabana.epoch_events([2.0], [1.0])
     with pytest.raises(KeyError):
         cabana.label_events(np.zeros(100), t, "middle")
+
+
+def test_events_closer_than_the_gap_to_the_previous_one_are_counted_not_kept():
+    """The gap rule through PyO3: a gap of exactly min_gap_s keeps the event, a shorter one
+    drops it, and the gap is measured from the end of the previous epoch."""
+    times, n_short, n_close = cabana.epoch_events(
+        [0.0, 2.0, 2.5, 10.0], [1.0, 2.3, 3.0, 11.0], "onset", 0.0, 1.0
+    )
+    np.testing.assert_array_equal(times, [0.0, 2.0, 10.0])
+    assert (n_short, n_close) == (0, 1)
+
+    t = np.arange(120) / 10.0
+    on = np.zeros(t.size, dtype=np.uint8)
+    for a, b in [(5, 10), (20, 25), (27, 30), (50, 60)]:
+        on[a:b] = 1
+    times, n_short, n_close = cabana.label_events(on, t, "onset", 0.0, 1.0)
+    np.testing.assert_array_equal(times, t[[5, 20, 50]])
+    assert (n_short, n_close) == (0, 1)

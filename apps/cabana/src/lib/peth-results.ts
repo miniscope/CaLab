@@ -131,7 +131,7 @@ export function pethArrays(r: PethResults, cellIds: Uint32Array): Record<string,
 export const pethNpz = (r: PethResults, cellIds: Uint32Array): Uint8Array =>
   arraysNpz(pethArrays(r, cellIds));
 
-/** One row per cell: id, response, tested statistic, p-values, the call and the latency. */
+/** One row per cell: id, response, studentized response, p-values of the tested statistic, the call and the latency. */
 export function pethCsv(r: PethResults, cellIds: Uint32Array): string {
   const lines = ['cell_id,response,response_t,p,p_adj,responsive,latency_s,latency_sign'];
   for (let i = 0; i < pethCellCount(r); i++)

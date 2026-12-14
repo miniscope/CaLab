@@ -9,7 +9,7 @@ import { curveOf, pethCellCount, type PethResults } from './peth-results.ts';
 /** How the heatmap orders its cells. */
 export type PethSort = 'response' | 'latency' | 'cell';
 
-/** Cells ordered for the heatmap; untested cells (NaN) last. Strongest excitation first by `response`. */
+/** Cells ordered for the heatmap; untested cells (NaN) last. Strongest excitation first by `response` (the studentized response, whichever statistic was tested). */
 export function pethCellOrder(r: PethResults, sort: PethSort): number[] {
   const idx = Array.from({ length: pethCellCount(r) }, (_, i) => i);
   const key = (i: number): number =>

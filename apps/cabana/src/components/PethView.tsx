@@ -200,7 +200,7 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
         <HowToRead>
           One row per cell, sorted by{' '}
           {sort() === 'response'
-            ? 'tested response, strongest excitation first'
+            ? 'studentized response, strongest excitation first'
             : sort() === 'latency'
               ? 'latency'
               : 'cell id'}
