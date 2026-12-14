@@ -1,5 +1,5 @@
 /**
- * The run file of a behaviour import (app `behavior`, step kind `import`): which session files it
+ * The run file of a behavior import (app `behavior`, step kind `import`): which session files it
  * read, the choices the files left open, and the session's `calab-behavior` artifact it wrote.
  * Pure: nothing here touches a file (`behavior-import.ts` writes it).
  */

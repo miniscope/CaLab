@@ -2,6 +2,7 @@ import type { Component, JSX } from 'solid-js';
 import { Show, createSignal } from 'solid-js';
 import { Badge, Dialog, FactTile, StatusNote } from '@calab/ui';
 import { load, prepared, session, sessionActivity } from '../lib/project-store.ts';
+import { describeSettings } from '../lib/cabana-folder.ts';
 import { loadConfigText, loadedConfigName, params } from '../lib/settings-store.ts';
 import type { InputStatus } from '../lib/resolve-inputs.ts';
 import { Box } from './Box.tsx';
@@ -39,9 +40,9 @@ const count = (n: number) => n.toLocaleString('en-US');
 
 /**
  * Data setup: the session's inputs as the project resolves them (neural: activity, footprints,
- * frame times; behaviour: position, states, events, labels), the experiment's facts with the
- * Experimental setup pop-up, and reuse of settings from a config file. Behaviour that is not in
- * the project yet is imported from "+" on the Behaviour data card.
+ * frame times; behavior: position, states, events, labels), the experiment's facts with the
+ * Experimental setup pop-up, and reuse of settings from a config file. Behavior that is not in
+ * the project yet is imported from "+" on the Behavior data card.
  */
 export const DataSetup: Component = () => {
   const [popup, setPopup] = createSignal<'import' | 'setup' | 'timing' | null>(null);
@@ -74,7 +75,22 @@ export const DataSetup: Component = () => {
         ? 'cala'
         : src === 'loose'
           ? 'attached file'
-          : null;
+          : src === 'cabana'
+            ? `CaBaNA: ${kindText(s().folder?.neural?.kind ?? 'deconvolved')}`
+            : null;
+  const kindText = (kind: string) => (kind === 'deconvolved' ? 'deconvolved events' : kind);
+  /** What the behavior of a CaBaNA session was read from, in a few words. */
+  const folderBehavior = (): string | null => {
+    const f = s().folder;
+    if (!f) return null;
+    const parts = [
+      f.behavior.position ? `position (${f.behavior.position.units})` : null,
+      ...f.behavior.epochs.map((e) => `epochs "${e.name}"`),
+      ...f.behavior.markers.map((m) => `markers "${m.name}"`),
+      f.behavior.frameLabels ? 'frame labels' : null,
+    ].filter(Boolean);
+    return `read from the CaBaNA files${parts.length ? `: ${parts.join(', ')}` : ''}`;
+  };
   const bouts = () => pre()?.epochs.reduce((n, e) => n + e.bouts.length, 0) ?? 0;
   const events = () => pre()?.markers.reduce((n, m) => n + m.events.length, 0) ?? 0;
   const tile = (label: string, value: JSX.Element | null, noteText?: string) => (
@@ -84,17 +100,31 @@ export const DataSetup: Component = () => {
     <div class="cabana-setup" data-testid="data-setup">
       <h2 class="cabana-page__title">Data setup</h2>
       <Show when={loadError()}>{(m) => <StatusNote tone="critical">{m()}</StatusNote>}</Show>
+      <Show when={(s().folder?.notes.length ?? 0) > 0}>
+        <StatusNote tone="warning" testid="folder-notes">
+          {s().folder!.notes.join(' ')}
+        </StatusNote>
+      </Show>
       <div class="cabana-setup__grid">
         <Box
           title="Neural data"
-          help="Found in the project: CaDecon activity when there is one for the session, else cala's traces; footprints and frame times from the cala result."
+          help={
+            s().folder
+              ? 'Read from the CaBaNA folder: the neural file its config names (cells × frames), with frame times from the neural time stamps and footprints from footprints.npy when there is one. Cell ids are row numbers.'
+              : "Found in the project: CaDecon deconvolved events when there are any for the session, else cala's traces; footprints and frame times from the cala result."
+          }
           testid="neural-card"
         >
           <ul class="cabana-inputs">
             <InputRow
               name={`Activity (${sourceName(s().activity.source) ?? 'none'})`}
               status={s().activity.status}
-              from={s().activity.result?.path ?? s().activity.loose?.name ?? null}
+              from={
+                s().activity.result?.path ??
+                s().activity.loose?.name ??
+                s().folder?.neural?.path ??
+                null
+              }
               shape={a() ? `(${count(a()!.cellIds.length)}, ${count(a()!.frames)})` : null}
               notes={s().activity.notes}
               testid="input-activity"
@@ -102,7 +132,7 @@ export const DataSetup: Component = () => {
             <InputRow
               name="Footprints"
               status={s().footprints.status}
-              from={s().footprints.result?.path ?? null}
+              from={s().footprints.result?.path ?? s().footprints.file ?? null}
               notes={s().footprints.notes}
               testid="input-footprints"
             />
@@ -117,29 +147,40 @@ export const DataSetup: Component = () => {
           </ul>
         </Box>
         <Box
-          title="Behaviour data"
-          help="The session's imported behaviour artifact: position, behavioural states (epochs), events (markers) and per-frame labels, on the neural frames."
+          title="Behavior data"
+          help="The session's imported behavior artifact: position, behaviors as epochs, time markers and per-frame labels, on the neural frames."
           testid="behavior-card"
           actions={
-            <button
-              type="button"
-              class="btn-secondary btn-small"
-              data-testid="behavior-import-open"
-              aria-label="Import behaviour"
-              onClick={() => setPopup('import')}
-            >
-              + Import
-            </button>
+            <Show when={!s().folder}>
+              <button
+                type="button"
+                class="btn-secondary btn-small"
+                data-testid="behavior-import-open"
+                aria-label="Import behavior"
+                onClick={() => setPopup('import')}
+              >
+                + Import
+              </button>
+            </Show>
           }
         >
           <ul class="cabana-inputs">
             <InputRow
-              name="Behaviour"
+              name="Behavior"
               status={s().behavior.status}
-              from={s().behavior.result?.path ?? null}
+              from={s().behavior.result?.path ?? folderBehavior()}
               notes={s().behavior.notes}
               testid="input-behavior"
             />
+            <Show when={s().folder}>
+              {(f) => (
+                <li class="cabana-hint" data-testid="folder-config">
+                  {f().config
+                    ? `Experiment details from ${f().config}: ${describeSettings(f().settings)} (see Changes).`
+                    : 'No session config: experiment details are the defaults.'}
+                </li>
+              )}
+            </Show>
             <InputRow
               name="Position"
               status={pre()?.series ? 'ok' : 'missing'}
@@ -148,7 +189,7 @@ export const DataSetup: Component = () => {
               testid="input-position"
             />
             <InputRow
-              name="Behavioural states"
+              name="Epochs"
               status={(pre()?.epochs.length ?? 0) > 0 ? 'ok' : 'missing'}
               from={
                 pre()
@@ -159,14 +200,14 @@ export const DataSetup: Component = () => {
               testid="input-epochs"
             />
             <InputRow
-              name="Events"
+              name="Time markers"
               status={(pre()?.markers.length ?? 0) > 0 ? 'ok' : 'missing'}
               from={
                 pre()
                   ?.markers.map((m) => m.name)
                   .join(', ') || null
               }
-              shape={events() > 0 ? `${events()} events` : null}
+              shape={events() > 0 ? `${events()} time markers` : null}
               testid="input-markers"
             />
           </ul>
@@ -235,7 +276,7 @@ export const DataSetup: Component = () => {
       </div>
       <Show when={popup() === 'import'}>
         <Dialog
-          title="Import behaviour"
+          title="Import behavior"
           size="wide"
           testid="import-dialog"
           onClose={() => setPopup(null)}

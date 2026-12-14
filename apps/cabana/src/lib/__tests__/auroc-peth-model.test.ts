@@ -15,6 +15,17 @@ import {
 } from '../run-warnings.ts';
 import { preparedSession, sessionInputs } from './place-session.ts';
 
+/** PETH windows and event rules these tests were written for, kept fixed when the defaults change. */
+const PETH_WINDOWS = {
+  pre_s: 3,
+  post_s: 3,
+  baseline_start_s: -2,
+  baseline_end_s: 0,
+  response_end_s: 2,
+  min_events: 5,
+  min_epoch_s: 0,
+};
+
 const wasm = resolve(import.meta.dirname, '../../../../../crates/cabana/pkg/calab_cabana_bg.wasm');
 beforeAll(async () => {
   await initCabanaWasm(readFileSync(wasm));
@@ -52,12 +63,12 @@ async function runs() {
         ...prepared,
       },
     ),
-    params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3 } }),
+    params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, ...PETH_WINDOWS } }),
   });
   return { i, prepared, auroc, peth };
 }
 
-describe('behaviour sources', () => {
+describe('behavior sources', () => {
   it('offers the example epoch and marker sets and refuses a missing one', async () => {
     const { prepared } = await runs();
     expect(
@@ -87,6 +98,8 @@ describe('auROC results', () => {
       n_samples: auroc.nSamples,
       n_mixed_dropped: auroc.nMixedDropped,
       min_shift_samples: auroc.minShiftSamples,
+      min_shift_s: auroc.minShiftS,
+      min_shift_note: auroc.minShiftNote,
       comparisons: comparisonRecords(auroc),
       states: { values: auroc.stateNames },
     });
@@ -98,7 +111,7 @@ describe('auROC results', () => {
     expect(Array.from(back.results.member)).toEqual(Array.from(auroc.member));
   });
 
-  it('summarises counts, the histogram and the activity split consistently', async () => {
+  it('summarizes counts, the histogram and the activity split consistently', async () => {
     const { i, auroc } = await runs();
     const c = auroc.comparisons[0];
     const s = summarizeComparison(c);
@@ -134,6 +147,8 @@ describe('PETH results', () => {
       n_short: peth.nShort,
       enough_events: peth.enoughEvents,
       min_shift_frames: peth.minShiftFrames,
+      min_shift_s: peth.minShiftS,
+      min_shift_note: peth.minShiftNote,
       n_shuffles: peth.nShuffles,
       plan_hash: peth.planHash,
       period_s: null,
@@ -157,7 +172,7 @@ describe('PETH results', () => {
       id: 3,
       neuralT: i.activity.frameTimes.slice(),
       events: [eventsInput(spec, prepared)],
-      params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, pre_s: 3, post_s: 3 } }),
+      params: JSON.stringify({ ...i.params, peth: { ...i.params.peth, ...PETH_WINDOWS } }),
     });
     expect(Array.from(plan.kept)).toEqual(Array.from(peth.eventFrames));
     expect([plan.given, plan.short, plan.outside, plan.edge, plan.overlap]).toEqual([

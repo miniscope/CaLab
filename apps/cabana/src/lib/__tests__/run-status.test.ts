@@ -22,7 +22,7 @@ describe('runStatus', () => {
     let ran = setAt(now, '/place/smooth_sigma_cm', 7);
     ran = setAt(ran, '/null/n_shuffles', 99);
     expect(runStatus({ ran, now, deps: PLACE })).toMatchObject({
-      reason: 'Shuffles and Smoothing width changed',
+      reason: 'Shuffles and Fixed smoothing width changed',
     });
     ran = setAt(ran, '/inference/alpha', 0.01);
     expect(runStatus({ ran, now, deps: PLACE })).toMatchObject({

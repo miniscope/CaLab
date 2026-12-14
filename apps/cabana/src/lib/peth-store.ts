@@ -16,8 +16,8 @@ import {
   type RunViewBase,
 } from './run-slot.ts';
 import { params } from './settings-store.ts';
-import { load, prepared, session } from './project-store.ts';
-import { activitySourceOf, inputLinks, sessionSeconds } from './run-file.ts';
+import { load, prepared, session, sourceFiles } from './project-store.ts';
+import { activitySourceOf, inputLinks, sessionSeconds, withShiftFields } from './run-file.ts';
 import {
   epochSets,
   eventsInput,
@@ -36,6 +36,8 @@ import { baselineGapWarning, pethWarnings, shortSessionWarning } from './run-war
 export interface PethRecord extends PethRecordFields {
   analysis: 'peth';
   seed: number;
+  min_shift_s: number;
+  min_shift_note: string;
   activity_source: string;
   cells: number;
   frames: number;
@@ -142,10 +144,10 @@ export const pethBlock = createMemo<string | null>(() => {
   if (slot.state().state === 'running') return 'A run is going.';
   const l = load();
   if (l.state !== 'ready') return 'The session is still being read.';
-  if (!l.activity) return l.activityError ?? 'The session has no neural activity.';
-  if (!l.behavior) return l.behaviorError ?? 'The session has no behaviour: import it first.';
-  if (!prepared()) return 'The behaviour is being prepared on the neural frames.';
-  if (!eventSpec()) return 'The behaviour has no set of this kind to take events from.';
+  if (!l.activity) return l.activityError ?? 'The session has no neural data.';
+  if (!l.behavior) return l.behaviorError ?? 'The session has no behavior: import it first.';
+  if (!prepared()) return 'The behavior is being prepared on the neural frames.';
+  if (!eventSpec()) return 'The behavior has no set of this kind to take time markers from.';
   if (eventValue() === null && source().startsWith('label')) return 'Choose a label value.';
   return null;
 });
@@ -191,11 +193,12 @@ export async function startPethRun(opts: RunOptions = {}): Promise<void> {
     const inputs: RunInputs = {
       session: s.session,
       stream: s.stream,
-      activitySource: activitySourceOf(a.kind),
+      activitySource: activitySourceOf(a),
       cells: a.cellIds.length,
       frames: a.frames,
       fsHz: a.fs,
       links: inputLinks(s),
+      files: [...(sourceFiles().get(s.session) ?? [])],
     };
     slot.setRun({
       results,
@@ -210,6 +213,8 @@ export async function startPethRun(opts: RunOptions = {}): Promise<void> {
         n_shuffles: prm.null.n_shuffles,
         fs_hz: results.fsHz,
         min_shift_frames: results.minShiftFrames,
+        min_shift_s: results.minShiftS,
+        min_shift_note: results.minShiftNote,
         activity_source: inputs.activitySource,
         cells: inputs.cells,
         frames: inputs.frames,
@@ -219,6 +224,7 @@ export async function startPethRun(opts: RunOptions = {}): Promise<void> {
         n_edge: results.nEdge,
         n_overlap: results.nOverlap,
         n_short: results.nShort,
+        n_close: results.nClose,
         n_events: results.eventFrames.length,
         enough_events: results.enoughEvents,
         period_s: Number.isFinite(results.periodS) ? results.periodS : null,
@@ -246,7 +252,10 @@ export async function openSavedPethRun(runId: string): Promise<void> {
   try {
     const read = await slot.readSaved(runId);
     if (!read) return;
-    const record = read.run.record as unknown as PethRecord;
+    const record = withShiftFields(
+      read.run.record as unknown as PethRecord,
+      read.run.config.resolved,
+    );
     const { results, cellIds } = readPethNpz(read.results, record);
     slot.setRun({
       results,
@@ -261,6 +270,7 @@ export async function openSavedPethRun(runId: string): Promise<void> {
         frames: record.frames,
         fsHz: record.fs_hz,
         links: read.run.links,
+        files: [],
       },
       started: read.run.run.created,
       savedAs: runId,
