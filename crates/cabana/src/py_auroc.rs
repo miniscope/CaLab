@@ -98,7 +98,7 @@ fn states_from_bouts(
         slice(F, "bout_stop_s", &bout_stop_s)?,
     );
     if state.len() != start.len() || state.len() != stop.len() {
-        return Err(value_err(F, "one state, start and stop per bout"));
+        return Err(value_err(F, "one behavior, start and stop per bout"));
     }
     let bouts: Vec<Bout> = (0..state.len())
         .map(|i| Bout {
@@ -177,6 +177,28 @@ impl AurocCells {
     #[getter]
     fn n_mixed_dropped(&self) -> u32 {
         self.0.n_mixed_dropped
+    }
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    #[getter]
+    fn min_shift_s(&self) -> f64 {
+        self.0.min_shift_s
+    }
+    /// How the smallest shift was set.
+    #[getter]
+    fn min_shift_note(&self) -> String {
+        self.0.min_shift_note.clone()
+    }
+    /// How the speed-matched null was made, as JSON; `null` under the
+    /// circular shift.
+    #[getter]
+    fn speed_match_json(&self) -> String {
+        self.0.speed_match_json()
+    }
+    /// How the bout shuffle moved the bouts, as JSON; `null` under the shift
+    /// nulls.
+    #[getter]
+    fn bout_shuffle_json(&self) -> String {
+        self.0.bout_shuffle_json()
     }
     /// Smallest shift of the null plans, samples.
     #[getter]
@@ -322,10 +344,10 @@ fn simulate_state_session(
 ) -> PyResult<SimulatedStateSession> {
     const F: &str = "simulate_state_session";
     if group_sizes.len() != state_gains.len() || group_sizes.len() != speed_gains.len() {
-        return Err(value_err(F, "one state gain and speed gain per group"));
+        return Err(value_err(F, "one behavior gain and speed gain per group"));
     }
     if speed_means.len() < 2 {
-        return Err(value_err(F, "at least two states"));
+        return Err(value_err(F, "at least two behaviors"));
     }
     if !(fs_hz > 0.0 && duration_s > 0.0) {
         return Err(value_err(F, "the frame rate and duration must be positive"));

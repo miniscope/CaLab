@@ -22,7 +22,7 @@ const H = 220;
  * Position preprocessing with a live preview: the settings are a draft until Apply, which sets
  * them for the project (as any edit on the page) and marks the box reviewed. The preview shows
  * x position and speed on the ten seconds with the most untracked frames, as the settings in
- * force give them (grey) and as the draft gives them (purple).
+ * force give them (gray) and as the draft gives them (purple).
  */
 export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
   const [draft, setDraft] = createSignal<ReadonlyMap<string, unknown>>(new Map());
@@ -90,7 +90,7 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
       { key: 'xCm' as const, y0: 18, y1: H / 2 - 8, label: 'x, cm' },
       { key: 'speedCmS' as const, y0: H / 2 + 14, y1: H - 18, label: 'speed, cm/s' },
     ];
-    const grey = resolveCssColor(canvas, 'var(--mark-neutral)');
+    const gray = resolveCssColor(canvas, 'var(--mark-neutral)');
     const purple = resolveCssColor(canvas, 'var(--review-prep)');
     const ink = resolveCssColor(canvas, 'var(--ink-3)');
     ctx.font = '11px system-ui, sans-serif';
@@ -118,7 +118,7 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
       ctx.fillStyle = ink;
       ctx.fillText(lane.label, 6, lane.y0 - 5);
       series.forEach((s, k) => {
-        ctx.strokeStyle = k === 0 ? grey : purple;
+        ctx.strokeStyle = k === 0 ? gray : purple;
         ctx.lineWidth = k === 0 ? 2 : 1.5;
         ctx.beginPath();
         let pen = false;

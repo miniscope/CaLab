@@ -80,6 +80,7 @@
 
 use std::fmt;
 
+use crate::nullplan::timescale::{min_shift, neural_time};
 use crate::nullplan::{circular_shift_plan, CircularSpec, PlanError};
 use crate::params::peth::{Direction, Overlap, Peth};
 use crate::params::{CabanaParams, Correction};
@@ -88,7 +89,7 @@ use crate::rng::{stream, StreamKind};
 use crate::shuffle::{
     run, Cancelled, Control, PlanSlice, Progress, RunOptions, ShiftStatistic, ShuffleRun,
 };
-use crate::stats::{benjamini_hochberg, bonferroni, Tail};
+use crate::stats::Tail;
 
 /// The analysis id that keys the PETH null plan. Every event set of a session
 /// shares the plan (the same shifts), so onsets and offsets of one epoch set
@@ -191,51 +192,92 @@ pub enum Edge {
     Offset,
 }
 
-/// Event times of epochs `[start, stop)` (s): their starts or stops. Epochs
-/// shorter than `min_epoch_s` give no event and are counted (second value).
+/// The event times found in epochs or label runs, and how many gave none.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FoundEvents {
+    /// Event times, s.
+    pub times_s: Vec<f64>,
+    /// Epochs or runs shorter than `min_epoch_s`.
+    pub n_short: u32,
+    /// Epochs or runs that start less than `min_gap_s` after the previous one
+    /// of the same behaviour ended (and are long enough).
+    pub n_close: u32,
+}
+
+/// Rounding allowance of the duration and gap comparisons, s (the CaBaNA
+/// framework's).
+const TIME_TOL_S: f64 = 1e-9;
+
+impl FoundEvents {
+    /// Keeps the edge `t` of an epoch lasting `dur` s that starts `gap` s after
+    /// the previous one ended (`None` for the first), or counts why not. The
+    /// two rules are the CaBaNA framework's (`event_onsets`): a bout counts
+    /// when it lasts at least `min_epoch_s` and starts at least `min_gap_s`
+    /// after the previous bout ended, kept or not.
+    fn offer(&mut self, t: f64, dur: f64, gap: Option<f64>, min_epoch_s: f64, min_gap_s: f64) {
+        if dur < min_epoch_s - TIME_TOL_S {
+            self.n_short += 1;
+        } else if min_gap_s > 0.0 && gap.is_some_and(|g| g < min_gap_s - TIME_TOL_S) {
+            self.n_close += 1;
+        } else {
+            self.times_s.push(t);
+        }
+    }
+}
+
+/// Event times of epochs `[start, stop)` (s), in any order: their starts or
+/// stops. An epoch gives no event when it is shorter than `min_epoch_s` or
+/// starts less than `min_gap_s` after an earlier epoch ended (overlapping
+/// epochs too); [`FoundEvents`] counts both. Events come in start order.
 pub fn epoch_events(
     starts_s: &[f64],
     stops_s: &[f64],
     edge: Edge,
     min_epoch_s: f64,
-) -> Result<(Vec<f64>, u32), PethError> {
+    min_gap_s: f64,
+) -> Result<FoundEvents, PethError> {
     if starts_s.len() != stops_s.len() {
         return Err(PethError::Input(
             "epochs need one stop per start".to_string(),
         ));
     }
-    let mut out = Vec::with_capacity(starts_s.len());
-    let mut n_short = 0u32;
     for (&a, &b) in starts_s.iter().zip(stops_s) {
         if !(a.is_finite() && b.is_finite() && b >= a) {
             return Err(PethError::Input(format!(
                 "the epoch [{a}, {b}) s does not end after it starts"
             )));
         }
-        if b - a < min_epoch_s {
-            n_short += 1;
-            continue;
-        }
-        out.push(match edge {
+    }
+    let mut order: Vec<usize> = (0..starts_s.len()).collect();
+    order.sort_by(|&i, &j| starts_s[i].total_cmp(&starts_s[j]));
+    let mut out = FoundEvents::default();
+    let mut last_end: Option<f64> = None;
+    for i in order {
+        let (a, b) = (starts_s[i], stops_s[i]);
+        let t = match edge {
             Edge::Onset => a,
             Edge::Offset => b,
-        });
+        };
+        out.offer(t, b - a, last_end.map(|e| a - e), min_epoch_s, min_gap_s);
+        last_end = Some(last_end.map_or(b, |e| e.max(b)));
     }
-    Ok((out, n_short))
+    Ok(out)
 }
 
 /// Event times (s) of the runs of a per-frame label (`1` = on): the time of
 /// a run's first frame (onset) or of the first frame after it (offset).
 /// A run that starts at the first frame has no observed onset and one that
-/// reaches the last frame has no observed offset: they give no event. Runs
-/// shorter than `min_epoch_s` (frames × median interval) give no event and
-/// are counted (second value).
+/// reaches the last frame has no observed offset: they give no event. A run
+/// also gives none when it is shorter than `min_epoch_s` or starts less than
+/// `min_gap_s` after the previous run ended (frames × median interval);
+/// [`FoundEvents`] counts both.
 pub fn label_events(
     on: &[u8],
     neural_t: &[f64],
     edge: Edge,
     min_epoch_s: f64,
-) -> Result<(Vec<f64>, u32), PethError> {
+    min_gap_s: f64,
+) -> Result<FoundEvents, PethError> {
     if on.len() != neural_t.len() {
         return Err(PethError::Input(
             "the label needs one value per neural frame".to_string(),
@@ -243,8 +285,8 @@ pub fn label_events(
     }
     let fs = frame_rate_hz(neural_t).map_err(|e| PethError::Input(e.to_string()))?;
     let n = on.len();
-    let mut out = Vec::new();
-    let mut n_short = 0u32;
+    let mut out = FoundEvents::default();
+    let mut last_end: Option<usize> = None;
     let mut t = 0;
     while t < n {
         if on[t] == 0 {
@@ -255,23 +297,18 @@ pub fn label_events(
         while t < n && on[t] != 0 {
             t += 1;
         }
-        let observed = match edge {
-            Edge::Onset => start > 0,
-            Edge::Offset => t < n,
+        let gap = last_end.map(|e| (start - e) as f64 / fs);
+        last_end = Some(t);
+        let (observed, at) = match edge {
+            Edge::Onset => (start > 0, start),
+            Edge::Offset => (t < n, t),
         };
-        if !observed {
-            continue;
+        if observed {
+            let dur = (t - start) as f64 / fs;
+            out.offer(neural_t[at], dur, gap, min_epoch_s, min_gap_s);
         }
-        if ((t - start) as f64) / fs < min_epoch_s {
-            n_short += 1;
-            continue;
-        }
-        out.push(match edge {
-            Edge::Onset => neural_t[start],
-            Edge::Offset => neural_t[t],
-        });
     }
-    Ok((out, n_short))
+    Ok(out)
 }
 
 /// The windows of the analysis in frame offsets from the event frame.
@@ -301,7 +338,7 @@ impl Geometry {
         let (pre, post) = (frames(p.pre_s), frames(p.post_s));
         if pre + post > 1e7 {
             return Err(PethError::Params(format!(
-                "peth: the event window of {} + {} s at {fs} Hz is too long",
+                "peth: the time-marker window of {} + {} s at {fs} Hz is too long",
                 p.pre_s, p.post_s
             )));
         }
@@ -310,7 +347,7 @@ impl Geometry {
         let n_post_bins = (post / bin_frames).floor();
         if n_pre_bins + n_post_bins < 1.0 {
             return Err(PethError::Params(format!(
-                "peth: no curve bin of {} s fits in the event window at {fs} Hz",
+                "peth: no curve bin of {} s fits in the time-marker window at {fs} Hz",
                 p.bin_s
             )));
         }
@@ -533,7 +570,7 @@ impl<'a> PethStatistic<'a> {
             i64::from(e) + lo < 0 || i64::from(e) + lo + geom.len() as i64 > n_frames as i64
         }) {
             return Err(PethError::Input(
-                "an event's window lies outside the session".to_string(),
+                "a time marker's window lies outside the session".to_string(),
             ));
         }
         let finite = activity
@@ -765,6 +802,10 @@ pub struct PethResult {
     pub enough_events: bool,
     /// Smallest shift of the null plan, frames.
     pub min_shift_frames: u32,
+    /// Smallest shift of the null plan, s, as the rule chose it.
+    pub min_shift_s: f64,
+    /// How the smallest shift was set.
+    pub min_shift_note: String,
     /// Shuffles run.
     pub n_shuffles: u32,
     /// Hash of the null plan (`nullplan::plan_hash`); 0 when none was run.
@@ -772,8 +813,9 @@ pub struct PethResult {
     /// Response per cell, activity units: the mean over events of
     /// (response-window mean − baseline-window mean).
     pub response: Vec<f64>,
-    /// The tested statistic per cell: the response over its standard error
-    /// across events ([`STAT_STUDENT`]).
+    /// The response over its standard error across events per cell
+    /// ([`STAT_STUDENT`]): the tested statistic unless `peth.statistic` is
+    /// `difference`, which tests `response`.
     pub response_t: Vec<f64>,
     /// Its p-value per cell (tail from the direction).
     pub response_p: Vec<f64>,
@@ -812,14 +854,22 @@ pub struct PethResult {
     pub latency_sign: Vec<i8>,
 }
 
-/// Per-bin null summaries and the latency of one cell.
-struct BandSummary {
-    mean: Vec<f64>,
-    lo: Vec<f64>,
-    hi: Vec<f64>,
-    q: f64,
-    latency_s: f64,
-    sign: i8,
+/// Per-bin null summaries and the latency of one cell ([`band`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct BandSummary {
+    /// Null mean of the curve per bin.
+    pub mean: Vec<f64>,
+    /// Pointwise band per bin: the α/2 and 1 − α/2 quantiles of the null curve.
+    pub lo: Vec<f64>,
+    /// See `lo`.
+    pub hi: Vec<f64>,
+    /// Simultaneous threshold on the studentised curve (`inf` with too few
+    /// surrogates).
+    pub q: f64,
+    /// Latency, s; `NaN` for none.
+    pub latency_s: f64,
+    /// Sign of the excursion that set the latency: 1 above, −1 below, 0 none.
+    pub sign: i8,
 }
 
 /// Mean and sample standard deviation of the finite values.
@@ -850,7 +900,7 @@ fn score(t: f64, direction: Direction) -> f64 {
 
 /// The bands and latency of one cell. `curve_t` holds the studentised curve
 /// per bin; `null_curve[b]` and `null_t[b]` the surrogate values of bin `b`.
-fn band(
+pub fn band(
     curve_t: &[f64],
     null_curve: &[&[f64]],
     null_t: &[&[f64]],
@@ -933,15 +983,6 @@ fn band(
     }
 }
 
-/// `p` corrected across its cells.
-fn correct(correction: Correction, p: &[f64]) -> Vec<f64> {
-    match correction {
-        Correction::None => p.to_vec(),
-        Correction::Bonferroni => bonferroni(p),
-        Correction::BenjaminiHochberg => benjamini_hochberg(p),
-    }
-}
-
 /// Runs the PETH analysis of one event set under `params` (`params.peth`,
 /// the null, the inference). `analysis` keys the null plan
 /// ([`PETH_ANALYSIS_ID`] for the app and Python). `on_batch` is called
@@ -971,7 +1012,35 @@ pub fn analyze(
             "inference.alpha: must lie in (0, 1)".to_string(),
         ));
     }
-    let min_shift_frames = (params.null.min_shift_s * fs).round().max(1.0) as u32;
+    if p.correction == Correction::MaxStat {
+        return Err(PethError::Params(
+            "peth.correction: the max-statistic corrects across behaviors, and a PETH run \
+             tests one"
+                .into(),
+        ));
+    }
+    // The autocorrelation rule reads the neural signal of every cell over the
+    // whole session; the events are onsets, with no behavior series. The
+    // CaBaNA framework's PETH has no shift test, so this follows its rule for
+    // the other analyses. The shift is then raised to the time-marker window.
+    let all = vec![true; n];
+    let mut shift = min_shift(
+        &params.null,
+        fs,
+        n as f64 / fs,
+        || neural_time(input.activity, input.n_cells, &all, fs),
+        || None,
+    );
+    shift.frames = shift.frames.max(1);
+    if shift.auto.is_some() && (shift.frames as usize) < geom.len() {
+        shift.frames = geom.len() as u32;
+        shift.s = geom.len() as f64 / fs;
+        shift.note = format!(
+            "{}; raised to the time-marker window, {:.3} s",
+            shift.note, shift.s
+        );
+    }
+    let min_shift_frames = shift.frames;
     if (min_shift_frames as usize) < geom.len() {
         return Err(PethError::Params(format!(
             "null.min_shift_s ({} s) must be at least the event window ({} frames, {:.3} s): \
@@ -1005,6 +1074,8 @@ pub fn analyze(
         baseline_gap_s: p.baseline_gap_s(),
         enough_events: enough,
         min_shift_frames,
+        min_shift_s: shift.s,
+        min_shift_note: shift.note,
         n_shuffles: params.null.n_shuffles,
         plan_hash: 0,
         response: nan(n_cells),
@@ -1040,6 +1111,10 @@ pub fn analyze(
     out.plan_hash = plan.hash();
     let stat = PethStatistic::new(input.activity, n_cells, sel.frames, geom)?;
     let tail = tail_of(p.direction);
+    let tested = match p.statistic {
+        crate::params::peth::PethStatistic::Studentized => STAT_STUDENT,
+        crate::params::peth::PethStatistic::Difference => STAT_RESPONSE,
+    };
     let n_sur = plan.shifts.len();
     let total = (n_cells as u64 * n_sur as u64).min(u64::from(u32::MAX)) as u32;
     let mut parts = Vec::with_capacity(n_cells);
@@ -1090,20 +1165,20 @@ pub fn analyze(
         out.response_null_mean[c] = m;
         out.response_null_sd[c] = s;
         out.response[c] = r.observed[STAT_RESPONSE];
+        out.response_t[c] = r.observed[STAT_STUDENT];
         // The tested statistic's counts, for the p-value of each cell.
         parts.push(ShuffleRun {
             cells: c..c + 1,
             surrogates: r.surrogates.clone(),
             n_stats: 1,
-            observed: vec![r.observed[STAT_STUDENT]],
-            counts: vec![r.counts[STAT_STUDENT]],
+            observed: vec![r.observed[tested]],
+            counts: vec![r.counts[tested]],
             null: None,
         });
     }
     let all = ShuffleRun::concat_cells(parts).map_err(|e| PethError::Input(e.to_string()))?;
-    out.response_t = all.observed_of(0);
     out.response_p = all.p_values(0, tail);
-    out.response_p_adj = correct(params.inference.correction, &out.response_p);
+    out.response_p_adj = p.correction.across_cells(&out.response_p);
     out.responsive = out.response_p_adj.iter().map(|&q| q < alpha).collect();
     Ok(out)
 }

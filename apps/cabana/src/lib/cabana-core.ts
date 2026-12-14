@@ -23,7 +23,12 @@ import {
   rngVersion,
 } from './cabana-wasm.ts';
 import { parseFields, type PlaceResults } from './place-results.ts';
-import type { AurocComparisonResult, AurocResults } from './auroc-results.ts';
+import type {
+  AurocComparisonResult,
+  AurocResults,
+  BoutShuffle,
+  SpeedMatch,
+} from './auroc-results.ts';
 import type { PethResults } from './peth-results.ts';
 import type {
   AurocRequest,
@@ -40,7 +45,7 @@ import type {
   PreprocessedArrays,
 } from '../workers/cabana-types.ts';
 
-/** Behaviour onto the neural frames (`preprocessBehavior`). */
+/** Behavior onto the neural frames (`preprocessBehavior`). */
 export function runPreprocess(
   neuralT: Float64Array,
   s: PositionSeries,
@@ -96,13 +101,15 @@ export function runPlace(q: PlaceRequest, onProgress?: (p: PlaceProgress) => voi
       coreVersion: cabanaVersion(),
       rngVersion: rngVersion(),
       sigmaCm: r.sigmaCm,
+      smoothNote: r.smoothNote,
       binCm: r.binCm,
       gridNx: r.gridNx,
       gridNy: r.gridNy,
       minShiftFrames: r.minShiftFrames,
+      minShiftS: r.minShiftS,
+      minShiftNote: r.minShiftNote,
       nShuffles: r.nShuffles,
       planHash: r.planHash.toString(),
-      negativeSamplesClipped: r.negativeSamplesClipped,
       cellsNonfinite: r.cellsNonfinite,
       information: Float64Array.from(r.information),
       informationP: Float64Array.from(r.informationP),
@@ -110,6 +117,9 @@ export function runPlace(q: PlaceRequest, onProgress?: (p: PlaceProgress) => voi
       stability: Float64Array.from(r.stability),
       stabilityP: Float64Array.from(r.stabilityP),
       stabilityPAdj: Float64Array.from(r.stabilityPAdj),
+      fieldRatio: Float64Array.from(r.fieldRatio),
+      fieldP: Float64Array.from(r.fieldP),
+      fieldPAdj: Float64Array.from(r.fieldPAdj),
       isPlace: Uint8Array.from(r.isPlace),
       nFields: Uint32Array.from(r.nFields),
       fields: parseFields(r.fields),
@@ -153,6 +163,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
           n_shuffles: number;
           speed_ks: number | null;
           speed_confound_warn: boolean;
+          speed_unmatched?: boolean;
         };
         comparisons.push({
           name: r.name(j),
@@ -164,6 +175,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
           planHash: r.planHash(j).toString(),
           speedKs: info.speed_ks,
           speedConfoundWarn: info.speed_confound_warn,
+          speedUnmatched: info.speed_unmatched ?? false,
           auroc: Float64Array.from(r.auroc(j)),
           p: Float64Array.from(r.p(j)),
           pAdj: Float64Array.from(r.pAdj(j)),
@@ -178,6 +190,10 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
         nSamples: r.nSamples,
         nMixedDropped: r.nMixedDropped,
         minShiftSamples: r.minShiftSamples,
+        minShiftS: r.minShiftS,
+        minShiftNote: r.minShiftNote,
+        speedMatch: JSON.parse(r.speedMatchJson) as SpeedMatch | null,
+        boutShuffle: JSON.parse(r.boutShuffleJson) as BoutShuffle | null,
         comparisons,
         stateNames: q.stateNames,
         nFrames: states.nFrames,
@@ -194,7 +210,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
 
 /** The PETH analysis of one event set (`peth`); the events come from times, epochs or a label's runs. */
 export function runPeth(q: PethRequest, onProgress?: (p: PlaceProgress) => void): PethResults {
-  const { times, nShort } = eventTimes(q.events, q.neuralT, q.params);
+  const { times, nShort, nClose } = eventTimes(q.events, q.neuralT, q.params);
   const r = peth(
     q.activity,
     q.nCells,
@@ -217,9 +233,12 @@ export function runPeth(q: PethRequest, onProgress?: (p: PlaceProgress) => void)
       nEdge: r.nEdge,
       nOverlap: r.nOverlap,
       nShort,
+      nClose,
       eventFrames: Uint32Array.from(r.eventFrames),
       enoughEvents: r.enoughEvents,
       minShiftFrames: r.minShiftFrames,
+      minShiftS: r.minShiftS,
+      minShiftNote: r.minShiftNote,
       nShuffles: pethShuffles(q.params),
       planHash: r.planHash.toString(),
       periodS: r.periodS,
@@ -247,22 +266,24 @@ export function runPeth(q: PethRequest, onProgress?: (p: PlaceProgress) => void)
 }
 
 /**
- * Event times (s, neural clock) of one event choice, and the epochs or label runs too short to
+ * Event times (s, neural clock) of one event choice, and the epochs or label runs too short or too close to the previous one to
  * give one: what {@link runPeth} passes to the analysis.
  */
 function eventTimes(
   e: PethRequest['events'],
   neuralT: Float64Array,
   paramsJson: string,
-): { times: Float64Array; nShort: number } {
-  if (e.kind === 'times') return { times: e.times, nShort: 0 };
-  const minEpochS = (JSON.parse(paramsJson) as { peth: { min_epoch_s: number } }).peth.min_epoch_s;
+): { times: Float64Array; nShort: number; nClose: number } {
+  if (e.kind === 'times') return { times: e.times, nShort: 0, nClose: 0 };
+  const { min_epoch_s: minEpochS, min_gap_s: minGapS } = (
+    JSON.parse(paramsJson) as { peth: { min_epoch_s: number; min_gap_s: number } }
+  ).peth;
   const found =
     e.kind === 'epochs'
-      ? pethEpochEvents(e.starts, e.stops, e.edge, minEpochS)
+      ? pethEpochEvents(e.starts, e.stops, e.edge, minEpochS, minGapS)
       : labelEvents(neuralT, e, paramsJson);
   try {
-    return { times: Float64Array.from(found.times), nShort: found.nShort };
+    return { times: Float64Array.from(found.times), nShort: found.nShort, nClose: found.nClose };
   } finally {
     found.free();
   }
@@ -271,12 +292,13 @@ function eventTimes(
 /** The events a PETH run would keep for each event choice of `q` (`pethEventPlan`). */
 export function runPethEvents(q: PethEventsRequest): PethEventCount[] {
   return q.events.map((e) => {
-    const { times, nShort } = eventTimes(e, q.neuralT, q.params);
+    const { times, nShort, nClose } = eventTimes(e, q.neuralT, q.params);
     const plan = pethEventPlan(times, q.neuralT, q.params);
     try {
       return {
         given: times.length,
         short: nShort,
+        close: nClose,
         outside: plan.nOutside,
         edge: plan.nEdge,
         overlap: plan.nOverlap,
@@ -301,10 +323,18 @@ function labelEvents(
   e: { sampleT: Float64Array; labels: Int32Array; edge: 0 | 1 },
   paramsJson: string,
 ) {
-  const minEpochS = (JSON.parse(paramsJson) as { peth: { min_epoch_s: number } }).peth.min_epoch_s;
+  const { min_epoch_s: minEpochS, min_gap_s: minGapS } = (
+    JSON.parse(paramsJson) as { peth: { min_epoch_s: number; min_gap_s: number } }
+  ).peth;
   const states = statesFromLabels(neuralT, 2, e.sampleT, e.labels, false, paramsJson);
   try {
-    return pethLabelEvents(states.member().subarray(0, neuralT.length), neuralT, e.edge, minEpochS);
+    return pethLabelEvents(
+      states.member().subarray(0, neuralT.length),
+      neuralT,
+      e.edge,
+      minEpochS,
+      minGapS,
+    );
   } finally {
     states.free();
   }

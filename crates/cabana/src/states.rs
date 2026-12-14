@@ -83,7 +83,7 @@ impl States {
         let n_frames = scored.len();
         if member.len() != n_states * n_frames {
             return Err(StatesError::Input(format!(
-                "{} membership values are not {n_states} states of {n_frames} frames",
+                "{} membership values are not {n_states} behaviors of {n_frames} frames",
                 member.len()
             )));
         }
@@ -122,7 +122,7 @@ impl States {
         for (i, b) in bouts.iter().enumerate() {
             if b.state >= n_states {
                 return Err(StatesError::Input(format!(
-                    "bout {i} is in state {} of {n_states}",
+                    "bout {i} is in behavior {} of {n_states}",
                     b.state
                 )));
             }
@@ -161,7 +161,7 @@ impl States {
             .find(|&&l| l != NO_LABEL && !(0..n_states as i64).contains(&i64::from(l)))
         {
             return Err(StatesError::Input(format!(
-                "label {bad} is not a state of {n_states}"
+                "label {bad} is not a behavior of {n_states}"
             )));
         }
         let t: Vec<f64> = match base {
@@ -217,7 +217,7 @@ pub fn groups(
     let check = |s: usize| {
         if s >= states.n_states {
             Err(StatesError::Input(format!(
-                "state {s} is not one of {}",
+                "behavior {s} is not one of {}",
                 states.n_states
             )))
         } else {
@@ -231,7 +231,7 @@ pub fn groups(
             check(b)?;
             if a == b {
                 return Err(StatesError::Input(format!(
-                    "state {a} cannot be compared with itself"
+                    "behavior {a} cannot be compared with itself"
                 )));
             }
         }

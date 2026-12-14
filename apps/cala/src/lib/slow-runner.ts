@@ -983,6 +983,7 @@ export class SlowRunner {
           ...(run.lookbackFactors ? { lookbackFactors: true } : {}),
           ...(run.factorSettle ? { factorSettle: true } : {}),
           ...(run.settleFraction !== undefined ? { settleFraction: run.settleFraction } : {}),
+          ...(run.settleSpread ? { settleSpread: true } : {}),
           ...(run.sessionStarts ? { sessionStarts: run.sessionStarts } : {}),
           ...(run.repeatable ? { repeatable: true } : {}),
         };

@@ -17,7 +17,7 @@ import { ChangesDrawer } from './ChangesDrawer.tsx';
 type Popup = 'qc' | 'prep' | 'timing' | 'changes' | null;
 
 /**
- * Data visualization: the session's footprints, neural activity, arena and behaviour on one
+ * Data visualization: the session's footprints, neural activity, arena and behavior on one
  * shared time window and cursor. The pills in each box title open its checks (amber or green)
  * and its preprocessing (purple); "Changes" lists every setting changed over the project's.
  */
@@ -78,11 +78,11 @@ export const DataViz: Component = () => {
           <ArenaBox window={win} />
         </div>
         <Box
-          title="Neural data and behaviour"
+          title="Neural data and behavior"
           class="cabana-viz__main"
           testid="neural-box"
           actions={<ReviewButton box="neural" />}
-          help="Heat map: every cell on one fixed range. Traces: the picked cells (click the heat map or a footprint). Below: position, speed, behavioural states and events on the same time axis."
+          help="Heat map: every cell on one fixed range. Traces: the picked cells (click the heat map or a footprint). Below: position, speed, epochs and time markers on the same time axis."
           pills={
             <Show when={prepared()?.series}>
               <Badge

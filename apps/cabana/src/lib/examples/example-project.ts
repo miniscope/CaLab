@@ -3,9 +3,9 @@
  * examples (`scenarios.ts`), CaBaNA's tests, the e2e and `scripts/example-project.ts`. Everything
  * is simulated from a fixed seed, so the same options give the same bytes.
  *
- * - Session A has a cala result, CaDecon activity made from it and an imported behaviour
+ * - Session A has a cala result, CaDecon activity made from it and an imported behavior
  *   artifact. Its tracking has planted problems (`PLANTED` by default, see `ExampleOptions`).
- * - Session B has a cala result only and behaviour files in its folder that are not imported yet.
+ * - Session B has a cala result only and behavior files in its folder that are not imported yet.
  *
  * Positions are 40 x 40 cm; session A's are in camera pixels (10 px per cm, a 40 px margin, image
  * rows downward), which the project's defaults turn into cm (`defaults.cabana`).
@@ -71,9 +71,9 @@ function blobFootprints(seed: number): {
   };
 }
 
-/** Session A (cala, CaDecon, imported behaviour). */
+/** Session A (cala, CaDecon, imported behavior). */
 export const SESSION_A = '2026_12_01/10_00_00';
-/** Session B (cala only, behaviour files not imported). */
+/** Session B (cala only, behavior files not imported). */
 export const SESSION_B = '2026_12_02/10_00_00';
 export const MINISCOPE = 'My_V4_Miniscope';
 export const BEHAV_CAM = 'BehavCam_0';
@@ -306,7 +306,7 @@ interface SessionCsv {
   tones: string;
 }
 
-/** What is planted in a session's behaviour files. */
+/** What is planted in a session's behavior files. */
 interface SessionPlan {
   /** Tracking faults, or null for clean tracking. */
   faults: TrackingFaults | null;
@@ -441,7 +441,7 @@ export function exampleProject(
   };
 }
 
-/** A grey arena picture (`MARGIN_PX` around a 40 cm square) as PNG bytes, for the arena view. */
+/** A gray arena picture (`MARGIN_PX` around a 40 cm square) as PNG bytes, for the arena view. */
 export function arenaFramePng(): Uint8Array {
   const size = 2 * MARGIN_PX + PX_PER_CM * ARENA_CM;
   const raw = new Uint8Array(size * (size + 1));
@@ -508,7 +508,7 @@ export interface ExampleOptions {
   /** Session A's tracking faults (default {@link PLANTED}; null: clean tracking). */
   tracking?: TrackingFaults | null;
   /**
-   * Session A's behaviour camera on its own clock (default: the neural clock's DAQ stamps it). The
+   * Session A's behavior camera on its own clock (default: the neural clock's DAQ stamps it). The
    * project's CaBaNA defaults then hold the clock as `preprocess.clock`, as a lab would enter it.
    */
   cameraClock?: CameraClock | null;
@@ -641,7 +641,7 @@ export async function exampleAnimalFiles(
     new Uint8Array(sink.toArrayBuffer()),
   );
 
-  // Session A's behaviour, imported from its files by the same importer the app uses.
+  // Session A's behavior, imported from its files by the same importer the app uses.
   let project = exampleProject(nFrames, clock);
   const inputs = await Promise.all(
     [
