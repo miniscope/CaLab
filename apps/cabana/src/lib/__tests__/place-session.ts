@@ -62,7 +62,7 @@ export async function run(
   );
 }
 
-/** A client that answers in this thread (no worker), for tests that prepare behaviour. */
+/** A client that answers in this thread (no worker), for tests that prepare behavior. */
 export const inProcessClient = (): Pick<CabanaClient, 'preprocess' | 'qc' | 'toNeural'> => ({
   preprocess: async (neuralT, series, params) =>
     handle({ type: 'preprocess', id: 0, neuralT, series, params: JSON.stringify(params) }),
@@ -72,7 +72,7 @@ export const inProcessClient = (): Pick<CabanaClient, 'preprocess' | 'qc' | 'toN
     handle({ type: 'toNeural', id: 0, cameraT, params: JSON.stringify(params) }),
 });
 
-/** Session A's behaviour prepared on its neural frames, through {@link inProcessClient}. */
+/** Session A's behavior prepared on its neural frames, through {@link inProcessClient}. */
 export async function preparedSession(i: Awaited<ReturnType<typeof sessionInputs>>) {
   const behavior = await readBehavior((await exampleOpened()).folder, i.r);
   return prepareBehavior(

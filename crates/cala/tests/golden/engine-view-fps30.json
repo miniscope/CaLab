@@ -94,7 +94,6 @@
     "target": 0.15
   },
   "lookback": {
-    "enabled": true,
     "rate": 1.0,
     "max_frames": 4500
   },

@@ -104,7 +104,6 @@ describe('the params layer of a Discover start', () => {
         finalSettleLevel: 'thorough',
       }),
     ).toEqual({
-      lookback: { enabled: true },
       discover: { visit: { mode: 'fixed' } },
       flat_field: { enabled: true },
       settle: { final: { level: 'thorough' } },
@@ -143,7 +142,7 @@ describe('the params layer of a Discover start', () => {
       visitMode: 'auto',
       flatField: false,
     });
-    expect(l.lookback).toEqual({ enabled: false });
+    expect(l.lookback).toEqual({ rate: 0 });
     expect(l.discover).toEqual({
       visit: { mode: 'auto' },
       cluster: { update: 'off' },
@@ -164,7 +163,7 @@ describe('the params layer of a Discover start', () => {
 
   it('the settings win over the base layer; the rest of it is kept', () => {
     const base: ParamsLayer = {
-      lookback: { enabled: false, rate: 3 },
+      lookback: { rate: 3 },
       scales: { cell_diameter_px: 16 },
     };
     const l = runParamsLayer({
@@ -174,7 +173,7 @@ describe('the params layer of a Discover start', () => {
       flatField: true,
       base,
     });
-    expect(l.lookback).toEqual({ enabled: true, rate: 3 });
+    expect(l.lookback).toEqual({ rate: 3 });
     expect(l.scales).toEqual({ cell_diameter_px: 16 });
   });
 });
@@ -202,23 +201,12 @@ describe("the app's params resolved", () => {
       expect(e.slow_loop.joint_update).toBe(update);
       expect(e.slow_loop.joint_sign_rule).toBe('all');
       expect(e.slow_loop.merge_guard_min_sep).toBe(guard);
-      expect(e.lookback.enabled).toBe(lookback);
+      expect(e.lookback.rate).toBe(lookback ? 1 : 0);
     },
   );
 
-  it('lookback.enabled off runs as rate 0: the slow loop of the level Off, with look-back for its settle', () => {
+  it('lookback.rate 0 is the level Off: the slow loop with look-back for its settle', () => {
     const ctx = { fps: 20, width: 32, height: 32 };
-    const disabled = resolveRunParams(
-      runParamsLayer({
-        lookback: true,
-        lookbackEnabled: false,
-        lookbackRate: 2,
-        factorSettle: false,
-        visitMode: 'fixed',
-        flatField: true,
-      }),
-      ctx,
-    );
     const off = resolveRunParams(
       runParamsLayer({
         lookback: true,
@@ -229,10 +217,7 @@ describe("the app's params resolved", () => {
       }),
       ctx,
     );
-    // The cluster replay and the merge guard are those of every level, Off included.
-    expect(runParams(disabled).engine.slow_loop).toEqual(runParams(off).engine.slow_loop);
-    expect(runParams(disabled).params.discover).toEqual(runParams(off).params.discover);
-    expect(runParams(disabled).engine.lookback.enabled).toBe(false);
+    expect(runParams(off).engine.lookback.rate).toBe(0);
     // The engine's slow loop has look-back (its held-out record): a frame without its stream index
     // is refused, and at rate 0 Discover asks for no look-back frame.
     const n = ctx.width * ctx.height;
@@ -241,7 +226,7 @@ describe("the app's params resolved", () => {
       ctx.height,
       new Uint8Array(n).fill(1),
       new Float32Array(n).fill(1),
-      paramsHandle(disabled),
+      paramsHandle(off),
     );
     expect(() =>
       loop.observe(new Float32Array(n), 0, new Float32Array(0), undefined, undefined),
@@ -494,7 +479,7 @@ describe('every field a config file sets reaches the run or is reported as repla
       const req = store!.runRequest()!;
       if (req.overridden[f.pointer]) {
         // Replaced: named in the sheet when the file loads, and in the record; not a source.
-        const lookbackOff = run.params.lookback.enabled === false;
+        const lookbackOff = run.params.lookback.rate === 0;
         expect(
           f.pointer in SET_AT_START ||
             Object.keys(NOT_APPLIED).some(

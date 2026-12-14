@@ -284,7 +284,7 @@
         "clock": {
           "$ref": "#/$defs/ClockParams",
           "title": "Clock",
-          "description": "How the behaviour camera's clock maps to the neural clock.",
+          "description": "How the behavior camera's clock maps to the neural clock.",
           "default": {
             "offset_s": 0.0,
             "scale": 1.0
@@ -335,8 +335,8 @@
           }
         }
       },
-      "title": "Behaviour preprocessing",
-      "description": "All behaviour preprocessing parameters."
+      "title": "Behavior preprocessing",
+      "description": "All behavior preprocessing parameters."
     },
     "ClockParams": {
       "type": "object",
@@ -362,7 +362,7 @@
           "x-level": "advanced"
         }
       },
-      "description": "How the behaviour camera's clock maps to the neural clock."
+      "description": "How the behavior camera's clock maps to the neural clock."
     },
     "Tracking": {
       "type": "object",
@@ -612,8 +612,8 @@
         "event_merge_s": {
           "type": "number",
           "format": "double",
-          "title": "Event merge window",
-          "description": "Jumps or outliers closer together than this are one event (a jump out and the jump back).",
+          "title": "Problem merge window",
+          "description": "Jumps or outliers closer together than this are one problem (a jump out and the jump back).",
           "minimum": 0.0,
           "default": 0.5,
           "x-unit": "s",
@@ -814,8 +814,8 @@
       "properties": {
         "each_vs_rest": {
           "type": "boolean",
-          "title": "Each state vs the rest",
-          "description": "Compare every state with the rest of the scored time.",
+          "title": "Each behavior vs the rest",
+          "description": "Compare every behavior with the rest of the scored time.",
           "default": true,
           "x-unit": "none",
           "x-level": "main",
@@ -831,8 +831,8 @@
             "minItems": 2,
             "maxItems": 2
           },
-          "title": "State pairs",
-          "description": "Pairs of states compared with each other, by name: the first state's time against the second's, so higher activity in the first gives an auROC above 0.5.",
+          "title": "Behavior pairs",
+          "description": "Pairs of behaviors compared with each other, by name: the first behavior's time against the second's, so higher neural signal in the first gives an auROC above 0.5.",
           "default": [],
           "x-unit": "none",
           "x-level": "main",
@@ -840,8 +840,8 @@
         },
         "overlap": {
           "$ref": "#/$defs/OverlapPolicy",
-          "title": "Overlapping states",
-          "description": "What happens to time in more than one state.",
+          "title": "Overlapping behaviors",
+          "description": "What happens to time in more than one behavior.",
           "default": "allow",
           "x-unit": "none",
           "x-level": "advanced",
@@ -870,7 +870,7 @@
         "speed_strata": {
           "type": "boolean",
           "title": "Speed-stratified auROC",
-          "description": "Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look state-selective because the states differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.",
+          "description": "Speed-stratified auROC, the control for a speed confound: only samples in the same speed band are compared, so a cell that follows speed does not look behavior-selective because the behaviors differ in speed. It compares fewer pairs and so costs power. Calcium traces lag speed: to be calibrated under a confound they also need a time bin of 2 to 4 s (longer for a stronger confound). Off, every pair is compared.",
           "default": false,
           "x-unit": "none",
           "x-level": "main",
@@ -967,7 +967,7 @@
           "type": "number",
           "format": "double",
           "title": "Time bin",
-          "description": "Activity is summed over bins of this length before the auROC, and states are read per bin; 0 keeps the frames.",
+          "description": "Neural signal is summed over bins of this length before the auROC, and behaviors are read per bin; 0 keeps the frames.",
           "minimum": 0.0,
           "default": 0.0,
           "x-unit": "s",
@@ -976,8 +976,8 @@
         },
         "mixed_bins": {
           "$ref": "#/$defs/MixedBinsPolicy",
-          "title": "Bins partly in a state",
-          "description": "What a time bin partly in a state becomes.",
+          "title": "Bins partly in a behavior",
+          "description": "What a time bin partly in a behavior becomes.",
           "default": "drop_mixed",
           "x-unit": "none",
           "x-level": "advanced",
@@ -987,7 +987,7 @@
           "type": "number",
           "format": "double",
           "title": "Longest label gap",
-          "description": "A per-frame behaviour label holds until the next one, but at most this long; later frames are unscored.",
+          "description": "A per-frame behavior label holds until the next one, but at most this long; later frames are unscored.",
           "minimum": 0.0,
           "default": 0.5,
           "x-unit": "s",
@@ -1004,30 +1004,30 @@
           "x-changes-test": true
         }
       },
-      "description": "The auROC analysis: how well each cell's activity separates a behaviour state from the rest, or from another state."
+      "description": "The auROC analysis: how well each cell's neural signal separates one behavior from the rest, or from another behavior."
     },
     "OverlapPolicy": {
       "oneOf": [
         {
           "type": "string",
           "const": "allow",
-          "title": "Keep in each state",
-          "description": "Each state keeps all its time; a pair of states leaves out the time in both."
+          "title": "Keep in each behavior",
+          "description": "Each behavior keeps all its time; a pair of behaviors leaves out the time in both."
         },
         {
           "type": "string",
           "const": "exclude",
           "title": "Leave out",
-          "description": "Time in more than one state is left out of every comparison."
+          "description": "Time in more than one behavior is left out of every comparison."
         },
         {
           "type": "string",
           "const": "error",
           "title": "Refuse",
-          "description": "Overlapping states are an error."
+          "description": "Overlapping behaviors are an error."
         }
       ],
-      "description": "What happens to time in more than one state."
+      "description": "What happens to time in more than one behavior."
     },
     "AurocTail": {
       "oneOf": [
@@ -1035,19 +1035,19 @@
           "type": "string",
           "const": "two_sided",
           "title": "Either",
-          "description": "Higher or lower activity in the state."
+          "description": "Higher or lower neural signal in the behavior."
         },
         {
           "type": "string",
           "const": "higher",
-          "title": "Higher in the state",
-          "description": "Higher activity in the state (the first of a pair)."
+          "title": "Higher in the behavior",
+          "description": "Higher neural signal in the behavior (the first of a pair)."
         },
         {
           "type": "string",
           "const": "lower",
-          "title": "Lower in the state",
-          "description": "Lower activity in the state (the first of a pair)."
+          "title": "Lower in the behavior",
+          "description": "Lower neural signal in the behavior (the first of a pair)."
         }
       ]
     },
@@ -1091,16 +1091,16 @@
           "type": "string",
           "const": "drop_mixed",
           "title": "Leave out",
-          "description": "Left out: only bins wholly in or out of every state are compared."
+          "description": "Left out: only bins wholly in or out of every behavior are compared."
         },
         {
           "type": "string",
           "const": "majority",
           "title": "Majority",
-          "description": "In the state when at least half of the bin is."
+          "description": "In the behavior when at least half of the bin is."
         }
       ],
-      "description": "What a time bin partly in a state becomes."
+      "description": "What a time bin partly in a behavior becomes."
     },
     "Peth": {
       "type": "object",

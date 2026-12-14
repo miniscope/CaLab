@@ -22,7 +22,7 @@
  *   Discover), and stops once Discover has settled (the final library); it samples the look-back
  *   counters (`__cala.lookback()`) and fails unless frames were re-read and the
  *   settle pass fed its whole plan (or was stopped). `--toggle`: first load a config file with
- *   `lookback.enabled` false (the Look-back level Off), so picking Standard turns it on. `--extract`
+ *   `lookback.rate` 0 (the Look-back level Off), so picking Standard turns it on. `--extract`
  *   (with `--single`, at any Look-back level): once Discover has settled, press Extract once and wait
  *   for it. Every `--single` run writes the QC it ends with as `<tag>-cellqc.json` (`saveQc`), on
  *   Extract's basis after `--extract`.
@@ -742,7 +742,7 @@ if (single && (settleEngine || paramsOpt || (lookback && toggle))) {
   // a config file sets them, as Load config does.
   const params = paramsOpt ? JSON.parse(paramsOpt) : {};
   if (settleEngine) params.settle = { ...params.settle, on_factors: { engine: settleEngine } };
-  if (lookback && toggle) params.lookback = { ...params.lookback, enabled: false };
+  if (lookback && toggle) params.lookback = { ...params.lookback, rate: 0 };
   const cfg = join(out, `${tag}-config.json`);
   writeFileSync(cfg, JSON.stringify({ params }));
   const sheet = page.getByTestId('setup-settings');

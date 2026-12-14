@@ -298,10 +298,7 @@ pub use window::WindowStep;
 /// Measurement hook: called with every library a [`SlowLoop`] publishes
 /// ([`SlowLoop::publish_tap`]).
 pub type PublishTap = Box<dyn FnMut(&Library) + Send>;
-pub use visitrate::{
-    VisitRateStats, VisitSchedule, VISIT_BANK_FRAMES, VISIT_HOLD_FLOOR_RATIO,
-    VISIT_REFERENCE_FIELD_PX,
-};
+pub use visitrate::{VisitRateStats, VisitSchedule, VISIT_BANK_FRAMES, VISIT_REFERENCE_FIELD_PX};
 
 #[cfg(feature = "jsbindings")]
 mod js;

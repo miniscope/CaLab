@@ -97,6 +97,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
     framesMoving: i.pre.info.n_moving,
     fsHz: a.fs,
     links: base.links,
+    files: [],
   };
   const out = new Map<string, Uint8Array>();
   const enc = (t: string) => new TextEncoder().encode(t);
@@ -165,7 +166,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         frames_per_bin: auroc.framesPerBin,
         n_samples: auroc.nSamples,
         n_mixed_dropped: auroc.nMixedDropped,
-        activity_source: activitySourceOf(a.kind),
+        activity_source: activitySourceOf(a),
         cells: inputs.cells,
         frames: inputs.frames,
         states,
@@ -213,7 +214,7 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         min_shift_frames: peth.minShiftFrames,
         min_shift_s: peth.minShiftS,
         min_shift_note: peth.minShiftNote,
-        activity_source: activitySourceOf(a.kind),
+        activity_source: activitySourceOf(a),
         cells: inputs.cells,
         frames: inputs.frames,
         events,
