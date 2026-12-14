@@ -89,7 +89,11 @@ import { sessionBoundaries, sessionOfFrame } from './lib/frame-source.ts';
 import { supportsDirectoryPicker } from './lib/directory-picker.ts';
 import { ProjectView } from './components/ProjectView.tsx';
 import { createProjectStore, type ProjectOpen } from './lib/project-store.ts';
-import { createIdbDraftStore, createOpfsRunCopyStore } from './lib/browser-store.ts';
+import {
+  createIdbDraftStore,
+  createIdbExportStore,
+  createOpfsRunCopyStore,
+} from './lib/browser-store.ts';
 import { SavedRuns } from './components/SavedRuns.tsx';
 import type { RunFile, StreamResult } from '@calab/project';
 import {
@@ -1189,6 +1193,7 @@ const App: Component = () => {
     recent: recentStore,
     drafts: createIdbDraftStore(),
     runCopies: createOpfsRunCopyStore(),
+    exports: createIdbExportStore(),
     setBase: (layers) => pipeline.params.setBase(layers),
     version,
   });

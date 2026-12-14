@@ -12,7 +12,7 @@
 //! text; every block is `#[serde(default)]`, so a partial object deserialises
 //! to the defaults plus what it sets.
 //!
-//! Blocks: the null test, inference, the behaviour preprocessing
+//! Blocks: the null test, inference, the behavior preprocessing
 //! ([`preprocess`]), the position checks ([`qc`]) and one block per analysis
 //! (`place`, [`auroc`], [`peth`]).
 
@@ -44,9 +44,9 @@ pub struct CabanaParams {
     /// How p-values are read.
     #[schemars(title = "Inference")]
     pub inference: Inference,
-    /// How behaviour becomes position, speed, bins and masks on the neural
+    /// How behavior becomes position, speed, bins and masks on the neural
     /// clock.
-    #[schemars(title = "Behaviour preprocessing")]
+    #[schemars(title = "Behavior preprocessing")]
     pub preprocess: preprocess::Preprocess,
     /// What counts as a problem in the tracked position (lost samples, gaps,
     /// jumps, speed outliers, dropped camera frames).
@@ -55,7 +55,7 @@ pub struct CabanaParams {
     /// The place-cell analysis.
     #[schemars(title = "Place cells")]
     pub place: Place,
-    /// The auROC analysis of behaviour states.
+    /// The auROC analysis of behaviors.
     #[schemars(title = "auROC")]
     pub auroc: auroc::Auroc,
     /// The peri-event time histogram (PETH) analysis.
@@ -64,7 +64,7 @@ pub struct CabanaParams {
 }
 
 impl CabanaParams {
-    /// The first value of the behaviour preprocessing or the position checks
+    /// The first value of the behavior preprocessing or the position checks
     /// that is out of range, as `"<path>: <reason>"`.
     pub fn check_behavior(&self) -> Result<(), String> {
         self.preprocess.check()?;
@@ -93,7 +93,7 @@ pub struct Null {
         extend("x-unit" = "count", "x-level" = "main")
     )]
     pub n_shuffles: u32,
-    /// The smallest circular shift of the activity against the behaviour.
+    /// The smallest circular shift of the neural signal against the behavior.
     /// It must exceed the slowest autocorrelation worth preserving.
     #[schemars(
         title = "Smallest shift",
@@ -251,9 +251,9 @@ pub struct Place {
 impl Default for Place {
     fn default() -> Self {
         Self {
-            min_occupancy_s: 0.2,
+            min_occupancy_s: 0.05,
             smooth_sigma_cm: 3.0,
-            stability_split: StabilitySplit::Interleaved,
+            stability_split: StabilitySplit::FirstSecondHalf,
             stability_block_s: 30.0,
             rule: PlaceRule::InformationAndStability,
             field_threshold: 0.5,
@@ -270,7 +270,8 @@ pub enum StabilitySplit {
     /// halves sample the whole session.
     #[schemars(title = "Interleaved blocks")]
     Interleaved,
-    /// The first half of the session against the second.
+    /// The first half of the frames that count (moving, inside the arena)
+    /// against the second, so a map that drifts or remaps is unstable.
     #[schemars(title = "First vs second half")]
     FirstSecondHalf,
 }

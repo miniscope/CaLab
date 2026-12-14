@@ -12,12 +12,32 @@ fn times(n: usize, fs: f64) -> Vec<f64> {
     (0..n).map(|t| t as f64 / fs).collect()
 }
 
-/// 10 Hz; 5 s before and after; 1-frame bins; baseline [-2, 0) s, response
-/// [0, 2) s; 199 shuffles.
+/// The windows and event rules these tests were written for, kept fixed so
+/// a change of the defaults does not change what they check: 5 s before and
+/// after, baseline [-2, 0) s, response [0, 2) s, at least 5 events, no
+/// shortest epoch.
+fn peth() -> Peth {
+    Peth {
+        pre_s: 5.0,
+        post_s: 5.0,
+        baseline_start_s: -2.0,
+        baseline_end_s: 0.0,
+        response_start_s: 0.0,
+        response_end_s: 2.0,
+        min_events: 5,
+        min_epoch_s: 0.0,
+        ..Peth::default()
+    }
+}
+
+/// 10 Hz; the windows of [`peth`]; 1-frame bins; 199 shuffles.
 fn params() -> CabanaParams {
     let mut p = CabanaParams::default();
     p.null.n_shuffles = 199;
-    p.peth.bin_s = 0.1;
+    p.peth = Peth {
+        bin_s: 0.1,
+        ..peth()
+    };
     p
 }
 
@@ -308,7 +328,7 @@ fn events_go_to_the_nearest_frame_and_outside_ones_are_counted() {
 fn edge_and_overlap_rules_drop_and_count() {
     let p = Peth {
         bin_s: 0.1,
-        ..Peth::default()
+        ..peth()
     };
     let g = Geometry::new(&p, 10.0).unwrap();
     assert_eq!((g.start(), g.len()), (-50, 100));
@@ -327,7 +347,7 @@ fn edge_and_overlap_rules_drop_and_count() {
 #[test]
 fn bins_fit_inside_the_event_window_from_the_event_frame() {
     // 15 Hz, 0.1 s bins -> 2 frames; 5 s -> 75 frames -> 37 whole bins each side.
-    let g = Geometry::new(&Peth::default(), 15.0).unwrap();
+    let g = Geometry::new(&peth(), 15.0).unwrap();
     assert_eq!((g.pre_frames, g.post_frames, g.bin_frames), (75, 75, 2));
     assert_eq!((g.n_pre_bins, g.n_post_bins), (37, 37));
     assert_eq!((g.start(), g.len()), (-75, 150));
@@ -340,7 +360,7 @@ fn bins_fit_inside_the_event_window_from_the_event_frame() {
     let wide = Geometry::new(
         &Peth {
             bin_s: 0.7,
-            ..Peth::default()
+            ..peth()
         },
         15.0,
     )
@@ -417,7 +437,7 @@ fn a_jittered_or_short_train_has_no_period() {
 
 #[test]
 fn the_baseline_gap_is_the_time_between_the_windows() {
-    let mut p = Peth::default();
+    let mut p = peth();
     assert_eq!(p.baseline_gap_s(), 0.0);
     p.baseline_start_s = -4.0;
     p.baseline_end_s = -1.0;
@@ -514,7 +534,7 @@ proptest! {
             response_start_s: 0.0,
             response_end_s: 1.0,
             bin_s: f64::from(bin) / 10.0,
-            ..Peth::default()
+            ..peth()
         };
         let g = Geometry::new(&p, 10.0).unwrap();
         let mut frames: Vec<u32> = ev.iter().map(|&e| (e % n) as u32).collect();
@@ -543,7 +563,7 @@ proptest! {
     ) {
         let n = raw.len();
         let p = Peth { pre_s: 1.0, post_s: 1.0, baseline_start_s: -1.0, baseline_end_s: 0.0,
-            response_start_s: 0.0, response_end_s: 1.0, bin_s: 0.1, ..Peth::default() };
+            response_start_s: 0.0, response_end_s: 1.0, bin_s: 0.1, ..peth() };
         let g = Geometry::new(&p, 10.0).unwrap();
         let events = select_events(&[30, 80, 150], n, &g, Overlap::Drop).frames;
         // Small integers: every sum is exact; only the divisions into means
@@ -571,7 +591,7 @@ proptest! {
         n in 100usize..2000,
     ) {
         frames.sort_unstable();
-        let g = Geometry::new(&Peth { bin_s: 0.1, ..Peth::default() }, 10.0).unwrap();
+        let g = Geometry::new(&Peth { bin_s: 0.1, ..peth() }, 10.0).unwrap();
         let s = select_events(&frames, n, &g, Overlap::Drop);
         prop_assert_eq!(s.frames.len() as u32 + s.n_edge + s.n_overlap, frames.len() as u32);
         for w in s.frames.windows(2) {

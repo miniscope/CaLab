@@ -3,7 +3,7 @@
  * force, the links to the results the run was made from, the analysis' record and the results
  * artifact it wrote. Pure: nothing here touches a file.
  */
-import type { RunFile, RunLink } from '@calab/project';
+import type { RunFile, RunInput, RunLink } from '@calab/project';
 import type { ResolvedSession } from './resolve-inputs.ts';
 import type { ActivityKind, NeuralSignal } from './session-data.ts';
 import { CABANA_APP, CABANA_PARAMS_SCHEMA_NAME } from './app-ids.ts';
@@ -28,6 +28,8 @@ export interface RunFileInput {
   /** The artifact kind the run wrote and its path below the run folder. */
   artifact: string;
   path: string;
+  /** The files the run read directly (a CaBaNA folder's), with their hashes; none for a cala project. */
+  files?: RunInput[];
 }
 
 /** The run file of run `id`, finished at `now`. */
@@ -49,7 +51,7 @@ export function cabanaRunFile(id: string, input: RunFileInput, now: Date): RunFi
       created: input.started,
       updated: t,
     },
-    inputs: [],
+    inputs: input.files ?? [],
     links: input.links,
     config: {
       schema: CABANA_PARAMS_SCHEMA_NAME,
@@ -84,7 +86,7 @@ export function sessionArtifactPath(session: string, file: string): string {
   return `${session === '.' ? '_root' : session.replace(/\//g, '__')}/${file}`;
 }
 
-/** The links a run records: the results the session's activity, traces and behaviour came from. */
+/** The links a run records: the results the session's activity, traces and behavior came from. */
 export function inputLinks(s: ResolvedSession): RunLink[] {
   const out: RunLink[] = [];
   const a = s.activity.result;
@@ -104,13 +106,15 @@ export function inputLinks(s: ResolvedSession): RunLink[] {
   return out;
 }
 
-/** The activity source a record names: `cadecon`, `cala:traces` or `attached:<signal>`. */
+/** The activity source a record names: `cadecon`, `cala:traces`, `cabana:<signal>` or `attached:<signal>`. */
 export function activitySourceOf(a: { kind: ActivityKind; signal: NeuralSignal }): string {
-  return a.kind === 'CaDecon activity'
+  return a.kind === 'CaDecon deconvolved events'
     ? 'cadecon'
     : a.kind === 'cala traces'
       ? 'cala:traces'
-      : `attached:${a.signal}`;
+      : a.kind === 'CaBaNA file'
+        ? `cabana:${a.signal}`
+        : `attached:${a.signal}`;
 }
 
 /** The neural signal a record's activity source names, for the results pages. */
@@ -118,6 +122,9 @@ export function signalText(source: unknown): string {
   const known: Record<string, string> = {
     cadecon: 'Deconvolved events (CaDecon)',
     'cala:traces': 'Fluorescence traces (cala)',
+    cabana: 'CaBaNA file',
+    'cabana:events': 'Deconvolved events (CaBaNA file)',
+    'cabana:traces': 'Fluorescence traces (CaBaNA file)',
     'attached:events': 'Deconvolved events (attached file)',
     'attached:traces': 'Fluorescence traces (attached file)',
   };

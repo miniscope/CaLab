@@ -1,11 +1,14 @@
 /**
  * The open animal project, the session on screen and what was read for it: the resolved inputs of
- * every session, the session's activity and behaviour, and the behaviour prepared on its neural
+ * every session, the session's activity and behavior, and the behavior prepared on its neural
  * frames. Nothing here writes to the project (`behavior-import.ts` and `project-write.ts` do).
  *
  * A project is opened from a folder handle, from the files of a file-input pick (read-only), or as
  * a built-in example generated into a folder in memory: writes then go to memory and are lost with
  * the page unless the copy is saved (`project-write.saveExampleCopy`).
+ *
+ * A folder of CaBaNA sessions (`cabana-folder.ts`) opens before a cala project is looked for: its
+ * sessions read the CaBaNA files, and each session's config is the settings layer of a loaded file.
  */
 import { batch, createEffect, createMemo, createRoot, createSignal, on } from 'solid-js';
 import { errMsg } from '@calab/core';
@@ -22,7 +25,7 @@ import { notifyIfWaiting } from './tutorial-actions.ts';
 import { goTo } from './nav-store.ts';
 import { ACTION_OPEN_SESSION } from '../tutorials/place-cells.ts';
 import { cabanaClient } from './cabana-client.ts';
-import { params, useProjectDefaults } from './settings-store.ts';
+import { params, useFolderConfig, useProjectDefaults } from './settings-store.ts';
 import { resolveSessions, type LooseActivity, type ResolvedSession } from './resolve-inputs.ts';
 import {
   describeLoose,
@@ -31,6 +34,14 @@ import {
   type NeuralSignal,
   type SessionActivity,
 } from './session-data.ts';
+import type { CabanaSession } from './cabana-folder.ts';
+import { cabanaProject, findFolderSessions } from './cabana-project.ts';
+import {
+  readCabanaActivity,
+  readCabanaBehavior,
+  readCabanaConfigs,
+  type SourceFile,
+} from './cabana-folder-data.ts';
 import { prepareBehavior, type PreparedBehavior } from './prepare-behavior.ts';
 import { exampleScenario, type ExampleId, type ExampleScenario } from './examples/scenarios.ts';
 import { generateExample } from './examples/generate.ts';
@@ -46,12 +57,21 @@ const [loose, setLoose] = createSignal<
     LooseActivity & { file: File; fs: number | null; signal: NeuralSignal | null }
   >
 >(new Map());
-/** Behaviour imported in this page and not yet saved into the project (session id → artifact). */
+/** Behavior imported in this page and not yet saved into the project (session id → artifact). */
 const [unsaved, setUnsaved] = createSignal<ReadonlyMap<string, Behavior>>(new Map());
 /** The built-in example that is open (its folder is in memory), or null for a real folder. */
 const [example, setExample] = createSignal<ExampleScenario | null>(null);
+/** The sessions of an open CaBaNA folder by id; empty for a cala project. */
+const [folderSessions, setFolderSessions] = createSignal<ReadonlyMap<string, CabanaSession>>(
+  new Map(),
+);
+/** The CaBaNA files each session was read from (session id → files), for the run record. */
+const [sourceFiles, setSourceFiles] = createSignal<ReadonlyMap<string, SourceFile[]>>(new Map());
 
-export { opened, openError, busy, selected, unsaved, example };
+export { opened, openError, busy, selected, unsaved, example, folderSessions, sourceFiles };
+
+/** Whether the open project is a folder of CaBaNA sessions. */
+export const isCabanaFolder = (): boolean => folderSessions().size > 0;
 
 /** The resolved inputs of every session of the open project. */
 export const sessions = createMemo<ResolvedSession[]>(() => {
@@ -60,6 +80,7 @@ export const sessions = createMemo<ResolvedSession[]>(() => {
   return resolveSessions(p.project, p.index, {
     streamChoice: streamChoice(),
     loose: loose(),
+    cabana: folderSessions(),
   });
 });
 
@@ -119,8 +140,13 @@ async function openFolder(
   setOpenError(null);
   setBusy('Reading the project...');
   try {
-    const p = await openProject(folder, new Date());
+    const now = new Date();
+    const found = scenario ? [] : await findFolderSessions(folder);
+    const p =
+      found.length > 0 ? await cabanaProject(folder, found, now) : await openProject(folder, now);
     batch(() => {
+      setFolderSessions(new Map(found.map((s) => [s.id, s])));
+      setSourceFiles(new Map());
       setOpened(p);
       setExample(scenario);
       setSelected(null);
@@ -133,6 +159,7 @@ async function openFolder(
   } catch (e) {
     setOpened(null);
     setExample(null);
+    setFolderSessions(new Map());
     setOpenError(errMsg(e));
   } finally {
     setBusy(null);
@@ -198,6 +225,7 @@ export async function openProjectFiles(files: readonly File[]): Promise<void> {
 export function closeProject(): void {
   batch(() => {
     setOpened(null);
+    setFolderSessions(new Map());
     setExample(null);
     setSelected(null);
     setOpenError(null);
@@ -229,7 +257,7 @@ export async function attachActivity(
   setLoose((m) => new Map(m).set(sessionId, { ...info, file, fs, signal }));
 }
 
-/** Keep behaviour imported in this page, so the views use it before it is saved. */
+/** Keep behavior imported in this page, so the views use it before it is saved. */
 export function keepImported(sessionId: string, behavior: Behavior): void {
   setUnsaved((m) => new Map(m).set(sessionId, behavior));
 }
@@ -246,7 +274,7 @@ export function selectSession(id: string | null): void {
 let loadToken = 0;
 
 createRoot(() => {
-  // Read the selected session's activity and behaviour when it is selected or its inputs change.
+  // Read the selected session's activity and behavior when it is selected or its inputs change.
   createEffect(
     on(
       () => {
@@ -277,32 +305,65 @@ createRoot(() => {
           let activityError: string | null = null;
           let behavior: Behavior | null = null;
           let behaviorError: string | null = null;
+          const sources: SourceFile[] = [];
+          let neuralFrames: { frames: number[]; t_s: number[] } | null = null;
           try {
             const l = loose().get(s.session);
-            activity = await readActivity(
-              p.folder,
-              s,
-              l ? { file: l.file, fs: l.fs, signal: l.signal } : undefined,
-            );
+            if (s.folder) {
+              sources.push(...(await readCabanaConfigs(p.folder, s.folder)));
+              const a = await readCabanaActivity(p.folder, s.folder);
+              sources.push(...a.sources);
+              neuralFrames = { frames: a.frameNumbers, t_s: Array.from(a.frameTimes) };
+              activity = a;
+            } else
+              activity = await readActivity(
+                p.folder,
+                s,
+                l ? { file: l.file, fs: l.fs, signal: l.signal } : undefined,
+              );
           } catch (e) {
             activityError = errMsg(e);
           }
           const kept = unsaved().get(s.session);
           if (kept) behavior = kept;
-          else if (s.behavior.status === 'ok') {
+          else if (s.folder && s.behavior.status === 'ok') {
+            try {
+              behavior = (await readCabanaBehavior(p.folder, s.folder, new Date(), neuralFrames))
+                .behavior;
+              sources.push(
+                ...behavior.doc.sources.map((f) => ({
+                  ...f,
+                  bytes: f.bytes ?? 0,
+                  sha256: f.sha256 ?? '',
+                })),
+              );
+            } catch (e) {
+              behaviorError = errMsg(e);
+            }
+          } else if (s.behavior.status === 'ok') {
             try {
               behavior = await readBehavior(p.folder, s);
             } catch (e) {
               behaviorError = errMsg(e);
             }
           }
-          if (token === loadToken)
-            setLoad({ state: 'ready', activity, activityError, behavior, behaviorError });
+          if (token !== loadToken) return;
+          if (s.folder) setSourceFiles((m) => new Map(m).set(s.session, sources));
+          setLoad({ state: 'ready', activity, activityError, behavior, behaviorError });
         })();
       },
     ),
   );
-  // Preprocess and check the behaviour on the neural frames when it or the settings change.
+  // A CaBaNA session's config is the settings layer of a loaded file while the session is open.
+  createEffect(
+    on(
+      () => session()?.folder ?? null,
+      (f) => {
+        if (f) useFolderConfig(f.config, f.settings);
+      },
+    ),
+  );
+  // Preprocess and check the behavior on the neural frames when it or the settings change.
   createEffect(() => {
     const l = load();
     const prm = params();

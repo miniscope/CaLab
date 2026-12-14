@@ -1,5 +1,5 @@
-//! The auROC block of the params ([`Auroc`]): which states are compared,
-//! how overlapping states and time bins are read, and how a speed confound
+//! The auROC block of the params ([`Auroc`]): which behaviors are compared,
+//! how overlapping behaviors and time bins are read, and how a speed confound
 //! is controlled.
 
 use schemars::JsonSchema;
@@ -9,28 +9,28 @@ use crate::rebin::MixedBins;
 use crate::states::Overlap;
 use crate::stats::Tail;
 
-/// The auROC analysis: how well each cell's activity separates a behaviour
-/// state from the rest, or from another state.
+/// The auROC analysis: how well each cell's neural signal separates one behavior
+/// from the rest, or from another behavior.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Auroc {
-    /// Compare every state with the rest of the scored time.
+    /// Compare every behavior with the rest of the scored time.
     #[schemars(
-        title = "Each state vs the rest",
+        title = "Each behavior vs the rest",
         extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub each_vs_rest: bool,
-    /// Pairs of states compared with each other, by name: the first state's
-    /// time against the second's, so higher activity in the first gives an
+    /// Pairs of behaviors compared with each other, by name: the first behavior's
+    /// time against the second's, so higher neural signal in the first gives an
     /// auROC above 0.5.
     #[schemars(
-        title = "State pairs",
+        title = "Behavior pairs",
         extend("x-unit" = "none", "x-level" = "main", "x-changes-test" = true)
     )]
     pub pairs: Vec<[String; 2]>,
-    /// What happens to time in more than one state.
+    /// What happens to time in more than one behavior.
     #[schemars(
-        title = "Overlapping states",
+        title = "Overlapping behaviors",
         extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub overlap: OverlapPolicy,
@@ -50,7 +50,7 @@ pub struct Auroc {
     pub tail: AurocTail,
     /// Speed-stratified auROC, the control for a speed confound: only
     /// samples in the same speed band are compared, so a cell that follows
-    /// speed does not look state-selective because the states differ in
+    /// speed does not look behavior-selective because the behaviors differ in
     /// speed. It compares fewer pairs and so costs power. Calcium traces lag
     /// speed: to be calibrated under a confound they also need a time bin of
     /// 2 to 4 s (longer for a stronger confound). Off, every pair is
@@ -78,21 +78,21 @@ pub struct Auroc {
         extend("x-unit" = "ratio", "x-level" = "advanced")
     )]
     pub speed_confound_ks: f64,
-    /// Activity is summed over bins of this length before the auROC, and
-    /// states are read per bin; 0 keeps the frames.
+    /// Neural signal is summed over bins of this length before the auROC, and
+    /// behaviors are read per bin; 0 keeps the frames.
     #[schemars(
         title = "Time bin",
         range(min = 0.0),
         extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub time_bin_s: f64,
-    /// What a time bin partly in a state becomes.
+    /// What a time bin partly in a behavior becomes.
     #[schemars(
-        title = "Bins partly in a state",
+        title = "Bins partly in a behavior",
         extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub mixed_bins: MixedBinsPolicy,
-    /// A per-frame behaviour label holds until the next one, but at most
+    /// A per-frame behavior label holds until the next one, but at most
     /// this long; later frames are unscored.
     #[schemars(
         title = "Longest label gap",
@@ -159,18 +159,18 @@ impl Auroc {
     }
 }
 
-/// What happens to time in more than one state.
+/// What happens to time in more than one behavior.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum OverlapPolicy {
-    /// Each state keeps all its time; a pair of states leaves out the time
+    /// Each behavior keeps all its time; a pair of behaviors leaves out the time
     /// in both.
-    #[schemars(title = "Keep in each state")]
+    #[schemars(title = "Keep in each behavior")]
     Allow,
-    /// Time in more than one state is left out of every comparison.
+    /// Time in more than one behavior is left out of every comparison.
     #[schemars(title = "Leave out")]
     Exclude,
-    /// Overlapping states are an error.
+    /// Overlapping behaviors are an error.
     #[schemars(title = "Refuse")]
     Error,
 }
@@ -189,14 +189,14 @@ impl From<OverlapPolicy> for Overlap {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum AurocTail {
-    /// Higher or lower activity in the state.
+    /// Higher or lower neural signal in the behavior.
     #[schemars(title = "Either")]
     TwoSided,
-    /// Higher activity in the state (the first of a pair).
-    #[schemars(title = "Higher in the state")]
+    /// Higher neural signal in the behavior (the first of a pair).
+    #[schemars(title = "Higher in the behavior")]
     Higher,
-    /// Lower activity in the state (the first of a pair).
-    #[schemars(title = "Lower in the state")]
+    /// Lower neural signal in the behavior (the first of a pair).
+    #[schemars(title = "Lower in the behavior")]
     Lower,
 }
 
@@ -210,14 +210,14 @@ impl From<AurocTail> for Tail {
     }
 }
 
-/// What a time bin partly in a state becomes.
+/// What a time bin partly in a behavior becomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MixedBinsPolicy {
-    /// Left out: only bins wholly in or out of every state are compared.
+    /// Left out: only bins wholly in or out of every behavior are compared.
     #[schemars(title = "Leave out")]
     DropMixed,
-    /// In the state when at least half of the bin is.
+    /// In the behavior when at least half of the bin is.
     #[schemars(title = "Majority")]
     Majority,
 }
