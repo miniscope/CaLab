@@ -55,6 +55,7 @@ describe('a place run of the example session', () => {
         framesMoving: 0,
         fsHz: i.activity.fs,
         links: [],
+        files: [],
       },
       warnings: [],
     });
@@ -125,5 +126,6 @@ function record_inputs() {
     framesMoving: 0,
     fsHz: 30,
     links: [],
+    files: [],
   };
 }

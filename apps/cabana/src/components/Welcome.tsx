@@ -15,8 +15,8 @@ import {
 } from '../lib/project-store.ts';
 
 /**
- * Getting started: open an animal folder (a CaLab project made by cala, or any folder of
- * sessions) or a built-in example, and three guides. CaBaNA makes no projects of its own: the
+ * Getting started: open a folder (a CaLab project made by cala, or a CaBaNA project or session
+ * folder) or a built-in example, and three guides. CaBaNA makes no projects of its own: the
  * folder is the project.
  */
 export const Welcome: Component = () => (
@@ -27,10 +27,11 @@ export const Welcome: Component = () => (
       shuffle-based nulls.
     </p>
     <div class="cabana-welcome__open">
-      <Box title="Open an animal folder" class="cabana-welcome__card">
+      <Box title="Open a folder" class="cabana-welcome__card">
         <p>
-          The folder of one animal: its sessions, cala and CaDecon results and behavior files. Its
-          inputs are found for you, session by session.
+          An animal folder made by cala, or a CaBaNA project or session folder (the example datasets
+          are session folders). A folder holding several CaBaNA session folders opens with each as a
+          session.
         </p>
         <div class="cabana-welcome__actions">
           <Show when={supportsFolderHandle()}>
@@ -40,11 +41,11 @@ export const Welcome: Component = () => (
               data-testid="open-folder"
               onClick={() => void pickProjectFolder()}
             >
-              Open animal folder
+              Open folder
             </button>
           </Show>
           <label class="btn-secondary cabana-file">
-            {supportsFolderHandle() ? 'Open read-only' : 'Open animal folder (read-only)'}
+            {supportsFolderHandle() ? 'Open read-only' : 'Open folder (read-only)'}
             <input
               type="file"
               data-testid="project-folder-input"
@@ -72,7 +73,10 @@ export const Welcome: Component = () => (
         <p>
           Per session: neural data (CaDecon deconvolved events or cala traces), cala footprints and
           frame times, and behavior (position, epochs, time markers) on the session clock. Behavior
-          files that are not imported yet are imported in Data setup.
+          files that are not imported yet are imported in Data setup. From a CaBaNA folder:
+          deconvolved events (neural_deconvolved.npy) with neural_timestamps.csv, behavior files
+          named as in CaBaNA, and its config (experiment.yaml, session.yaml or config.yaml) for the
+          arena size, camera clock and position units.
         </p>
       </Box>
       <Box title="Analysis overview">

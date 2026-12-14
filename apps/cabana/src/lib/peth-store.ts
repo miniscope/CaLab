@@ -16,7 +16,7 @@ import {
   type RunViewBase,
 } from './run-slot.ts';
 import { params } from './settings-store.ts';
-import { load, prepared, session } from './project-store.ts';
+import { load, prepared, session, sourceFiles } from './project-store.ts';
 import { activitySourceOf, inputLinks, sessionSeconds } from './run-file.ts';
 import {
   epochSets,
@@ -196,6 +196,7 @@ export async function startPethRun(opts: RunOptions = {}): Promise<void> {
       frames: a.frames,
       fsHz: a.fs,
       links: inputLinks(s),
+      files: [...(sourceFiles().get(s.session) ?? [])],
     };
     slot.setRun({
       results,
@@ -261,6 +262,7 @@ export async function openSavedPethRun(runId: string): Promise<void> {
         frames: record.frames,
         fsHz: record.fs_hz,
         links: read.run.links,
+        files: [],
       },
       started: read.run.run.created,
       savedAs: runId,

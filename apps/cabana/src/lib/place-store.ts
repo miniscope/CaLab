@@ -17,7 +17,7 @@ import {
   type RunViewBase,
 } from './run-slot.ts';
 import { params } from './settings-store.ts';
-import { load, prepared, session, type SessionLoad } from './project-store.ts';
+import { load, prepared, session, sourceFiles, type SessionLoad } from './project-store.ts';
 import type { PreparedBehavior } from './prepare-behavior.ts';
 import { readResultsNpz, type PlaceRecordFields, type PlaceResults } from './place-results.ts';
 import { activitySourceOf, inputLinks } from './run-file.ts';
@@ -89,6 +89,7 @@ export async function startPlaceRun(opts: RunOptions = {}): Promise<void> {
       framesMoving: moving,
       fsHz: a.fs,
       links: inputLinks(s),
+      files: [...(sourceFiles().get(s.session) ?? [])],
     };
     slot.setRun({
       results,
@@ -166,6 +167,7 @@ export async function openSavedRun(runId: string): Promise<void> {
         framesMoving: record.frames_moving,
         fsHz: 0,
         links: read.run.links,
+        files: [],
       },
       started: read.run.run.created,
       savedAs: runId,

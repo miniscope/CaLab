@@ -5,6 +5,7 @@
  * Pure: nothing here touches a file. The record has the keys of `calab.cabana`'s headless run so
  * the two read alike.
  */
+import type { SourceFile } from './cabana-folder-data.ts';
 import type { RunFile, RunLink } from '@calab/project';
 import { CABANA_RESULTS, CABANA_RESULTS_FILE } from './cabana-app.ts';
 import { cabanaRunFile, inputLinks, sessionArtifactPath, type RunFileInput } from './run-file.ts';
@@ -22,6 +23,11 @@ export interface PlaceRunInputs {
   fsHz: number;
   /** The results the run was made from, by link role. */
   links: RunLink[];
+  /**
+   * The files of a CaBaNA folder the run's data was read from (session config included), with
+   * their hashes when they were read; empty for a cala project.
+   */
+  files: SourceFile[];
 }
 
 /** The record of a place run. */

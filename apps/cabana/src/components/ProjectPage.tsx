@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import { For, Show } from 'solid-js';
 import { Badge, StatusNote, type StatusTone } from '@calab/ui';
-import { opened, selectSession, selected, sessions } from '../lib/project-store.ts';
+import { isCabanaFolder, opened, selectSession, selected, sessions } from '../lib/project-store.ts';
 import { goTo } from '../lib/nav-store.ts';
 import { defaultsNote } from '../lib/settings-store.ts';
 import type { InputStatus } from '../lib/resolve-inputs.ts';
@@ -27,7 +27,11 @@ export const ProjectPage: Component = () => (
     <Show when={defaultsNote()}>{(m) => <StatusNote tone="warning">{m()}</StatusNote>}</Show>
     <Box
       title={opened()?.folder.rootName ?? ''}
-      summary={`${sessions().length} sessions · inputs are found in the project; settings are the project's, for every session`}
+      summary={
+        isCabanaFolder()
+          ? `${sessions().length} sessions · CaBaNA session folders; runs are saved in calab-project/ inside this folder`
+          : `${sessions().length} sessions · inputs are found in the project; settings are the project's, for every session`
+      }
     >
       <table class="cabana-table" data-testid="session-table">
         <thead>
@@ -54,7 +58,12 @@ export const ProjectPage: Component = () => (
                   </Badge>
                 </td>
                 <td>
-                  <Badge tone={tone(s.footprints.status)}>{s.footprints.status}</Badge>
+                  <Show
+                    when={!(s.folder && s.footprints.status === 'missing')}
+                    fallback={<Badge tone="ok">none</Badge>}
+                  >
+                    <Badge tone={tone(s.footprints.status)}>{s.footprints.status}</Badge>
+                  </Show>
                 </td>
                 <td>
                   <Badge tone={tone(s.behavior.status)}>{s.behavior.status}</Badge>

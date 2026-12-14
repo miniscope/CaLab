@@ -17,7 +17,20 @@ used as is, one with the artifact's sync to it takes that sync, and any other ma
 `preprocess.clock`; a sync and a non-identity `preprocess.clock` together are refused
 (`src/lib/prepare-behavior.ts`).
 
-The app follows a guided flow (`src/components/Shell.tsx`): Getting started (open an animal
+A CaBaNA session or project folder opens too (`src/lib/cabana-folder.ts`, `cabana-folder-data.ts`,
+`cabana-project.ts`): the session config (`experiment.yaml`, `session.yaml` or `config.yaml`, read
+by content) names the neural `.npy`, its time stamps and the behavior files, and files it leaves out
+are matched by name as in CaBaNA's GUI. The opened folder and each subfolder can be a session.
+Behavior is imported in the page at every open, on the neural clock, with the config's epoch
+cleanup; the config's arena, camera clock and gap limit become the file settings layer. Runs are
+saved in `calab-project/` inside the folder (created at the first save; a zip when read-only), each
+listing the CaBaNA files it read, session config and `project.yaml` included, with the SHA-256 each
+had when the run read it (not when it is saved). CaBaNA's own files are never written. Not read:
+`processing.yaml` and `analysis.yaml`, CaBaNA's `runs/`, denoised and raw alternatives, head
+orientation, `trials.csv`, zones as geometry, `.npz`/`.mat` neural files, and files a project lists
+outside the folder; Data setup says which apply.
+
+The app follows a guided flow (`src/components/Shell.tsx`): Getting started (open a
 folder), then a sidebar with **Project** (the session table; **Open** selects the session the steps
 act on) and four steps for that session, each with a status line (`src/lib/readiness.ts`):
 
