@@ -22,6 +22,7 @@ use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
 
+use super::inproc::{JobLoop, JobRunner};
 use super::schedule::{
     ApplyLedger, BatchHost, DiscoverSchedule, DueError, OutItem, OutKind,
     LOOKBACK_APPLY_LAG_BATCHES, PACE_BATCH, VISIT_APPLY_LAG_FRAMES, VISIT_SLOTS,
@@ -38,7 +39,7 @@ use crate::preprocess::flatten::GlowFlattener;
 use crate::preprocess::fov::FovMask;
 use crate::preprocess::Dims;
 use crate::trace::js::JsTraceLibrary;
-use crate::trace::{FrameTraces, Library, LibraryBuilder};
+use crate::trace::{FrameTraces, Library, LibraryBuilder, TraceError};
 
 /// Published versions kept for `observe` (frames in flight from the fast
 /// worker may still carry traces of a recent older version).
@@ -1456,6 +1457,32 @@ impl BatchHost for HostRef<'_> {
     }
 }
 
+impl JobLoop for JsSlowLoop {
+    fn take_job(&mut self) -> Option<Vec<u8>> {
+        self.inner.take_job_bytes()
+    }
+    fn apply_job(&mut self, result: &[u8]) -> Result<(), TraceError> {
+        self.inner.apply_job(VisitResult::from_bytes(result)?)
+    }
+    /// As `housekeep`: a library published here is kept for `observe` by its version.
+    fn housekeep(&mut self) -> Result<Option<Arc<Library>>, TraceError> {
+        let lib = self.inner.housekeep()?;
+        if let Some(l) = &lib {
+            keep_version(&mut self.libs, l, self.held_version);
+        }
+        Ok(lib)
+    }
+    fn visit_cap_on(&self) -> bool {
+        self.inner.visit_rate_stats().rate > 0.0
+    }
+}
+
+impl JobRunner for JsVisitWorker {
+    fn run(&mut self, job: &[u8]) -> Result<Vec<u8>, TraceError> {
+        JobRunner::run(&mut self.inner, job)
+    }
+}
+
 /// The frame-indexed schedule's constants: `[PACE_BATCH, VISIT_APPLY_LAG_FRAMES,
 /// LOOKBACK_APPLY_LAG_BATCHES, VISIT_SLOTS]`.
 #[wasm_bindgen(js_name = scheduleConstants)]
@@ -1467,6 +1494,9 @@ pub fn schedule_constants() -> Vec<u32> {
         VISIT_SLOTS,
     ]
 }
+
+#[cfg(test)]
+mod determinism;
 
 #[cfg(test)]
 mod keep_tests {

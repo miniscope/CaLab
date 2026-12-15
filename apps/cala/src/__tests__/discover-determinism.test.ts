@@ -5,6 +5,7 @@
  * their results arrive. The pinned digest is the reference a change to the Discover driver must
  * reproduce bit for bit (or replace, saying why, in the change that moves it).
  */
+import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { SlowLoop, TraceLibrary, VisitWorker } from '../lib/cala-wasm.ts';
 import { FastLoop } from '../lib/fast-loop.ts';
@@ -229,6 +230,12 @@ async function discover(frames: Float32Array, workers: number, delivery: Deliver
 
 describe('Discover on the frame-indexed schedule', () => {
   it('gives the same final library whatever the visit workers and their timing', async () => {
+    // The Rust half (`crates/cala/src/discover/js/determinism.rs`) reads these params from the fixture.
+    const fixture = new URL(
+      '../../../../crates/cala/tests/fixtures/discover-determinism-params.json',
+      import.meta.url,
+    );
+    expect(params()).toBe(readFileSync(fixture, 'utf8'));
     const frames = movie();
     // The input itself, so a change of the movie is not taken for a change of Discover.
     expect(digest([frames])).toBe('f4609c8b');
