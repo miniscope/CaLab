@@ -32,6 +32,14 @@
 //! cells may all be untuned are unreliable on calcium. See
 //! `tools/cabana-eval/results/2026-12-01-calibrated-p.md`.
 //!
+//! Per-behavior masks, as the CaBaNA framework's `per_state_masks`: a time
+//! bin partly in a behavior ([`MixedBins::DropMixed`](crate::rebin::MixedBins)) and, with a guard,
+//! the frames within `guard_s` of the behavior's own starts and ends are left
+//! out of that behavior's comparisons only, so other behaviors keep them and
+//! the max-statistic correction still spans every comparison of a run. A
+//! pair is left out on its first behavior's mask (the framework's A against
+//! reference B). The masks stay fixed under every null.
+//!
 //! Speed confound: for every comparison the speed is compared between the two
 //! groups ([`crate::confound`]) and reported with a flag; it does not change
 //! the test.
@@ -41,14 +49,16 @@
 use std::fmt;
 
 use crate::confound::speed_ks;
-use crate::kernels::rank::{auroc_of, two_u, Grouping, RankScratch, RankedTrace};
+use crate::kernels::rank::{auroc_of, two_u, Grouping, RankScratch, RankedTrace, OUT, POS};
 use crate::nullplan::timescale::{min_shift, neural_time, state_time};
 use crate::nullplan::{
     circular_shift_plan, matched_shift_plan, Balance, BoutPlan, CircularSpec, MatchSpec, PlanError,
 };
 use crate::params::auroc::{AurocNull, SpeedBalance};
 use crate::params::{CabanaParams, Correction};
-use crate::rebin::{bin_states, frames_per_bin, mean_bins, sum_bins, RebinError};
+use crate::rebin::{
+    any_bins, bin_states, frames_per_bin, mean_bins, near_edges, sum_bins, RebinError,
+};
 use crate::rng::{stream, StreamKind};
 use crate::shuffle::{
     run, run_relabel, Cancelled, Control, PlanSlice, Progress, RelabelStatistic, RunOptions,
@@ -167,6 +177,8 @@ struct BoutAuroc<'a> {
     states: &'a States,
     comparisons: &'a [Comparison],
     overlap: Overlap,
+    /// Per comparison and sample, the samples it leaves out.
+    left_out: &'a [Vec<u8>],
     stratum: &'a [u16],
     n_strata: usize,
 }
@@ -194,10 +206,12 @@ impl RelabelStatistic for BoutAuroc<'_> {
         let st = self.plan.states_of(i as usize, self.states);
         self.comparisons
             .iter()
-            .map(|&c| {
-                groups(&st, c, self.overlap)
-                    .ok()
-                    .map(|(code, _, _)| Grouping::new(code, self.stratum.to_vec(), self.n_strata))
+            .zip(self.left_out)
+            .map(|(&c, left)| {
+                groups(&st, c, self.overlap).ok().map(|(mut code, _, _)| {
+                    leave_out(&mut code, left);
+                    Grouping::new(code, self.stratum.to_vec(), self.n_strata)
+                })
             })
             .collect()
     }
@@ -247,6 +261,14 @@ pub struct ComparisonResult {
     /// Pairs of samples the auROC compares: `n_pos · n_neg`, or with speed
     /// strata the pairs within a stratum.
     pub n_pairs: u64,
+    /// Samples of the two groups left out on this comparison's behavior: time
+    /// bins partly in it and samples near its starts and ends (the guard).
+    pub n_left_out: u32,
+    /// Per cell, the share of the compared pairs whose two values are equal
+    /// (`NaN` for a cell with a non-finite sample or a comparison without
+    /// pairs). A tie counts one half, which pulls the auROC toward 0.5; most
+    /// pairs of sparse events are tied zeros. Information only.
+    pub tied_pairs: Vec<f64>,
     /// Whether both groups hold at least `min_group_s` and some pair is
     /// compared; when not, every value is `NaN`.
     pub defined: bool,
@@ -363,6 +385,7 @@ impl ComparisonResult {
             "n_pos": self.n_pos,
             "n_neg": self.n_neg,
             "n_pairs": self.n_pairs,
+            "n_left_out": self.n_left_out,
             "defined": self.defined,
             "n_shuffles": self.n_shuffles,
             "speed_ks": self.speed_ks,
@@ -380,7 +403,8 @@ pub struct AurocResult {
     pub frames_per_bin: u32,
     /// Samples analysed (frames, or bins).
     pub n_samples: u32,
-    /// Scored bins left out because a state held in only part of them.
+    /// Scored bins partly in a behavior: each is left out of that behavior's
+    /// comparisons only ([`ComparisonResult::n_left_out`]).
     pub n_mixed_dropped: u32,
     /// Smallest shift of the null plans, samples.
     pub min_shift_samples: u32,
@@ -483,34 +507,21 @@ pub fn analyze(
     analysis: u32,
     on_batch: &mut dyn FnMut(Progress) -> Control,
 ) -> Result<AurocResult, AurocError> {
-    let n = check(input)?;
+    check(input)?;
     let a = &params.auroc;
     a.check().map_err(AurocError::Input)?;
     params.inference.check().map_err(AurocError::Input)?;
 
-    // Samples: frames, or time bins.
-    let k = if a.time_bin_s > 0.0 {
-        frames_per_bin(a.time_bin_s, input.fs_hz, n).map_err(AurocError::Rebin)?
-    } else {
-        1
-    };
+    let Samples {
+        k,
+        activity,
+        states,
+        speed,
+        left_out,
+        n_mixed,
+        pair_overlap,
+    } = samples(input, a)?;
     let fs = input.fs_hz / k as f64;
-    let (activity, states, speed, n_mixed) = if k > 1 {
-        let (st, mixed) = bin_states(input.states, k, a.mixed_bins.into());
-        (
-            sum_bins(input.activity, input.n_cells, k),
-            st,
-            input.speed.map(|s| mean_bins(s, k)),
-            mixed,
-        )
-    } else {
-        (
-            input.activity.to_vec(),
-            input.states.clone(),
-            input.speed.map(<[f64]>::to_vec),
-            0,
-        )
-    };
     let ns = states.n_frames;
 
     let (stratum, n_strata) = if a.speed_strata {
@@ -525,11 +536,17 @@ pub fn analyze(
     let mut defined: Vec<bool> = Vec::with_capacity(comparisons.len());
     let mut ks = Vec::with_capacity(comparisons.len());
     let min_samples = a.min_group_s * fs;
-    for &c in comparisons {
-        let (code, n_pos, n_neg) =
-            groups(&states, c, a.overlap.into()).map_err(AurocError::States)?;
+    let mut n_left = Vec::with_capacity(comparisons.len());
+    let lefts: Vec<Vec<u8>> = comparisons
+        .iter()
+        .map(|&c| comparison_left_out(&left_out, pair_overlap, input.states, k, c))
+        .collect();
+    for (&c, left) in comparisons.iter().zip(&lefts) {
+        let (mut code, _, _) = groups(&states, c, a.overlap.into()).map_err(AurocError::States)?;
+        n_left.push(leave_out(&mut code, left));
         ks.push(speed.as_deref().map(|sp| speed_ks(sp, &code)));
         let g = Grouping::new(code, stratum.clone(), n_strata);
+        let (n_pos, n_neg) = (g.total_pos(), g.total_neg());
         defined.push(
             g.pairs2() > 0 && f64::from(n_pos) >= min_samples && f64::from(n_neg) >= min_samples,
         );
@@ -617,6 +634,7 @@ pub fn analyze(
                 states: &states,
                 comparisons,
                 overlap: a.overlap.into(),
+                left_out: &lefts,
                 stratum: &stratum,
                 n_strata,
             },
@@ -667,6 +685,11 @@ pub fn analyze(
             n_pos: g.total_pos(),
             n_neg: g.total_neg(),
             n_pairs: g.pairs2() / 2,
+            n_left_out: n_left[j],
+            tied_pairs: activity
+                .chunks_exact(ns)
+                .map(|x| tied_pairs(x, g))
+                .collect(),
             defined: defined[j],
             auroc,
             p,
@@ -695,6 +718,144 @@ pub fn analyze(
         }),
         comparisons: out,
     })
+}
+
+/// The samples an auROC run compares, from the frames of its input.
+#[derive(Clone, Debug)]
+pub struct Samples {
+    /// Frames per sample: 1, or the frames of a time bin.
+    pub k: usize,
+    /// Activity per sample, cell-major.
+    pub activity: Vec<f64>,
+    /// The behaviors per sample.
+    pub states: States,
+    /// Speed per sample, when given.
+    pub speed: Option<Vec<f64>>,
+    /// Per state and sample (state-major, 1 = left out), the samples that
+    /// state's comparisons leave out: bins partly in it and, with a guard,
+    /// samples near its own starts and ends.
+    pub left_out: Vec<u8>,
+    /// Scored bins partly in some behavior.
+    pub n_mixed: usize,
+    /// Whether a pair leaves out the bins with a frame in both of its
+    /// behaviors (time bins under [`MixedBins::DropMixed`]).
+    ///
+    /// [`MixedBins::DropMixed`]: crate::rebin::MixedBins::DropMixed
+    pub pair_overlap: bool,
+}
+
+/// The samples of `input` under the auROC params `a`: frames, or time bins
+/// (activity summed, speed averaged, behaviors read per bin). The guard
+/// (`guard_s`, rounded to whole frames, ties to even as the framework) is
+/// found on the frames; a bin with a guarded frame is left out.
+pub fn samples(
+    input: &AurocInput<'_>,
+    a: &crate::params::auroc::Auroc,
+) -> Result<Samples, AurocError> {
+    let n = check(input)?;
+    let k = if a.time_bin_s > 0.0 {
+        frames_per_bin(a.time_bin_s, input.fs_hz, n).map_err(AurocError::Rebin)?
+    } else {
+        1
+    };
+    let guard = near_edges(
+        input.states,
+        (a.guard_s * input.fs_hz).round_ties_even() as usize,
+    );
+    if k == 1 {
+        return Ok(Samples {
+            k,
+            activity: input.activity.to_vec(),
+            states: input.states.clone(),
+            speed: input.speed.map(<[f64]>::to_vec),
+            left_out: guard,
+            n_mixed: 0,
+            pair_overlap: false,
+        });
+    }
+    let (states, mixed) = bin_states(input.states, k, a.mixed_bins.into());
+    let nb = states.n_frames;
+    let n_mixed = (0..nb)
+        .filter(|&b| (0..states.n_states).any(|s| mixed[s * nb + b] == 1))
+        .count();
+    let mut left_out = any_bins(&guard, input.states.n_states, k);
+    for (l, m) in left_out.iter_mut().zip(&mixed) {
+        *l |= m;
+    }
+    Ok(Samples {
+        k,
+        activity: sum_bins(input.activity, input.n_cells, k),
+        states,
+        speed: input.speed.map(|s| mean_bins(s, k)),
+        left_out,
+        n_mixed,
+        pair_overlap: a.mixed_bins == crate::params::auroc::MixedBinsPolicy::DropMixed,
+    })
+}
+
+/// The samples comparison `c` leaves out, from the per-state flags
+/// `left_out` of [`Samples`]: a behavior against the rest leaves out its own,
+/// a pair its first behavior's (the framework compares A with reference B on
+/// A's mask). With `pair_overlap`, a pair also leaves out the bins of `k`
+/// frames of `frames` that hold a frame in both behaviors: the framework
+/// keeps the frames in exactly one of A and B before it bins them.
+pub fn comparison_left_out(
+    left_out: &[u8],
+    pair_overlap: bool,
+    frames: &States,
+    k: usize,
+    c: Comparison,
+) -> Vec<u8> {
+    let n = frames.n_frames / k;
+    let (Comparison::VsRest(a) | Comparison::Pair(a, _)) = c;
+    let mut out = left_out[a * n..(a + 1) * n].to_vec();
+    if let (Comparison::Pair(a, b), true) = (c, pair_overlap) {
+        for (bin, o) in out.iter_mut().enumerate() {
+            if (bin * k..(bin + 1) * k).any(|t| frames.holds(a, t) && frames.holds(b, t)) {
+                *o = 1;
+            }
+        }
+    }
+    out
+}
+
+/// Sets the samples of `code` flagged in `flags` to [`OUT`]; returns how many
+/// were in a group.
+///
+pub fn leave_out(code: &mut [u8], flags: &[u8]) -> u32 {
+    let mut n = 0;
+    for (c, &f) in code.iter_mut().zip(flags) {
+        if f != 0 && *c != OUT {
+            *c = OUT;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The share of the pairs `g` compares (a positive and a negative sample in
+/// one stratum) whose values in `x` are equal, `-0.0` equal to `0.0`; `NaN`
+/// without pairs or with a non-finite sample in `x`.
+pub fn tied_pairs(x: &[f64], g: &Grouping) -> f64 {
+    let pairs = g.pairs2() / 2;
+    if pairs == 0 || x.iter().any(|v| !v.is_finite()) {
+        return f64::NAN;
+    }
+    let mut v: Vec<(u16, f64, bool)> = g
+        .code
+        .iter()
+        .zip(&g.stratum)
+        .zip(x)
+        .filter(|((&c, _), _)| c != OUT)
+        .map(|((&c, &q), &x)| (q, x + 0.0, c == POS))
+        .collect();
+    v.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    let mut tied = 0u64;
+    for run in v.chunk_by(|a, b| a.0 == b.0 && a.1 == b.1) {
+        let pos = run.iter().filter(|r| r.2).count() as u64;
+        tied += pos * (run.len() as u64 - pos);
+    }
+    tied as f64 / pairs as f64
 }
 
 /// Whether comparison `c` involves a state in `unmatched`.
