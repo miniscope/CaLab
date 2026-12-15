@@ -111,6 +111,7 @@
         "bout_gap_s": 2.0,
         "time_bin_s": 0.0,
         "mixed_bins": "drop_mixed",
+        "guard_s": 0.0,
         "label_max_gap_s": 0.5,
         "correction": "max_stat"
       }
@@ -995,6 +996,17 @@
           "x-level": "advanced",
           "x-changes-test": true
         },
+        "guard_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Guard around behavior edges",
+          "description": "Samples this close to a behavior's own start or end, on either side, are left out of that behavior's comparisons (a pair: of its first behavior's). Smoothing spreads a response about two standard deviations across an edge into the reference time, so with smoothed neural signal set this to twice the smoothing's standard deviation; 0 leaves out nothing. Other behaviors keep these samples.",
+          "minimum": 0.0,
+          "default": 0.0,
+          "x-unit": "s",
+          "x-level": "advanced",
+          "x-changes-test": true
+        },
         "label_max_gap_s": {
           "type": "number",
           "format": "double",
@@ -1109,7 +1121,7 @@
           "type": "string",
           "const": "drop_mixed",
           "title": "Leave out",
-          "description": "Left out: only bins wholly in or out of every behavior are compared."
+          "description": "Left out of that behavior's comparisons: a bin counts for a behavior when it is wholly in or wholly out of it, and still counts for the behaviors it is not partly in."
         },
         {
           "type": "string",
