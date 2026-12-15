@@ -568,6 +568,9 @@
 //! mask's covered fraction and bounding box). Summary:
 //! `tools/cala-eval/tile_visits.py`.
 
+// Eval and test code: std's transcendental functions are allowed here (`clippy.toml`).
+#![allow(clippy::disallowed_methods)]
+
 use std::collections::HashMap;
 #[path = "common/oracle.rs"]
 mod oracle;

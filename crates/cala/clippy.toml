@@ -1,0 +1,26 @@
+# The engine's transcendental functions come from `libm` on every target (`src/pmath.rs`), so a
+# native build computes the bits the wasm32 build does. Tests may use std's.
+disallowed-methods = [
+  { path = "f64::exp", reason = "use crate::pmath::Pm::pexp" },
+  { path = "f64::exp2", reason = "use crate::pmath::Pm::pexp2" },
+  { path = "f64::exp_m1", reason = "use crate::pmath::Pm::pexp_m1" },
+  { path = "f64::ln", reason = "use crate::pmath::Pm::pln" },
+  { path = "f64::ln_1p", reason = "use crate::pmath::Pm::pln_1p" },
+  { path = "f64::powf", reason = "use crate::pmath::Pm::ppowf" },
+  { path = "f64::sin", reason = "use crate::pmath::Pm::psin" },
+  { path = "f64::cos", reason = "use crate::pmath::Pm::pcos" },
+  { path = "f64::sin_cos", reason = "use crate::pmath::Pm::psin_cos" },
+  { path = "f64::atan2", reason = "use crate::pmath::Pm::patan2" },
+  { path = "f64::hypot", reason = "use crate::pmath::Pm::phypot" },
+  { path = "f32::exp", reason = "use crate::pmath::Pm::pexp" },
+  { path = "f32::exp2", reason = "use crate::pmath::Pm::pexp2" },
+  { path = "f32::exp_m1", reason = "use crate::pmath::Pm::pexp_m1" },
+  { path = "f32::ln", reason = "use crate::pmath::Pm::pln" },
+  { path = "f32::ln_1p", reason = "use crate::pmath::Pm::pln_1p" },
+  { path = "f32::powf", reason = "use crate::pmath::Pm::ppowf" },
+  { path = "f32::sin", reason = "use crate::pmath::Pm::psin" },
+  { path = "f32::cos", reason = "use crate::pmath::Pm::pcos" },
+  { path = "f32::sin_cos", reason = "use crate::pmath::Pm::psin_cos" },
+  { path = "f32::atan2", reason = "use crate::pmath::Pm::patan2" },
+  { path = "f32::hypot", reason = "use crate::pmath::Pm::phypot" },
+]
