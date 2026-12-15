@@ -5,7 +5,7 @@
  * and the slow worker placing the seed with the first batch (an Apply run makes no visits and
  * rebuilds its last library).
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
   parseIds,
   plannedSeedLink,
@@ -33,6 +33,9 @@ import {
   type SlowToMain,
 } from '../workers/slow-types.ts';
 import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 /** A three-cell export (ids 3, 5, 9), cell 5 failing QC, with a mean image and skirts. */
 function result(over: Partial<LoadedResult> = {}): LoadedResult {

@@ -8,11 +8,14 @@
  * it served before, and the fake loop's visits depend on which visits are out, so any order that
  * follows arrival shows up in the call log.
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { SETTLE_VISIT_HEADROOM, settleVisitLag } from '../lib/final-settle-driver.ts';
 import { SETTLE } from '../lib/settle.ts';
 import { VISIT_SLOTS } from '../lib/apply-barrier.ts';
 import { FRAMES, settleRun, type Schedule } from './settle-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 /** The same settle under several timings: seeds and the delays of answers and visit results. */
 function timings(base: Omit<Schedule, 'seed' | 'visitMs' | 'answerMs'>): Schedule[] {

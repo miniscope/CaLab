@@ -22,6 +22,10 @@ use std::sync::Arc;
 
 use wasm_bindgen::prelude::*;
 
+use super::schedule::{
+    ApplyLedger, DiscoverSchedule, OutItem, OutKind, LOOKBACK_APPLY_LAG_BATCHES, PACE_BATCH,
+    VISIT_APPLY_LAG_FRAMES, VISIT_SLOTS,
+};
 use super::seed::{align, place, AlignMethod, ExportFootprints, Placement};
 use super::{
     EditScope, HeldOutRecord, LookBack, LookbackNext, LookbackOutcome, SlowLoop, VisitJob,
@@ -1125,6 +1129,291 @@ fn keep_version(libs: &mut Vec<Arc<Library>>, lib: &Arc<Library>, held: Option<u
         };
         libs.remove(k);
     }
+}
+
+/// The frame-indexed schedule's ledger ([`ApplyLedger`]) for the app's slow worker: what is out,
+/// applied in hand-out order at a fixed later frame. The answers themselves stay with the caller,
+/// keyed by the `seq` this returns. Kinds: 0 a visit, 1 a look-back request. An item crosses as
+/// five numbers: `[seq, due, kind, key, id]`.
+#[wasm_bindgen(js_name = ApplyLedger)]
+pub struct JsApplyLedger {
+    inner: ApplyLedger<()>,
+}
+
+fn out_kind(kind: u8) -> Result<OutKind, JsError> {
+    match kind {
+        0 => Ok(OutKind::Visit),
+        1 => Ok(OutKind::Lookback),
+        k => Err(js_err("ApplyLedger", format!("unknown kind {k}"))),
+    }
+}
+
+fn pack_items(items: impl IntoIterator<Item = OutItem<()>>) -> Vec<f64> {
+    let mut out = Vec::new();
+    for it in items {
+        let kind = match it.kind {
+            OutKind::Visit => 0.0,
+            OutKind::Lookback => 1.0,
+        };
+        out.extend([it.seq as f64, it.due, kind, it.key as f64, it.id as f64]);
+    }
+    out
+}
+
+#[wasm_bindgen(js_class = ApplyLedger)]
+impl JsApplyLedger {
+    /// `visitLag`, `lookbackLag`: frames of the caller's clock from a hand-out to its apply.
+    #[wasm_bindgen(constructor)]
+    pub fn new(visit_lag: f64, lookback_lag: f64) -> JsApplyLedger {
+        JsApplyLedger {
+            inner: ApplyLedger::new(visit_lag, lookback_lag),
+        }
+    }
+
+    /// Things out or held.
+    #[wasm_bindgen(getter)]
+    pub fn size(&self) -> u32 {
+        self.inner.len() as u32
+    }
+
+    /// Nothing more is waited for (`abort`).
+    #[wasm_bindgen(getter)]
+    pub fn aborted(&self) -> bool {
+        self.inner.aborted()
+    }
+
+    /// Hand-out at the batch end whose last frame is `frame`; returns the item's `seq`.
+    pub fn issue(&mut self, kind: u8, key: u32, frame: f64, id: u32) -> Result<f64, JsError> {
+        Ok(self.inner.issue(out_kind(kind)?, key, frame, id) as f64)
+    }
+
+    /// Something is out on `kind`/`key` (and `id`) and not yet back.
+    pub fn holds(&self, kind: u8, key: u32, id: Option<u32>) -> Result<bool, JsError> {
+        Ok(self.inner.holds(out_kind(kind)?, key, id))
+    }
+
+    /// An answer came for `kind`/`key` (and `id`): the `seq` it answers, held until due; 0 when
+    /// nothing of that is out here.
+    pub fn arrive(&mut self, kind: u8, key: u32, id: Option<u32>) -> Result<f64, JsError> {
+        Ok(self
+            .inner
+            .arrive(out_kind(kind)?, key, id, ())
+            .map_or(0.0, |s| s as f64))
+    }
+
+    /// The earliest `due` of what is out or held (`Infinity`: nothing).
+    #[wasm_bindgen(js_name = nextDue)]
+    pub fn next_due(&self) -> f64 {
+        self.inner.next_due()
+    }
+
+    /// Everything due by `frame` is back.
+    pub fn ready(&self, frame: f64) -> bool {
+        self.inner.ready(frame)
+    }
+
+    /// What is due by `frame`, in hand-out order, removed (all of it must be back).
+    #[wasm_bindgen(js_name = takeDue)]
+    pub fn take_due(&mut self, frame: f64) -> Result<Vec<f64>, JsError> {
+        let due = self
+            .inner
+            .take_due(frame)
+            .map_err(|e| js_err("takeDue", e))?;
+        Ok(pack_items(due))
+    }
+
+    /// Remove every item of `kind`, back or not.
+    #[wasm_bindgen(js_name = removeKind)]
+    pub fn remove_kind(&mut self, kind: u8) -> Result<Vec<f64>, JsError> {
+        Ok(pack_items(self.inner.remove_kind(out_kind(kind)?)))
+    }
+
+    /// Forget the first item on `kind`/`key` (and `id`), back or not (empty: none).
+    pub fn cancel(&mut self, kind: u8, key: u32, id: Option<u32>) -> Result<Vec<f64>, JsError> {
+        Ok(pack_items(self.inner.cancel(out_kind(kind)?, key, id)))
+    }
+
+    /// Stop waiting: `ready` is true from now on.
+    pub fn abort(&mut self) {
+        self.inner.abort();
+    }
+}
+
+/// Discover's schedule ([`DiscoverSchedule`]) for the app's slow worker: the visit slots, the
+/// ledger of what is out and the mode. The answers stay with the caller, keyed by the `seq` this
+/// returns; ledger items cross as `[seq, due, kind, key, id]` (kind 0 a visit, 1 a look-back
+/// request).
+#[wasm_bindgen(js_name = DiscoverSchedule)]
+pub struct JsDiscoverSchedule {
+    inner: DiscoverSchedule,
+}
+
+#[wasm_bindgen(js_class = DiscoverSchedule)]
+impl JsDiscoverSchedule {
+    /// No slots yet; `frameIndexed`: a recording's schedule.
+    #[wasm_bindgen(constructor)]
+    pub fn new(frame_indexed: bool) -> JsDiscoverSchedule {
+        JsDiscoverSchedule {
+            inner: DiscoverSchedule::new(frame_indexed),
+        }
+    }
+
+    /// The run's schedule: `true` for a recording's (set before `setSlots`).
+    #[wasm_bindgen(js_name = setFrameIndexed)]
+    pub fn set_frame_indexed(&mut self, frame_indexed: bool) {
+        self.inner.set_frame_indexed(frame_indexed);
+    }
+
+    /// The slots of a run on `workers` visit workers (errors with a visit out).
+    #[wasm_bindgen(js_name = setSlots)]
+    pub fn set_slots(&mut self, workers: u32) -> Result<(), JsError> {
+        self.inner
+            .set_slots(workers)
+            .map_err(|e| js_err("setSlots", e))
+    }
+
+    /// One slot per worker, whatever the schedule (a reset).
+    #[wasm_bindgen(js_name = setWorkerSlots)]
+    pub fn set_worker_slots(&mut self, workers: u32) {
+        self.inner.set_worker_slots(workers);
+    }
+
+    /// Per slot, 1 when a visit is out.
+    pub fn busy(&self) -> Vec<u8> {
+        self.inner
+            .slots()
+            .busy()
+            .iter()
+            .map(|&b| u8::from(b))
+            .collect()
+    }
+
+    /// Slots with a visit out.
+    #[wasm_bindgen(js_name = busyCount)]
+    pub fn busy_count(&self) -> u32 {
+        self.inner.slots().busy_count() as u32
+    }
+
+    /// The first free slot at or after `from`, in slot order (undefined: none).
+    #[wasm_bindgen(js_name = nextFree)]
+    pub fn next_free(&self, from: u32) -> Option<u32> {
+        self.inner.slots().next_free(from)
+    }
+
+    /// The last frame of the last batch, plus one (0: none yet).
+    #[wasm_bindgen(getter, js_name = batchEnd)]
+    pub fn batch_end(&self) -> f64 {
+        self.inner.batch_end()
+    }
+
+    /// The batch end before the first gap of a frame-indexed run (undefined: no gap).
+    #[wasm_bindgen(getter, js_name = lostAt)]
+    pub fn lost_at(&self) -> Option<f64> {
+        self.inner.lost_at()
+    }
+
+    /// Answers are held on the ledger until due (`live`: Discover runs its own scope).
+    pub fn holding(&self, live: bool) -> bool {
+        self.inner.holding(live)
+    }
+
+    /// A batch of `count` frames from `start` came in.
+    pub fn batch(&mut self, start: f64, count: f64, live: bool) {
+        self.inner.batch(start, count, live);
+    }
+
+    /// A visit goes out on the free slot `slot`: the worker it posts to.
+    #[wasm_bindgen(js_name = visitSent)]
+    pub fn visit_sent(&mut self, slot: u32, live: bool) -> Result<u32, JsError> {
+        self.inner
+            .visit_sent(slot, live)
+            .map_err(|e| js_err("visitSent", e))
+    }
+
+    /// Worker `worker` answered a visit: `[slot, seq]`, `seq` 0 when it applies on arrival.
+    #[wasm_bindgen(js_name = visitBack)]
+    pub fn visit_back(&mut self, worker: u32) -> Vec<f64> {
+        let b = self.inner.visit_back(worker);
+        vec![b.slot as f64, b.held.map_or(0.0, |s| s as f64)]
+    }
+
+    /// The visit on `slot` was applied or dropped outside the ledger.
+    pub fn release(&mut self, slot: u32) {
+        self.inner.release(slot);
+    }
+
+    /// Look-back request `id` went out on worker `port` under the ledger; returns its `seq`.
+    #[wasm_bindgen(js_name = lookbackSent)]
+    pub fn lookback_sent(&mut self, port: u32, id: u32) -> f64 {
+        self.inner.lookback_sent(port, id) as f64
+    }
+
+    /// Worker `port` answered look-back request `id`: the `seq` held (0: not on the ledger).
+    #[wasm_bindgen(js_name = lookbackBack)]
+    pub fn lookback_back(&mut self, port: u32, id: u32) -> f64 {
+        self.inner.lookback_back(port, id).map_or(0.0, |s| s as f64)
+    }
+
+    /// Things out or held on the ledger.
+    #[wasm_bindgen(getter)]
+    pub fn size(&self) -> u32 {
+        self.inner.ledger().len() as u32
+    }
+
+    /// Nothing more is waited for (`abort`).
+    #[wasm_bindgen(getter)]
+    pub fn aborted(&self) -> bool {
+        self.inner.ledger().aborted()
+    }
+
+    /// Everything due by `frame` is back.
+    pub fn ready(&self, frame: f64) -> bool {
+        self.inner.ready(frame)
+    }
+
+    /// The earliest `due` on the ledger (`Infinity`: nothing).
+    #[wasm_bindgen(js_name = nextDue)]
+    pub fn next_due(&self) -> f64 {
+        self.inner.ledger().next_due()
+    }
+
+    /// What is due by `frame`, in hand-out order (its visits' slots are free again).
+    #[wasm_bindgen(js_name = takeDue)]
+    pub fn take_due(&mut self, frame: f64) -> Result<Vec<f64>, JsError> {
+        let due = self
+            .inner
+            .take_due(frame)
+            .map_err(|e| js_err("takeDue", e))?;
+        Ok(pack_items(due))
+    }
+
+    /// The look-back requests out stop being waited for.
+    #[wasm_bindgen(js_name = dropLookbacks)]
+    pub fn drop_lookbacks(&mut self) -> Vec<f64> {
+        pack_items(self.inner.drop_lookbacks())
+    }
+
+    /// Stop waiting: `ready` is true from now on, until `reset`.
+    pub fn abort(&mut self) {
+        self.inner.abort();
+    }
+
+    /// The slow worker drops its run: an empty ledger, no batch, no gap.
+    pub fn reset(&mut self) {
+        self.inner.reset();
+    }
+}
+
+/// The frame-indexed schedule's constants: `[PACE_BATCH, VISIT_APPLY_LAG_FRAMES,
+/// LOOKBACK_APPLY_LAG_BATCHES, VISIT_SLOTS]`.
+#[wasm_bindgen(js_name = scheduleConstants)]
+pub fn schedule_constants() -> Vec<u32> {
+    vec![
+        PACE_BATCH,
+        VISIT_APPLY_LAG_FRAMES,
+        LOOKBACK_APPLY_LAG_BATCHES,
+        VISIT_SLOTS,
+    ]
 }
 
 #[cfg(test)]

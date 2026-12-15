@@ -263,6 +263,7 @@ mod prune;
 mod refine;
 mod reservoir;
 mod scales;
+pub mod schedule;
 pub mod seed;
 mod shard;
 mod solve;
