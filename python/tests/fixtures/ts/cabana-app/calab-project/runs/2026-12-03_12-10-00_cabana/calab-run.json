@@ -122,6 +122,7 @@
         "bout_gap_s": 2,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
+        "guard_s": 0,
         "label_max_gap_s": 0.5,
         "correction": "max_stat"
       },
@@ -227,6 +228,7 @@
         "bout_gap_s": 2,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
+        "guard_s": 0,
         "label_max_gap_s": 0.5,
         "correction": "max_stat"
       },
@@ -301,6 +303,7 @@
         "n_pos": 1085,
         "n_neg": 2515,
         "n_pairs": 2728775,
+        "n_left_out": 0,
         "defined": true,
         "n_shuffles": 199,
         "speed_ks": 0.07130830409765009,
@@ -313,6 +316,7 @@
         "n_pos": 2421,
         "n_neg": 1179,
         "n_pairs": 2854359,
+        "n_left_out": 0,
         "defined": true,
         "n_shuffles": 199,
         "speed_ks": 0.04808543357539513,

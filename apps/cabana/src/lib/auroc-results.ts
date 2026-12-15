@@ -40,6 +40,8 @@ export interface AurocComparisonResult {
   nPos: number;
   nNeg: number;
   nPairs: number;
+  /** Samples of the two groups left out on the comparison's behavior: bins partly in it and samples near its starts and ends (the guard). */
+  nLeftOut: number;
   /** False when a group is too short: every value is `NaN`. */
   defined: boolean;
   nShuffles: number;
@@ -55,6 +57,8 @@ export interface AurocComparisonResult {
   pAdj: Float64Array;
   /** 1 higher in the state, -1 lower, 0 neither. */
   selective: Int8Array;
+  /** Share of the compared pairs with equal values, information only (`NaN` in older runs). */
+  tiedPairs: Float64Array;
 }
 
 /** What `crates/cabana` `auroc::analyze` returns for a session. */
@@ -65,7 +69,7 @@ export interface AurocResults {
   /** Frames per sample: 1, or the frames of a time bin. */
   framesPerBin: number;
   nSamples: number;
-  /** Scored bins left out because a state held in only part of them. */
+  /** Scored bins partly in a behavior; each is left out of that behavior's comparisons only. */
   nMixedDropped: number;
   /** Smallest shift of the null plans, in samples. */
   minShiftSamples: number;
@@ -97,6 +101,8 @@ export interface AurocComparisonRecord {
   n_pos: number;
   n_neg: number;
   n_pairs: number;
+  /** Absent in records written before per-behavior masks existed. */
+  n_left_out?: number;
   defined: boolean;
   n_shuffles: number;
   speed_ks: number | null;
@@ -133,6 +139,7 @@ export function comparisonRecords(r: AurocResults): AurocComparisonRecord[] {
     n_pos: c.nPos,
     n_neg: c.nNeg,
     n_pairs: c.nPairs,
+    n_left_out: c.nLeftOut,
     defined: c.defined,
     n_shuffles: c.nShuffles,
     speed_ks: c.speedKs,
@@ -158,6 +165,7 @@ export function aurocArrays(r: AurocResults, cellIds: Uint32Array): Record<strin
     p: { data: stack((c) => c.p), shape: [nc, n] },
     p_adj: { data: stack((c) => c.pAdj), shape: [nc, n] },
     selective: { data: sel, shape: [nc, n] },
+    tied_pairs: { data: stack((c) => c.tiedPairs), shape: [nc, n] },
     state_member: {
       data: r.member,
       shape: [r.stateNames.length, r.nFrames],
@@ -174,9 +182,9 @@ export function aurocArrays(r: AurocResults, cellIds: Uint32Array): Record<strin
 export const aurocNpz = (r: AurocResults, cellIds: Uint32Array): Uint8Array =>
   arraysNpz(aurocArrays(r, cellIds));
 
-/** One row per cell and comparison: id, comparison, auROC, p-values and the call. */
+/** One row per cell and comparison: id, comparison, auROC, p-values, the call and the tied pairs. */
 export function aurocCsv(r: AurocResults, cellIds: Uint32Array): string {
-  const lines = ['cell_id,comparison,auroc,p,p_adj,selective'];
+  const lines = ['cell_id,comparison,auroc,p,p_adj,selective,tied_pairs'];
   for (const c of r.comparisons)
     for (let i = 0; i < c.auroc.length; i++)
       lines.push(
@@ -187,6 +195,7 @@ export function aurocCsv(r: AurocResults, cellIds: Uint32Array): string {
           csvNum(c.p[i]),
           csvNum(c.pAdj[i]),
           c.selective[i],
+          csvNum(c.tiedPairs[i]),
         ].join(','),
       );
   return lines.join('\n') + '\n';
@@ -206,6 +215,8 @@ export function readAurocNpz(
   const cellIds = Uint32Array.from(get('cell_ids'));
   const n = cellIds.length;
   const [auroc, p, pAdj, selective] = ['auroc', 'p', 'p_adj', 'selective'].map(get);
+  // Runs written before tied pairs were reported have no such array.
+  const tied = npz.arrays.tied_pairs?.data as ArrayLike<number> | undefined;
   return {
     cellIds,
     results: {
@@ -229,6 +240,7 @@ export function readAurocNpz(
         nPos: c.n_pos,
         nNeg: c.n_neg,
         nPairs: c.n_pairs,
+        nLeftOut: c.n_left_out ?? 0,
         defined: c.defined,
         nShuffles: c.n_shuffles,
         planHash: c.plan_hash,
@@ -239,6 +251,9 @@ export function readAurocNpz(
         p: Float64Array.from(Array.from(p).slice(j * n, (j + 1) * n)),
         pAdj: Float64Array.from(Array.from(pAdj).slice(j * n, (j + 1) * n)),
         selective: Int8Array.from(Array.from(selective).slice(j * n, (j + 1) * n)),
+        tiedPairs: tied
+          ? Float64Array.from(Array.from(tied).slice(j * n, (j + 1) * n))
+          : new Float64Array(n).fill(Number.NaN),
       })),
     },
   };
