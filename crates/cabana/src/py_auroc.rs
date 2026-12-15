@@ -226,6 +226,11 @@ impl AurocCells {
     fn p_adj<'py>(&self, py: Python<'py>, j: usize) -> PyResult<Bound<'py, PyArray1<f64>>> {
         Ok(PyArray1::from_slice(py, &self.at(j)?.p_adj))
     }
+    /// Per cell of comparison `j`: the share of compared pairs with equal
+    /// values (information only).
+    fn tied_pairs<'py>(&self, py: Python<'py>, j: usize) -> PyResult<Bound<'py, PyArray1<f64>>> {
+        Ok(PyArray1::from_slice(py, &self.at(j)?.tied_pairs))
+    }
     /// Per cell of comparison `j`: 1 higher in the state, −1 lower, 0 neither.
     fn selective<'py>(&self, py: Python<'py>, j: usize) -> PyResult<Bound<'py, PyArray1<i8>>> {
         Ok(PyArray1::from_slice(py, &self.at(j)?.selective))
