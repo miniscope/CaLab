@@ -936,18 +936,19 @@ export class SlowRunner {
 
   /** Apply what the barrier holds due by stream frame `frame`, in hand-out order. */
   private applyDue(loop: SlowLoopLike, frame: number): void {
-    for (const it of this.bar.takeDue(frame)) {
-      const m = it.result!;
-      if (it.kind === 'visit') {
-        if (m.type === 'result') this.applyVisit(it.key, m);
-        continue;
-      }
-      const lm = m as LookbackToSlow;
-      const req = this.lbBar.get(it.id);
-      this.lbBar.delete(it.id);
-      if (req) this.lookbackAnswer(lm, it.key, req, loop);
-      else if (lm.type === 'frames') this.releaseFrames(lm, it.key);
-    }
+    this.bar.applyDue(
+      frame,
+      (slot, m) => {
+        if (m.type === 'result') this.applyVisit(slot, m);
+      },
+      (it) => {
+        const lm = it.result as LookbackToSlow;
+        const req = this.lbBar.get(it.id);
+        this.lbBar.delete(it.id);
+        if (req) this.lookbackAnswer(lm, it.key, req, loop);
+        else if (lm.type === 'frames') this.releaseFrames(lm, it.key);
+      },
+    );
   }
 
   handle(msg: FastToSlow): void {
@@ -1382,31 +1383,25 @@ export class SlowRunner {
     if (!loop || this.ending || !(limit > 0)) return 0;
     const settling = this.finalSettle.state !== null;
     return this.clock.span('visit', () => {
-      let handed = 0;
-      for (
-        let i = this.bar.nextFree(0);
-        i !== undefined && handed < limit;
-        i = this.bar.nextFree(i + 1)
-      ) {
+      const handed = this.bar.handOut(this.liveDiscover, limit, (i, w) => {
         const t0 = this.now();
         const bytes = this.tm('visit.take', () => loop.takeJob());
-        if (!bytes) break;
+        if (!bytes) return false;
         if (this.det) {
           this.slotSeq[i] = ++this.takeSeq;
           this.det.row('take', this.detAt, this.takeSeq, i, fnvBytes(bytes));
         }
-        const w = this.bar.visitSent(i, this.liveDiscover);
         this.jobSettle[i] = settling;
         if (settling && this.dt) this.visitDetail('bytes', bytes.byteLength);
         if (settling && this.dt) this.handOutDetail(loop, bytes.byteLength);
-        handed++;
         const tp = this.now();
         this.visits[w].postMessage({ type: 'job', session: this.session, bytes }, [
           bytes.buffer as ArrayBuffer,
         ]);
         this.dt?.add('visit.post', this.now() - tp);
         this.jobOwnerMs += this.now() - t0;
-      }
+        return true;
+      });
       if (handed > 0) this.busyDetail();
       return handed;
     });

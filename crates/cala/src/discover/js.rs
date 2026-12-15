@@ -23,8 +23,8 @@ use std::sync::Arc;
 use wasm_bindgen::prelude::*;
 
 use super::schedule::{
-    ApplyLedger, DiscoverSchedule, OutItem, OutKind, LOOKBACK_APPLY_LAG_BATCHES, PACE_BATCH,
-    VISIT_APPLY_LAG_FRAMES, VISIT_SLOTS,
+    ApplyLedger, BatchHost, DiscoverSchedule, DueError, OutItem, OutKind,
+    LOOKBACK_APPLY_LAG_BATCHES, PACE_BATCH, VISIT_APPLY_LAG_FRAMES, VISIT_SLOTS,
 };
 use super::seed::{align, place, AlignMethod, ExportFootprints, Placement};
 use super::{
@@ -1377,14 +1377,30 @@ impl JsDiscoverSchedule {
         self.inner.ledger().next_due()
     }
 
-    /// What is due by `frame`, in hand-out order (its visits' slots are free again).
-    #[wasm_bindgen(js_name = takeDue)]
-    pub fn take_due(&mut self, frame: f64) -> Result<Vec<f64>, JsError> {
-        let due = self
-            .inner
-            .take_due(frame)
-            .map_err(|e| js_err("takeDue", e))?;
-        Ok(pack_items(due))
+    /// Apply what is due by `frame` in hand-out order: each visit through `host.applyVisit`, up to
+    /// the first look-back request, returned as `[seq, due, kind, key, id]` for the host to apply
+    /// before it calls again (empty: all of it is applied). The visits' slots are free again.
+    /// The host must not call this schedule from `applyVisit`.
+    #[wasm_bindgen(js_name = applyDue)]
+    pub fn apply_due(&mut self, host: &JsBatchHost, frame: f64) -> Result<Vec<f64>, JsValue> {
+        match self.inner.apply_due(&mut HostRef(host), frame) {
+            Ok(it) => Ok(pack_items(it)),
+            Err(DueError::NotBack(e)) => Err(js_err("applyDue", e).into()),
+            Err(DueError::Host(e)) => Err(e),
+        }
+    }
+
+    /// Hand out visits on the free slots in slot order through `host.postVisit`, while one is due
+    /// (at most `limit`); returns how many went out. The host must not call this schedule from
+    /// `postVisit`.
+    #[wasm_bindgen(js_name = handOut)]
+    pub fn hand_out(&mut self, host: &JsBatchHost, live: bool, limit: f64) -> Result<u32, JsValue> {
+        let limit = if limit >= usize::MAX as f64 {
+            usize::MAX
+        } else {
+            limit.max(0.0) as usize
+        };
+        Ok(self.inner.hand_out(&mut HostRef(host), live, limit)? as u32)
     }
 
     /// The look-back requests out stop being waited for.
@@ -1401,6 +1417,42 @@ impl JsDiscoverSchedule {
     /// The slow worker drops its run: an empty ledger, no batch, no gap.
     pub fn reset(&mut self) {
         self.inner.reset();
+    }
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// The slow worker's side of a batch end ([`BatchHost`]): `applyVisit(slot, seq)` applies the
+    /// answer it holds for that visit; `postVisit(slot, worker)` takes the next tile visit and posts
+    /// it, returning `false` when none is due.
+    #[wasm_bindgen(typescript_type = "BatchHost")]
+    pub type JsBatchHost;
+
+    #[wasm_bindgen(method, catch, js_name = applyVisit)]
+    fn apply_visit(this: &JsBatchHost, slot: u32, seq: f64) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(method, catch, js_name = postVisit)]
+    fn post_visit(this: &JsBatchHost, slot: u32, worker: u32) -> Result<bool, JsValue>;
+}
+
+#[wasm_bindgen(typescript_custom_section)]
+const BATCH_HOST_TS: &str = r#"
+/** The slow worker's side of a batch end (`DiscoverSchedule.applyDue`, `handOut`). */
+export interface BatchHost {
+  applyVisit(slot: number, seq: number): void;
+  postVisit(slot: number, worker: number): boolean;
+}
+"#;
+
+struct HostRef<'a>(&'a JsBatchHost);
+
+impl BatchHost for HostRef<'_> {
+    type Error = JsValue;
+    fn apply_visit(&mut self, slot: u32, seq: u64) -> Result<(), JsValue> {
+        self.0.apply_visit(slot, seq as f64)
+    }
+    fn post_visit(&mut self, slot: u32, worker: u32) -> Result<bool, JsValue> {
+        self.0.post_visit(slot, worker)
     }
 }
 
