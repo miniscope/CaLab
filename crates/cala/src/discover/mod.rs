@@ -245,6 +245,7 @@ mod estimate;
 mod evidence;
 mod fpstats;
 mod handout;
+pub mod inproc;
 mod keep;
 mod ledger;
 mod local;

@@ -203,8 +203,16 @@
 //!                      write the raw material of the blind labelling bundle
 //!                      (see `tools/cala-label`); no library is built
 //!   --crop N           with --label-bundle: crop side in pixels (60)
-//!   --batch B          forward frames to the slow loop in batches of B (the
-//!                      app uses 8); library swaps land between batches (1)
+//!   --batch B          forward frames to the slow loop in batches of B (8,
+//!                      the app's). Discover runs the app's frame-indexed
+//!                      schedule (`discover::inproc`): visits go out at batch
+//!                      ends, run as jobs and apply 32 frames later, and a
+//!                      library is solved with from 24 frames after its batch
+//!                      end; the schedule needs B = 8. `--offered-fps`,
+//!                      `--slow-keep` < 1 and `--capture-jobs` keep a step of
+//!                      the loop per frame, and so does a refine replay
+//!                      (`--passes` > 1). Look-back stays `qc_eval`'s own (per
+//!                      frame).
 //!   --no-bg-levels     diagnostics: forward the traces to the slow loop
 //!                      without the fast loop's per-cell ring-background
 //!                      levels (what the app did before it sent them)
@@ -607,6 +615,8 @@ use calab_cala::compress::project::{
     never_valid_reads, never_valid_under, FactorExtractor, SettleCrop, WindowProjector,
 };
 use calab_cala::compress::WindowFactors;
+use calab_cala::discover::inproc::InProcess;
+use calab_cala::discover::schedule::{DiscoverSchedule, PACE_BATCH};
 use calab_cala::discover::{
     EditScope, JointUpdate, LookBack as LbSched, LookbackConfig, LookbackNext, LookbackOrder,
     LookbackOutcome, MergeRule, RefineGate, SettleSched, SlowLoop, SlowLoopConfig, VisitJob,
@@ -6159,12 +6169,24 @@ fn main() {
         (i.parse().unwrap(), o.parse().unwrap())
     });
     let seed: u64 = arg_value(&args, "--seed").map_or(1, |s| s.parse().unwrap());
-    let batch_n: usize = arg_value(&args, "--batch").map_or(1, |s| s.parse().unwrap());
+    let batch_n: usize =
+        arg_value(&args, "--batch").map_or(PACE_BATCH as usize, |s| s.parse().unwrap());
     let keep: f64 = arg_value(&args, "--slow-keep").map_or(1.0, |s| s.parse().unwrap());
     let score_mode = arg_value(&args, "--drop-mode").is_some_and(|m| m == "score");
     let drop_step = args.iter().any(|a| a == "--drop-step");
     let no_bg_levels = args.iter().any(|a| a == "--no-bg-levels");
     let via_jobs = args.iter().any(|a| a == "--via-jobs");
+    // Discover on the app's frame-indexed schedule (`discover::inproc`): visits handed out at batch
+    // ends on the schedule's slots, run as jobs at once, applied at their due frame; libraries
+    // solved with from their adoption frame. Not under the arrival-clock model (`--offered-fps`),
+    // a dropped-batch model (`--slow-keep` < 1) or job capture, which step the loop per frame.
+    let frame_indexed = arg_value(&args, "--offered-fps").is_none()
+        && keep >= 1.0
+        && arg_value(&args, "--capture-jobs").is_none();
+    assert!(
+        !frame_indexed || batch_n == PACE_BATCH as usize,
+        "the frame-indexed schedule runs batches of {PACE_BATCH} (--batch)"
+    );
     // Measurement: `--capture-jobs DIR` (with `--via-jobs`) writes every
     // `--capture-every`-th visit job and the noise maps the jobs need;
     // `--replay-jobs DIR` runs those jobs through one `VisitRunner` and
@@ -6867,6 +6889,8 @@ fn main() {
     let mut timed_noise: Option<Vec<f32>> = None;
     // `--via-jobs`: every visit through the parallel protocol, one at a time.
     let mut via: Option<VisitRunner> = None;
+    // The frame-indexed schedule of Discover (`frame_indexed`), with the slow loop.
+    let mut fi: Option<(InProcess, DiscoverSchedule)> = None;
     let mut qc: Option<QcMonitor> = None;
     let mut gt: Option<Gt> = None;
     // The ground truth's library on the sensor FOV: with keep on, `gt.cols`
@@ -7335,8 +7359,13 @@ fn main() {
                                 println!("reservoir warning: {w}");
                             }
                         }
-                        if via_jobs {
+                        if via_jobs || frame_indexed {
                             via = Some(VisitRunner::new(mk()));
+                        }
+                        if frame_indexed {
+                            let mut d = DiscoverSchedule::new(true);
+                            d.set_slots(1).unwrap();
+                            fi = Some((InProcess::new(), d));
                         }
                         if let Some(dir) = &replay_jobs {
                             replay_visit_jobs(dir, &out_dir, VisitRunner::new(mk()));
@@ -7436,6 +7465,13 @@ fn main() {
                     fd.push(&y);
                     if let Some(l) = lookback.as_mut() {
                         l.open_push(&y, fd.written);
+                    }
+                }
+                // The frame-indexed schedule: a library is solved with from its adoption frame,
+                // taken at the first frame of a batch.
+                if let (Some((ip, _)), 0, true) = (fi.as_mut(), pass, pending.is_empty()) {
+                    if let Some(l) = ip.library_for(t as f64) {
+                        engine.set_library(l).unwrap();
                     }
                 }
                 // A library the slow loop published under an earlier keep
@@ -7651,6 +7687,9 @@ fn main() {
                         if forward {
                             n_fwd += 1;
                         }
+                        // The batch's first frame and its length (the frame-indexed batch end).
+                        let batch_at = pending.first().map(|p| (p.3, pending.len()));
+                        let scheduled = fi.is_some() && pass == 0;
                         for (yy, tt, ll, tf) in pending.drain(..) {
                             // Keep changed: the slow loop takes it before the
                             // first frame solved under it (the app's `keep`
@@ -7669,6 +7708,9 @@ fn main() {
                                 slow_rec.push(tf as u32);
                                 fwd_frames += 1;
                             } else if !drop_step {
+                                continue;
+                            }
+                            if scheduled {
                                 continue;
                             }
                             let a = Instant::now();
@@ -7703,6 +7745,14 @@ fn main() {
                             if let Some(l) = published {
                                 engine.set_library(l).unwrap();
                             }
+                        }
+                        if let (true, Some((ip, sched)), Some((b0, n))) =
+                            (scheduled, fi.as_mut(), batch_at)
+                        {
+                            let a = Instant::now();
+                            let r = via.as_mut().expect("the schedule's visits run as jobs");
+                            ip.batch_end(sched, sl, r, b0 as f64, n as f64).unwrap();
+                            slow_step_s += a.elapsed().as_secs_f64();
                         }
                         let rf = |f: u64| slow_rec.get(f as usize).copied().unwrap_or(t as u32);
                         write_logs(sl, &rf, &mut add_log, &mut rem_log);
@@ -7826,6 +7876,15 @@ fn main() {
                             v.rung_changes
                         );
                     }
+                }
+                // The frame-indexed schedule's end: everything out, then the drain's rounds; the
+                // fast loop takes the library they leave.
+                if let (true, 0, Some(sl), Some((ip, sched))) =
+                    (last, pass, slow.as_mut(), fi.as_mut())
+                {
+                    let r = via.as_mut().expect("the schedule's visits run as jobs");
+                    ip.end(sched, sl, r).unwrap();
+                    engine.set_library(sl.finalize().unwrap()).unwrap();
                 }
                 // Branch point `discover`: Discover's last frame is done, the
                 // look-back drain has not started.
