@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Changed
+
+- CaBaNA: **auROC compares each behavior on its own samples**, as the CaBaNA framework's per-state masks do. A time bin partly in a behavior (bins "Leave out") is left out of that behavior's comparisons only, so it still counts for the other behaviors (before, it was left out of every comparison); a pair compared on bins also leaves out the bins with a frame in both behaviors. The new `auroc.guard_s` (default 0, off) leaves out samples this close to a behavior's own starts and ends, against smoothing spreading a response into the reference time; set it to twice the smoothing's standard deviation for smoothed neural signal. Every comparison stays in one run, so the max-statistic correction still spans a cell's comparisons. Results give, per comparison, the samples left out, and per cell the share of tied pairs (`tied_pairs`, information only: ties count one half and pull the auROC toward 0.5), also in the CSV, the `.npz`, WASM and `calab.cabana`. **Results change** for auROC runs with time bins and "Leave out" (the default bin rule).
+
 ## [2.28.0] - 2026-12-14
 
 CaBaNA follows the CaBaNA framework: its defaults, its wording, the smallest shift of the null, the multiple-comparison correction and place-map smoothing are the framework's, checked against the framework's own functions, and it opens CaBaNA session and project folders as well as Cala projects. Place cells need deconvolved events. The landing page's Data sharing panel is a compact card beside the steps, and the Miniscope logo sits beside the intro. **Results change:** CaBaNA runs give different results from v2.27.0 (defaults, smallest shift, correction, smoothing); Cala, CaDecon and CaTune are unchanged. `calab.cabana` in the Python package changes with CaBaNA's run record and ships on its own `py/v*` tag. No database migrations.

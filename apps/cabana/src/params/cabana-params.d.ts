@@ -437,6 +437,11 @@ export interface Auroc {
    */
   mixed_bins: MixedBinsPolicy;
   /**
+   * Samples this close to a behavior's own start or end, on either side, are left out of that behavior's comparisons (a pair: of its first behavior's). Smoothing spreads a response about two standard deviations across an edge into the reference time, so with smoothed neural signal set this to twice the smoothing's standard deviation; 0 leaves out nothing. Other behaviors keep these samples.
+   * Unit: s.
+   */
+  guard_s: number;
+  /**
    * A per-frame behavior label holds until the next one, but at most this long; later frames are unscored.
    * Unit: s.
    */
