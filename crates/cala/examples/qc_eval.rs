@@ -37,7 +37,10 @@
 //!   --gt-offset M      motion runs with GT: `auto` (default) moves the GT
 //!                      into cala's registered frame (see "GT frame");
 //!                      `none` scores against the tissue frame as before
-//!   --budget U         slow-loop work units per frame (default 3e7)
+//!   --budget U         slow-loop work units per frame (default 3e7). On the
+//!                      frame-indexed schedule (`--batch`) Discover's visits are
+//!                      bounded by `--visit-rate` and the 16 visit slots, not by
+//!                      this budget; the drain and the Final settle still spend it.
 //!   --visit-rate R     cap Discover's ordinary tile visits at R per observed
 //!                      frame (`SlowLoop::set_visit_rate`, the app's cap; off
 //!                      by default). Pair it with a large `--budget` so the
