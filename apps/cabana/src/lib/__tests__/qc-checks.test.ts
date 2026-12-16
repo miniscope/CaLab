@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { initCabanaWasm, runBehaviorQc, runTiming } from '../cabana-core.ts';
 import { behaviorQcRequest } from '../behavior-qc-request.ts';
+import { behaviorRows, flaggedBouts } from '../behavior-checks.ts';
 import { timingRows } from '../../components/qc/TimingChecks.tsx';
 
 const wasm = resolve(import.meta.dirname, '../../../../../crates/cabana/pkg/calab_cabana_bg.wasm');
@@ -40,36 +41,35 @@ describe('timing checks', () => {
 
 describe('behavior checks', () => {
   it('flags epochs, markers outside, and a label in two files', () => {
-    const q = behaviorQcRequest(
-      [10, 110],
-      [
-        {
-          name: 'zones',
-          exclusive: true,
-          bouts: [
-            { label: 'left', start_s: 10, stop_s: 20 },
-            { label: 'left', start_s: 20.1, stop_s: 30 },
-            { label: 'right', start_s: 50, stop_s: 40 },
-          ],
-        },
+    const set = {
+      name: 'zones',
+      exclusive: true,
+      bouts: [
+        { label: 'left', start_s: 10, stop_s: 20 },
+        { label: 'left', start_s: 20.1, stop_s: 30 },
+        { label: 'right', start_s: 50, stop_s: 40 },
       ],
-      [
-        {
-          name: 'cues',
-          events: [
-            { label: 'left', time_s: 5 },
-            { label: 'tone', time_s: 60 },
-          ],
-        },
-      ],
-      null,
-    );
-    const r = runBehaviorQc(q);
+    };
+    const markers = [
+      {
+        name: 'cues',
+        events: [
+          { label: 'left', time_s: 5 },
+          { label: 'tone', time_s: 60 },
+        ],
+      },
+    ];
+    const r = runBehaviorQc(behaviorQcRequest([10, 110], [set], markers, null));
     const qc = r.epochs[0].qc;
     if ('error' in qc) throw new Error(qc.error);
     expect([qc.times.count, qc.close.count]).toEqual([1, 1]);
     expect(r.markers[0].outside).toEqual([0]);
     if ('error' in r.labels) throw new Error(r.labels.error);
     expect(r.labels.filter((l) => l.blocked).map((l) => l.source)).toEqual(['epochs', 'markers']);
+    const rows = behaviorRows(r);
+    expect(rows.find((x) => x.id === 'names')?.result).toBe('block');
+    expect(rows.find((x) => x.id === 'markers:0')?.value).toMatch(/^1 marker outside/);
+    expect(flaggedBouts(set, qc, 'close').map((b) => b.index)).toEqual([0]);
+    expect(flaggedBouts(set, qc, 'errors').map((b) => b.why)).toEqual(['stop not after start']);
   });
 });
