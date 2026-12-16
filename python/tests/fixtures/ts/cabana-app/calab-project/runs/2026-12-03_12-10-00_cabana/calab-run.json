@@ -63,7 +63,8 @@
         "tracking": {
           "max_gap_s": 0.5,
           "smoothing": "median",
-          "smoothing_window_s": 0.25
+          "smoothing_window_s": 0.25,
+          "exclude_frames": []
         },
         "arena": {
           "cm_per_px": 0.1,
@@ -87,10 +88,10 @@
       },
       "qc": {
         "max_lost_fraction": 0.05,
-        "max_speed_cm_s": 100,
-        "jump_speed_cm_s": 300,
-        "dropped_frame_factor": 1.5,
-        "event_merge_s": 0.5
+        "max_speed_cm_s": 60,
+        "max_jump_fraction": 0.0002,
+        "max_lost_stretch_s": 1,
+        "dropped_frame_factor": 1.5
       },
       "place": {
         "min_occupancy_s": 0.05,
@@ -122,6 +123,7 @@
         "bout_gap_s": 2,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
+        "guard_s": 0,
         "label_max_gap_s": 0.5,
         "correction": "max_stat"
       },
@@ -168,7 +170,8 @@
         "tracking": {
           "max_gap_s": 0.5,
           "smoothing": "median",
-          "smoothing_window_s": 0.25
+          "smoothing_window_s": 0.25,
+          "exclude_frames": []
         },
         "arena": {
           "cm_per_px": 0.1,
@@ -192,10 +195,10 @@
       },
       "qc": {
         "max_lost_fraction": 0.05,
-        "max_speed_cm_s": 100,
-        "jump_speed_cm_s": 300,
-        "dropped_frame_factor": 1.5,
-        "event_merge_s": 0.5
+        "max_speed_cm_s": 60,
+        "max_jump_fraction": 0.0002,
+        "max_lost_stretch_s": 1,
+        "dropped_frame_factor": 1.5
       },
       "place": {
         "min_occupancy_s": 0.05,
@@ -227,6 +230,7 @@
         "bout_gap_s": 2,
         "time_bin_s": 0,
         "mixed_bins": "drop_mixed",
+        "guard_s": 0,
         "label_max_gap_s": 0.5,
         "correction": "max_stat"
       },
@@ -301,6 +305,7 @@
         "n_pos": 1085,
         "n_neg": 2515,
         "n_pairs": 2728775,
+        "n_left_out": 0,
         "defined": true,
         "n_shuffles": 199,
         "speed_ks": 0.07130830409765009,
@@ -313,6 +318,7 @@
         "n_pos": 2421,
         "n_neg": 1179,
         "n_pairs": 2854359,
+        "n_left_out": 0,
         "defined": true,
         "n_shuffles": 199,
         "speed_ks": 0.04808543357539513,

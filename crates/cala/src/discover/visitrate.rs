@@ -58,6 +58,7 @@
 //! default: no visit is held.
 
 use super::{EditScope, SlowLoop};
+use crate::pmath::Pm;
 
 /// Credit banked at most, in frames of the rate (and never under one
 /// visit): a stretch where everything due was blocked can catch up by this
@@ -128,7 +129,7 @@ impl VisitSchedule {
 
     /// The rate of rung `k` (0: the target).
     pub fn rung_rate(&self, k: u32) -> f64 {
-        self.target * 0.5f64.powf(f64::from(k) / 2.0)
+        self.target * 0.5f64.ppowf(f64::from(k) / 2.0)
     }
 
     /// The lowest rate Auto goes to.
@@ -236,7 +237,7 @@ impl VisitRate {
         self.fed_new += new;
         let n = new as f64;
         let ew = |w: (f64, f64), hl: f64| {
-            let d = 0.5f64.powf(1.0 / hl);
+            let d = 0.5f64.ppowf(1.0 / hl);
             (w.0 * d + n, w.1 * d + 1.0)
         };
         self.slow = ew(self.slow, s.slow_half_life);

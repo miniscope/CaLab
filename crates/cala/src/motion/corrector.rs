@@ -1,6 +1,7 @@
 //! [`MotionCorrector`]: the stateful, frame-by-frame motion-correction stage.
 //! See the [module docs](super) for the method.
 
+use crate::pmath::Pm;
 use realfft::num_complex::Complex32;
 
 use super::fft2d::fft_friendly_size;
@@ -2044,6 +2045,6 @@ fn band_limit(sigma: f32) -> f32 {
         return 0.5;
     }
     // exp(-2 pi^2 sigma^2 f^2) = floor  =>  f = sqrt(-ln floor / 2) / (pi sigma)
-    let f = (-(BAND_GAIN_FLOOR.ln()) / 2.0).sqrt() / (std::f64::consts::PI * sigma as f64);
+    let f = (-(BAND_GAIN_FLOOR.pln()) / 2.0).sqrt() / (std::f64::consts::PI * sigma as f64);
     f.min(0.5) as f32
 }

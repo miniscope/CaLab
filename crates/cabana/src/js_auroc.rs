@@ -195,6 +195,12 @@ impl AurocCells {
     pub fn p_adj(&self, j: u32) -> Result<Vec<f64>, JsError> {
         Ok(self.at(j)?.p_adj.clone())
     }
+    /// Per cell of comparison `j`: the share of compared pairs with equal
+    /// values (information only).
+    #[wasm_bindgen(js_name = tiedPairs)]
+    pub fn tied_pairs(&self, j: u32) -> Result<Vec<f64>, JsError> {
+        Ok(self.at(j)?.tied_pairs.clone())
+    }
     /// Per cell of comparison `j`: 1 higher in the state, −1 lower, 0 neither.
     pub fn selective(&self, j: u32) -> Result<Vec<i8>, JsError> {
         Ok(self.at(j)?.selective.clone())

@@ -30,11 +30,9 @@ const facts = (over: Partial<ReadinessFacts>): ReadinessFacts => ({
 
 const report = (flagged: number): PositionQcReport =>
   ({
-    lost_status: flagged > 0 ? 'flagged' : 'ok',
-    gap_status: flagged > 1 ? 'flagged' : 'ok',
-    dropped_status: 'not_measured',
-    jump_status: flagged > 2 ? 'flagged' : 'ok',
-    fast_status: 'ok',
+    lost_verdict: flagged > 0 ? 'fail' : 'pass',
+    lost_stretch_verdict: flagged > 1 ? 'warn' : 'pass',
+    jump_verdict: flagged > 2 ? 'fail' : 'pass',
   }) as PositionQcReport;
 
 describe('step status lines', () => {

@@ -46,6 +46,7 @@
 //! is biased towards integers by up to a few hundredths of a pixel on smooth
 //! peaks and more on sharp ones.
 
+use crate::pmath::Pm;
 use std::f64::consts::PI;
 
 use realfft::num_complex::Complex32;
@@ -102,7 +103,7 @@ fn chance_of_peak(z: f64, lags: usize) -> f32 {
     if z.is_nan() || z <= 0.0 {
         return 1.0;
     }
-    let tail = (-0.5 * z * z).exp() / (z * (2.0 * PI).sqrt());
+    let tail = (-0.5 * z * z).pexp() / (z * (2.0 * PI).sqrt());
     (lags as f64 * tail).min(1.0) as f32
 }
 
@@ -144,8 +145,8 @@ fn window_power(w: &[f32]) -> Vec<f64> {
             let (mut re, mut im) = (0.0f64, 0.0f64);
             for (p, &v) in w.iter().enumerate() {
                 let ph = -2.0 * PI * ((k * p) % n) as f64 / n as f64;
-                re += v as f64 * ph.cos();
-                im += v as f64 * ph.sin();
+                re += v as f64 * ph.pcos();
+                im += v as f64 * ph.psin();
             }
             re * re + im * im
         })
@@ -163,7 +164,7 @@ fn envelope(pow: &[f64], u: f64) -> f64 {
     let v: f64 = pow
         .iter()
         .enumerate()
-        .map(|(k, &p)| p * (2.0 * PI * signed_freq(k, n) as f64 * u / n as f64).cos())
+        .map(|(k, &p)| p * (2.0 * PI * signed_freq(k, n) as f64 * u / n as f64).pcos())
         .sum();
     (v / total).max(1e-6)
 }
@@ -461,7 +462,7 @@ impl Correlator {
             let y = y0 + off(i);
             for (j, &k) in self.k_active.iter().enumerate() {
                 let ph = 2.0 * PI * signed_freq(k, h) as f64 * y / h as f64;
-                let (s, c) = ph.sin_cos();
+                let (s, c) = ph.psin_cos();
                 self.tw_y[i * nk + j] = Complex32::new(c as f32, s as f32);
             }
         }
@@ -470,7 +471,7 @@ impl Correlator {
             let x = x0 + off(j);
             for l in 0..nl {
                 let ph = 2.0 * PI * l as f64 * x / w as f64;
-                let (s, c) = ph.sin_cos();
+                let (s, c) = ph.psin_cos();
                 // Hermitian symmetry: columns 1..w/2 stand for themselves and
                 // their mirror (weight 2); DC and an even Nyquist count once.
                 let wt = if l == 0 || (w % 2 == 0 && l == w / 2) {
@@ -582,7 +583,7 @@ mod tests {
                 let (yy, xx) = (y as f64 - sy, x as f64 - sx);
                 let v: f64 = waves
                     .iter()
-                    .map(|&(a, b, p)| (2.0 * PI * (a * yy + b * xx) + p).cos())
+                    .map(|&(a, b, p)| (2.0 * PI * (a * yy + b * xx) + p).pcos())
                     .sum();
                 img[y * w + x] = v as f32;
             }

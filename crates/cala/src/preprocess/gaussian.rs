@@ -56,6 +56,7 @@
 //! has no special cases at the ends.
 
 use super::{Dims, PreprocessError};
+use crate::pmath::Pm;
 
 /// Rows of padding at each end of a work buffer (the recursion order).
 const PAD: usize = 3;
@@ -69,9 +70,9 @@ const POLE_REAL: f64 = 1.86543;
 
 /// Complex `d^(1/q)` for `d = re + i·im`.
 fn cpow_inv(re: f64, im: f64, q: f64) -> (f64, f64) {
-    let r = (re * re + im * im).sqrt().ln() / q;
-    let t = im.atan2(re) / q;
-    (r.exp() * t.cos(), r.exp() * t.sin())
+    let r = (re * re + im * im).sqrt().pln() / q;
+    let t = im.patan2(re) / q;
+    (r.pexp() * t.pcos(), r.pexp() * t.psin())
 }
 
 /// Variance of the forward-backward cascade with the poles scaled by `1/q`:
@@ -83,7 +84,7 @@ fn cascade_variance(q: f64) -> f64 {
     let (sr, si) = (ur * ur - ui * ui, 2.0 * ur * ui); // (d − 1)²
     let den = sr * sr + si * si;
     let complex = 2.0 * 2.0 * (a * sr + b * si) / den;
-    let d = POLE_REAL.powf(1.0 / q);
+    let d = POLE_REAL.ppowf(1.0 / q);
     complex + 2.0 * d / ((d - 1.0) * (d - 1.0))
 }
 
@@ -116,7 +117,7 @@ impl Coeffs {
         let (dr, di) = cpow_inv(POLE_RE, POLE_IM, q);
         let m2 = dr * dr + di * di;
         let (cr, ci) = (dr / m2, -di / m2); // 1 / d (complex)
-        let c3 = 1.0 / POLE_REAL.powf(1.0 / q);
+        let c3 = 1.0 / POLE_REAL.ppowf(1.0 / q);
         let pair_sum = 2.0 * cr; // c + c̄
         let pair_prod = cr * cr + ci * ci; // c · c̄
         let a = [pair_sum + c3, -(pair_prod + pair_sum * c3), pair_prod * c3];
@@ -126,7 +127,7 @@ impl Coeffs {
         // the anti-causal recursion back to the boundary from a zero state far
         // enough out (|c|^len < 1e-13) that the truncation is negligible.
         let cmax = pair_prod.sqrt().max(c3).min(1.0 - 1e-9);
-        let len = ((-30.0 / cmax.ln()).ceil() as usize).clamp(16, 1 << 20) + 16;
+        let len = ((-30.0 / cmax.pln()).ceil() as usize).clamp(16, 1 << 20) + 16;
         let mut tail = [[0.0f64; 3]; 3];
         for k in 0..3 {
             let mut w = vec![0.0f64; len + 3];
@@ -406,7 +407,7 @@ mod tests {
     fn reference(src: &[f32], dims: Dims, sigma: f64) -> Vec<f64> {
         let r = (6.0 * sigma).ceil() as isize;
         let k: Vec<f64> = (-r..=r)
-            .map(|i| (-(i * i) as f64 / (2.0 * sigma * sigma)).exp())
+            .map(|i| (-(i * i) as f64 / (2.0 * sigma * sigma)).pexp())
             .collect();
         let s: f64 = k.iter().sum();
         let k: Vec<f64> = k.iter().map(|v| v / s).collect();

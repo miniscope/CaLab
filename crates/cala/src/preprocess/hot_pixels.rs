@@ -68,6 +68,7 @@ use super::fov::FovMask;
 use super::stats::{median_filter, median_small, quantile, robust_sigma};
 use super::{Dims, PreprocessError};
 use crate::discover::PSF_SIGMA_PX;
+use crate::pmath::Pm;
 
 /// Pixel classification in [`HotPixelMap::flags`].
 pub const FLAG_OK: u8 = 0;
@@ -211,7 +212,7 @@ impl BrightnessScale {
 /// pixels of the 5x5 ring, with the source centred on the pixel (off centre,
 /// and for anything wider than a point, the neighbours get more). In (0, 1).
 fn neighbour_share(psf_sigma_px: f32) -> f32 {
-    let at = |d2: f32| (-d2 / (2.0 * psf_sigma_px * psf_sigma_px)).exp();
+    let at = |d2: f32| (-d2 / (2.0 * psf_sigma_px * psf_sigma_px)).pexp();
     // Neighbours at distances 1 and √2 (four each); the ring's median pixel at √5.
     (0.5 * (at(1.0) + at(2.0)) - at(5.0)) / (1.0 - at(5.0))
 }
@@ -479,7 +480,7 @@ mod tests {
             let (cy, cx) = (p / w, p % w);
             for (i, v) in m.iter_mut().enumerate() {
                 let d2 = ((i / w).abs_diff(cy).pow(2) + (i % w).abs_diff(cx).pow(2)) as f32;
-                *v += 60.0 * (-d2 / (2.0 * blob * blob)).exp();
+                *v += 60.0 * (-d2 / (2.0 * blob * blob)).pexp();
             }
         }
         let defects = [2 * q * w + q - 3, 2 * q * w + 3 * q + 3];

@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { FACTOR_NO_ANSWER, framesFrom, SlowRunner } from '../lib/slow-runner.ts';
 import { lookbackFrames } from '../lib/lookback-reader.ts';
 import { SETTLE } from '../lib/settle.ts';
@@ -15,6 +15,9 @@ import type {
 import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_RUN } from './params-fixtures.ts';
 import { factorWindows, frameParams, windowParams } from './settle-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 function frames(start: number, count = 2): Extract<FastToSlow, { type: 'frames' }> {
   return {

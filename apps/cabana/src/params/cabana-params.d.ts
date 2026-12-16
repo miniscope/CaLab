@@ -21,7 +21,7 @@ export interface CabanaParams {
    */
   preprocess: Preprocess;
   /**
-   * What counts as a problem in the tracked position (lost samples, gaps, jumps, speed outliers, dropped camera frames).
+   * What counts as a problem in the tracked position (lost samples, long lost stretches, jumps, dropped camera frames).
    */
   qc: PositionQc;
   /**
@@ -163,6 +163,11 @@ export interface Tracking {
    * Unit: s.
    */
   smoothing_window_s: number;
+  /**
+   * Camera frame numbers whose position is left out: treated as lost before gaps are bridged, so the gap setting decides whether they are filled. A jump the user chose to interpolate lists its inner frames here.
+   * Unit: frames.
+   */
+  exclude_frames: number[];
 }
 
 /**
@@ -253,7 +258,7 @@ export interface Grid {
 }
 
 /**
- * What counts as a problem in a tracked position series. The checks read the raw samples, before bridging and smoothing hide them.
+ * What counts as a problem in a tracked position series, by CaBaNA's rules. The checks read the raw samples, before bridging and smoothing hide them.
  */
 export interface PositionQc {
   /**
@@ -262,25 +267,25 @@ export interface PositionQc {
    */
   max_lost_fraction: number;
   /**
-   * Speed between two tracked samples above this, and up to the jump speed, is a speed outlier: faster than the animal plausibly runs.
+   * Speed between two neighboring tracked samples above this is a jump: faster than the animal plausibly runs, so the tracker moved to another place.
    * Unit: cm/s.
    */
   max_speed_cm_s: number;
   /**
-   * Speed between two tracked samples above this is a jump: the tracker moved to another place, not the animal. At least the fastest plausible speed.
-   * Unit: cm/s.
+   * The share of steps between tracked samples that may be jumps; above it, tracking fails.
+   * Unit: ratio.
    */
-  jump_speed_cm_s: number;
+  max_jump_fraction: number;
+  /**
+   * A lost stretch longer than this (frames lost times the mean frame interval) is flagged for review.
+   * Unit: s.
+   */
+  max_lost_stretch_s: number;
   /**
    * An interval between camera frames longer than this many median intervals means camera frames were dropped.
    * Unit: ratio.
    */
   dropped_frame_factor: number;
-  /**
-   * Jumps or outliers closer together than this are one problem (a jump out and the jump back).
-   * Unit: s.
-   */
-  event_merge_s: number;
 }
 
 /**
@@ -436,6 +441,11 @@ export interface Auroc {
    * What a time bin partly in a behavior becomes.
    */
   mixed_bins: MixedBinsPolicy;
+  /**
+   * Samples this close to a behavior's own start or end, on either side, are left out of that behavior's comparisons (a pair: of its first behavior's). Smoothing spreads a response about two standard deviations across an edge into the reference time, so with smoothed neural signal set this to twice the smoothing's standard deviation; 0 leaves out nothing. Other behaviors keep these samples.
+   * Unit: s.
+   */
+  guard_s: number;
   /**
    * A per-frame behavior label holds until the next one, but at most this long; later frames are unscored.
    * Unit: s.

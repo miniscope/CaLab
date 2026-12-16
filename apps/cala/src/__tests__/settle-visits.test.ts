@@ -8,9 +8,12 @@
  * workers (1, 2, 4) and the look-back workers (worker 0 on the recording with
  * its relay, or worker 0 plus a pool worker on the factors).
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { SETTLE } from '../lib/settle.ts';
 import { FRAMES, settleRun, type Schedule } from './settle-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 const SCHEDULES: Schedule[] = [
   // Visits as fast as answers, one look-back worker (the recording's relay).
