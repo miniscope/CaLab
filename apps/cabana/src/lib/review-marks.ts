@@ -1,8 +1,8 @@
 /**
  * Review marks of the Data visualization boxes: which boxes of a session the user has looked
- * through (by Apply or "Mark reviewed" in a box's pop-up). Per-user view state: kept in this
- * browser per project and session, never in the project or a run record. Storage may be
- * missing or blocked; the marks then last for the page only.
+ * through (by Apply or "Mark reviewed" in a box's pop-up). Kept in this browser per project and
+ * session; `qc-record.ts` also saves them in the project's QC record and loads them back with
+ * {@link setMarks}. Storage may be missing or blocked; the marks then last for the page only.
  */
 import { createSignal } from 'solid-js';
 
@@ -39,19 +39,41 @@ export function reviewed(project: string, session: string): ReviewBox[] {
   return read(reviewKey(project, session));
 }
 
+/** Called after a click changed a session's marks (not after {@link setMarks}). */
+type MarksListener = (project: string, session: string, boxes: ReviewBox[]) => void;
+let listener: MarksListener | null = null;
+
+/** Set the function told when a click marks a box; null to stop. */
+export function onMarksChanged(fn: MarksListener | null): void {
+  listener = fn;
+}
+
+function store(key: string, boxes: ReviewBox[]): void {
+  memory.set(key, boxes);
+  try {
+    localStorage.setItem(key, JSON.stringify(boxes));
+  } catch {
+    // Kept in `memory` for this page.
+  }
+  setVersion((v) => v + 1);
+}
+
+/** Replace a session's marks with `boxes`, as loaded from a saved QC record. */
+export function setMarks(project: string, session: string, boxes: readonly ReviewBox[]): void {
+  store(
+    reviewKey(project, session),
+    REVIEW_BOXES.filter((b) => boxes.includes(b)),
+  );
+}
+
 /** Mark one box of a session reviewed. */
 export function markReviewed(project: string, session: string, box: ReviewBox): void {
   const key = reviewKey(project, session);
   const now = read(key);
   if (now.includes(box)) return;
   const next = REVIEW_BOXES.filter((b) => b === box || now.includes(b));
-  memory.set(key, next);
-  try {
-    localStorage.setItem(key, JSON.stringify(next));
-  } catch {
-    // Kept in `memory` for this page.
-  }
-  setVersion((v) => v + 1);
+  store(key, next);
+  listener?.(project, session, next);
 }
 
 /** Clear one session's marks. */

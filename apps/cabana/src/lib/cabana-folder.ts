@@ -14,6 +14,8 @@
  * inputs the config leaves empty.
  */
 import { parse } from 'yaml';
+import { fromProcessing } from './cabana-processing.ts';
+import type { QcRecord } from './qc-record.ts';
 
 /** A file of the opened folder; `path` is relative to it. */
 export interface FolderFile {
@@ -77,6 +79,8 @@ export interface CabanaSession {
   settings: Record<string, unknown>;
   /** What was found but is not read, and what was assumed. */
   notes: string[];
+  /** A CaBaNA project's QC review, from its `processing.yaml`. */
+  qc?: QcRecord;
 }
 
 type Obj = Record<string, unknown>;
@@ -400,6 +404,12 @@ export async function findCabanaSessions(
         );
         s.label = str(meta.name) ?? s.label;
         s.notes.push(...notes, ...projectNotes(dir, all));
+        if (all.has(at('processing.yaml'))) {
+          const proc = fromProcessing(parseYaml(await readText(at('processing.yaml'))));
+          s.settings = mergeSettings(s.settings, proc.settings);
+          s.qc = proc.record;
+          s.notes.push(...proc.notes);
+        }
         out.push(s);
         continue;
       }
@@ -457,14 +467,18 @@ function projectData(
   return { locate: (n) => byName.get(baseName(n)) ?? null, notes };
 }
 
+/** `a` with `b` laid over it, mappings merged key by key. */
+function mergeSettings(a: Obj, b: Obj): Obj {
+  const out: Obj = { ...a };
+  for (const [k, v] of Object.entries(b))
+    out[k] = isObj(v) && isObj(out[k]) ? mergeSettings(out[k] as Obj, v) : v;
+  return out;
+}
+
 /** What a project folder holds that this app does not read. */
 function projectNotes(dir: string, all: ReadonlySet<string>): string[] {
   const at = (name: string) => (dir === '.' ? name : `${dir}/${name}`);
   const out: string[] = [];
-  if (all.has(at('processing.yaml')))
-    out.push(
-      'processing.yaml is not read: rejected cells and excluded position frames are not applied.',
-    );
   if (all.has(at('analysis.yaml'))) out.push('analysis.yaml is not read: settings are this app’s.');
   if ([...all].some((p) => p.startsWith(at('runs/')))) out.push('CaBaNA’s own runs/ are not read.');
   return out;

@@ -189,9 +189,15 @@ data:
   - {slot: behavior_timestamps, path: /Users/x/rec/behavior_timestamps.csv}
 `,
       'proj/experiment.yaml': `neural: {file: neural_deconvolved.npy, timestamps: neural_timestamps.csv}
-behavior: {timestamps: behavior_timestamps.csv}
+behavior: {timestamps: behavior_timestamps.csv, position: {max_gap_s: 0.3}}
 `,
-      'proj/processing.yaml': '{}',
+      'proj/processing.yaml': `qc:
+  rejected_cells: [3]
+  position_jumps: {exclude_frames: [120, 121], kept_frames: [400]}
+  reviewed: [position, cells]
+  continued_without_fixing: [annotations]
+  limits: {lostPct: 5, jumpPct: 0.02, minBoutS: 0.25, max_speed_cm_s: 50}
+`,
       'proj/analysis.yaml': '{}',
       'proj/data/neural_deconvolved-neural_deconvolved.npy': '',
       'proj/neural_timestamps.csv': '',
@@ -212,7 +218,17 @@ behavior: {timestamps: behavior_timestamps.csv}
     });
     const notes = s.notes.join(' ');
     expect(notes).toMatch(/behavior_timestamps.csv is outside the folder/);
-    expect(notes).toMatch(/processing.yaml is not read: rejected cells/);
+    expect(notes).toMatch(/rejected cells are not applied/);
+    expect(notes).toMatch(/limits not used here: minBoutS/);
+    expect(s.settings).toEqual({
+      preprocess: { tracking: { max_gap_s: 0.3, exclude_frames: [120, 121] } },
+      qc: { max_lost_fraction: 0.05, max_jump_fraction: 0.0002, max_speed_cm_s: 50 },
+    });
+    expect(s.qc).toEqual({
+      reviewed: ['position', 'cells'],
+      continued_without_fixing: ['annotations'],
+      position_jumps: { kept_frames: [400] },
+    });
     expect(notes).toMatch(/runs\/ are not read/);
   });
 });
