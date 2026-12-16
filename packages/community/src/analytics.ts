@@ -2,15 +2,17 @@
 // All calls no-op if Supabase is not configured or session init failed.
 // Analytics never throws — all errors are silently caught.
 //
-// After the 008 RLS lockdown, writes require a verified auth.uid(). We
-// sign in anonymously (Supabase's built-in anonymous auth) before the
-// first session write so every insert / update carries a JWT whose `sub`
-// matches the session's owner column.
+// Writes require a verified auth.uid() (migration 008). We sign in
+// anonymously (Supabase's built-in anonymous auth) before the first session
+// write so every insert / update carries a JWT whose `sub` matches the
+// session's owner column.
 //
 // Sessions are created ONLY by the geo-session Edge Function (service_role);
-// since migration 013 the database rejects direct client inserts. If the
-// function call fails, analytics are skipped for this page load. Clients may
-// afterwards update only `ended_at` / `duration_seconds` on their own row.
+// the database rejects direct client inserts (migration 013). If the function
+// call fails or the function refuses the session (a field out of shape, or the
+// user's sessions-per-day cap of migration 028 reached), analytics are skipped
+// for this page load. Clients may afterwards update only `ended_at` /
+// `duration_seconds` on their own row.
 
 import { getSupabase, supabaseEnabled, supabaseUrl, supabaseAnonKey } from './supabase.ts';
 import { analyticsEnabled } from './analytics-consent.ts';
@@ -81,6 +83,25 @@ function extractDomain(url: string): string | null {
   }
 }
 
+// What the geo-session edge function accepts for the optional session fields
+// (its *_PATTERN constants and SCREEN_MAX; the analytics_sessions CHECKs of
+// migration 028 are the same). It refuses the whole session for one field
+// that does not fit, so such a field is sent as null instead.
+const APP_VERSION_PATTERN = /^[A-Za-z0-9._+/-]{1,64}$/;
+const REFERRER_DOMAIN_PATTERN = /^[\][A-Za-z0-9._:-]{1,253}$/;
+/** Largest screen width / height sent, in CSS pixels. */
+const SCREEN_MAX = 65535;
+
+/** `value` when it is text of that shape, else null. */
+function fitting(value: string | null | undefined, pattern: RegExp): string | null {
+  return typeof value === 'string' && pattern.test(value) ? value : null;
+}
+
+/** A screen dimension when it is an integer in [0, SCREEN_MAX], else null. */
+function screenDimension(value: number): number | null {
+  return Number.isInteger(value) && value >= 0 && value <= SCREEN_MAX ? value : null;
+}
+
 /**
  * Ensure a Supabase auth session exists (real user or anonymous) and
  * cache the access token. Returns the access token, or null if auth is
@@ -137,11 +158,13 @@ export async function initSession(appName: string, appVersion?: string): Promise
       body: {
         anonymous_id: getAnonymousId(),
         app_name: appName,
-        app_version: appVersion ?? null,
-        screen_width: window.screen.width,
-        screen_height: window.screen.height,
+        app_version: fitting(appVersion, APP_VERSION_PATTERN),
+        screen_width: screenDimension(window.screen.width),
+        screen_height: screenDimension(window.screen.height),
         user_agent_family: detectBrowserFamily(),
-        referrer_domain: document.referrer ? extractDomain(document.referrer) : null,
+        referrer_domain: document.referrer
+          ? fitting(extractDomain(document.referrer), REFERRER_DOMAIN_PATTERN)
+          : null,
       },
     });
 

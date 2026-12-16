@@ -392,7 +392,9 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:16
+        # The official image from Amazon ECR Public: Docker Hub rate-limits
+        # anonymous pulls from the runners' shared addresses.
+        image: public.ecr.aws/docker/library/postgres:16
         env:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: test

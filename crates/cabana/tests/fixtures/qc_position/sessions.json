@@ -1,0 +1,250 @@
+{
+  "simulated_3chamber": {
+    "inputs": {
+      "position.csv": "efc55ff51801948ca99cdc7d2ac5541ca8ade6d7feeade46e651d41ddbb6c48c",
+      "behavior_timestamps.csv": "b24a76b93eaf143ebd6cab0050faeeb2fc30a85657f72c125b155801567a9c94"
+    },
+    "position": {
+      "checks": [
+        {
+          "id": "missing",
+          "group": "Behavior",
+          "title": "Lost position frames",
+          "status": "pass",
+          "value": "0.9%",
+          "limit": "allow 5%",
+          "detail": "0.9% of 15,002 frames are lost (allowed: 5%).",
+          "fix": "Short gaps can be filled in Preprocess. Long dropouts cannot be filled: re-run tracking or exclude that stretch."
+        },
+        {
+          "id": "gap",
+          "group": "Behavior",
+          "title": "Longest lost stretch",
+          "status": "pass",
+          "value": "0.04 s",
+          "limit": "allow 1 s",
+          "detail": "0.04 s (2 frames). Stretches over 1 s are noted."
+        },
+        {
+          "id": "jumps",
+          "group": "Behavior",
+          "title": "Implausible jumps",
+          "status": "pass",
+          "value": "0 of 14,732",
+          "detail": "0 of 14,732 frame steps (0.000%) are faster than 60 cm/s (allowed: 0.02%). Fastest: 14.5 cm/s.",
+          "fix": "Smooth position with a median in Preprocess, or fix the tracker (identity swaps, reflections) and re-run tracking."
+        }
+      ],
+      "dtFrame": 0.01999986667555496,
+      "speedSamples": 14732,
+      "maxSpeed": 14.498528915724425,
+      "jumpFrames": [],
+      "segments": []
+    }
+  },
+  "simulated_clock_drift": {
+    "inputs": {
+      "position.csv": "1a2d7e9c6382e90482bc038a7c28b88934b6e468e3d4493e499462389414cfec",
+      "behavior_timestamps.csv": "355e7f28291c559661e84d8b43124dea465b6f4b9ca33879d4d28dc26329ae8d"
+    },
+    "position": {
+      "checks": [
+        {
+          "id": "missing",
+          "group": "Behavior",
+          "title": "Lost position frames",
+          "status": "pass",
+          "value": "0.0%",
+          "limit": "allow 5%",
+          "detail": "0.0% of 9,000 frames are lost (allowed: 5%).",
+          "fix": "Short gaps can be filled in Preprocess. Long dropouts cannot be filled: re-run tracking or exclude that stretch."
+        },
+        {
+          "id": "gap",
+          "group": "Behavior",
+          "title": "Longest lost stretch",
+          "status": "pass",
+          "value": "0.00 s",
+          "limit": "allow 1 s",
+          "detail": "0.00 s (0 frames). Stretches over 1 s are noted."
+        },
+        {
+          "id": "jumps",
+          "group": "Behavior",
+          "title": "Implausible jumps",
+          "status": "pass",
+          "value": "0 of 8,999",
+          "detail": "0 of 8,999 frame steps (0.000%) are faster than 60 cm/s (allowed: 0.02%). Fastest: 25.2 cm/s.",
+          "fix": "Smooth position with a median in Preprocess, or fix the tracker (identity swaps, reflections) and re-run tracking."
+        }
+      ],
+      "dtFrame": 0.03332003555950661,
+      "speedSamples": 8999,
+      "maxSpeed": 25.1881749399379,
+      "jumpFrames": [],
+      "segments": []
+    }
+  },
+  "simulated_open_field": {
+    "inputs": {
+      "position.csv": "c427a5c3eb35c382cc4d00f1a885a2ef05632f6a1250e8f177516e12776c7283",
+      "behavior_timestamps.csv": "4f0c98e306b01f9863a8c82e7e4496a32a2e6e19e0e63ad7036ae8200a18bf00"
+    },
+    "position": {
+      "checks": [
+        {
+          "id": "missing",
+          "group": "Behavior",
+          "title": "Lost position frames",
+          "status": "fail",
+          "value": "12.6%",
+          "limit": "allow 5%",
+          "detail": "12.6% of 18,000 frames are lost (allowed: 5%).",
+          "fix": "Short gaps can be filled in Preprocess. Long dropouts cannot be filled: re-run tracking or exclude that stretch."
+        },
+        {
+          "id": "gap",
+          "group": "Behavior",
+          "title": "Longest lost stretch",
+          "status": "warn",
+          "value": "70.00 s",
+          "limit": "allow 1 s",
+          "detail": "70.00 s (2100 frames). Stretches over 1 s are noted."
+        },
+        {
+          "id": "jumps",
+          "group": "Behavior",
+          "title": "Implausible jumps",
+          "status": "fail",
+          "value": "9 of 15,566",
+          "detail": "9 of 15,566 frame steps (0.058%) are faster than 60 cm/s (allowed: 0.02%). Fastest: 1649.9 cm/s.",
+          "fix": "Smooth position with a median in Preprocess, or fix the tracker (identity swaps, reflections) and re-run tracking."
+        }
+      ],
+      "dtFrame": 0.033333351852880715,
+      "speedSamples": 15566,
+      "maxSpeed": 1649.9249726640292,
+      "jumpFrames": [532, 534, 1728, 1730, 5756, 5758, 10829, 10831, 12002],
+      "segments": [
+        {
+          "kind": "jump",
+          "first": 531,
+          "last": 534,
+          "start": 17.681,
+          "stop": 17.784,
+          "n": 2,
+          "peak": 594.4113770824692,
+          "firstFrame": 531,
+          "lastFrame": 534,
+          "jumpRows": [532, 533],
+          "jumpRowFrames": [532, 533]
+        },
+        {
+          "kind": "jump",
+          "first": 1727,
+          "last": 1730,
+          "start": 57.55,
+          "stop": 57.65,
+          "n": 2,
+          "peak": 1649.9249726640292,
+          "firstFrame": 1727,
+          "lastFrame": 1730,
+          "jumpRows": [1728, 1729],
+          "jumpRowFrames": [1728, 1729]
+        },
+        {
+          "kind": "jump",
+          "first": 5755,
+          "last": 5758,
+          "start": 191.815,
+          "stop": 191.916,
+          "n": 2,
+          "peak": 1166.980231212639,
+          "firstFrame": 5755,
+          "lastFrame": 5758,
+          "jumpRows": [5756, 5757],
+          "jumpRowFrames": [5756, 5757]
+        },
+        {
+          "kind": "lost",
+          "first": 6000,
+          "last": 8099,
+          "start": 199.981,
+          "stop": 269.95,
+          "n": 2100,
+          "firstFrame": 6000,
+          "lastFrame": 8099
+        },
+        {
+          "kind": "jump",
+          "first": 10828,
+          "last": 10831,
+          "start": 360.914,
+          "stop": 361.014,
+          "n": 2,
+          "peak": 901.0554888546214,
+          "firstFrame": 10828,
+          "lastFrame": 10831,
+          "jumpRows": [10829, 10830],
+          "jumpRowFrames": [10829, 10830]
+        },
+        {
+          "kind": "jump",
+          "first": 12001,
+          "last": 12002,
+          "start": 400.016,
+          "stop": 400.047,
+          "n": 1,
+          "peak": 664.462480053144,
+          "firstFrame": 12001,
+          "lastFrame": 12002,
+          "jumpRows": [],
+          "jumpRowFrames": []
+        }
+      ]
+    }
+  },
+  "simulated_social_interaction": {
+    "inputs": {
+      "position.csv": "2b188de1143bbac60f2020b22a2292b9fed380371cca37835baf5e100175a6c6",
+      "behavior_timestamps.csv": "65658f7c5b7d54c01cc63235b23a24d762fd4bec22f26b028a1c08a9f9e406ff"
+    },
+    "position": {
+      "checks": [
+        {
+          "id": "missing",
+          "group": "Behavior",
+          "title": "Lost position frames",
+          "status": "pass",
+          "value": "1.0%",
+          "limit": "allow 5%",
+          "detail": "1.0% of 15,000 frames are lost (allowed: 5%).",
+          "fix": "Short gaps can be filled in Preprocess. Long dropouts cannot be filled: re-run tracking or exclude that stretch."
+        },
+        {
+          "id": "gap",
+          "group": "Behavior",
+          "title": "Longest lost stretch",
+          "status": "pass",
+          "value": "0.08 s",
+          "limit": "allow 1 s",
+          "detail": "0.08 s (2 frames). Stretches over 1 s are noted."
+        },
+        {
+          "id": "jumps",
+          "group": "Behavior",
+          "title": "Implausible jumps",
+          "status": "pass",
+          "value": "0 of 14,695",
+          "detail": "0 of 14,695 frame steps (0.000%) are faster than 60 cm/s (allowed: 0.02%). Fastest: 23.2 cm/s.",
+          "fix": "Smooth position with a median in Preprocess, or fix the tracker (identity swaps, reflections) and re-run tracking."
+        }
+      ],
+      "dtFrame": 0.03999973331555437,
+      "speedSamples": 14695,
+      "maxSpeed": 23.23407479122964,
+      "jumpFrames": [],
+      "segments": []
+    }
+  }
+}

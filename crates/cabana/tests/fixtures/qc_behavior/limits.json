@@ -1,0 +1,12 @@
+{
+  "lostPct": 5,
+  "jumpPct": 0.02,
+  "poorCellPct": 50,
+  "overlapPct": 50,
+  "riseLowPct": 50,
+  "annotPct": 5,
+  "minBoutS": 0.25,
+  "mergeGapS": 0.5,
+  "minPve": 50,
+  "maxSpeedCmS": 60
+}

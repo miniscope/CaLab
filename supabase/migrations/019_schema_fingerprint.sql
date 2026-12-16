@@ -112,7 +112,23 @@ BEGIN
       EXISTS (SELECT 1 FROM pg_indexes
               WHERE schemaname = 'public' AND indexname = 'idx_sessions_created_at_id')
       AND EXISTS (SELECT 1 FROM pg_indexes
-                  WHERE schemaname = 'public' AND indexname = 'idx_events_created_at_id')
+                  WHERE schemaname = 'public' AND indexname = 'idx_events_created_at_id'),
+    '028_insert_limits',
+      EXISTS (SELECT 1 FROM pg_constraint
+              WHERE conname = 'analytics_sessions_anonymous_id_shape_check'
+                AND conrelid = to_regclass('public.analytics_sessions'))
+      AND EXISTS (SELECT 1 FROM pg_trigger
+                  WHERE tgname = 'analytics_sessions_user_day_cap'
+                    AND tgrelid = to_regclass('public.analytics_sessions'))
+      AND EXISTS (SELECT 1 FROM pg_trigger
+                  WHERE tgname = 'catune_submissions_user_caps'
+                    AND tgrelid = to_regclass('public.catune_submissions'))
+      AND EXISTS (SELECT 1 FROM pg_trigger
+                  WHERE tgname = 'cadecon_submissions_user_caps'
+                    AND tgrelid = to_regclass('public.cadecon_submissions'))
+      AND EXISTS (SELECT 1 FROM pg_trigger
+                  WHERE tgname = 'analytics_events_server_created_at'
+                    AND tgrelid = to_regclass('public.analytics_events'))
   );
 END
 $$;
