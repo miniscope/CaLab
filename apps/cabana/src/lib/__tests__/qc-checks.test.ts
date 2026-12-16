@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
-import { initCabanaWasm, runTiming } from '../cabana-core.ts';
+import { initCabanaWasm, runBehaviorQc, runTiming } from '../cabana-core.ts';
+import { behaviorQcRequest } from '../behavior-qc-request.ts';
 import { timingRows } from '../../components/qc/TimingChecks.tsx';
 
 const wasm = resolve(import.meta.dirname, '../../../../../crates/cabana/pkg/calab_cabana_bg.wasm');
@@ -34,5 +35,41 @@ describe('timing checks', () => {
     expect(rows[0].result).toBeNull();
     expect(rows[1].value).toBe('no time stamps');
     expect(rows[2].value).toBe('no camera');
+  });
+});
+
+describe('behavior checks', () => {
+  it('flags epochs, markers outside, and a label in two files', () => {
+    const q = behaviorQcRequest(
+      [10, 110],
+      [
+        {
+          name: 'zones',
+          exclusive: true,
+          bouts: [
+            { label: 'left', start_s: 10, stop_s: 20 },
+            { label: 'left', start_s: 20.1, stop_s: 30 },
+            { label: 'right', start_s: 50, stop_s: 40 },
+          ],
+        },
+      ],
+      [
+        {
+          name: 'cues',
+          events: [
+            { label: 'left', time_s: 5 },
+            { label: 'tone', time_s: 60 },
+          ],
+        },
+      ],
+      null,
+    );
+    const r = runBehaviorQc(q);
+    const qc = r.epochs[0].qc;
+    if ('error' in qc) throw new Error(qc.error);
+    expect([qc.times.count, qc.close.count]).toEqual([1, 1]);
+    expect(r.markers[0].outside).toEqual([0]);
+    if ('error' in r.labels) throw new Error(r.labels.error);
+    expect(r.labels.filter((l) => l.blocked).map((l) => l.source)).toEqual(['epochs', 'markers']);
   });
 });

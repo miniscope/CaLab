@@ -217,6 +217,69 @@ export interface TimingChecks {
   progress: ClockProgress | null;
 }
 
+/** What the epoch checks found for one epoch (`annotationQc`), in the file's order. */
+export interface EpochQc {
+  flags: ('stop_not_after_start' | 'outside_session')[];
+  short: boolean;
+  gap_to_next_s: number | null;
+}
+
+/** The epoch checks of one annotation file (`annotationQc`). */
+export interface AnnotationQc {
+  limits: { max_error_pct: number; min_bout_s: number; merge_gap_s: number };
+  n_epochs: number;
+  epochs: EpochQc[];
+  total: { count: number; verdict: QcVerdict };
+  flagged_pct: number;
+  times: { count: number; verdict: QcVerdict };
+  range: { count: number; verdict: QcVerdict };
+  close: { count: number; verdict: QcVerdict };
+  short: { count: number; verdict: QcVerdict };
+  few_labels: string[];
+  few_verdict: QcVerdict;
+}
+
+/** A binary frame-label column against the categorical column holding its name (`frameAgreement`). */
+export interface FrameAgreement {
+  label: string;
+  conflicts: number;
+  first_frames: number[];
+  one_source_only: number;
+}
+
+/** One label of the session and whether it is blocked (`labelRegistry`). */
+export interface LabelEntry {
+  name: string;
+  source: 'epochs' | 'frame_binary' | 'frame_categorical' | 'markers';
+  file: string;
+  count: number;
+  duplicate_in: { file: string; source: string }[];
+  disagreements: { conflicts: number; first_frames: number[] }[];
+  blocked: boolean;
+}
+
+/** The behavior checks' inputs: times in s from the first neural frame. */
+export interface BehaviorQcRequest {
+  epochs: { name: string; labels: string[]; starts: Float64Array; stops: Float64Array }[];
+  durationS: number;
+  markers: { name: string; times: Float64Array }[];
+  frameLabels: {
+    frames: Int32Array;
+    binary: [string, (number | null)[]][];
+    categorical: (string | null)[][];
+  } | null;
+  /** `labelRegistry`'s inputs: `{source, file, slot, labels: [{name, count}]}`. */
+  labels: object[];
+}
+
+/** The behavior checks; an entry holds its error when it could not run. */
+export interface BehaviorQcResult {
+  epochs: { name: string; qc: AnnotationQc | { error: string } }[];
+  markers: { name: string; outside: number[] }[];
+  agreements: FrameAgreement[] | { error: string };
+  labels: LabelEntry[] | { error: string };
+}
+
 /** The calls the worker answers. `params` is a (partial) params object as JSON text. */
 export type CabanaRequest =
   | { type: 'preprocess'; neuralT: Float64Array; series: PositionSeries; params: string }
@@ -239,6 +302,7 @@ export type CabanaRequest =
   | ({ type: 'auroc' } & AurocRequest)
   | ({ type: 'peth' } & PethRequest)
   | ({ type: 'pethEvents' } & PethEventsRequest)
+  | ({ type: 'behaviorQc' } & BehaviorQcRequest)
   | { type: 'version' };
 
 /** A request with its correlation id. */
@@ -251,6 +315,7 @@ export interface CabanaReplies {
   toNeural: Float64Array;
   cleanBouts: CleanedBouts;
   timing: TimingChecks;
+  behaviorQc: BehaviorQcResult;
   place: PlaceResults;
   auroc: AurocResults;
   peth: PethResults;

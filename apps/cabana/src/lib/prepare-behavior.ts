@@ -8,9 +8,11 @@
 import { errMsg } from '@calab/core';
 import { behaviorF64, clockToNeural, type Behavior, type BehaviorFile } from '@calab/project';
 import type { CabanaClient } from './cabana-client.ts';
+import { behaviorQcRequest } from './behavior-qc-request.ts';
 import type {
   PositionQcResult,
   TimingChecks,
+  BehaviorQcResult,
   PositionSeries,
   PreprocessedArrays,
 } from '../workers/cabana-types.ts';
@@ -31,6 +33,8 @@ export interface NeuralMarkerSet {
 
 /** The per-frame label columns of an artifact, each row placed in time on the neural clock. */
 export interface NeuralFrameLabels {
+  /** The camera frame number of each row. */
+  frames: number[];
   /** Neural-clock time of each row, s; NaN where the row's camera frame has no time. */
   timesS: Float64Array;
   columns: {
@@ -52,6 +56,9 @@ export interface PreparedBehavior {
   /** The timing checks; null when they could not run at all (see `timingError`). */
   timing: TimingChecks | null;
   timingError: string | null;
+  /** The behavior checks; null when they could not run (see `behaviorQcError`). */
+  behaviorQc: BehaviorQcResult | null;
+  behaviorQcError: string | null;
   epochs: NeuralEpochSet[];
   markers: NeuralMarkerSet[];
   frameLabels: NeuralFrameLabels | null;
@@ -135,6 +142,8 @@ export async function prepareBehavior(
     qcError: null,
     timing: null,
     timingError: null,
+    behaviorQc: null,
+    behaviorQcError: null,
     epochs: [],
     markers: [],
     frameLabels: null,
@@ -227,6 +236,13 @@ export async function prepareBehavior(
     }),
   );
   out.frameLabels = await frameLabelsOf(b, neural);
+  try {
+    out.behaviorQc = await client.behaviorQc(
+      behaviorQcRequest(neuralT, out.epochs, out.markers, out.frameLabels),
+    );
+  } catch (e) {
+    out.behaviorQcError = errMsg(e);
+  }
   return out;
 }
 
@@ -258,5 +274,5 @@ async function frameLabelsOf(
   cameraT.forEach((v, i) => {
     if (Number.isFinite(v)) timesS[i] = placed[k++];
   });
-  return { timesS, columns: l.columns.map((c) => ({ ...c })) };
+  return { frames: [...l.frames], timesS, columns: l.columns.map((c) => ({ ...c })) };
 }
