@@ -269,7 +269,8 @@ impl PreprocessedBehavior {
 /// and masks. `units` is `"px"` or `"cm"`; `params_json` is a (partial)
 /// `preprocess` params block. A lost sample is `NaN` in `x` or `y`.
 #[pyfunction]
-#[pyo3(name = "preprocess_behavior")]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(name = "preprocess_behavior", signature = (neural_t, camera_t, x, y, units, params_json, frames=None))]
 fn preprocess_behavior_py(
     py: Python<'_>,
     neural_t: PyReadonlyArray1<'_, f64>,
@@ -278,6 +279,7 @@ fn preprocess_behavior_py(
     y: PyReadonlyArray1<'_, f64>,
     units: &str,
     params_json: &str,
+    frames: Option<PyReadonlyArray1<'_, i32>>,
 ) -> PyResult<PreprocessedBehavior> {
     const F: &str = "preprocess_behavior";
     let params: Preprocess = serde_json::from_str(params_json).map_err(|e| json_err(F, e))?;
@@ -287,12 +289,20 @@ fn preprocess_behavior_py(
         "cm" => PositionUnits::Cm,
         u => return Err(value_err(F, format!("unknown position units {u:?}"))),
     };
+    let frames: Option<Vec<i64>> = frames
+        .map(|f| {
+            f.as_slice()
+                .map(|s| s.iter().map(|&v| i64::from(v)).collect())
+        })
+        .transpose()
+        .map_err(|e| value_err(F, format!("frames: {e}")))?;
     let input = BehaviorInput {
         neural_t: slice(F, "neural_t", &neural_t)?,
         camera_t: slice(F, "camera_t", &camera_t)?,
         x: slice(F, "x", &x)?,
         y: slice(F, "y", &y)?,
         units,
+        frames: frames.as_deref(),
     };
     py.detach(|| preprocess_behavior(&input, &params))
         .map(PreprocessedBehavior)

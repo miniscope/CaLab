@@ -4,14 +4,17 @@
  * handing out and applying at batch ends whatever order and time results arrive in and whatever
  * the speed, and the fast loop adopting stamped libraries at a fixed frame.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  APPLY_LAG_BATCHES,
   APPLY_LAG_FRAMES,
   ApplyBarrier,
   VISIT_APPLY_LAG_FRAMES,
   VISIT_SLOTS,
 } from '../lib/apply-barrier.ts';
+import { scheduleConstants } from '../lib/cala-wasm.ts';
 import { FastLoop, type TraceBackend } from '../lib/fast-loop.ts';
+import { PACE_BATCH } from '../lib/pipeline-plan.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
 import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.ts';
 import type {
@@ -23,8 +26,20 @@ import type {
 } from '../workers/slow-types.ts';
 import { fakeLib, fakeTraceLibrary, INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_PARAMS } from './params-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 describe('ApplyBarrier', () => {
+  it("states the engine's schedule constants", () => {
+    expect(Array.from(scheduleConstants())).toEqual([
+      PACE_BATCH,
+      VISIT_APPLY_LAG_FRAMES,
+      APPLY_LAG_BATCHES,
+      VISIT_SLOTS,
+    ]);
+  });
+
   it('applies in hand-out order at the due frame, whatever order answers arrive in', () => {
     const b = new ApplyBarrier<string>(16);
     const v0 = b.issue('visit', 0, 56);

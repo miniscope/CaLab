@@ -3,8 +3,9 @@
 //!
 //! A bin is `k` consecutive frames starting at frame 0; the frames after the
 //! last whole bin are dropped. Every bin stays in the series, in order, so a
-//! circular shift of the binned series is a shift of whole bins: a bin that
-//! cannot be used (mixed or unscored) is marked unscored, never removed.
+//! circular shift of the binned series is a shift of whole bins: an unscored
+//! bin is marked unscored, never removed, and a bin partly in a behavior is
+//! flagged for that behavior, whose comparisons then leave it out.
 
 use std::fmt;
 
@@ -13,8 +14,9 @@ use crate::states::States;
 /// What a bin whose frames are partly in a state becomes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MixedBins {
-    /// A bin partly in any state is unscored: only bins wholly in or wholly
-    /// out of every state are compared.
+    /// A bin partly in a state is left out of that state's comparisons
+    /// only: it is in a state when all its frames are, and still counts for
+    /// the other states (the CaBaNA framework's `rebin_time(mixed="state")`).
     DropMixed,
     /// A bin is in a state when at least half of its frames are.
     Majority,
@@ -79,37 +81,35 @@ pub fn mean_bins(x: &[f64], k: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The states of bins of `k` frames. A bin is scored when all its frames are
-/// and, under [`MixedBins::DropMixed`], when no state holds in only part of
-/// it. Returns the binned states and the number of scored bins left
-/// unscored because they were mixed.
-pub fn bin_states(states: &States, k: usize, mixed: MixedBins) -> (States, usize) {
+/// The states of bins of `k` frames, and per state and bin (state-major,
+/// 1 = flagged) the scored bins only partly in the state. A bin is scored when
+/// all its frames are. Under [`MixedBins::DropMixed`] a bin is in a state when
+/// all its frames are, and a bin partly in it is flagged; under
+/// [`MixedBins::Majority`] when at least half are, and nothing is flagged.
+pub fn bin_states(states: &States, k: usize, mixed: MixedBins) -> (States, Vec<u8>) {
     let n = states.n_frames;
     let nb = n / k;
     let ns = states.n_states;
     let mut member = vec![0u8; ns * nb];
     let mut scored = vec![0u8; nb];
-    let mut n_mixed = 0;
+    let mut flagged = vec![0u8; ns * nb];
     for b in 0..nb {
         let frames = b * k..(b + 1) * k;
         if states.scored[frames.clone()].contains(&0) {
             continue;
         }
-        let mut is_mixed = false;
+        scored[b] = 1;
         for s in 0..ns {
             let m = frames.clone().filter(|&t| states.holds(s, t)).count();
-            is_mixed |= m > 0 && m < k;
             let inside = match mixed {
-                MixedBins::DropMixed => m == k,
+                MixedBins::DropMixed => {
+                    flagged[s * nb + b] = u8::from(m > 0 && m < k);
+                    m == k
+                }
                 MixedBins::Majority => 2 * m >= k,
             };
             member[s * nb + b] = u8::from(inside);
         }
-        if is_mixed && mixed == MixedBins::DropMixed {
-            n_mixed += 1;
-            continue;
-        }
-        scored[b] = 1;
     }
     let binned = States {
         n_frames: nb,
@@ -117,7 +117,45 @@ pub fn bin_states(states: &States, k: usize, mixed: MixedBins) -> (States, usize
         member,
         scored,
     };
-    (binned, n_mixed)
+    (binned, flagged)
+}
+
+/// Per state and frame (state-major, 1 = flagged) the frames within `g`
+/// frames of the state's own onsets and offsets, on both sides: frame `t` is
+/// flagged when `[t - g, t + g]`, cut at the ends of the recording, holds a
+/// frame in the state and one not in it (the CaBaNA framework's
+/// `state_masks` guard). Other states' edges flag nothing. All zeros when `g`
+/// is 0.
+pub fn near_edges(states: &States, g: usize) -> Vec<u8> {
+    let n = states.n_frames;
+    let mut out = vec![0u8; states.n_states * n];
+    if g == 0 {
+        return out;
+    }
+    let mut prefix = vec![0usize; n + 1];
+    for (s, row) in out.chunks_exact_mut(n.max(1)).enumerate() {
+        for t in 0..n {
+            prefix[t + 1] = prefix[t] + usize::from(states.holds(s, t));
+        }
+        for (t, f) in row.iter_mut().enumerate() {
+            let (lo, hi) = (t.saturating_sub(g), (t + g + 1).min(n));
+            let on = prefix[hi] - prefix[lo];
+            *f = u8::from(on > 0 && on < hi - lo);
+        }
+    }
+    out
+}
+
+/// Flags of bins of `k` frames, from the `rows` rows of per-frame `flags`
+/// (each `flags.len() / rows` long): a bin is flagged when any of its frames is.
+pub fn any_bins(flags: &[u8], rows: usize, k: usize) -> Vec<u8> {
+    let n = flags.len().checked_div(rows).unwrap_or(0);
+    let nb = n / k;
+    let mut out = Vec::with_capacity(rows * nb);
+    for row in flags.chunks_exact(n.max(1)).take(rows) {
+        out.extend((0..nb).map(|b| u8::from(row[b * k..(b + 1) * k].contains(&1))));
+    }
+    out
 }
 
 #[cfg(test)]
@@ -155,22 +193,45 @@ mod tests {
     }
 
     #[test]
-    fn drop_mixed_keeps_mixed_bins_in_place_as_unscored() {
-        // Bins of 3: [0,1,2] all state 0; [3,4,5] mixed; [6,7,8] has an
-        // unscored frame.
-        let (b, mixed) = bin_states(&two_states(), 3, MixedBins::DropMixed);
+    fn drop_mixed_flags_a_bin_only_for_the_state_it_is_partly_in() {
+        // Bins of 3: [0,1,2] all state 0; [3,4,5] partly in both states;
+        // [6,7,8] has an unscored frame.
+        let (b, flagged) = bin_states(&two_states(), 3, MixedBins::DropMixed);
         assert_eq!(b.n_frames, 3);
-        assert_eq!(b.scored, vec![1, 0, 0]);
-        assert_eq!(mixed, 1);
+        assert_eq!(b.scored, vec![1, 1, 0]);
         assert_eq!(&b.member[..3], &[1, 0, 0]);
+        assert_eq!(&b.member[3..], &[0, 0, 0]);
+        assert_eq!(flagged, vec![0, 1, 0, 0, 1, 0]);
+        // Bins of 5: [0..5] wholly state 0 and partly state 1.
+        let (b, flagged) = bin_states(&two_states(), 5, MixedBins::DropMixed);
+        assert_eq!(b.member, vec![1, 0]);
+        assert_eq!(flagged, vec![0, 1]);
+    }
+
+    #[test]
+    fn near_edges_flags_both_sides_of_a_state_own_edges() {
+        // The framework's test: 40 frames, A on 10..20, B on 25..30, g = 2.
+        let mut member = vec![0u8; 80];
+        member[10..20].fill(1);
+        member[40 + 25..40 + 30].fill(1);
+        let st = States::new(2, member, vec![1; 40]).unwrap();
+        let f = near_edges(&st, 2);
+        let on = |r: &[u8]| -> Vec<usize> { (0..40).filter(|&t| r[t] == 1).collect() };
+        assert_eq!(on(&f[..40]), vec![8, 9, 10, 11, 18, 19, 20, 21]);
+        assert_eq!(on(&f[40..]), vec![23, 24, 25, 26, 28, 29, 30, 31]);
+        assert!(near_edges(&st, 0).iter().all(|&v| v == 0));
+        // A state on at the start of the recording has no edge there.
+        let st = States::new(1, [vec![1u8; 5], vec![0; 5]].concat(), vec![1; 10]).unwrap();
+        assert_eq!(near_edges(&st, 1), vec![0, 0, 0, 0, 1, 1, 0, 0, 0, 0]);
+        assert_eq!(any_bins(&near_edges(&st, 1), 1, 3), vec![0, 1, 0]);
     }
 
     #[test]
     fn majority_takes_the_state_of_at_least_half() {
         // Bin [3,4,5]: state 0 on 3, 4 (2 of 3); state 1 on 4, 5 (2 of 3).
-        let (b, mixed) = bin_states(&two_states(), 3, MixedBins::Majority);
+        let (b, flagged) = bin_states(&two_states(), 3, MixedBins::Majority);
         assert_eq!(b.scored, vec![1, 1, 0]);
-        assert_eq!(mixed, 0);
+        assert!(flagged.iter().all(|&v| v == 0));
         assert_eq!(&b.member[..3], &[1, 1, 0]);
         // Bin [6,7,8] is unscored, so it is in no state.
         assert_eq!(&b.member[3..], &[0, 1, 0]);

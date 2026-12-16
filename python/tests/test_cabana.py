@@ -175,3 +175,16 @@ def test_session_needs_its_inputs(tmp_path):
         cabana.load_session(p, ".")
     with pytest.raises(ValueError, match="activity"):
         cabana.load_session(p, ".", activity="x")
+
+
+def test_exclude_frames_are_matched_by_the_file_frame_numbers():
+    cam_t = np.arange(100) * 0.1
+    frames = 100 + 2 * np.arange(100)  # the file skips frame numbers
+    neural_t = np.arange(990) * 0.01
+    x, y = cam_t * 3.0, 5.0 + np.sin(cam_t)
+    left_out = {"tracking": {"exclude_frames": [int(f) for f in frames[20:36]]}}  # 1.5 s
+    whole = cabana.preprocess_behavior(neural_t, cam_t, x, y, "cm", {}, frames=frames)
+    cut = cabana.preprocess_behavior(neural_t, cam_t, x, y, "cm", left_out, frames=frames)
+    assert cut.info["n_positioned"] < whole.info["n_positioned"] - 100
+    with pytest.raises(ValueError, match="frame numbers"):
+        cabana.preprocess_behavior(neural_t, cam_t, x, y, "cm", left_out)

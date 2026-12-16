@@ -24,6 +24,7 @@ pub mod resample;
 pub mod smooth;
 pub mod speed;
 
+use std::collections::HashSet;
 use std::fmt;
 
 use serde::Serialize;
@@ -98,6 +99,9 @@ pub struct BehaviorInput<'a> {
     pub x: &'a [f64],
     pub y: &'a [f64],
     pub units: PositionUnits,
+    /// The camera frame number of each position sample, for
+    /// `tracking.exclude_frames`. `None` is refused when frames are left out.
+    pub frames: Option<&'a [i64]>,
 }
 
 /// Counts and derived values of a run, for the run record.
@@ -138,6 +142,35 @@ pub struct Preprocessed {
     /// 1 where the speed is within `speed.min_cm_s` and `speed.max_cm_s`.
     pub moving: Vec<u8>,
     pub info: PreprocessInfo,
+}
+
+/// Marks the samples of the frames in `exclude` as lost (`NaN`), before gaps
+/// are bridged. `frames` are the samples' camera frame numbers. Frames to leave
+/// out with no frame numbers to match them is an error: a sample's index is not
+/// its frame number once the file skips rows.
+fn leave_out_frames(
+    x: &mut [f64],
+    y: &mut [f64],
+    frames: Option<&[i64]>,
+    exclude: &[i64],
+) -> Result<(), PreprocessError> {
+    if exclude.is_empty() {
+        return Ok(());
+    }
+    let frames = frames.ok_or_else(|| {
+        PreprocessError::BadParam(
+            "tracking.exclude_frames: needs the position file's frame numbers, which were not given"
+                .into(),
+        )
+    })?;
+    let out: HashSet<i64> = exclude.iter().copied().collect();
+    for ((a, b), f) in x.iter_mut().zip(y.iter_mut()).zip(frames) {
+        if out.contains(f) {
+            *a = f64::NAN;
+            *b = f64::NAN;
+        }
+    }
+    Ok(())
 }
 
 /// A frame is tracked only when both coordinates are.
@@ -198,7 +231,13 @@ pub fn preprocess_behavior(
         rotation_deg: p.arena.rotation_deg,
         offset_cm: (p.arena.offset_x_cm, p.arena.offset_y_cm),
     };
+    if input.frames.is_some_and(|f| f.len() != input.x.len()) {
+        return Err(PreprocessError::LengthMismatch(
+            "position samples and their frame numbers",
+        ));
+    }
     let (mut x, mut y) = (input.x.to_vec(), input.y.to_vec());
+    leave_out_frames(&mut x, &mut y, input.frames, &p.tracking.exclude_frames)?;
     tie_missing(&mut x, &mut y);
     let (x, y) = to_cm.apply(&x, &y);
 

@@ -67,7 +67,8 @@
   padding: var(--space-3);
   background: var(--surface);
 }
-.qc__tile[data-status='flagged'] {
+.qc__tile[data-status='warn'],
+.qc__tile[data-status='fail'] {
   border-color: var(--status-warning-mark);
 }
 .qc__tile-head {
@@ -95,8 +96,7 @@
 .qc__mark {
   fill: var(--status-warning-mark);
 }
-.qc__mark--jump,
-.qc__mark--fast {
+.qc__mark--jump {
   fill: var(--status-critical);
 }
 .qc__mark--dropped {

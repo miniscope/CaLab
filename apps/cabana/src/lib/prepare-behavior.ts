@@ -69,7 +69,15 @@ export function positionSeries(b: Behavior): PositionSeries | null {
     x: behaviorF64(b, x).slice(),
     y: behaviorF64(b, y).slice(),
     units: cm ? 'cm' : 'px',
+    frames: p.frames === null ? null : frameNumbers(b, p.frames),
   };
+}
+
+/** The `<i4` camera frame numbers `ref` of `b`. */
+function frameNumbers(b: Behavior, ref: string): Int32Array {
+  const a = b.arrays.get(ref)?.data;
+  if (!(a instanceof Int32Array)) throw new Error(`calab-behavior has no <i4 array "${ref}"`);
+  return a.slice();
 }
 
 type ClockParams = CabanaParams['preprocess']['clock'];

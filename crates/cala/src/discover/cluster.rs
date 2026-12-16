@@ -27,6 +27,7 @@
 //! column changes. Same estimator, different rounding
 //! (`tools/cala-eval/results/2026-11-28-mean-field-clusters.md`).
 
+use crate::pmath::Pm;
 use std::collections::HashMap;
 
 use super::fpstats::{disk_pixels, SPLIT_BLOCK_FRAMES};
@@ -1143,7 +1144,7 @@ impl ClusterStore {
         let now = self.k - 1;
         let mut s = 0usize;
         self.hist.for_each(r, &mut |vs, at, half| {
-            ws[s] = gamma.powf((now - at) as f64);
+            ws[s] = gamma.ppowf((now - at) as f64);
             hs[s] = half;
             for j in 0..r {
                 vv[s * r + j] = f64::from(vs[j]);
@@ -2697,7 +2698,7 @@ mod tests {
             (0..n)
                 .map(|p| {
                     let (y, x) = ((p / w) as f32, (p % w) as f32);
-                    (-((y - cy).powi(2) + (x - cx).powi(2)) / 8.0).exp()
+                    (-((y - cy).powi(2) + (x - cx).powi(2)) / 8.0).pexp()
                 })
                 .collect()
         };
@@ -2824,7 +2825,7 @@ mod tests {
             (0..h * w)
                 .map(|p| {
                     let (y, x) = ((p / w) as f32, (p % w) as f32);
-                    (-((y - c.0).powi(2) + (x - c.1).powi(2)) / (2.0 * sig * sig)).exp()
+                    (-((y - c.0).powi(2) + (x - c.1).powi(2)) / (2.0 * sig * sig)).pexp()
                 })
                 .collect()
         };
@@ -2858,20 +2859,20 @@ mod tests {
             3000,
         );
         let (mut c1, mut c2) = (0.0f64, 0.0f64);
-        let gamma = 0.5f64.powf(1.0 / 3000.0);
+        let gamma = 0.5f64.ppowf(1.0 / 3000.0);
         let mut wgt = 1.0f64;
         let mut x = [0.0f64; 2];
         for t in 0..4000 {
             for c in [&mut c1, &mut c2] {
                 *c *= 0.95;
                 if unif() < 0.01 {
-                    *c += -unif().max(1e-12).ln();
+                    *c += -unif().max(1e-12).pln();
                 }
             }
             let y: Vec<f32> = (0..n)
                 .map(|p| {
-                    let z = (-2.0 * unif().max(1e-12).ln()).sqrt()
-                        * (2.0 * std::f64::consts::PI * unif()).cos();
+                    let z = (-2.0 * unif().max(1e-12).pln()).sqrt()
+                        * (2.0 * std::f64::consts::PI * unif()).pcos();
                     (f64::from(aj[p]) * c1 + f64::from(ai[p]) * c2 + 0.5 * z) as f32
                 })
                 .collect();
@@ -2927,7 +2928,7 @@ mod tests {
             (0..h * w)
                 .map(|p| {
                     let (y, x) = ((p / w) as f32, (p % w) as f32);
-                    (-((y - c.0).powi(2) + (x - c.1).powi(2)) / (2.0 * sig * sig)).exp()
+                    (-((y - c.0).powi(2) + (x - c.1).powi(2)) / (2.0 * sig * sig)).pexp()
                 })
                 .collect()
         };
@@ -2967,7 +2968,7 @@ mod tests {
             3000,
         );
         let (mut c1, mut c2) = (0.0f64, 0.0f64);
-        let gamma = 0.5f64.powf(1.0 / 3000.0);
+        let gamma = 0.5f64.ppowf(1.0 / 3000.0);
         let mut wgt = 1.0f64;
         let mut x = [0.0f64; 2];
         let mut rec: Vec<[f64; 4]> = Vec::new();
@@ -2975,13 +2976,13 @@ mod tests {
             for c in [&mut c1, &mut c2] {
                 *c *= 0.95;
                 if unif() < 0.01 {
-                    *c += -unif().max(1e-12).ln();
+                    *c += -unif().max(1e-12).pln();
                 }
             }
             let y: Vec<f32> = (0..n)
                 .map(|p| {
-                    let z = (-2.0 * unif().max(1e-12).ln()).sqrt()
-                        * (2.0 * std::f64::consts::PI * unif()).cos();
+                    let z = (-2.0 * unif().max(1e-12).pln()).sqrt()
+                        * (2.0 * std::f64::consts::PI * unif()).pcos();
                     (f64::from(aj[p]) * c1 + f64::from(ai[p]) * c2 + 0.5 * z) as f32
                 })
                 .collect();
@@ -3096,7 +3097,7 @@ mod tests {
             (0..h * w)
                 .map(|p| {
                     let (y, x) = ((p / w) as f32, (p % w) as f32);
-                    (-((y - c.0).powi(2) + (x - c.1).powi(2)) / (2.0 * sig * sig)).exp()
+                    (-((y - c.0).powi(2) + (x - c.1).powi(2)) / (2.0 * sig * sig)).pexp()
                 })
                 .collect()
         };
@@ -3140,7 +3141,7 @@ mod tests {
             for c in [&mut c1, &mut c2] {
                 *c *= 0.95;
                 if unif() < 0.01 {
-                    *c += -unif().max(1e-12).ln();
+                    *c += -unif().max(1e-12).pln();
                 }
             }
             let y: Vec<f32> = st
@@ -3148,8 +3149,8 @@ mod tests {
                 .iter()
                 .map(|&p| {
                     let p = p as usize;
-                    let z = (-2.0 * unif().max(1e-12).ln()).sqrt()
-                        * (2.0 * std::f64::consts::PI * unif()).cos();
+                    let z = (-2.0 * unif().max(1e-12).pln()).sqrt()
+                        * (2.0 * std::f64::consts::PI * unif()).pcos();
                     (f64::from(aj[p]) * c1 + f64::from(ai[p]) * c2 + 0.5 * z) as f32
                 })
                 .collect();

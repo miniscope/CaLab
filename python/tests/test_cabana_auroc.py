@@ -100,12 +100,14 @@ def test_python_reproduces_the_native_fixture_bit_for_bit(case: dict[str, Any]) 
         _assert_bits(c.p, want["p"], f"{c.name} p")
         _assert_bits(c.p_adj, want["p_adj"], f"{c.name} p_adj")
         assert c.selective.tolist() == want["selective"]
+        _assert_bits(c.tied_pairs, want["tied_pairs"], f"{c.name} tied_pairs")
         assert str(c.plan_hash) == want["plan_hash"]
         info = json.loads(want["info"])
-        assert (c.n_pos, c.n_neg, c.n_pairs, c.defined, c.n_shuffles) == (
+        assert (c.n_pos, c.n_neg, c.n_pairs, c.n_left_out, c.defined, c.n_shuffles) == (
             info["n_pos"],
             info["n_neg"],
             info["n_pairs"],
+            info["n_left_out"],
             info["defined"],
             info["n_shuffles"],
         )

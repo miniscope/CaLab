@@ -12,6 +12,7 @@
 //! golden files in `crates/cala/tests/golden/` pin it at the default params,
 //! so a change of an engine value shows up as a diff there.
 
+use crate::pmath::Pm;
 use serde::{Deserialize, Serialize};
 
 use super::ranges::{check_ranges, field_range};
@@ -319,7 +320,7 @@ pub fn per_frame_rate(tau_s: f32, fps: f32) -> f32 {
 /// `half_life_s` (s) at `fps` (Hz): `1 − 2^(−1 / (h × fps))`, in f32
 /// (0.5 when the half-life is one frame).
 pub fn half_life_weight(half_life_s: f32, fps: f32) -> f32 {
-    1.0 - (-1.0 / (half_life_s * fps)).exp2()
+    1.0 - (-1.0 / (half_life_s * fps)).pexp2()
 }
 
 /// [`frames`] in the engine's f32 arithmetic (`round(s × fps)` of two

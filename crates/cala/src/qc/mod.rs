@@ -56,6 +56,7 @@
 // Index loops over pixels and cells read more clearly here; `!(x > 0.0)`
 // deliberately treats NaN as "not positive".
 #![allow(clippy::needless_range_loop, clippy::neg_cmp_op_on_partial_ord)]
+use crate::pmath::Pm;
 
 pub mod convergence;
 pub mod heldout;
@@ -827,7 +828,7 @@ impl QcMonitor {
         let (mut cos, mut sig) = (Vec::new(), Vec::new());
         let (mut n, mut stable) = (0u32, 0u32);
         let min_age = (self.cfg.stable_min_age_s * self.cfg.fps).round() as u64;
-        let ln_sigma = self.cfg.stable_sigma.ln_1p();
+        let ln_sigma = self.cfg.stable_sigma.pln_1p();
         for c in &mut self.cells {
             c.qc.fp_ref_cos = f32::NAN;
             c.qc.sigma_ref_change = f32::NAN;
@@ -840,12 +841,12 @@ impl QcMonitor {
                 sparse_cos(&r.pix, &r.val, &c.fp_pix, &c.fp_val, &mut self.img)
             };
             let d = if r.sigma > 0.0 && c.qc.model_sigma > 0.0 {
-                (c.qc.model_sigma / r.sigma).ln().abs()
+                (c.qc.model_sigma / r.sigma).pln().abs()
             } else {
                 f32::NAN
             };
             c.qc.fp_ref_cos = k;
-            c.qc.sigma_ref_change = d.exp_m1();
+            c.qc.sigma_ref_change = d.pexp_m1();
             if self.frames.saturating_sub(c.born) < min_age {
                 continue;
             }
@@ -857,7 +858,7 @@ impl QcMonitor {
                 cos.push(k);
             }
             if d.is_finite() {
-                sig.push(d.exp_m1());
+                sig.push(d.pexp_m1());
             }
         }
         self.stability = Stability {
