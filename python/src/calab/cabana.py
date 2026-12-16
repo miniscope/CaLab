@@ -294,6 +294,25 @@ def camera_to_neural(times_s: Any, params: dict[str, Any] | None = None) -> F64:
     return out
 
 
+def position_qc(
+    camera_t: Any, x: Any, y: Any, units: str, params: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The position checks of one series on the camera's clock, by CaBaNA's rules.
+
+    ``params`` is a (partial) params dict: ``preprocess`` gives the scale and the longest
+    bridged gap, ``qc`` the limits. A lost sample is ``NaN`` in ``x`` or ``y``. Returns
+    ``report`` (keys as in ``crates/cabana/src/qc/mod.rs`` ``PositionQcReport``; the verdicts
+    are ``"pass"``, ``"warn"`` or ``"fail"``), ``events`` (lost runs, jumps and dropped
+    camera frames, by start time) and ``flags`` (one byte per sample: 1 lost and bridged,
+    2 gap, 4 lands a jump, 16 after dropped frames). A jump's replaced samples are the rows
+    between its ``first_sample`` and ``last_sample``.
+    """
+    out: dict[str, Any] = json.loads(
+        _cabana.position_qc(_f64(camera_t), _f64(x), _f64(y), units, json.dumps(params or {}))
+    )
+    return out
+
+
 def timing_report(times_s: Any) -> dict[str, Any]:
     """Dropped frames and jitter of one clock's frame times (s), with CaBaNA's verdict.
 
@@ -528,13 +547,21 @@ def preprocess_behavior(
     y: Any,
     units: str,
     params: dict[str, Any] | None = None,
+    frames: Any = None,
 ) -> Preprocessed:
     """Align one position series to the neural frames and derive speed, bins and masks.
 
     ``params`` is a (partial) ``preprocess`` block. A lost sample is ``NaN`` in ``x`` or ``y``.
+    ``frames`` are the samples' camera frame numbers, needed for ``tracking.exclude_frames``.
     """
     p = _cabana.preprocess_behavior(
-        _f64(neural_t), _f64(camera_t), _f64(x), _f64(y), units, json.dumps(params or {})
+        _f64(neural_t),
+        _f64(camera_t),
+        _f64(x),
+        _f64(y),
+        units,
+        json.dumps(params or {}),
+        None if frames is None else np.ascontiguousarray(frames, dtype=np.int32),
     )
     return Preprocessed(
         x_cm=p.x_cm,
@@ -714,7 +741,9 @@ def _preprocess_position(session: SessionData, full: dict[str, Any]) -> Preproce
     if pos is None:
         raise ValueError(f"session {session.session!r}: the behaviour artifact has no position")
     pre_params = {**full["preprocess"], "clock": clock_params(full, session.behavior, pos.clock)}
-    return preprocess_behavior(session.frame_times_s, pos.t_s, pos.x, pos.y, pos.units, pre_params)
+    return preprocess_behavior(
+        session.frame_times_s, pos.t_s, pos.x, pos.y, pos.units, pre_params, frames=pos.frames
+    )
 
 
 def analyze_session(

@@ -107,12 +107,18 @@ class AurocComparison:
     p_adj: F64
     #: 1 higher in the state, -1 lower, 0 not significant after correction.
     selective: NDArray[np.int8]
+    #: Share of the compared pairs whose two values are equal (``NaN`` for a cell with a
+    #: non-finite sample). Ties count one half and pull the auROC toward 0.5; information only.
+    tied_pairs: F64
     #: Hash of the comparison's null plan (what a run record keeps).
     plan_hash: int
     #: Samples in each group, pairs compared, shuffles and whether the comparison is defined.
     n_pos: int
     n_neg: int
     n_pairs: int
+    #: Samples of the two groups left out on the comparison's behavior: time bins partly in it
+    #: and, with ``params["auroc"]["guard_s"]``, samples near its starts and ends.
+    n_left_out: int
     defined: bool
     n_shuffles: int
     #: Kolmogorov-Smirnov distance in [0, 1] between the speeds of the two groups (``None``
@@ -133,7 +139,7 @@ class AurocResult:
     #: Frames per sample: 1, or the frames of a time bin.
     frames_per_bin: int
     n_samples: int
-    #: Scored bins left out because a state held in only part of them.
+    #: Scored bins partly in a behavior; each is left out of that behavior's comparisons only.
     n_mixed_dropped: int
     #: Smallest shift of the null plans, samples.
     min_shift_samples: int
@@ -188,10 +194,12 @@ def auroc(
                 p=r.p(j),
                 p_adj=r.p_adj(j),
                 selective=r.selective(j),
+                tied_pairs=r.tied_pairs(j),
                 plan_hash=r.plan_hash(j),
                 n_pos=info["n_pos"],
                 n_neg=info["n_neg"],
                 n_pairs=info["n_pairs"],
+                n_left_out=info["n_left_out"],
                 defined=info["defined"],
                 n_shuffles=info["n_shuffles"],
                 speed_ks=info["speed_ks"],
