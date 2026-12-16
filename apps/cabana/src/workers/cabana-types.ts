@@ -41,34 +41,40 @@ export interface PreprocessedArrays {
   info: PreprocessInfo;
 }
 
-/** The result of one check status in the report (`Status` in `crates/cabana/src/qc`). */
-export type QcStatus = 'ok' | 'flagged' | 'not_measured';
+/** A check's outcome (`Verdict` in `crates/cabana/src/qc`). */
+export type QcVerdict = 'pass' | 'warn' | 'fail';
 
 /** The counts of the position checks (`PositionQcReport`). */
 export interface PositionQcReport {
   n_samples: number;
   duration_s: number;
   fps_hz: number;
+  /** Mean time between camera frames (s); a lost stretch's length is its samples times this. */
+  mean_interval_s: number;
   n_lost: number;
   lost_fraction: number;
-  lost_status: QcStatus;
+  lost_verdict: QcVerdict;
+  longest_lost_samples: number;
+  longest_lost_s: number;
+  lost_stretch_verdict: QcVerdict;
+  /** Shown, not judged: lost runs bridged or left, and dropped camera frames. */
   n_bridged_runs: number;
   n_bridged_samples: number;
   n_gaps: number;
   n_gap_samples: number;
-  longest_gap_s: number;
-  gap_status: QcStatus;
   n_dropped: number;
-  dropped_status: QcStatus;
   speed_measured: boolean;
+  /** Steps between neighboring tracked samples, and those faster than `qc.max_speed_cm_s`. */
+  n_steps: number;
   n_jumps: number;
-  jump_status: QcStatus;
-  n_fast: number;
-  fast_status: QcStatus;
+  jump_fraction: number;
+  /** Null when the speed checks are not measured. */
+  fastest_cm_s: number | null;
+  jump_verdict: QcVerdict | null;
 }
 
 /** What a check found (`EventKind`). */
-export type QcEventKind = 'lost' | 'gap' | 'dropped' | 'jump' | 'fast';
+export type QcEventKind = 'lost' | 'gap' | 'dropped' | 'jump';
 
 /** One problem in the tracked position (`QcEvent`). */
 export interface QcEvent {
@@ -81,7 +87,7 @@ export interface QcEvent {
 }
 
 /** Flag bits of a position sample in `PositionQcResult.flags` (`FLAG_*` in `crates/cabana/src/qc`). */
-export const QC_FLAG = { lost: 1, gap: 2, jump: 4, fast: 8, dropped: 16 } as const;
+export const QC_FLAG = { lost: 1, gap: 2, jump: 4, dropped: 16 } as const;
 
 /** The position checks of one series. */
 export interface PositionQcResult {

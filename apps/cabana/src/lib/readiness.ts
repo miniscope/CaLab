@@ -45,8 +45,8 @@ export interface ReadinessFacts {
 /** Position checks that flagged a problem. */
 export function flaggedChecks(qc: QcReport | null): number {
   if (!qc) return 0;
-  return [qc.lost_status, qc.gap_status, qc.dropped_status, qc.jump_status, qc.fast_status].filter(
-    (s) => s === 'flagged',
+  return [qc.lost_verdict, qc.lost_stretch_verdict, qc.jump_verdict].filter(
+    (v) => v === 'warn' || v === 'fail',
   ).length;
 }
 

@@ -65,7 +65,9 @@ describe('cabana-core in Node', () => {
     expect(r.report.n_bridged_runs).toBe(PLANTED.scattered.length);
     expect(r.report.n_gaps).toBe(1);
     expect(r.report.n_dropped).toBe(1);
-    expect(r.report.n_jumps).toBe(PLANTED.jumps.length);
+    // Each planted jump moves one frame away and back: two fast steps, listed once.
+    expect(r.events.filter((e) => e.kind === 'jump')).toHaveLength(PLANTED.jumps.length);
+    expect(r.report.n_jumps).toBe(2 * PLANTED.jumps.length);
     expect(r.report.speed_measured).toBe(true);
     expect(r.flags.length).toBe(series.cameraT.length);
   });
@@ -77,7 +79,7 @@ describe('cabana-core in Node', () => {
       JSON.stringify({ qc: schemaDefaults().qc, preprocess: schemaDefaults().preprocess }),
     );
     expect(r.report.speed_measured).toBe(false);
-    expect(r.report.jump_status).toBe('not_measured');
+    expect(r.report.jump_verdict).toBeNull();
   });
 
   it('preprocess answers on the neural frames through handle()', async () => {
@@ -144,7 +146,7 @@ describe('cabana-core in Node', () => {
     expect(out.preError).toBeNull();
     expect(out.qcError).toBeNull();
     expect(out.pre?.xCm.length).toBe(FRAMES);
-    expect(out.qc?.report.n_jumps).toBe(PLANTED.jumps.length);
+    expect(out.qc?.events.filter((e) => e.kind === 'jump')).toHaveLength(PLANTED.jumps.length);
     expect(out.epochs[0].bouts[0].start_s).toBeCloseTo(1, 1);
     expect(out.markers[0].events[0].time_s).toBeCloseTo(3, 1);
   });

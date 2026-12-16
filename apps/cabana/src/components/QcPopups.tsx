@@ -128,8 +128,7 @@ export const BehaviorTimingPopup: Component<{ onClose: () => void }> = (p) => {
         <FactTile
           label="Dropped camera frames"
           value={report() ? String(report()!.n_dropped ?? 0) : null}
-          tone={report()?.dropped_status === 'flagged' ? 'warning' : undefined}
-          note={report()?.dropped_status === 'flagged' ? 'flagged' : undefined}
+          note="the timing check judges them"
         />
         <FactTile label="Epoch sets" value={String(prepared()?.epochs.length ?? 0)} />
         <FactTile label="Marker sets" value={String(prepared()?.markers.length ?? 0)} />
