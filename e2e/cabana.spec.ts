@@ -688,6 +688,25 @@ test('CaBaNA: a jump left out is a draft until Apply, then counts as a correctio
   });
 });
 
+test('CaBaNA: the timing checks judge both clocks and are marked reviewed', async ({ page }) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('pill-timing').click();
+    await expect(page.getByTestId('qc-timing')).toBeVisible();
+    await expect(page.getByTestId('qc-check-neural')).toHaveAttribute('data-result', 'pass');
+    await expect(page.getByTestId('qc-check-camera')).not.toHaveAttribute(
+      'data-result',
+      'not_measured',
+    );
+    await expect(page.getByTestId('qc-recordings').locator('tbody tr')).toHaveCount(2);
+    await page.getByTestId('qc-timing-reviewed').click();
+    await expect(page.getByTestId('qc-timing')).toHaveCount(0);
+    await expect(page.getByTestId('pill-timing')).toContainText('reviewed');
+  });
+});
+
 test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in Changes', async ({
   page,
 }) => {

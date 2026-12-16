@@ -187,3 +187,29 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+.qc-svg__camera {
+  fill: none;
+  stroke: var(--status-warning);
+  stroke-width: 1.4;
+  stroke-dasharray: 6 4;
+}
+.qc-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.qc-table th,
+.qc-table td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+.qc-table th {
+  color: var(--text-secondary);
+  font-weight: normal;
+}
+.qc-table tr[data-result='warn'] td,
+.qc-table tr[data-result='fail'] td {
+  color: var(--status-warning);
+}

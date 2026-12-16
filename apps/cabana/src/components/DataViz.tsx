@@ -9,13 +9,14 @@ import { ReviewButton } from './ReviewButton.tsx';
 import { Timeline } from './Timeline.tsx';
 import { FootprintBox } from './FootprintBox.tsx';
 import { ArenaBox } from './ArenaBox.tsx';
-import { BehaviorTimingPopup } from './QcPopups.tsx';
+import { TimingChecks, timingRows } from './qc/TimingChecks.tsx';
+import { ExperimentSetup } from './ExperimentSetup.tsx';
 import { PositionChecks, positionCorrections, positionRows } from './qc/PositionChecks.tsx';
 import { QcPill } from './qc/QcPill.tsx';
 import { PositionPrepPopup } from './PositionPrepPopup.tsx';
 import { ChangesDrawer } from './ChangesDrawer.tsx';
 
-type Popup = 'qc' | 'prep' | 'timing' | 'changes' | null;
+type Popup = 'qc' | 'prep' | 'timing' | 'setup' | 'changes' | null;
 
 /**
  * Data visualization: the session's footprints, neural activity, arena and behavior on one
@@ -100,9 +101,13 @@ export const DataViz: Component = () => {
               <Badge tone="prep" onClick={() => setPopup('prep')} testid="pill-prep-position">
                 Preprocess: {prepChanged() > 0 ? `${prepChanged()} changed` : 'project settings'}
               </Badge>
-              <Badge tone="neutral" onClick={() => setPopup('timing')} testid="pill-timing">
-                Timing
-              </Badge>
+              <QcPill
+                group="timing"
+                label="QC timing"
+                rows={prepared()?.timing ? timingRows(prepared()!.timing!) : []}
+                onOpen={() => setPopup('timing')}
+                testid="pill-timing"
+              />
             </Show>
           }
         >
@@ -116,7 +121,10 @@ export const DataViz: Component = () => {
         <PositionPrepPopup onClose={() => setPopup(null)} />
       </Show>
       <Show when={popup() === 'timing'}>
-        <BehaviorTimingPopup onClose={() => setPopup(null)} />
+        <TimingChecks onClose={() => setPopup(null)} onOpenSetup={() => setPopup('setup')} />
+      </Show>
+      <Show when={popup() === 'setup'}>
+        <ExperimentSetup onClose={() => setPopup(null)} />
       </Show>
       <Show when={popup() === 'changes'}>
         <ChangesDrawer onClose={() => setPopup(null)} />
