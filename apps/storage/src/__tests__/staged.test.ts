@@ -84,6 +84,10 @@ describe('stageFiles', () => {
   it('makes names the server accepts', () => {
     expect(safeShareName('rec (1)ä.avi')).toBe('rec _1__.avi');
     expect(safeShareName('..hidden.csv')).toBe('hidden.csv');
+    expect(safeShareName('-rf.avi')).toBe('rf.avi');
+    expect(safeShareName(' _-.day 1.avi')).toBe('day 1.avi');
+    expect(safeShareName('(1).avi')).toBe('1_.avi');
+    expect(safeShareName('---')).toBe('file');
     const long = safeShareName(`${'x'.repeat(300)}.calaraw.gz`);
     expect(long).toHaveLength(200);
     expect(long.endsWith('.calaraw.gz')).toBe(true);
