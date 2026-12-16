@@ -21,6 +21,14 @@ export const SIGNIN_PARAM = 'signin';
 /** Query parameter with the nonce of a sign-in link of the separate donation project. */
 export const DONATION_AUTH_PARAM = 'donation_auth';
 
+/**
+ * localStorage key of the nonce of the community project's sign-in links. The
+ * apps' client (supabase.ts) and the landing page (landing-auth.ts) are one
+ * origin and one project, so they share it: the newest link requested from
+ * either is the one that signs in without asking.
+ */
+export const COMMUNITY_NONCE_KEY = 'calab-signin-nonce';
+
 /** Both tokens of a sign-in link. */
 export interface SignInTokens {
   access_token: string;
@@ -204,6 +212,26 @@ export function isAuthCallback(): boolean {
   if (!landingHref) return false;
   const hash = new URL(landingHref).hash;
   return hash.includes('access_token=') || hash.includes('token_hash=');
+}
+
+/**
+ * The account an access token belongs to, asked from the auth server of the
+ * project at `projectUrl` (null: the server refused the token). A plain
+ * request, because the client's own `getUser(token)` signs the browser out
+ * when the server reports the token's session as ended.
+ */
+export async function fetchTokenAccount(
+  projectUrl: string,
+  anonKey: string,
+  accessToken: string,
+): Promise<LinkAccount | null> {
+  const res = await fetch(`${projectUrl.replace(/\/+$/, '')}/auth/v1/user`, {
+    headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
+  });
+  if (!res.ok) return null;
+  const body = (await res.json()) as { id?: unknown; email?: unknown } | null;
+  if (typeof body?.id !== 'string') return null;
+  return { id: body.id, email: typeof body.email === 'string' && body.email ? body.email : null };
 }
 
 // --- Nonce and prompt of one client ---

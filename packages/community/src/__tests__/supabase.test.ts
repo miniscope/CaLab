@@ -22,8 +22,8 @@ async function openPage(url: string, auth: Auth, ownsLanding = true) {
   vi.resetModules();
   sdk.createClient.mockReset().mockReturnValue(auth.client);
   vi.stubGlobal('fetch', auth.fetchUser);
-  const { createLinkClient, fetchTokenAccount } = await import('../supabase.ts');
-  const { createSignInLink } = await import('../signin-link.ts');
+  const { createLinkClient } = await import('../supabase.ts');
+  const { createSignInLink, fetchTokenAccount } = await import('../signin-link.ts');
   const link = createSignInLink(NONCE_KEY);
   const client = await createLinkClient({
     url: PROJECT_URL,

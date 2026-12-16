@@ -2,33 +2,35 @@
 //
 // This module is the entry of the landing page's own bundle
 // (scripts/lib/landing-auth-bundle.mjs): it is not in the package barrel, and
-// it imports nothing from the rest of the package, so the bundle holds only
-// this file and, in a chunk fetched on first use, the Supabase SDK from the
-// lockfile. The landing page is served from the origin of every app, so no
-// part of it may be loaded from another origin
+// of the rest of the package it imports only signin-link.ts, so the bundle
+// holds these two files and, in a chunk fetched on first use, the Supabase SDK
+// from the lockfile. The landing page is served from the origin of every app,
+// so no part of it may be loaded from another origin
 // (scripts/check-landing-scripts.mjs).
 //
 // The page has no build-time env: it passes the community project's URL and
-// anon key to `mountLandingAuth`. The client is created with the SDK's
-// defaults, so it shares the stored session (`sb-<project ref>-auth-token`)
-// with the apps' community client (supabase.ts).
+// anon key to `mountLandingAuth`. The client uses the SDK's own storage key,
+// so it shares the stored session (`sb-<project ref>-auth-token`) with the
+// apps' community client (supabase.ts). Like that client it never takes a
+// session from the URL: a sign-in link goes through signin-link.ts, with the
+// nonce the apps use.
 
 import type { SupabaseClient } from '@supabase/supabase-js';
+import {
+  COMMUNITY_NONCE_KEY,
+  SIGNIN_PARAM,
+  createSignInLink,
+  fetchTokenAccount,
+  isAuthCallback,
+  landingSignInReturn,
+  signInReturnUrl,
+} from './signin-link.ts';
+import type { PendingSignIn } from './signin-link.ts';
 
 /** The community Supabase project the landing page signs in to. */
 export interface LandingAuthConfig {
   supabaseUrl: string;
   supabaseAnonKey: string;
-}
-
-/**
- * True when `hash` is the fragment of a sign-in link's return: it contains
- * `access_token=` or `token_hash=` anywhere. A contract of its own, not
- * `isAuthReturnFragment` of auth.ts (the apps'), which matches whole parameter
- * names, counts `refresh_token=` and `error=` too, and not `token_hash=`.
- */
-function isSignInReturn(hash: string): boolean {
-  return hash.includes('access_token=') || hash.includes('token_hash=');
 }
 
 /** localStorage key of the SDK's session for the project at `supabaseUrl`. */
@@ -48,43 +50,148 @@ function storedEmail(storageKey: string): string | null {
   }
 }
 
-/** Replace the page's `<main>` with the confirmation a sign-in link lands on. */
-function showSignedIn(): void {
+/** A `tag` element with `className` and `text`, which is set as text, never parsed. */
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  className: string,
+  text = '',
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  node.className = className;
+  node.textContent = text;
+  return node;
+}
+
+/** A button of the sign-in link's card that reloads the page, which by then has no link in its address. */
+function openCaLabButton(): HTMLElement {
+  const actions = el('div', 'auth-cb__actions');
+  const open = el('button', 'auth-cb__button auth-cb__button--primary', 'Open CaLab');
+  open.type = 'button';
+  open.onclick = () => window.location.reload();
+  actions.appendChild(open);
+  return actions;
+}
+
+/** Replace the page's `<main>` with a card holding `children`: what a sign-in link lands on. */
+function showCard(...children: HTMLElement[]): void {
   const page = document.querySelector('main');
   if (!page) return;
-  page.textContent = '';
-  const wrap = document.createElement('div');
-  wrap.className = 'auth-cb';
-  const card = document.createElement('div');
-  card.className = 'auth-cb__card';
-  const icon = document.createElement('div');
-  icon.className = 'auth-cb__icon';
-  icon.textContent = '✓';
-  const heading = document.createElement('h2');
-  heading.className = 'auth-cb__heading';
-  heading.textContent = "You're signed in";
-  const text = document.createElement('p');
-  text.className = 'auth-cb__text';
-  text.textContent =
-    'You can close this tab and return to the CaLab tab where you requested sign-in.';
-  card.append(icon, heading, text);
+  const wrap = el('div', 'auth-cb');
+  const card = el('div', 'auth-cb__card');
+  card.append(...children);
   wrap.appendChild(card);
-  page.appendChild(wrap);
+  page.replaceChildren(wrap);
+}
+
+function showVerifying(): void {
+  showCard(el('p', 'auth-cb__text', 'Verifying your sign-in...'));
+}
+
+/** `byAnswer` is true when the visitor chose Continue in this tab, false when the link signed in by itself. */
+function showSignedIn(byAnswer: boolean): void {
+  const icon = el('div', 'auth-cb__icon', '✓');
+  const heading = el('h2', 'auth-cb__heading', "You're signed in");
+  if (byAnswer) {
+    showCard(
+      icon,
+      heading,
+      el('p', 'auth-cb__text', 'This browser is signed in.'),
+      openCaLabButton(),
+    );
+    return;
+  }
+  showCard(
+    icon,
+    heading,
+    el(
+      'p',
+      'auth-cb__text',
+      'You can close this tab and return to the CaLab tab where you requested sign-in.',
+    ),
+  );
+}
+
+function showFailed(reason: string | null): void {
+  const children = [
+    el('h2', 'auth-cb__heading auth-cb__heading--error', 'Sign-in failed'),
+    el(
+      'p',
+      'auth-cb__text',
+      'The link may have expired. Please return to CaLab and request a new sign-in link.',
+    ),
+  ];
+  if (reason) children.push(el('p', 'auth-cb__text', `Reason: ${reason}`));
+  showCard(...children);
+}
+
+function showCancelled(): void {
+  const text = el('p', 'auth-cb__text', 'The link was not used. You can close this tab.');
+  text.dataset.testid = 'signin-link-cancelled';
+  showCard(el('h2', 'auth-cb__heading', 'Sign-in cancelled'), text, openCaLabButton());
+}
+
+/**
+ * Ask before a sign-in link this browser did not request signs in. Exactly one
+ * of `onContinue` and `onCancel` runs, once: the first press disables both buttons.
+ */
+function showPrompt(pending: PendingSignIn, onContinue: () => void, onCancel: () => void): void {
+  const email = el('p', 'auth-cb__email', pending.email ?? 'an account without an email address');
+  email.dataset.testid = 'signin-link-email';
+  const children = [
+    el('h2', 'auth-cb__heading', 'Sign in with this link?'),
+    el('p', 'auth-cb__text', 'This link signs you in as'),
+    email,
+  ];
+  if (pending.replaces) {
+    children.push(
+      el(
+        'p',
+        'auth-cb__text auth-cb__text--warning',
+        `You are signed in here as ${pending.replaces.email ?? 'another account'}. Continuing replaces that sign-in.`,
+      ),
+    );
+  }
+  children.push(
+    el(
+      'p',
+      'auth-cb__text',
+      'The link was not requested from this browser. Continue only if you asked for it yourself: what you share while signed in goes to this account.',
+    ),
+  );
+  const actions = el('div', 'auth-cb__actions');
+  const cancel = el('button', 'auth-cb__button', 'Cancel');
+  const proceed = el('button', 'auth-cb__button auth-cb__button--primary', 'Continue');
+  const answer = (act: () => void) => () => {
+    cancel.disabled = true;
+    proceed.disabled = true;
+    act();
+  };
+  cancel.type = 'button';
+  cancel.onclick = answer(onCancel);
+  proceed.type = 'button';
+  proceed.onclick = answer(onContinue);
+  actions.append(cancel, proceed);
+  children.push(actions);
+  showCard(...children);
+  document.querySelector<HTMLElement>('main .auth-cb__card')!.dataset.testid = 'signin-link-prompt';
 }
 
 /**
  * Run the landing page's sign-in menu in `container` (the page's `#auth-menu`).
  *
- * On the return of a sign-in link the page's `<main>` becomes a confirmation
- * and a client is created, which stores the link's session; the menu stays
- * empty. Otherwise the menu shows Sign In, or the signed-in address's initial
- * with Sign Out. The Supabase SDK is fetched only on a sign-in return or when
- * the visitor sends a link or signs out. Throws if `container` is null.
+ * On the return of a sign-in link the page's `<main>` becomes the link's card
+ * and the menu stays empty. A link with the nonce this browser stored signs in
+ * at once; any other link shows the account's email and signs in only on
+ * Continue (signin-link.ts). Otherwise the menu shows Sign In, or the signed-in
+ * address's initial with Sign Out. The Supabase SDK is fetched only on a
+ * sign-in return or when the visitor sends a link or signs out. Throws if
+ * `container` is null.
  */
 export function mountLandingAuth(container: HTMLElement | null, config: LandingAuthConfig): void {
   if (!container) throw new Error('Missing #auth-menu');
   const menu = container;
   const storageKey = sessionStorageKey(config.supabaseUrl);
+  const link = createSignInLink(COMMUNITY_NONCE_KEY);
   let dropdownOpen = false;
   let cached: SupabaseClient | null = null;
 
@@ -92,8 +199,44 @@ export function mountLandingAuth(container: HTMLElement | null, config: LandingA
   async function getClient(): Promise<SupabaseClient> {
     if (cached) return cached;
     const { createClient } = await import('@supabase/supabase-js');
-    cached = createClient(config.supabaseUrl, config.supabaseAnonKey);
+    cached = createClient(config.supabaseUrl, config.supabaseAnonKey, {
+      auth: { detectSessionInUrl: false },
+    });
     return cached;
+  }
+
+  /** Show how the sign-in link stands: failed, waiting for an answer, or signed in. */
+  function showLink(byAnswer: boolean): void {
+    const error = link.error();
+    const pending = link.pending();
+    if (error) showFailed(error);
+    else if (pending) showPrompt(pending, () => void confirmLink(), cancelLink);
+    else showSignedIn(byAnswer);
+  }
+
+  async function confirmLink(): Promise<void> {
+    await link.confirm();
+    showLink(true);
+  }
+
+  function cancelLink(): void {
+    link.cancel();
+    showCancelled();
+  }
+
+  /** Handle the sign-in link the page was opened with. */
+  async function openLink(): Promise<void> {
+    showVerifying();
+    try {
+      const client = await getClient();
+      await link.consume(client, landingSignInReturn(SIGNIN_PARAM), (token) =>
+        fetchTokenAccount(config.supabaseUrl, config.supabaseAnonKey, token),
+      );
+    } catch (e) {
+      showFailed(e instanceof Error ? e.message : String(e));
+      return;
+    }
+    showLink(false);
   }
 
   function render(): void {
@@ -171,7 +314,13 @@ export function mountLandingAuth(container: HTMLElement | null, config: LandingA
       const client = await getClient();
       const { error } = await client.auth.signInWithOtp({
         email: addr,
-        options: { emailRedirectTo: window.location.origin + window.location.pathname },
+        options: {
+          emailRedirectTo: signInReturnUrl(
+            window.location.origin + window.location.pathname,
+            SIGNIN_PARAM,
+            link.issueNonce(),
+          ),
+        },
       });
       if (error) {
         dd.querySelector('.auth-landing__error')?.remove();
@@ -211,9 +360,8 @@ export function mountLandingAuth(container: HTMLElement | null, config: LandingA
     document.removeEventListener('keydown', escClose);
   }
 
-  if (isSignInReturn(window.location.hash)) {
-    showSignedIn();
-    void getClient();
+  if (isAuthCallback()) {
+    void openLink();
   } else {
     render();
   }

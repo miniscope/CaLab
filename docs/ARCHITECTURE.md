@@ -305,7 +305,7 @@ therefore loads code only from the site itself. When the build has
 `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, combine-dist bundles the sign-in
 menu (`packages/community/src/landing-auth.ts`) with Vite
 (`scripts/lib/landing-auth-bundle.mjs`) into `dist/<repo>/`, beside the page:
-`landing-auth-<hash>.js`, a small entry module, and `landing-supabase-<hash>.js`,
+`landing-auth-<hash>.js`, a small entry module (the menu and `signin-link.ts`), and `landing-supabase-<hash>.js`,
 the Supabase SDK from the lockfile, which the entry fetches on a sign-in return, or
 when the visitor sends a link or signs out. The page imports the entry by a relative
 path, so it works at `/<repo>/` and at `/`. Without those

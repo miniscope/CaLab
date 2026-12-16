@@ -214,8 +214,9 @@ The nonce is stored in the browser that asks for the link. A link that returns t
 signs in at once. Any other link (opened in another browser, an older link, or one sent by someone
 else) signs in only after the page has shown the account's email and the user chose **Continue**;
 the Supabase SDK never takes a session from the URL (`detectSessionInUrl: false`). The tokens leave
-the address bar as the page loads. Where the allowlist drops the return address, the link lands on
-the Site URL without its nonce and asks before signing in.
+the address bar as the page loads. The landing page handles its links the same way
+(`packages/community/src/landing-auth.ts`), with the nonce of the apps. Where the allowlist drops
+the return address, the link lands on the Site URL without its nonce and asks before signing in.
 
 ## Commit Conventions
 

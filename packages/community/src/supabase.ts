@@ -8,14 +8,16 @@
 
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  COMMUNITY_NONCE_KEY,
   DONATION_AUTH_PARAM,
   SIGNIN_PARAM,
   createSignInLink,
+  fetchTokenAccount,
   landingHasAuthReturn,
   landingHasParam,
   landingSignInReturn,
 } from './signin-link.ts';
-import type { LinkAccount, SignInLinkHandler } from './signin-link.ts';
+import type { SignInLinkHandler } from './signin-link.ts';
 
 const env = (import.meta as unknown as { env: Record<string, string | undefined> }).env;
 /** URL of the community Supabase project (VITE_SUPABASE_URL), or undefined. */
@@ -53,28 +55,8 @@ export function isDonationAuthReturn(): boolean {
   return separateDonationProject && landingHasParam(DONATION_AUTH_PARAM);
 }
 
-/**
- * The account an access token belongs to, asked from the auth server of the
- * project at `projectUrl` (null: the server refused the token). A plain
- * request, because the client's own `getUser(token)` signs the browser out
- * when the server reports the token's session as ended.
- */
-export async function fetchTokenAccount(
-  projectUrl: string,
-  anonKey: string,
-  accessToken: string,
-): Promise<LinkAccount | null> {
-  const res = await fetch(`${projectUrl.replace(/\/+$/, '')}/auth/v1/user`, {
-    headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` },
-  });
-  if (!res.ok) return null;
-  const body = (await res.json()) as { id?: unknown; email?: unknown } | null;
-  if (typeof body?.id !== 'string') return null;
-  return { id: body.id, email: typeof body.email === 'string' && body.email ? body.email : null };
-}
-
 /** The community client's sign-in link: the nonce of its requests, its prompt and outcome. */
-export const communitySignInLink: SignInLinkHandler = createSignInLink('calab-signin-nonce');
+export const communitySignInLink: SignInLinkHandler = createSignInLink(COMMUNITY_NONCE_KEY);
 
 /** What `createLinkClient` needs to know about a project and its sign-in link. */
 export interface LinkClientOptions {
