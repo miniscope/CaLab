@@ -41,6 +41,7 @@ async function sessionA(): Promise<{ series: PositionSeries; params: CabanaParam
       x: Float64Array.from(pos.x, nan),
       y: Float64Array.from(pos.y, nan),
       units: 'px',
+      frames: Int32Array.from(pos.frames as number[]),
     },
     params: mergeLayer(
       schemaDefaults() as unknown as Record<string, unknown>,
@@ -99,6 +100,25 @@ describe('cabana-core in Node', () => {
     expect(out.info.n_frames).toBe(FRAMES);
     expect(out.info.n_positioned).toBeGreaterThan(FRAMES * 0.9);
     expect(out.info.extent_cm[1] - out.info.extent_cm[0]).toBeLessThanOrEqual(40.5);
+  });
+
+  it("preprocess leaves out tracking.exclude_frames by the file's frame numbers", async () => {
+    const { series, params } = await sessionA();
+    const neuralT = Float64Array.from({ length: FRAMES }, (_, f) => f / FPS);
+    const pre = behaviorParams(params, NO_CLOCKS, 'camera').preprocess;
+    const frames = Array.from(series.frames!.slice(300, 360)); // 2 s, longer than max_gap_s
+    const run = (s: PositionSeries, exclude: number[]) =>
+      handle({
+        type: 'preprocess',
+        id: 2,
+        neuralT,
+        series: s,
+        params: JSON.stringify({ ...pre, tracking: { ...pre.tracking, exclude_frames: exclude } }),
+      });
+    const all = run(series, []);
+    const cut = run(series, frames);
+    expect(cut.info.n_positioned).toBeLessThan(all.info.n_positioned - 40);
+    expect(() => run({ ...series, frames: null }, frames)).toThrow(/frame numbers/);
   });
 
   it('prepareBehavior prepares and checks a session through the same calls the client makes', async () => {

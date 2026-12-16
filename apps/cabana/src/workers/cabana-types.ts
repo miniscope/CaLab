@@ -103,6 +103,8 @@ export interface PositionSeries {
   x: Float64Array;
   y: Float64Array;
   units: PositionUnitsName;
+  /** Camera frame number of each sample, when the file had them (for `tracking.exclude_frames`). */
+  frames?: Int32Array | null;
 }
 
 /** What a place-cell run takes: one session's activity and behavior on the neural frames. */
