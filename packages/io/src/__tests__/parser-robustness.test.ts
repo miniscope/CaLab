@@ -324,9 +324,20 @@ describe('parseNpz: decompressed-size cap', () => {
     expect(DEFAULT_MAX_DECOMPRESSED_BYTES).toBe(1024 * MiB);
   });
 
-  it('rejects a forged declared size before inflating (zip-bomb style)', () => {
-    // ~200-byte archive whose central directory claims a ~4 GiB entry.
+  it('rejects a forged deflate entry before inflating (zip-bomb style)', () => {
+    // A deflated entry declaring ~4 GiB from a few bytes is beyond deflate's
+    // maximum ratio; fflate (>= 0.8.4) rejects it while reading the directory,
+    // before our filter runs. Either way it must fail as an invalid .npz, not
+    // as a RangeError or an out-of-memory crash from a 4 GiB allocation.
     const bomb = forgeDeclaredSize(zipSync({ 'a.npy': smallNpy }), 0xfffffff0);
+    expect(() => parseNpz(toArrayBuffer(bomb))).toThrow(/^Not a valid \.npz file|would decompress/);
+  });
+
+  it('rejects a forged declared size before inflating', () => {
+    // ~200-byte archive whose central directory claims a ~4 GiB entry. Stored
+    // (level 0) so fflate's deflate-ratio check does not apply and the size
+    // reaches our cap.
+    const bomb = forgeDeclaredSize(zipSync({ 'a.npy': smallNpy }, { level: 0 }), 0xfffffff0);
     expect(bomb.length).toBeLessThan(1024);
     let err: unknown;
     try {

@@ -1,7 +1,7 @@
-"""Timing and behavior checks from Python: the same verdicts and counts as CaBaNA's GUI.
+"""Position, timing and behavior checks from Python: the same verdicts and counts as CaBaNA's GUI.
 
-The fixtures are CaBaNA's output (see their ``about``); ``crates/cabana/tests/qc_timing.rs``,
-``qc_behavior.rs`` and the ``tests/wasm-qc-*.mjs`` files check the native and WASM builds
+The fixtures are CaBaNA's output (see their ``about``); ``crates/cabana/tests/qc_position.rs``,
+``qc_timing.rs``, ``qc_behavior.rs`` and the ``tests/wasm-qc-*.mjs`` files check the native and WASM builds
 against them. The behavior cases skip CaBaNA's file-parse errors (frame-label cases
 ``duplicateFrames`` and ``notBinary``, marker cases ``badRows`` and ``noTimeColumn``).
 """
@@ -21,6 +21,7 @@ FIXTURES = Path(__file__).parents[2] / "crates" / "cabana" / "tests" / "fixtures
 CASES = json.loads((FIXTURES / "qc_timing.json").read_text())["cases"]
 BEHAVIOR = json.loads((FIXTURES / "qc_behavior.json").read_text())
 LIMITS = BEHAVIOR["limits"]
+POSITION = json.loads((FIXTURES / "qc_position.json").read_text())["cases"]["position"]
 
 
 def check(checks: list[dict], check_id: str) -> dict:
@@ -258,3 +259,88 @@ def test_behavior_errors_are_value_errors() -> None:
         cabana.annotation_qc([], [], [], 10.0, {"min_bout_s": "x"})  # type: ignore[dict-item]
     with pytest.raises(ValueError, match="binary column a"):
         cabana.frame_agreement([0], {"a": [2]}, {"c": ["a"]})
+
+
+def position_series(inp: dict) -> tuple[list[int], np.ndarray, np.ndarray, np.ndarray] | None:
+    """Position rows joined to timestamp rows by frame number, as the port takes them.
+
+    Returns frames, times (s), x and y, reading (-1, -1) as lost; ``None`` when a position
+    row has no timestamp (CaBaNA leaves that sample out of the speed check, the port has no
+    time for it: the case is skipped).
+    """
+    time_of = {int(float(f)): float(ms) / 1000 for f, ms, *_ in inp["timestamps"]["rows"]}
+    frames, t, x, y = [], [], [], []
+    for f, px, py in inp["position"]["rows"]:
+        if int(float(f)) not in time_of:
+            return None
+        lost = float(px) == -1 and float(py) == -1
+        frames.append(int(float(f)))
+        t.append(time_of[int(float(f))])
+        x.append(np.nan if lost else float(px))
+        y.append(np.nan if lost else float(py))
+    return frames, np.array(t), np.array(x), np.array(y)
+
+
+POSITION_RUNS = [
+    (name, c, series)
+    for name, c in sorted(POSITION.items())
+    if (series := position_series(c["input"])) is not None
+]
+
+
+def test_position_cases_skip_only_missing_timestamps() -> None:
+    assert [n for n in POSITION if n not in {r[0] for r in POSITION_RUNS}] == ["missingTimestamps"]
+
+
+@pytest.mark.parametrize(("name", "c", "series"), POSITION_RUNS, ids=[r[0] for r in POSITION_RUNS])
+def test_position_matches_cabana(name: str, c: dict, series: tuple) -> None:
+    frames, t, x, y = series
+    scale = c["input"]["scale"]
+    params = {} if scale == 1 else {"preprocess": {"arena": {"cm_per_px": 1 / scale}}}
+    r = cabana.position_qc(t, x, y, "cm" if scale == 1 else "px", params)
+    rep = r["report"]
+    for key, theirs in [
+        ("lost_verdict", "missing"),
+        ("lost_stretch_verdict", "gap"),
+        ("jump_verdict", "jumps"),
+    ]:
+        assert rep[key] == check(c["checks"], theirs)["status"], key
+    assert rep["n_steps"] == c["speedSamples"]
+    assert rep["fastest_cm_s"] == pytest.approx(c["maxSpeed"], rel=1e-12, abs=1e-15)
+    landed = [frames[i] for i, f in enumerate(r["flags"]) if f & 4]
+    assert landed == c["jumpFrames"]
+    assert rep["n_jumps"] == len(c["jumpFrames"])
+
+    # the review list: jumps and lost stretches over 1 s, by start
+    limit_s = 1.0
+    events = [
+        e
+        for e in r["events"]
+        if e["kind"] == "jump"
+        or (e["kind"] in ("lost", "gap") and e["value"] * rep["mean_interval_s"] > limit_s)
+    ]
+    events.sort(key=lambda e: e["start_s"])
+    assert len(events) == len(c["segments"])
+    for e, w in zip(events, c["segments"], strict=True):
+        assert ("jump" if e["kind"] == "jump" else "lost") == w["kind"]
+        assert (e["first_sample"], e["last_sample"]) == (w["first"], w["last"])
+        assert (frames[e["first_sample"]], frames[e["last_sample"]]) == (w["firstFrame"], w["lastFrame"])
+        assert (e["start_s"], e["stop_s"]) == pytest.approx((w["start"], w["stop"]), rel=1e-12)
+        if w["kind"] == "jump":
+            assert e["value"] == pytest.approx(w["peak"], rel=1e-12)
+            rows = list(range(e["first_sample"] + 1, e["last_sample"]))
+            assert rows == w["jumpRows"]
+            assert [frames[i] for i in rows] == w["jumpRowFrames"]
+        else:
+            assert e["value"] == w["n"]
+
+
+def test_old_position_limits_are_ignored_and_bad_ones_refused() -> None:
+    t = np.arange(10) / 30
+    x = np.linspace(0, 1, 10)
+    old = {"qc": {"jump_speed_cm_s": 300, "event_merge_s": 0.5}}
+    assert cabana.position_qc(t, x, x, "cm", old)["report"]["n_jumps"] == 0
+    with pytest.raises(ValueError, match="qc.max_jump_fraction"):
+        cabana.position_qc(t, x, x, "cm", {"qc": {"max_jump_fraction": 2}})
+    with pytest.raises(ValueError, match="units"):
+        cabana.position_qc(t, x, x, "mm")

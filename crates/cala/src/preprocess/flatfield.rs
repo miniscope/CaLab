@@ -80,6 +80,7 @@
 
 use super::gaussian::RecursiveGaussian;
 use super::{Dims, PreprocessError, RawPixel};
+use crate::pmath::Pm;
 
 /// Distance (px) from the FOV beyond which unlit pixels give the dark level.
 const DARK_MARGIN: usize = 20;
@@ -296,14 +297,14 @@ impl DitherFlatField {
             frames: 0,
             wscale: 1.0,
             grow: if cfg.half_life_frames > 0.0 {
-                2f64.powf(1.0 / cfg.half_life_frames)
+                2f64.ppowf(1.0 / cfg.half_life_frames)
             } else {
                 1.0
             },
             dark_px_sum: if offsets { vec![0.0; nd] } else { Vec::new() },
             dark_px_w: 0.0,
             dark_decay: if offsets {
-                0.5f64.powf(1.0 / cfg.offset_half_life_frames)
+                0.5f64.ppowf(1.0 / cfg.offset_half_life_frames)
             } else {
                 1.0
             },
@@ -540,7 +541,7 @@ impl DitherFlatField {
             }
             let mut l = vec![0.0f32; n];
             for (&p, &v) in self.fov_px.iter().zip(s) {
-                l[p] = ((v / c - dark).max(1.0)).ln() as f32;
+                l[p] = ((v / c - dark).max(1.0)).pln() as f32;
             }
             hp.apply(&mut l)?;
             let shift = ((b / nb) as i32 - r, (b % nb) as i32 - r);
@@ -712,7 +713,7 @@ impl DitherFlatField {
             .zip(&self.mask)
             .map(|(&v, &m)| {
                 if m != 0 {
-                    v.exp().clamp(self.cfg.clip_lo, self.cfg.clip_hi)
+                    v.pexp().clamp(self.cfg.clip_lo, self.cfg.clip_hi)
                 } else {
                     1.0
                 }
@@ -876,7 +877,7 @@ impl OnlineFlatField {
                     .zip(fov_mask)
                     .map(|(&g, &m)| {
                         if m != 0 && g.is_finite() && g > 0.0 {
-                            g.ln()
+                            g.pln()
                         } else {
                             0.0
                         }
@@ -884,7 +885,7 @@ impl OnlineFlatField {
                     .collect();
                 let gain = log_gain
                     .iter()
-                    .map(|&l| l.exp().clamp(cfg.estimator.clip_lo, cfg.estimator.clip_hi))
+                    .map(|&l| l.pexp().clamp(cfg.estimator.clip_lo, cfg.estimator.clip_hi))
                     .collect();
                 let ff = FlatField {
                     gain,
@@ -993,7 +994,7 @@ impl OnlineFlatField {
         if let Some((lp, w0)) = &self.prior {
             let hl = self.cfg.estimator.half_life_frames;
             let wp = if hl > 0.0 {
-                w0 * 0.5f64.powf(self.est.frames() as f64 / hl)
+                w0 * 0.5f64.ppowf(self.est.frames() as f64 / hl)
             } else {
                 *w0
             };
@@ -1008,7 +1009,7 @@ impl OnlineFlatField {
                 }
                 let (lo, hi) = (self.cfg.estimator.clip_lo, self.cfg.estimator.clip_hi);
                 for ((g, &l), &m) in ff.gain.iter_mut().zip(&ff.log_gain).zip(mask) {
-                    *g = if m != 0 { l.exp().clamp(lo, hi) } else { 1.0 };
+                    *g = if m != 0 { l.pexp().clamp(lo, hi) } else { 1.0 };
                 }
             }
         }
@@ -1161,7 +1162,7 @@ mod tests {
         let tissue: Vec<f32> = (0..th * tw)
             .map(|i| {
                 let (y, x) = ((i / tw) as f32, (i % tw) as f32);
-                60.0 + 20.0 * ((y * 0.3).sin() * (x * 0.25).cos()) + 5.0 * tn[i]
+                60.0 + 20.0 * ((y * 0.3).psin() * (x * 0.25).pcos()) + 5.0 * tn[i]
             })
             .collect();
         let mut ff = DitherFlatField::new(
@@ -1199,8 +1200,8 @@ mod tests {
         for y in 12..h - 12 {
             for x in 12..w - 12 {
                 let p = y * w + x;
-                a.push(f64::from(out.gain[p].ln()));
-                b.push(f64::from(gain[p].ln()));
+                a.push(f64::from(out.gain[p].pln()));
+                b.push(f64::from(gain[p].pln()));
                 c.push(f64::from(tissue[(y + 6) * tw + x + 6]));
             }
         }
@@ -1276,7 +1277,7 @@ mod tests {
             let tissue = (0..th * tw)
                 .map(|i| {
                     let (y, x) = ((i / tw) as f32, (i % tw) as f32);
-                    60.0 + 20.0 * ((y * 0.3).sin() * (x * 0.25).cos()) + 5.0 * tn[i]
+                    60.0 + 20.0 * ((y * 0.3).psin() * (x * 0.25).pcos()) + 5.0 * tn[i]
                 })
                 .collect();
             Scene {
@@ -1363,7 +1364,7 @@ mod tests {
             }
             if k == 359 {
                 let lg = &on.current().unwrap().log_gain;
-                let l1: Vec<f32> = g1.iter().map(|v| v.ln()).collect();
+                let l1: Vec<f32> = g1.iter().map(|v| v.pln()).collect();
                 assert!(
                     sc.corr(lg, &l1) > 0.9,
                     "before the change: r {}",
@@ -1372,8 +1373,8 @@ mod tests {
             }
         }
         let lg = &on.current().unwrap().log_gain;
-        let l1: Vec<f32> = g1.iter().map(|v| v.ln()).collect();
-        let l2: Vec<f32> = g2.iter().map(|v| v.ln()).collect();
+        let l1: Vec<f32> = g1.iter().map(|v| v.pln()).collect();
+        let l2: Vec<f32> = g2.iter().map(|v| v.pln()).collect();
         // 360 frames after the change is 9 half-lives: the new gain dominates.
         assert!(sc.corr(lg, &l2) > 0.9, "after: r {}", sc.corr(lg, &l2));
         assert!(
@@ -1417,7 +1418,7 @@ mod tests {
                 col[x]
             );
         }
-        let lg: Vec<f32> = g.iter().map(|v| v.ln()).collect();
+        let lg: Vec<f32> = g.iter().map(|v| v.pln()).collect();
         assert!(sc.corr(&ff.log_gain, &lg) > 0.9);
         // Without the offset model the column pattern leaks into the gain.
         let mut plain = OnlineFlatField::new(dims, &sc.mask, online_cfg(0.0, 0.0), None).unwrap();
@@ -1464,7 +1465,7 @@ mod tests {
                 .unwrap();
         }
         assert!(matches!(on.refine(), RefineOutcome::Updated(_)));
-        let lg: Vec<f32> = g.iter().map(|v| v.ln()).collect();
+        let lg: Vec<f32> = g.iter().map(|v| v.pln()).collect();
         assert!(sc.corr(&on.current().unwrap().log_gain, &lg) > 0.9);
     }
 }
@@ -1548,15 +1549,15 @@ mod subpixel_tests {
         let dims = Dims::new(w, h).unwrap();
         let n = h * w;
         let mask = vec![1u8; n];
-        let gain: Vec<f32> = noise(n, 3).iter().map(|v| (gain_sd * v).exp()).collect();
+        let gain: Vec<f32> = noise(n, 3).iter().map(|v| (gain_sd * v).pexp()).collect();
         let (u, k) = (noise(64, 4), noise(64, 5));
         let waves: Vec<(f32, f32, f32, f32)> = (0..16)
             .map(|i| {
                 let f = 0.04 + 0.11 * (0.5 + 0.5 * u[i]);
                 let a = std::f32::consts::PI * k[i];
                 (
-                    f * a.cos(),
-                    f * a.sin(),
+                    f * a.pcos(),
+                    f * a.psin(),
                     std::f32::consts::TAU * u[16 + i],
                     4.0 + 3.0 * k[16 + i],
                 )
@@ -1566,7 +1567,7 @@ mod subpixel_tests {
             let tau = std::f32::consts::TAU;
             60.0 + waves
                 .iter()
-                .map(|&(fy, fx, ph, a)| a * (tau * (fy * y + fx * x) + ph).cos())
+                .map(|&(fy, fx, ph, a)| a * (tau * (fy * y + fx * x) + ph).pcos())
                 .sum::<f32>()
         };
         let mut ff = DitherFlatField::new(
@@ -1583,9 +1584,9 @@ mod subpixel_tests {
         let mut frame = vec![0.0f32; n];
         for i in 0..600 {
             let (u1, u2): (f32, f32) = (0.5 + 0.4999 * z[2 * i], 0.5 + 0.4999 * z[2 * i + 1]);
-            let r = (-2.0 * u1.ln()).sqrt();
+            let r = (-2.0 * u1.pln()).sqrt();
             let a = std::f32::consts::TAU * u2;
-            let (dy, dx) = (r * a.cos(), r * a.sin());
+            let (dy, dx) = (r * a.pcos(), r * a.psin());
             for (p, f) in frame.iter_mut().enumerate() {
                 let (y, x) = ((p / w) as f32, (p % w) as f32);
                 *f = gain[p] * tissue(y + dy, x + dx);
@@ -1598,8 +1599,8 @@ mod subpixel_tests {
             for x in 12..w - 12 {
                 let p = y * w + x;
                 a.push(f64::from(out.log_gain[p]));
-                b.push(f64::from(gain[p].ln()));
-                c.push(f64::from(tissue(y as f32, x as f32).ln()));
+                b.push(f64::from(gain[p].pln()));
+                c.push(f64::from(tissue(y as f32, x as f32).pln()));
             }
         }
         (a, b, c)

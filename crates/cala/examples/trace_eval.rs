@@ -32,6 +32,9 @@
 //! footprints are in the units of `C`, so 0 is unbiased). Then the
 //! per-frame solve time. One summary line per arm goes to `<out>/summary.tsv`.
 
+// Eval and test code: std's transcendental functions are allowed here (`clippy.toml`).
+#![allow(clippy::disallowed_methods)]
+
 #[path = "common/oracle.rs"]
 mod oracle;
 use oracle::{read_oracle, Oracle};

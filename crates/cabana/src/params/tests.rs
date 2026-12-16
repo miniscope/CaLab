@@ -108,3 +108,15 @@ fn the_seed_range_is_what_json_holds() {
     let seed = &schema["$defs"]["Null"]["properties"]["seed"];
     assert_eq!(seed["maximum"].as_u64(), Some(MAX_SEED));
 }
+
+/// Saved params from before the position checks followed CaBaNA still name the
+/// removed limits; they are ignored, not refused, so no version bump is needed.
+#[test]
+fn saved_params_with_removed_position_limits_still_load() {
+    let old =
+        r#"{"qc": {"max_speed_cm_s": 100.0, "jump_speed_cm_s": 300.0, "event_merge_s": 0.5}}"#;
+    let p: CabanaParams = serde_json::from_str(old).unwrap();
+    assert_eq!(p.qc.max_speed_cm_s, 100.0);
+    assert_eq!(p.qc.max_jump_fraction, 0.0002);
+    assert!(p.check_behavior().is_ok());
+}

@@ -51,7 +51,15 @@ export function runPreprocess(
   s: PositionSeries,
   params: string,
 ): PreprocessedArrays {
-  const r = preprocessBehavior(neuralT, s.cameraT, s.x, s.y, s.units, params);
+  const r = preprocessBehavior(
+    neuralT,
+    s.cameraT,
+    s.x,
+    s.y,
+    s.units,
+    params,
+    s.frames ?? undefined,
+  );
   try {
     return {
       xCm: Float64Array.from(r.xCm()),
@@ -159,6 +167,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
           n_pos: number;
           n_neg: number;
           n_pairs: number;
+          n_left_out: number;
           defined: boolean;
           n_shuffles: number;
           speed_ks: number | null;
@@ -170,6 +179,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
           nPos: info.n_pos,
           nNeg: info.n_neg,
           nPairs: info.n_pairs,
+          nLeftOut: info.n_left_out,
           defined: info.defined,
           nShuffles: info.n_shuffles,
           planHash: r.planHash(j).toString(),
@@ -180,6 +190,7 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
           p: Float64Array.from(r.p(j)),
           pAdj: Float64Array.from(r.pAdj(j)),
           selective: Int8Array.from(r.selective(j)),
+          tiedPairs: Float64Array.from(r.tiedPairs(j)),
         });
       }
       return {
