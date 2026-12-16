@@ -163,6 +163,11 @@ export interface Tracking {
    * Unit: s.
    */
   smoothing_window_s: number;
+  /**
+   * Camera frame numbers whose position is left out: treated as lost before gaps are bridged, so the gap setting decides whether they are filled. A jump the user chose to interpolate lists its inner frames here.
+   * Unit: frames.
+   */
+  exclude_frames: number[];
 }
 
 /**

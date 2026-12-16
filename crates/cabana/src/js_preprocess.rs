@@ -99,6 +99,7 @@ pub fn preprocess_behavior_js(
         x,
         y,
         units,
+        frames: None,
     };
     preprocess_behavior(&input, &params)
         .map(|inner| PreprocessedBehavior { inner })

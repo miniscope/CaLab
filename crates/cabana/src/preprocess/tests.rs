@@ -44,6 +44,7 @@ fn a_constant_velocity_path_in_pixels_comes_out_in_cm_and_cm_per_s() {
             x: &x,
             y: &y,
             units: PositionUnits::Px,
+            frames: None,
         },
         &p,
     )
@@ -86,6 +87,7 @@ fn the_clock_offset_and_scale_align_a_drifting_camera() {
         x: &x,
         y: &y,
         units: PositionUnits::Cm,
+        frames: None,
     };
     let out = preprocess_behavior(&input, &p).unwrap();
     for (i, &t) in nt.iter().enumerate().take(380) {
@@ -119,6 +121,7 @@ fn lost_tracking_is_bridged_up_to_the_max_gap_and_never_beyond() {
             x: &x,
             y: &y,
             units: PositionUnits::Cm,
+            frames: None,
         },
         &p,
     )
@@ -142,6 +145,7 @@ fn lost_tracking_is_bridged_up_to_the_max_gap_and_never_beyond() {
             x: &x,
             y: &y,
             units: PositionUnits::Cm,
+            frames: None,
         },
         &p,
     )
@@ -167,6 +171,7 @@ fn smoothing_does_not_move_a_line_and_speed_stays_the_same() {
                 x: &x,
                 y: &y,
                 units: PositionUnits::Cm,
+                frames: None,
             },
             &p,
         )
@@ -194,6 +199,7 @@ fn bins_use_the_arena_extent_and_masks_follow() {
             x: &x,
             y: &y,
             units: PositionUnits::Cm,
+            frames: None,
         },
         &p,
     )
@@ -240,6 +246,7 @@ fn the_speed_mask_marks_standing_and_jumping_frames() {
             x: &x,
             y: &y,
             units: PositionUnits::Cm,
+            frames: None,
         },
         &p,
     )
@@ -265,6 +272,7 @@ fn refusals_are_errors_not_panics() {
         x: &v,
         y: &v,
         units,
+        frames: None,
     };
     assert_eq!(
         preprocess_behavior(&input(PositionUnits::Px), &Preprocess::default()),
@@ -301,4 +309,54 @@ fn refusals_are_errors_not_panics() {
 #[test]
 fn the_defaults_check() {
     assert_eq!(Preprocess::default().check(), Ok(()));
+}
+
+#[test]
+fn excluded_frames_are_lost_by_camera_frame_number_and_bridged_by_the_gap_setting() {
+    let n = 100;
+    let cam_t = camera(n, 0.0, 1.0);
+    let x: Vec<f64> = cam_t.iter().map(|t| 3.0 * t).collect();
+    let y = vec![5.0; n];
+    // The file skips frame numbers: sample i is frame 100 + 2i.
+    let frames: Vec<i64> = (0..n as i64).map(|i| 100 + 2 * i).collect();
+    let nt = neural(140);
+    let run = |frames: Option<&[i64]>, exclude: &[i64], max_gap_s: f64| {
+        let mut p = no_smoothing(40.0, 10.0);
+        p.tracking.max_gap_s = max_gap_s;
+        p.tracking.exclude_frames = exclude.to_vec();
+        let input = BehaviorInput {
+            neural_t: &nt,
+            camera_t: &cam_t,
+            x: &x,
+            y: &y,
+            units: PositionUnits::Cm,
+            frames,
+        };
+        preprocess_behavior(&input, &p).unwrap()
+    };
+    // Samples 40..43 (0.15 s) are left out, and 3 is not a frame number there.
+    let out_frames = [180, 182, 184, 3];
+    let bridged = run(Some(&frames), &out_frames, 0.5);
+    assert!(bridged.info.n_bridged > 0);
+    for (i, &t) in nt.iter().enumerate().take(130) {
+        assert!((bridged.x_cm[i] - 3.0 * t).abs() < 1e-9, "{t}");
+    }
+    let open = run(Some(&frames), &out_frames, 0.05);
+    assert_eq!(open.info.n_bridged, 0);
+    let t_in = nt.iter().position(|&t| t > 2.05).unwrap();
+    assert!(open.x_cm[t_in].is_nan());
+    // Without frame numbers a sample's index is its frame number.
+    let by_index = run(None, &[40, 41, 42], 0.05);
+    assert_eq!(by_index.x_cm[t_in].is_nan(), open.x_cm[t_in].is_nan());
+    let untouched = run(Some(&frames), &[3, 5], 0.05);
+    assert!(untouched.x_cm.iter().all(|v| v.is_finite()));
+    let bad = BehaviorInput {
+        neural_t: &nt,
+        camera_t: &cam_t,
+        x: &x,
+        y: &y,
+        units: PositionUnits::Cm,
+        frames: Some(&frames[..5]),
+    };
+    assert!(preprocess_behavior(&bad, &Preprocess::default()).is_err());
 }

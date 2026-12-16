@@ -37,7 +37,8 @@
         "tracking": {
           "max_gap_s": 0.5,
           "smoothing": "median",
-          "smoothing_window_s": 0.25
+          "smoothing_window_s": 0.25,
+          "exclude_frames": []
         },
         "arena": {
           "cm_per_px": null,
@@ -299,7 +300,8 @@
           "default": {
             "max_gap_s": 0.5,
             "smoothing": "median",
-            "smoothing_window_s": 0.25
+            "smoothing_window_s": 0.25,
+            "exclude_frames": []
           }
         },
         "arena": {
@@ -396,6 +398,18 @@
           "default": 0.25,
           "x-unit": "s",
           "x-level": "main"
+        },
+        "exclude_frames": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "title": "Frames left out",
+          "description": "Camera frame numbers whose position is left out: treated as lost before gaps are bridged, so the gap setting decides whether they are filled. A jump the user chose to interpolate lists its inner frames here.",
+          "default": [],
+          "x-unit": "frames",
+          "x-level": "advanced"
         }
       },
       "description": "How lost tracking is bridged and positions are smoothed."

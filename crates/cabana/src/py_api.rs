@@ -293,6 +293,7 @@ fn preprocess_behavior_py(
         x: slice(F, "x", &x)?,
         y: slice(F, "y", &y)?,
         units,
+        frames: None,
     };
     py.detach(|| preprocess_behavior(&input, &params))
         .map(PreprocessedBehavior)

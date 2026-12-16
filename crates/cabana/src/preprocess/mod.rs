@@ -24,6 +24,7 @@ pub mod resample;
 pub mod smooth;
 pub mod speed;
 
+use std::collections::HashSet;
 use std::fmt;
 
 use serde::Serialize;
@@ -98,6 +99,10 @@ pub struct BehaviorInput<'a> {
     pub x: &'a [f64],
     pub y: &'a [f64],
     pub units: PositionUnits,
+    /// The camera frame number of each position sample, for
+    /// `tracking.exclude_frames`. `None`: the sample's index is its frame
+    /// number.
+    pub frames: Option<&'a [i64]>,
 }
 
 /// Counts and derived values of a run, for the run record.
@@ -138,6 +143,23 @@ pub struct Preprocessed {
     /// 1 where the speed is within `speed.min_cm_s` and `speed.max_cm_s`.
     pub moving: Vec<u8>,
     pub info: PreprocessInfo,
+}
+
+/// Marks the samples of the frames in `exclude` as lost (`NaN`), before gaps
+/// are bridged. `frames` are the samples' camera frame numbers; without them
+/// a sample's index is its frame number.
+fn leave_out_frames(x: &mut [f64], y: &mut [f64], frames: Option<&[i64]>, exclude: &[i64]) {
+    if exclude.is_empty() {
+        return;
+    }
+    let out: HashSet<i64> = exclude.iter().copied().collect();
+    for (i, (a, b)) in x.iter_mut().zip(y.iter_mut()).enumerate() {
+        let frame = frames.map_or(i as i64, |f| f[i]);
+        if out.contains(&frame) {
+            *a = f64::NAN;
+            *b = f64::NAN;
+        }
+    }
 }
 
 /// A frame is tracked only when both coordinates are.
@@ -198,7 +220,13 @@ pub fn preprocess_behavior(
         rotation_deg: p.arena.rotation_deg,
         offset_cm: (p.arena.offset_x_cm, p.arena.offset_y_cm),
     };
+    if input.frames.is_some_and(|f| f.len() != input.x.len()) {
+        return Err(PreprocessError::LengthMismatch(
+            "position samples and their frame numbers",
+        ));
+    }
     let (mut x, mut y) = (input.x.to_vec(), input.y.to_vec());
+    leave_out_frames(&mut x, &mut y, input.frames, &p.tracking.exclude_frames);
     tie_missing(&mut x, &mut y);
     let (x, y) = to_cm.apply(&x, &y);
 
