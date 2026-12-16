@@ -42,8 +42,9 @@ The CaBaNA framework is the reference for methods: `tests/fixtures/framework.jso
 (`scripts/export_calab_fixture.py` on its `backend-framework` branch; the commit is in the file) and `tests/framework_parity.rs`
 checks the port's defaults and split-half stability against it. Never edit it by hand: change the framework, then regenerate it.
 The auROC bindings are `js_auroc.rs` and `py_auroc.rs`; the PETH bindings are `js_peth.rs` and `py_peth.rs`; the timing and behavior checks' are `js_qc.rs` and `py_qc.rs`; position QC is in `js_preprocess.rs` (`positionQc`) and `py_qc.rs`.
-The position, timing and behavior checks are tested against CaBaNA's own outputs, not native output: `tests/fixtures/qc_position.json`, `qc_timing.json` and `qc_behavior.json` are copied from CaBaNA's
-`qc_reference.json` (their `about` names the commit; the behavior one adds the parsed inputs the checks take), checked by `tests/qc_position.rs`, `tests/qc_timing.rs`, `tests/qc_behavior.rs`,
+The position, timing and behavior checks are tested against CaBaNA's own outputs, not native output: the folders `tests/fixtures/qc_position/` and `qc_behavior/` and the file `qc_timing.json` are copied from CaBaNA's
+`qc_reference.json` (their README or `about` names the commit; the behavior one adds the parsed inputs the checks take). Fixture files stay under
+500 lines: a large fixture is a folder with one file per key, read back by `tests/common/fixture_tree.rs`, `tests/fixture-tree.mjs` or `load_tree` in Python, checked by `tests/qc_position.rs`, `tests/qc_timing.rs`, `tests/qc_behavior.rs`,
 `tests/wasm-qc-position.mjs`, `tests/wasm-qc-timing.mjs`, `tests/wasm-qc-behavior.mjs` and `python/tests/test_cabana_qc.py`. Text parsing (CSV to epochs, markers, frame labels) stays in `@calab/io`, so the
 cases that only test CaBaNA's parse errors are skipped, and so is the position case `missingTimestamps` (the port refuses a sample with no time).
 The WASM `placeCells`, `aurocCells` and `peth` take an optional last `onProgress(done, total)` (see `js_util::progress_hook`); it never changes a result, and the app cancels by terminating its worker.

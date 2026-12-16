@@ -26,7 +26,8 @@ or logs the IP address). Start and end time.
 
 Every payload is filtered through an allowlist (`ALLOWED_FIELDS` in Cala's integration) and
 covered by a test. Volume is one event per stage run, export or session; the database caps a
-session at 500 events (migration 013).
+session at 500 events (migration 013) and a user (a browser profile, or an account when signed
+in) at 200 sessions in 24 hours (migration 028); past either, analytics are skipped.
 
 | Event              | Fields                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

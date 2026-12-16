@@ -85,10 +85,12 @@ file.
 ├── scripts/
 │   ├── lib/apps.mjs               # App discovery + apps.json manifest shape
 │   ├── lib/landing.mjs            # Landing page HTML (inlines packages/ui tokens.css)
+│   ├── lib/landing-auth-bundle.mjs # Landing page sign-in bundle (Vite, from the lockfile)
 │   ├── dev.mjs                    # npm run dev [app]
 │   ├── build-apps.mjs             # Build every app with a build script
 │   ├── combine-dist.mjs           # Landing page + apps.json + app dists
 │   ├── check-apps-manifest.mjs    # Verify dist/<repo>/apps.json
+│   ├── check-landing-scripts.mjs  # Landing page loads no code from another origin
 │   ├── check-app-tests.mjs        # Every app has a test script
 │   ├── ensure-wasm.mjs            # Build crates/*/pkg (solver, cala) if missing/stale
 │   ├── typecheck.mjs              # tsc over every app and package
@@ -294,6 +296,19 @@ writes `dist/<repo>/apps.json` (`manifest_version`, `release`, `commit`,
 non-hidden app). The Python bridge reads that manifest from the deployed site (see
 [python/docs/guides/bridge.md](../python/docs/guides/bridge.md)).
 
+**Landing page scripts.** The landing page shares its origin with every app, Admin
+and Storage included, so a script it loads can read every session stored there. It
+therefore loads code only from the site itself. When the build has
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, combine-dist bundles the sign-in
+menu (`packages/community/src/landing-auth.ts`) with Vite
+(`scripts/lib/landing-auth-bundle.mjs`) into `dist/<repo>/`, beside the page:
+`landing-auth-<hash>.js`, a small entry module, and `landing-supabase-<hash>.js`,
+the Supabase SDK from the lockfile, which the entry fetches on a sign-in return, or
+when the visitor sends a link or signs out. The page imports the entry by a relative
+path, so it works at `/<repo>/` and at `/`. Without those
+variables the page has no menu and no script file. `scripts/check-landing-scripts.mjs`
+fails the build if the page, or a script it reaches, loads from another origin.
+
 **Start-up.** `index.tsx` in CaTune, CaDecon and CaBaNA follows one sequence:
 
 1. Import `@calab/ui/styles/base.css` and `app-global.css` (CaTune/CaDecon also
@@ -464,7 +479,7 @@ dashboard without Supabase; `landing.spec.ts` checks a link to every released ap
 
 - `check`: build WASM, format check, lint, typecheck, `check:app-tests`, tests,
   coverage (uploads `coverage-lcov`), `build:apps`, then `combine-dist` +
-  `check:apps-manifest`.
+  `check:apps-manifest` and `check:landing-scripts`.
 - `e2e`: build WASM, `build:e2e`, `typecheck:e2e`, `test:e2e`.
 - `rust`: `cargo fmt --all --check`, clippy (`jsbindings` and `pybindings`, `--all-targets`),
   `cargo test`.
@@ -474,7 +489,7 @@ dashboard without Supabase; `landing.spec.ts` checks a link to every released ap
 **Deploy (`deploy.yml`, `v*` tags or manual; see [Hosting](#hosting)).** `deploy` needs `check` (format,
 lint, typecheck, app-test check, tests), `rust`, `python`, `supabase` and `e2e`,
 mirrors of the CI jobs. It then runs `npm run build:pages` (build, `combine-dist`,
-`check-apps-manifest`) and uploads `dist/<repository name>` to GitHub Pages.
+`check-apps-manifest`, `check-landing-scripts`) and uploads `dist/<repository name>` to GitHub Pages.
 `deploy-vps`, gated the same way and only on tags, builds with `npm run build:site`
 (relative base `./`, see `appBase`) and rsyncs the site to calab.miniscope.org, into
 `v<version>/` and then `latest/` (see CONTRIBUTING.md, "Releases and hosting").

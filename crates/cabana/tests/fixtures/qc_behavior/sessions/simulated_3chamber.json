@@ -1,0 +1,365 @@
+{
+  "inputs": {
+    "neural_timestamps.csv": "e822bf3369bafc64fc11085a2325577030bc6a52b3dea835f3bb794d0f18c50c",
+    "behavior_timestamps.csv": "b24a76b93eaf143ebd6cab0050faeeb2fc30a85657f72c125b155801567a9c94",
+    "neural_raw.npy": "d2b1f76663ca682814ba0bd66f85bafcc56dd85336c32b1d4c5937318732a050",
+    "neural_denoised.npy": "e0a2a83d77658f023839ad47b90e261138f5c60e27005da9af66f49f38619b20",
+    "neural_deconvolved.npy": "fd8f3bc1042225e916e03d42080944545cc7798c5e2c2f10d7cc8bd15ac6d798",
+    "position.csv": "efc55ff51801948ca99cdc7d2ac5541ca8ade6d7feeade46e651d41ddbb6c48c",
+    "investigation_annotations.csv": "c4942917014bb25cffb1fd28316abe1edacf7196f126c4c1572de4b3a177ad3e",
+    "zone_annotations.csv": "88e4de3aed030ad9aab41b1eedb32e9ea94e03a6171e74b9c718201b24752e82"
+  },
+  "annotations": {
+    "investigation_annotations.csv": {
+      "checks": [
+        {
+          "id": "ann-total",
+          "group": "Behavior",
+          "title": "Epochs with an error",
+          "status": "pass",
+          "value": "0 of 30",
+          "limit": "allow 5%",
+          "detail": "0 of 30 epochs (0.0%) have a start and stop that cannot be right (allowed: 5%)."
+        },
+        {
+          "id": "ann-times",
+          "group": "Behavior",
+          "title": "Start and stop times",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Correct these rows in the annotation file, then reload it."
+        },
+        {
+          "id": "ann-range",
+          "group": "Behavior",
+          "title": "Epochs inside the session",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Check the annotation times against the video: they may use a different clock or start point. Correct the file and reload it."
+        },
+        {
+          "id": "ann-merge",
+          "group": "Behavior",
+          "title": "Bouts of one label closer than 0.5 s",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Merge them with the button below, or fix the annotation file. Optional."
+        },
+        {
+          "id": "ann-short",
+          "group": "Behavior",
+          "title": "Bouts under 0.25 s",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Remove them with the button below if they are slips. Optional."
+        },
+        {
+          "id": "ann-few",
+          "group": "Behavior",
+          "title": "Epochs per label",
+          "status": "pass",
+          "detail": "Every label has at least 5 epochs.",
+          "fix": "Annotate more of the session, or leave that label out of the analysis."
+        },
+        {
+          "id": "ann-pairs",
+          "group": "Behavior",
+          "title": "Onset and offset pairs",
+          "status": "pass",
+          "value": "None found",
+          "detail": "Every row has a start and a later stop.",
+          "fix": "Correct these rows in the annotation file, then reload it."
+        }
+      ],
+      "epochs": [
+        {"label": "investigate_stimulus", "start": 3.822, "stop": 6.662, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 10.382, "stop": 11.083, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 14.543, "stop": 16.123, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 18.103, "stop": 22.783, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 24.723, "stop": 29.661, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 41.101, "stop": 47.043, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 55.663, "stop": 57.843, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 71.961, "stop": 74.722, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 79.982, "stop": 81.661, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 83.381, "stop": 85.762, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 88.602, "stop": 89.483, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 102.263, "stop": 104.582, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 110.682, "stop": 113.223, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 133.002, "stop": 134.982, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 140.741, "stop": 144.163, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 145.441, "stop": 149.763, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 153.522, "stop": 157.683, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 167.223, "stop": 170.522, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 171.602, "stop": 172.421, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 173.801, "stop": 174.463, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 176.981, "stop": 178.483, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 183.623, "stop": 184.162, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 214.422, "stop": 218.103, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 221.501, "stop": 224.541, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 238.283, "stop": 239.203, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 256.743, "stop": 261.502, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 275.722, "stop": 280.463, "flags": [], "notes": []},
+        {"label": "investigate_empty", "start": 286.221, "stop": 287.902, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 294.121, "stop": 296.062, "flags": [], "notes": []},
+        {"label": "investigate_stimulus", "start": 297.103, "stop": 300.001, "flags": [], "notes": []}
+      ],
+      "pairs": [],
+      "merge": {
+        "merged": 0,
+        "epochs": [
+          {"label": "investigate_stimulus", "start": 3.822, "stop": 6.662, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 10.382, "stop": 11.083, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 14.543, "stop": 16.123, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 18.103, "stop": 22.783, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 24.723, "stop": 29.661, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 41.101, "stop": 47.043, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 55.663, "stop": 57.843, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 71.961, "stop": 74.722, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 79.982, "stop": 81.661, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 83.381, "stop": 85.762, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 88.602, "stop": 89.483, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 102.263, "stop": 104.582, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 110.682, "stop": 113.223, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 133.002, "stop": 134.982, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 140.741, "stop": 144.163, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 145.441, "stop": 149.763, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 153.522, "stop": 157.683, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 167.223, "stop": 170.522, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 171.602, "stop": 172.421, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 173.801, "stop": 174.463, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 176.981, "stop": 178.483, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 183.623, "stop": 184.162, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 214.422, "stop": 218.103, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 221.501, "stop": 224.541, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 238.283, "stop": 239.203, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 256.743, "stop": 261.502, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 275.722, "stop": 280.463, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 286.221, "stop": 287.902, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 294.121, "stop": 296.062, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 297.103, "stop": 300.001, "flags": [], "notes": []}
+        ]
+      },
+      "drop": {
+        "removed": 0,
+        "epochs": [
+          {"label": "investigate_stimulus", "start": 3.822, "stop": 6.662, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 10.382, "stop": 11.083, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 14.543, "stop": 16.123, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 18.103, "stop": 22.783, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 24.723, "stop": 29.661, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 41.101, "stop": 47.043, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 55.663, "stop": 57.843, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 71.961, "stop": 74.722, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 79.982, "stop": 81.661, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 83.381, "stop": 85.762, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 88.602, "stop": 89.483, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 102.263, "stop": 104.582, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 110.682, "stop": 113.223, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 133.002, "stop": 134.982, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 140.741, "stop": 144.163, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 145.441, "stop": 149.763, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 153.522, "stop": 157.683, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 167.223, "stop": 170.522, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 171.602, "stop": 172.421, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 173.801, "stop": 174.463, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 176.981, "stop": 178.483, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 183.623, "stop": 184.162, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 214.422, "stop": 218.103, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 221.501, "stop": 224.541, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 238.283, "stop": 239.203, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 256.743, "stop": 261.502, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 275.722, "stop": 280.463, "flags": [], "notes": []},
+          {"label": "investigate_empty", "start": 286.221, "stop": 287.902, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 294.121, "stop": 296.062, "flags": [], "notes": []},
+          {"label": "investigate_stimulus", "start": 297.103, "stop": 300.001, "flags": [], "notes": []}
+        ]
+      }
+    },
+    "zone_annotations.csv": {
+      "checks": [
+        {
+          "id": "ann-total",
+          "group": "Behavior",
+          "title": "Epochs with an error",
+          "status": "pass",
+          "value": "0 of 28",
+          "limit": "allow 5%",
+          "detail": "0 of 28 epochs (0.0%) have a start and stop that cannot be right (allowed: 5%)."
+        },
+        {
+          "id": "ann-times",
+          "group": "Behavior",
+          "title": "Start and stop times",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Correct these rows in the annotation file, then reload it."
+        },
+        {
+          "id": "ann-range",
+          "group": "Behavior",
+          "title": "Epochs inside the session",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Check the annotation times against the video: they may use a different clock or start point. Correct the file and reload it."
+        },
+        {
+          "id": "ann-merge",
+          "group": "Behavior",
+          "title": "Bouts of one label closer than 0.5 s",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Merge them with the button below, or fix the annotation file. Optional."
+        },
+        {
+          "id": "ann-short",
+          "group": "Behavior",
+          "title": "Bouts under 0.25 s",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Remove them with the button below if they are slips. Optional."
+        },
+        {
+          "id": "ann-few",
+          "group": "Behavior",
+          "title": "Epochs per label",
+          "status": "pass",
+          "detail": "Every label has at least 5 epochs.",
+          "fix": "Annotate more of the session, or leave that label out of the analysis."
+        },
+        {
+          "id": "ann-pairs",
+          "group": "Behavior",
+          "title": "Onset and offset pairs",
+          "status": "pass",
+          "value": "None found",
+          "detail": "Every row has a start and a later stop.",
+          "fix": "Correct these rows in the annotation file, then reload it."
+        }
+      ],
+      "epochs": [
+        {"label": "center", "start": -0.017, "stop": 1.863, "flags": [], "notes": []},
+        {"label": "left", "start": 1.863, "stop": 50.262, "flags": [], "notes": []},
+        {"label": "center", "start": 50.262, "stop": 54.803, "flags": [], "notes": []},
+        {"label": "left", "start": 54.803, "stop": 64.503, "flags": [], "notes": []},
+        {"label": "center", "start": 64.503, "stop": 68.602, "flags": [], "notes": []},
+        {"label": "right", "start": 68.602, "stop": 98.261, "flags": [], "notes": []},
+        {"label": "center", "start": 98.261, "stop": 101.423, "flags": [], "notes": []},
+        {"label": "left", "start": 101.423, "stop": 107.802, "flags": [], "notes": []},
+        {"label": "center", "start": 107.802, "stop": 109.763, "flags": [], "notes": []},
+        {"label": "left", "start": 109.763, "stop": 115.703, "flags": [], "notes": []},
+        {"label": "center", "start": 115.703, "stop": 116.301, "flags": [], "notes": []},
+        {"label": "left", "start": 116.301, "stop": 117.242, "flags": [], "notes": []},
+        {"label": "center", "start": 117.242, "stop": 117.923, "flags": [], "notes": []},
+        {"label": "left", "start": 117.923, "stop": 124.103, "flags": [], "notes": []},
+        {"label": "center", "start": 124.103, "stop": 131.402, "flags": [], "notes": []},
+        {"label": "right", "start": 131.402, "stop": 136.841, "flags": [], "notes": []},
+        {"label": "center", "start": 136.841, "stop": 139.721, "flags": [], "notes": []},
+        {"label": "left", "start": 139.721, "stop": 190.701, "flags": [], "notes": []},
+        {"label": "center", "start": 190.701, "stop": 212.443, "flags": [], "notes": []},
+        {"label": "right", "start": 212.443, "stop": 240.483, "flags": [], "notes": []},
+        {"label": "center", "start": 240.483, "stop": 255.882, "flags": [], "notes": []},
+        {"label": "right", "start": 255.882, "stop": 264.522, "flags": [], "notes": []},
+        {"label": "center", "start": 264.522, "stop": 274.422, "flags": [], "notes": []},
+        {"label": "left", "start": 274.422, "stop": 283.322, "flags": [], "notes": []},
+        {"label": "center", "start": 283.322, "stop": 285.482, "flags": [], "notes": []},
+        {"label": "right", "start": 285.482, "stop": 289.042, "flags": [], "notes": []},
+        {"label": "center", "start": 289.042, "stop": 291.801, "flags": [], "notes": []},
+        {"label": "left", "start": 291.801, "stop": 300.001, "flags": [], "notes": []}
+      ],
+      "pairs": [],
+      "merge": {
+        "merged": 0,
+        "epochs": [
+          {"label": "center", "start": -0.017, "stop": 1.863, "flags": [], "notes": []},
+          {"label": "left", "start": 1.863, "stop": 50.262, "flags": [], "notes": []},
+          {"label": "center", "start": 50.262, "stop": 54.803, "flags": [], "notes": []},
+          {"label": "left", "start": 54.803, "stop": 64.503, "flags": [], "notes": []},
+          {"label": "center", "start": 64.503, "stop": 68.602, "flags": [], "notes": []},
+          {"label": "right", "start": 68.602, "stop": 98.261, "flags": [], "notes": []},
+          {"label": "center", "start": 98.261, "stop": 101.423, "flags": [], "notes": []},
+          {"label": "left", "start": 101.423, "stop": 107.802, "flags": [], "notes": []},
+          {"label": "center", "start": 107.802, "stop": 109.763, "flags": [], "notes": []},
+          {"label": "left", "start": 109.763, "stop": 115.703, "flags": [], "notes": []},
+          {"label": "center", "start": 115.703, "stop": 116.301, "flags": [], "notes": []},
+          {"label": "left", "start": 116.301, "stop": 117.242, "flags": [], "notes": []},
+          {"label": "center", "start": 117.242, "stop": 117.923, "flags": [], "notes": []},
+          {"label": "left", "start": 117.923, "stop": 124.103, "flags": [], "notes": []},
+          {"label": "center", "start": 124.103, "stop": 131.402, "flags": [], "notes": []},
+          {"label": "right", "start": 131.402, "stop": 136.841, "flags": [], "notes": []},
+          {"label": "center", "start": 136.841, "stop": 139.721, "flags": [], "notes": []},
+          {"label": "left", "start": 139.721, "stop": 190.701, "flags": [], "notes": []},
+          {"label": "center", "start": 190.701, "stop": 212.443, "flags": [], "notes": []},
+          {"label": "right", "start": 212.443, "stop": 240.483, "flags": [], "notes": []},
+          {"label": "center", "start": 240.483, "stop": 255.882, "flags": [], "notes": []},
+          {"label": "right", "start": 255.882, "stop": 264.522, "flags": [], "notes": []},
+          {"label": "center", "start": 264.522, "stop": 274.422, "flags": [], "notes": []},
+          {"label": "left", "start": 274.422, "stop": 283.322, "flags": [], "notes": []},
+          {"label": "center", "start": 283.322, "stop": 285.482, "flags": [], "notes": []},
+          {"label": "right", "start": 285.482, "stop": 289.042, "flags": [], "notes": []},
+          {"label": "center", "start": 289.042, "stop": 291.801, "flags": [], "notes": []},
+          {"label": "left", "start": 291.801, "stop": 300.001, "flags": [], "notes": []}
+        ]
+      },
+      "drop": {
+        "removed": 0,
+        "epochs": [
+          {"label": "center", "start": -0.017, "stop": 1.863, "flags": [], "notes": []},
+          {"label": "left", "start": 1.863, "stop": 50.262, "flags": [], "notes": []},
+          {"label": "center", "start": 50.262, "stop": 54.803, "flags": [], "notes": []},
+          {"label": "left", "start": 54.803, "stop": 64.503, "flags": [], "notes": []},
+          {"label": "center", "start": 64.503, "stop": 68.602, "flags": [], "notes": []},
+          {"label": "right", "start": 68.602, "stop": 98.261, "flags": [], "notes": []},
+          {"label": "center", "start": 98.261, "stop": 101.423, "flags": [], "notes": []},
+          {"label": "left", "start": 101.423, "stop": 107.802, "flags": [], "notes": []},
+          {"label": "center", "start": 107.802, "stop": 109.763, "flags": [], "notes": []},
+          {"label": "left", "start": 109.763, "stop": 115.703, "flags": [], "notes": []},
+          {"label": "center", "start": 115.703, "stop": 116.301, "flags": [], "notes": []},
+          {"label": "left", "start": 116.301, "stop": 117.242, "flags": [], "notes": []},
+          {"label": "center", "start": 117.242, "stop": 117.923, "flags": [], "notes": []},
+          {"label": "left", "start": 117.923, "stop": 124.103, "flags": [], "notes": []},
+          {"label": "center", "start": 124.103, "stop": 131.402, "flags": [], "notes": []},
+          {"label": "right", "start": 131.402, "stop": 136.841, "flags": [], "notes": []},
+          {"label": "center", "start": 136.841, "stop": 139.721, "flags": [], "notes": []},
+          {"label": "left", "start": 139.721, "stop": 190.701, "flags": [], "notes": []},
+          {"label": "center", "start": 190.701, "stop": 212.443, "flags": [], "notes": []},
+          {"label": "right", "start": 212.443, "stop": 240.483, "flags": [], "notes": []},
+          {"label": "center", "start": 240.483, "stop": 255.882, "flags": [], "notes": []},
+          {"label": "right", "start": 255.882, "stop": 264.522, "flags": [], "notes": []},
+          {"label": "center", "start": 264.522, "stop": 274.422, "flags": [], "notes": []},
+          {"label": "left", "start": 274.422, "stop": 283.322, "flags": [], "notes": []},
+          {"label": "center", "start": 283.322, "stop": 285.482, "flags": [], "notes": []},
+          {"label": "right", "start": 285.482, "stop": 289.042, "flags": [], "notes": []},
+          {"label": "center", "start": 289.042, "stop": 291.801, "flags": [], "notes": []},
+          {"label": "left", "start": 291.801, "stop": 300.001, "flags": [], "notes": []}
+        ]
+      }
+    }
+  },
+  "derived": {
+    "span": [-0.022, 299.945],
+    "annotations": {
+      "investigation_annotations.csv": {
+        "table": {
+          "columns": ["label", "start_s", "stop_s"],
+          "rows": [["investigate_stimulus", "3.822", "6.662"], ["investigate_stimulus", "10.382", "11.083"], ["investigate_stimulus", "14.543", "16.123"], ["investigate_stimulus", "18.103", "22.783"], ["investigate_stimulus", "24.723", "29.661"], ["investigate_stimulus", "41.101", "47.043"], ["investigate_stimulus", "55.663", "57.843"], ["investigate_empty", "71.961", "74.722"], ["investigate_empty", "79.982", "81.661"], ["investigate_empty", "83.381", "85.762"], ["investigate_empty", "88.602", "89.483"], ["investigate_stimulus", "102.263", "104.582"], ["investigate_stimulus", "110.682", "113.223"], ["investigate_empty", "133.002", "134.982"], ["investigate_stimulus", "140.741", "144.163"], ["investigate_stimulus", "145.441", "149.763"], ["investigate_stimulus", "153.522", "157.683"], ["investigate_stimulus", "167.223", "170.522"], ["investigate_stimulus", "171.602", "172.421"], ["investigate_stimulus", "173.801", "174.463"], ["investigate_stimulus", "176.981", "178.483"], ["investigate_stimulus", "183.623", "184.162"], ["investigate_empty", "214.422", "218.103"], ["investigate_empty", "221.501", "224.541"], ["investigate_empty", "238.283", "239.203"], ["investigate_empty", "256.743", "261.502"], ["investigate_stimulus", "275.722", "280.463"], ["investigate_empty", "286.221", "287.902"], ["investigate_stimulus", "294.121", "296.062"], ["investigate_stimulus", "297.103", "300.001"]]
+        },
+        "durationS": 299.967
+      },
+      "zone_annotations.csv": {
+        "table": {
+          "columns": ["label", "start_s", "stop_s"],
+          "rows": [["center", "-0.017", "1.863"], ["left", "1.863", "50.262"], ["center", "50.262", "54.803"], ["left", "54.803", "64.503"], ["center", "64.503", "68.602"], ["right", "68.602", "98.261"], ["center", "98.261", "101.423"], ["left", "101.423", "107.802"], ["center", "107.802", "109.763"], ["left", "109.763", "115.703"], ["center", "115.703", "116.301"], ["left", "116.301", "117.242"], ["center", "117.242", "117.923"], ["left", "117.923", "124.103"], ["center", "124.103", "131.402"], ["right", "131.402", "136.841"], ["center", "136.841", "139.721"], ["left", "139.721", "190.701"], ["center", "190.701", "212.443"], ["right", "212.443", "240.483"], ["center", "240.483", "255.882"], ["right", "255.882", "264.522"], ["center", "264.522", "274.422"], ["left", "274.422", "283.322"], ["center", "283.322", "285.482"], ["right", "285.482", "289.042"], ["center", "289.042", "291.801"], ["left", "291.801", "300.001"]]
+        },
+        "durationS": 299.967
+      }
+    }
+  }
+}

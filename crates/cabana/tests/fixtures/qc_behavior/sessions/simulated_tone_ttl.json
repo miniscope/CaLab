@@ -1,0 +1,148 @@
+{
+  "inputs": {
+    "neural_timestamps.csv": "1f12b461866dc38648c1f6590a13da4d6f9ab6b259ed432d2330289943a48a25",
+    "behavior_timestamps.csv": "c2dcd0e0c16b71150bdd64715383bb82190facc5fecb29ffa99627893a85eb38",
+    "neural_raw.npy": "28283f913185012f62efd4905f90ffeab9bce18d66dda0ea234d304d32920ebc",
+    "neural_deconvolved.npy": "94df60b8de55b5a613094eb3349e247a8ffd06eedd115236c51de77b736d5705",
+    "behavior_annotations.csv": "c1cfcc9cea24d40e338a7f1523b214112791c955d4e8f35eafc47e2e7b4473dc",
+    "time_markers.csv": "26fb12d0cc9eed7b0da06b1b401a706da2fb6a805f368e41a82a48cf159fe52f"
+  },
+  "annotations": {
+    "behavior_annotations.csv": {
+      "checks": [
+        {
+          "id": "ann-total",
+          "group": "Behavior",
+          "title": "Epochs with an error",
+          "status": "pass",
+          "value": "0 of 12",
+          "limit": "allow 5%",
+          "detail": "0 of 12 epochs (0.0%) have a start and stop that cannot be right (allowed: 5%)."
+        },
+        {
+          "id": "ann-times",
+          "group": "Behavior",
+          "title": "Start and stop times",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Correct these rows in the annotation file, then reload it."
+        },
+        {
+          "id": "ann-range",
+          "group": "Behavior",
+          "title": "Epochs inside the session",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Check the annotation times against the video: they may use a different clock or start point. Correct the file and reload it."
+        },
+        {
+          "id": "ann-merge",
+          "group": "Behavior",
+          "title": "Bouts of one label closer than 0.5 s",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Merge them with the button below, or fix the annotation file. Optional."
+        },
+        {
+          "id": "ann-short",
+          "group": "Behavior",
+          "title": "Bouts under 0.25 s",
+          "status": "pass",
+          "value": "None found",
+          "detail": "None found.",
+          "fix": "Remove them with the button below if they are slips. Optional."
+        },
+        {
+          "id": "ann-few",
+          "group": "Behavior",
+          "title": "Epochs per label",
+          "status": "pass",
+          "detail": "Every label has at least 5 epochs.",
+          "fix": "Annotate more of the session, or leave that label out of the analysis."
+        },
+        {
+          "id": "ann-pairs",
+          "group": "Behavior",
+          "title": "Onset and offset pairs",
+          "status": "pass",
+          "value": "None found",
+          "detail": "Every row has a start and a later stop.",
+          "fix": "Correct these rows in the annotation file, then reload it."
+        }
+      ],
+      "epochs": [
+        {"label": "freezing", "start": 42.38, "stop": 44.634, "flags": [], "notes": []},
+        {"label": "freezing", "start": 47.785, "stop": 67.435, "flags": [], "notes": []},
+        {"label": "freezing", "start": 69.334, "stop": 73.984, "flags": [], "notes": []},
+        {"label": "freezing", "start": 85.733, "stop": 128.035, "flags": [], "notes": []},
+        {"label": "freezing", "start": 129.282, "stop": 157.983, "flags": [], "notes": []},
+        {"label": "freezing", "start": 163.732, "stop": 165.233, "flags": [], "notes": []},
+        {"label": "freezing", "start": 173.232, "stop": 183.333, "flags": [], "notes": []},
+        {"label": "freezing", "start": 185.632, "stop": 200.782, "flags": [], "notes": []},
+        {"label": "freezing", "start": 204.73, "stop": 239.082, "flags": [], "notes": []},
+        {"label": "freezing", "start": 240.332, "stop": 256.88, "flags": [], "notes": []},
+        {"label": "freezing", "start": 262.985, "stop": 288.733, "flags": [], "notes": []},
+        {"label": "freezing", "start": 291.379, "stop": 295.13, "flags": [], "notes": []}
+      ],
+      "pairs": [],
+      "merge": {
+        "merged": 0,
+        "epochs": [
+          {"label": "freezing", "start": 42.38, "stop": 44.634, "flags": [], "notes": []},
+          {"label": "freezing", "start": 47.785, "stop": 67.435, "flags": [], "notes": []},
+          {"label": "freezing", "start": 69.334, "stop": 73.984, "flags": [], "notes": []},
+          {"label": "freezing", "start": 85.733, "stop": 128.035, "flags": [], "notes": []},
+          {"label": "freezing", "start": 129.282, "stop": 157.983, "flags": [], "notes": []},
+          {"label": "freezing", "start": 163.732, "stop": 165.233, "flags": [], "notes": []},
+          {"label": "freezing", "start": 173.232, "stop": 183.333, "flags": [], "notes": []},
+          {"label": "freezing", "start": 185.632, "stop": 200.782, "flags": [], "notes": []},
+          {"label": "freezing", "start": 204.73, "stop": 239.082, "flags": [], "notes": []},
+          {"label": "freezing", "start": 240.332, "stop": 256.88, "flags": [], "notes": []},
+          {"label": "freezing", "start": 262.985, "stop": 288.733, "flags": [], "notes": []},
+          {"label": "freezing", "start": 291.379, "stop": 295.13, "flags": [], "notes": []}
+        ]
+      },
+      "drop": {
+        "removed": 0,
+        "epochs": [
+          {"label": "freezing", "start": 42.38, "stop": 44.634, "flags": [], "notes": []},
+          {"label": "freezing", "start": 47.785, "stop": 67.435, "flags": [], "notes": []},
+          {"label": "freezing", "start": 69.334, "stop": 73.984, "flags": [], "notes": []},
+          {"label": "freezing", "start": 85.733, "stop": 128.035, "flags": [], "notes": []},
+          {"label": "freezing", "start": 129.282, "stop": 157.983, "flags": [], "notes": []},
+          {"label": "freezing", "start": 163.732, "stop": 165.233, "flags": [], "notes": []},
+          {"label": "freezing", "start": 173.232, "stop": 183.333, "flags": [], "notes": []},
+          {"label": "freezing", "start": 185.632, "stop": 200.782, "flags": [], "notes": []},
+          {"label": "freezing", "start": 204.73, "stop": 239.082, "flags": [], "notes": []},
+          {"label": "freezing", "start": 240.332, "stop": 256.88, "flags": [], "notes": []},
+          {"label": "freezing", "start": 262.985, "stop": 288.733, "flags": [], "notes": []},
+          {"label": "freezing", "start": 291.379, "stop": 295.13, "flags": [], "notes": []}
+        ]
+      }
+    }
+  },
+  "markers": {
+    "count": 10,
+    "problems": [],
+    "rejected": 0,
+    "outside": [
+      {"label": "tone", "timeS": 315}
+    ]
+  },
+  "derived": {
+    "span": [-0.021, 299.944],
+    "annotations": {
+      "behavior_annotations.csv": {
+        "table": {
+          "columns": ["label", "start_s", "stop_s"],
+          "rows": [["freezing", "42.38", "44.634"], ["freezing", "47.785", "67.435"], ["freezing", "69.334", "73.984"], ["freezing", "85.733", "128.035"], ["freezing", "129.282", "157.983"], ["freezing", "163.732", "165.233"], ["freezing", "173.232", "183.333"], ["freezing", "185.632", "200.782"], ["freezing", "204.73", "239.082"], ["freezing", "240.332", "256.88"], ["freezing", "262.985", "288.733"], ["freezing", "291.379", "295.13"]]
+        },
+        "durationS": 299.96500000000003
+      }
+    },
+    "markers": [["tone", 40.0], ["tone", 80.0], ["tone", 120.0], ["tone", 160.0], ["shock", 179.0], ["tone", 200.0], ["shock", 219.0], ["tone", 240.0], ["shock", 259.0], ["tone", 315.0]]
+  }
+}
