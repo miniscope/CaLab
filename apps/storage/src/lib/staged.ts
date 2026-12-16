@@ -55,11 +55,12 @@ function splitExt(name: string): [string, string] {
 }
 
 /**
- * A name the server accepts: other characters become `_`, leading dots go, and
- * a name too long is shortened in the middle, keeping its extension.
+ * A name the server accepts: other characters become `_`, whatever comes
+ * before the first letter or digit goes, and a name too long is shortened in
+ * the middle, keeping its extension.
  */
 export function safeShareName(raw: string): string {
-  let name = raw.replace(/[^A-Za-z0-9._ -]/g, '_').replace(/^[.\s]+/, '');
+  let name = raw.replace(/[^A-Za-z0-9._ -]/g, '_').replace(/^[^A-Za-z0-9]+/, '');
   if (name === '') name = 'file';
   if (name.length > SHARE_FILE_NAME_MAX) {
     const [stem, ext] = splitExt(name);
