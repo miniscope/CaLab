@@ -328,11 +328,6 @@ def test_hash_mismatch_is_rejected(backend: FakeBackend, dest: Path) -> None:
         "bad\nname",
         "ü.txt",
         "a;rm.txt",
-        # The first character is a letter or digit.
-        "-rf.txt",
-        "--output=x.txt",
-        " lead.txt",
-        "_under.txt",
         # `$` would let a trailing newline through.
         "trailing.txt\n",
     ],
@@ -348,6 +343,18 @@ def test_bad_file_name_is_rejected_before_download(
     assert backend.downloads == []
     assert "bad file name" in reason(dest, ID_A)
     assert not (dest.parent / "escape.txt").exists()
+
+
+@pytest.mark.parametrize("name", ["-rf.txt", " lead.txt", "_under.txt"])
+def test_stored_name_outside_the_upload_rule_is_pulled(
+    backend: FakeBackend, dest: Path, name: str
+) -> None:
+    backend.add(ID_A, {name: b"data"})
+
+    assert run_main(backend, dest) == 0
+
+    assert backend.done == [ID_A]
+    assert (dest / USER / ID_A / name).read_bytes() == b"data"
 
 
 def test_duplicate_names_are_rejected(backend: FakeBackend, dest: Path) -> None:

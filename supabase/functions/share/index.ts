@@ -325,6 +325,14 @@ const SHA256 = /^[0-9a-f]{64}$/i;
  * hidden, never reads as a command-line option, and never starts with a space.
  */
 export const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._ -]{0,199}$/;
+/**
+ * A name a stored share may hold: 1..200 of [A-Za-z0-9._ -], not starting with
+ * a dot. A contract of its own, wider than FILE_NAME (which a name must meet
+ * to be uploaded): a stored share keeps its names, so reading one never
+ * depends on the upload rule. No slash, quote or backslash: one path segment,
+ * safe in a quoted header value.
+ */
+export const STORED_FILE_NAME = /^(?!\.)[A-Za-z0-9._ -]{1,200}$/;
 /** ETags and upload ids: printable ASCII. */
 const TOKEN = /^[\x21-\x7e]+$/;
 
@@ -1215,11 +1223,11 @@ export const objectKey = (id: string, name: string): string => `${sharePrefix(id
 
 /**
  * Signed query of a download URL: the browser saves the file (never renders
- * it, e.g. uploaded HTML) under its declared name. FILE_NAME allows no quote
- * or backslash, so the quoted filename is safe (RFC 6266).
+ * it, e.g. uploaded HTML) under its declared name. STORED_FILE_NAME allows no
+ * quote or backslash, so the quoted filename is safe (RFC 6266).
  */
 export function downloadQuery(name: string): Record<string, string> {
-  if (!validFileName(name)) throw new Error(`not a share file name: ${name}`);
+  if (!STORED_FILE_NAME.test(name)) throw new Error(`not a share file name: ${name}`);
   return {
     'response-content-disposition': `attachment; filename="${name}"`,
     'response-content-type': 'application/octet-stream',

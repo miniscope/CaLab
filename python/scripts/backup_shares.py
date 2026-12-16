@@ -109,8 +109,10 @@ MIN_FREE_ENV = "CALAB_SHARES_MIN_FREE_GB"
 
 # Matched with ``fullmatch``: ``$`` would also accept a trailing newline.
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-#: 1..200 chars of [A-Za-z0-9._ -], the first a letter or digit.
-FILE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,199}")
+#: A name a stored share may hold (``STORED_FILE_NAME`` of the ``share``
+#: function): 1..200 chars of [A-Za-z0-9._ -], not starting with a dot. Wider
+#: than the function's upload rule, so every stored share can be pulled.
+FILE_NAME = re.compile(r"(?!\.)[A-Za-z0-9._ -]{1,200}")
 SHA256_HEX = re.compile(r"[0-9a-fA-F]{64}")
 
 INCOMING = ".incoming"

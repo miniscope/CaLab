@@ -349,7 +349,8 @@ objects; `ingest_list` repeats that once every URL has expired
 shares are deleted and downloaded by admins only (downloads are signed as
 `attachment`, `application/octet-stream`, and end once the purge has emptied
 R2 of the pulled share). A file name is 1 to 200 of `[A-Za-z0-9._ -]` and
-starts with a letter or digit. Bucket setup: the
+starts with a letter or digit; a stored share's names are read under the wider
+`STORED_FILE_NAME` (no leading dot), by downloads and by the pull. Bucket setup: the
 CORS rule must also allow `PUT` from the app origins and **expose the `ETag`
 header** (the browser reads each part's ETag), and keep a lifecycle rule that
 aborts incomplete multipart uploads after a few days. Tests:

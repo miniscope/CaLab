@@ -1679,8 +1679,16 @@ Deno.test('downloadQuery: attachment under the declared name, as octet-stream', 
     'response-content-disposition': 'attachment; filename="My Session 01.avi"',
     'response-content-type': 'application/octet-stream',
   });
-  assertThrows(() => downloadQuery('a"b.avi'));
-  assertThrows(() => downloadQuery('x.avi\r\nSet-Cookie: a=b'));
+  // A stored name need not meet the upload rule's first character.
+  for (const stored of ['_a.avi', '-a.avi', ' a.avi']) {
+    assertEquals(
+      downloadQuery(stored)['response-content-disposition'],
+      `attachment; filename="${stored}"`,
+    );
+  }
+  for (const bad of ['a"b.avi', 'x.avi\r\nSet-Cookie: a=b', '.avi', 'a/b.avi', 'a\\b.avi', '']) {
+    assertThrows(() => downloadQuery(bad), Error, 'not a share file name');
+  }
 });
 
 // ── delete ─────────────────────────────────────────────────────────────────
