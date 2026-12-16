@@ -3,7 +3,7 @@
 //! Ported from CaBaNA's GUI (`lib/behavior.ts`: `pairIssues`, `pairCheck`,
 //! `mergeBouts`, `dropShortBouts`, `annotationQc`), with its limits. The input
 //! is already parsed: text parsing stays in `@calab/io`. Reports hold counts,
-//! indices and flags, not the GUI's sentences. `tests/fixtures/qc_behavior.json`
+//! indices and flags, not the GUI's sentences. `tests/fixtures/qc_behavior/`
 //! holds CaBaNA's outputs; `tests/qc_behavior.rs` checks this module against them.
 
 use std::cmp::Ordering;

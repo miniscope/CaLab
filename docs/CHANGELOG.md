@@ -13,6 +13,11 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 ### Fixed
 
 - Python: **`load_minian` refuses Zarr folders that could run code.** A Zarr folder names the codecs that decode it, and zarr's pickle codec runs code taken from the data, so a folder from someone else could execute code in `calab.load_minian` or `calab convert --format minian` (with older numcodecs releases, or with the pickle switch of newer ones turned on). The loader now reads only numeric or boolean arrays stored with blosc, zstd, zlib, gzip, lz4, bz2 or lzma compression and the delta and shuffle filters, and raises `ValueError` naming the dtype or codec for anything else, before it decodes any data. The path must be a directory. Minian's own output (Blosc) loads as before.
+- Data sharing: **the `donation` function takes no uploads.** Its `create`, `upload_url` and `finish` actions answer 410 and it can no longer sign an upload to the bucket; an upload URL it handed out used to stay valid for an hour after the donation was withdrawn. Recordings are shared from Storage. Review and lab ingest of the recordings already donated are unchanged. The function needs a redeploy; `DONATION_MAX_BYTES`, `DONATION_GLOBAL_CAP_BYTES`, `DONATION_MAX_OPEN_PER_USER` and the `DONATION_NOTIFY_*` secrets are no longer read.
+
+### Security
+
+- Community database: **limits on what one visitor or account can add.** One account holds at most 500 community submissions per app, 50 of them from the last 24 hours (a submit past that fails with "Daily submission limit reached" or "Submission limit reached"; deleting a submission frees its place), and the server sets a submission's date and id. One browser profile or account starts at most 200 analytics sessions in 24 hours; a session's fields are checked for type, length and shape by the `geo-session` function (400 for a field that does not fit, 413 for a request body over 4 KiB) and by the database; the 500 events of a session hold for parallel and multi-row inserts, and an event's time is the server's. `geo-session` verifies the caller before it looks up the country of the IP address and no longer returns database error text. Needs migration `028_insert_limits.sql` (then `019` again) and a redeploy of `geo-session`, both by hand; see `supabase/README.md`, "Insert limits".
 
 ## [2.28.0] - 2026-12-14
 
