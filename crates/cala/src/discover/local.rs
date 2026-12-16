@@ -8,6 +8,7 @@
 //! (`1 / sqrt(Q_ii)`).
 
 #![allow(clippy::needless_range_loop, clippy::neg_cmp_op_on_partial_ord)]
+use crate::pmath::Pm;
 
 use std::sync::Arc;
 
@@ -511,7 +512,7 @@ impl BgBasis {
                 for y in 0..rect.h {
                     for x in 0..rect.w {
                         let (dy, dx) = (y as f32 + 0.5 - cy, x as f32 + 0.5 - cx);
-                        m[y * rect.w + x] = (-(dy * dy + dx * dx) / (2.0 * s * s)).exp();
+                        m[y * rect.w + x] = (-(dy * dy + dx * dx) / (2.0 * s * s)).pexp();
                     }
                 }
                 maps.push(m);
@@ -1792,8 +1793,8 @@ pub(crate) fn rank2_split(
         }
     }
     // Major eigenvector of [[cyy, cxy], [cxy, cxx]].
-    let th = 0.5 * (2.0 * cxy).atan2(cyy - cxx);
-    let (vy, vx) = (th.cos(), th.sin());
+    let th = 0.5 * (2.0 * cxy).patan2(cyy - cxx);
+    let (vy, vx) = (th.pcos(), th.psin());
     let mut ha = vec![0.0f32; np];
     let mut hb = vec![0.0f32; np];
     for (k, &p) in pix.iter().enumerate() {
@@ -2014,7 +2015,7 @@ mod tests {
                 let r2 = dy * dy + dx * dx;
                 if r2 <= 144.0 {
                     dom[y * w + x] = true;
-                    a[y * w + x] = (-r2 / (2.0 * 16.0)).exp();
+                    a[y * w + x] = (-r2 / (2.0 * 16.0)).pexp();
                 }
             }
         }
@@ -2063,7 +2064,7 @@ mod tests {
                 );
                 let r2 = dy * dy + dx * dx;
                 if r2 < 49.0 {
-                    (-r2 / 18.0).exp()
+                    (-r2 / 18.0).pexp()
                 } else if r2 < 100.0 {
                     1e-6
                 } else {
@@ -2142,7 +2143,7 @@ mod tests {
                     let (dy, dx) = ((i / 100) as f32 - cy, (i % 100) as f32 - cx);
                     let r2 = dy * dy + dx * dx;
                     if r2 < 100.0 {
-                        (-r2 / 18.0).exp()
+                        (-r2 / 18.0).pexp()
                     } else {
                         0.0
                     }
@@ -2223,7 +2224,7 @@ mod tests {
                     let r2 = dy * dy + dx * dx;
                     if r2 < 64.0 {
                         pix.push((y * 40 + x) as u32);
-                        val.push((-r2 / 18.0).exp());
+                        val.push((-r2 / 18.0).pexp());
                     }
                 }
             }
@@ -2277,7 +2278,7 @@ mod tests {
                     let (dy, dx) = ((i / 100) as f32 - cy, (i % 100) as f32 - cx);
                     let r2 = dy * dy + dx * dx;
                     if r2 < 100.0 {
-                        (-r2 / 18.0).exp()
+                        (-r2 / 18.0).pexp()
                     } else {
                         0.0
                     }
@@ -2412,7 +2413,7 @@ mod tests {
                     let r2 = dy * dy + dx * dx;
                     if r2 < 64.0 {
                         pix.push((y * 40 + x) as u32);
-                        val.push((-r2 / 18.0).exp());
+                        val.push((-r2 / 18.0).pexp());
                     }
                 }
             }

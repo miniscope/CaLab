@@ -43,6 +43,7 @@ pub fn recompute(fixture: &Value) -> Value {
                 x: &x,
                 y: &y,
                 units,
+                frames: None,
             },
             &params,
         )

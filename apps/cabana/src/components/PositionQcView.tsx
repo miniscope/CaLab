@@ -3,18 +3,18 @@ import { For, Show, createMemo } from 'solid-js';
 import { Badge, Meter, StatusNote, type Tone } from '@calab/ui';
 import { prepared } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
-import type { QcEventKind, QcStatus } from '../workers/cabana-types.ts';
+import type { QcEventKind, QcVerdict } from '../workers/cabana-types.ts';
 import { Note } from './Note.tsx';
 
-const tone = (s: QcStatus): Tone => (s === 'ok' ? 'ok' : s === 'flagged' ? 'warning' : 'neutral');
-const word = (s: QcStatus) => (s === 'ok' ? 'pass' : s === 'flagged' ? 'flagged' : 'not measured');
+const TONE: Record<QcVerdict, Tone> = { pass: 'ok', warn: 'warning', fail: 'critical' };
+const tone = (v: QcVerdict | null): Tone => (v ? TONE[v] : 'neutral');
+const word = (v: QcVerdict | null) => v ?? 'not measured';
 
 const KIND_LABEL: Record<QcEventKind, string> = {
   lost: 'Lost',
   gap: 'Gap',
   dropped: 'Dropped frames',
   jump: 'Jump',
-  fast: 'Too fast',
 };
 
 /**
@@ -57,9 +57,9 @@ export const PositionQcView: Component = () => {
               <Tile
                 id="lost"
                 title="Lost samples"
-                count={q().report.n_lost}
-                status={q().report.lost_status}
-                detail={`${(q().report.lost_fraction * 100).toFixed(1)} % of samples`}
+                figure={q().report.n_lost}
+                verdict={q().report.lost_verdict}
+                detail={`${(q().report.lost_fraction * 100).toFixed(1)} % of samples, fails above ${(params().qc.max_lost_fraction * 100).toFixed(0)} %`}
               >
                 <Meter
                   label="Lost fraction"
@@ -68,52 +68,45 @@ export const PositionQcView: Component = () => {
                   max={Math.max(0.1, params().qc.max_lost_fraction * 2)}
                   target={params().qc.max_lost_fraction}
                   targetTitle={`limit ${(params().qc.max_lost_fraction * 100).toFixed(0)} %`}
-                  tone={tone(q().report.lost_status)}
+                  tone={tone(q().report.lost_verdict)}
                   size="sm"
                 />
               </Tile>
               <Tile
-                id="bridged-runs"
-                title="Bridged runs"
-                count={q().report.n_bridged_runs}
-                status="ok"
-                detail={`${q().report.n_bridged_samples} samples filled by interpolation`}
-              />
-              <Tile
-                id="gaps"
-                title="Gaps left"
-                count={q().report.n_gaps}
-                status={q().report.gap_status}
-                detail={`${q().report.n_gap_samples} samples, longest ${q().report.longest_gap_s.toFixed(1)} s`}
-              />
-              <Tile
-                id="dropped"
-                title="Dropped frames"
-                count={q().report.n_dropped}
-                status={q().report.dropped_status}
-                detail="intervals longer than the camera's frame time"
+                id="lost-stretch"
+                title="Longest lost stretch"
+                figure={`${q().report.longest_lost_s.toFixed(2)} s`}
+                verdict={q().report.lost_stretch_verdict}
+                detail={`${q().report.longest_lost_samples} samples, warns above ${params().qc.max_lost_stretch_s} s`}
               />
               <Tile
                 id="jumps"
                 title="Jumps"
-                count={q().report.n_jumps}
-                status={q().report.jump_status}
+                figure={q().report.n_jumps}
+                verdict={q().report.jump_verdict}
                 detail={
                   q().report.speed_measured
-                    ? `faster than ${params().qc.jump_speed_cm_s} cm/s`
+                    ? `${q().report.n_jumps} of ${q().report.n_steps} steps faster than ${params().qc.max_speed_cm_s} cm/s, fails above ${(params().qc.max_jump_fraction * 100).toFixed(2)} %`
                     : 'needs the arena scale'
                 }
               />
               <Tile
-                id="fast"
-                title="Too fast"
-                count={q().report.n_fast}
-                status={q().report.fast_status}
-                detail={
-                  q().report.speed_measured
-                    ? `faster than ${params().qc.max_speed_cm_s} cm/s`
-                    : 'needs the arena scale'
-                }
+                id="bridged-runs"
+                title="Bridged runs"
+                figure={q().report.n_bridged_runs}
+                detail={`${q().report.n_bridged_samples} samples filled by interpolation`}
+              />
+              <Tile
+                id="gaps"
+                title="Lost runs left"
+                figure={q().report.n_gaps}
+                detail={`${q().report.n_gap_samples} samples, not bridged`}
+              />
+              <Tile
+                id="dropped"
+                title="Dropped frames"
+                figure={q().report.n_dropped}
+                detail="the timing check judges them"
               />
             </div>
             <Show when={!q().report.speed_measured}>
@@ -182,20 +175,28 @@ export const PositionQcView: Component = () => {
   );
 };
 
+/** A check's tile. Tiles without a verdict show what was found and are not judged. */
 const Tile: Component<{
   id: string;
   title: string;
-  count: number;
-  status: QcStatus;
+  figure: number | string;
+  verdict?: QcVerdict | null;
   detail: string;
   children?: import('solid-js').JSX.Element;
 }> = (p) => (
-  <div class="qc__tile" data-testid={`qc-${p.id}`} data-value={p.count} data-status={p.status}>
+  <div
+    class="qc__tile"
+    data-testid={`qc-${p.id}`}
+    data-value={typeof p.figure === 'number' ? p.figure : parseFloat(p.figure)}
+    data-status={p.verdict === undefined ? undefined : (p.verdict ?? 'not_measured')}
+  >
     <div class="qc__tile-head">
       <span>{p.title}</span>
-      <Badge tone={tone(p.status)}>{word(p.status)}</Badge>
+      <Show when={p.verdict !== undefined}>
+        <Badge tone={tone(p.verdict ?? null)}>{word(p.verdict ?? null)}</Badge>
+      </Show>
     </div>
-    <div class="qc__figure">{p.count}</div>
+    <div class="qc__figure">{p.figure}</div>
     <div class="qc__detail">{p.detail}</div>
     {p.children}
   </div>

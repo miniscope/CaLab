@@ -10,6 +10,7 @@
 //! once, so a hypothesis is never tested on the frames used to fit it.
 
 use super::local::Rect;
+use crate::pmath::Pm;
 
 /// Patches are stored as `round(z * QUANT)` in `i16` (z = value / noise σ):
 /// a resolution of 1/16 σ and a range of ±2048 σ.
@@ -314,12 +315,12 @@ impl Tile {
         if cap_events == 0 {
             return;
         }
-        let key = |score: f32| f64::from(score).ln() - frame as f64 * ln_decay;
+        let key = |score: f32| f64::from(score).pln() - frame as f64 * ln_decay;
         if self.ev_key.len() != self.events.len() {
             self.ev_key = self
                 .events
                 .iter()
-                .map(|s| f64::from(s.score).ln() - s.frame as f64 * ln_decay)
+                .map(|s| f64::from(s.score).pln() - s.frame as f64 * ln_decay)
                 .collect();
             self.ev_min = usize::MAX;
         }

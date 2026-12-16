@@ -119,7 +119,7 @@ describe('the built-in examples', () => {
 
   it('tuned: the few planted tracking faults are found, every series is there', async () => {
     const { prepared } = await scenario('tuned');
-    expect(prepared.qc?.report.n_jumps).toBe(PLANTED.jumps.length);
+    expect(prepared.qc?.events.filter((e) => e.kind === 'jump')).toHaveLength(PLANTED.jumps.length);
     expect(prepared.epochs.map((e) => e.name)).toEqual(['zone_annotations']);
     expect(prepared.markers.map((m) => m.name)).toEqual(['tones']);
   });
@@ -127,10 +127,10 @@ describe('the built-in examples', () => {
   it('tracking: Position QC flags the dropout, the lost frames and the jumps', async () => {
     const { prepared } = await scenario('tracking');
     const r = prepared.qc!.report;
-    expect(r.lost_status).toBe('flagged');
-    expect(r.gap_status).toBe('flagged');
-    expect(r.jump_status).toBe('flagged');
-    expect(r.n_jumps).toBe(HEAVY_TRACKING.jumps.length);
+    expect(r.lost_verdict).toBe('fail');
+    expect(r.lost_stretch_verdict).toBe('warn');
+    expect(r.jump_verdict).toBe('fail');
+    expect(r.n_jumps).toBe(2 * HEAVY_TRACKING.jumps.length);
     const dropout = HEAVY_TRACKING.dropout[1] - HEAVY_TRACKING.dropout[0] + 1;
     expect(r.n_lost).toBe(HEAVY_TRACKING.scattered.length + dropout);
     // The tuned example's faults are fewer: not every check flags there.

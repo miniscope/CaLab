@@ -194,6 +194,7 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
                   </Show>
                   <td>
                     {c.nPos} / {c.nNeg}
+                    <Show when={c.nLeftOut > 0}>{` (${c.nLeftOut} left out)`}</Show>
                   </td>
                   <td>
                     {c.speedKs === null ? 'no speed' : c.speedKs.toFixed(2)}
@@ -409,6 +410,7 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
               <th>p</th>
               <th>p corrected</th>
               <th>Call</th>
+              <th>Tied pairs</th>
             </tr>
           </thead>
           <tbody>
@@ -424,16 +426,25 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
                     <td>
                       {x.selective[i] > 0 ? 'higher' : x.selective[i] < 0 ? 'lower' : 'neither'}
                     </td>
+                    <td>{fmtShare(x.tiedPairs[i])}</td>
                   </tr>
                 );
               }}
             </For>
           </tbody>
         </table>
+        <p class="place-overview__legend">
+          Tied pairs: the share of compared pairs whose two values are equal. A tie counts one half,
+          which pulls the auROC toward 0.5; sparse deconvolved events give many tied zeros, and a
+          time bin gives fewer. Information only, not a check.
+        </p>
       </Show>
     </div>
   );
 };
+
+/** A share in [0, 1] as a whole percent; a dash when undefined. */
+const fmtShare = (v: number): string => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : '—');
 
 const statesText = (s: StatesSpec): string =>
   `${s.source === 'epochs' ? `epoch set ${s.set}` : `label column ${s.column}`}: ${s.values.join(', ')}`;
@@ -487,6 +498,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
       auroc: {
         correction: string;
         time_bin_s: number;
+        guard_s?: number;
         speed_strata: boolean;
         speed_stratum_cm_s: number;
       };
@@ -507,9 +519,16 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
         ? `${prm().auroc.time_bin_s} s (${rec().frames_per_bin} frames)`
         : 'none (frames)',
     ],
+    [
+      'Guard around behavior edges',
+      (prm().auroc.guard_s ?? 0) > 0 ? `${prm().auroc.guard_s} s` : 'none',
+    ],
     ['Speed bands', prm().auroc.speed_strata ? `${prm().auroc.speed_stratum_cm_s} cm/s` : 'off'],
     ['Samples', String(rec().n_samples)],
-    ['Mixed bins left out', String(rec().n_mixed_dropped)],
+    [
+      'Bins partly in a behavior',
+      `${rec().n_mixed_dropped}, each left out of that behavior's comparisons only`,
+    ],
     ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Frames', String(rec().frames)],

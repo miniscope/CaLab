@@ -152,6 +152,18 @@ pub struct Auroc {
         extend("x-unit" = "none", "x-level" = "advanced", "x-changes-test" = true)
     )]
     pub mixed_bins: MixedBinsPolicy,
+    /// Samples this close to a behavior's own start or end, on either side,
+    /// are left out of that behavior's comparisons (a pair: of its first
+    /// behavior's). Smoothing spreads a response about two standard deviations
+    /// across an edge into the reference time, so with smoothed neural signal
+    /// set this to twice the smoothing's standard deviation; 0 leaves out
+    /// nothing. Other behaviors keep these samples.
+    #[schemars(
+        title = "Guard around behavior edges",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "advanced", "x-changes-test" = true)
+    )]
+    pub guard_s: f64,
     /// A per-frame behavior label holds until the next one, but at most
     /// this long; later frames are unscored.
     #[schemars(
@@ -189,6 +201,7 @@ impl Default for Auroc {
             bout_gap_s: 2.0,
             time_bin_s: 0.0,
             mixed_bins: MixedBinsPolicy::DropMixed,
+            guard_s: 0.0,
             label_max_gap_s: 0.5,
             correction: super::Correction::MaxStat,
         }
@@ -247,6 +260,9 @@ impl Auroc {
                 "auroc.time_bin_s = {} is not >= 0",
                 self.time_bin_s
             ));
+        }
+        if !nonneg(self.guard_s) {
+            return Err(format!("auroc.guard_s = {} is not >= 0", self.guard_s));
         }
         if !nonneg(self.label_max_gap_s) {
             return Err(format!(
@@ -346,7 +362,9 @@ impl From<AurocTail> for Tail {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MixedBinsPolicy {
-    /// Left out: only bins wholly in or out of every behavior are compared.
+    /// Left out of that behavior's comparisons: a bin counts for a behavior
+    /// when it is wholly in or wholly out of it, and still counts for the
+    /// behaviors it is not partly in.
     #[schemars(title = "Leave out")]
     DropMixed,
     /// In the behavior when at least half of the bin is.

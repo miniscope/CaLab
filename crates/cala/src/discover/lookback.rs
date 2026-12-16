@@ -35,6 +35,7 @@
 //! block is chosen (the driver copies it when [`LookbackRequest::block`]
 //! changes) and runs it forward over the frames it re-reads.
 
+use crate::pmath::Pm;
 use std::collections::{BTreeMap, HashSet};
 
 use super::SlowLoop;
@@ -398,7 +399,7 @@ impl LookBack {
             let ((y, x), r) = lib.support(s);
             let touch = fresh.iter().any(|&f| {
                 let ((fy, fx), fr) = lib.support(f);
-                (fy - y).hypot(fx - x) < fr + r
+                (fy - y).phypot(fx - x) < fr + r
             });
             if touch {
                 let c = self.cells.get_mut(id).expect("cell");
@@ -495,7 +496,7 @@ impl LookBack {
             let ((y, x), r) = lib.support(s);
             let touch = fresh.iter().any(|&f| {
                 let ((fy, fx), fr) = lib.support(f);
-                (fy - y).hypot(fx - x) < fr + r
+                (fy - y).phypot(fx - x) < fr + r
             });
             if touch && seen > self.floor {
                 // A neighbour already in need keeps its window.

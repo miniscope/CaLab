@@ -27,6 +27,7 @@
 //! from the buffer chunk by chunk; the Householder QR, the small SVD (from
 //! the eigenvectors of `B Bᵀ`) and the autocorrelations run in float64.
 
+use crate::pmath::Pm;
 pub mod blend;
 pub mod cuts;
 pub mod gpu;
@@ -1268,10 +1269,10 @@ impl Normals {
         if let Some(v) = self.spare.take() {
             return v;
         }
-        let r = (-2.0 * self.uniform().ln()).sqrt();
+        let r = (-2.0 * self.uniform().pln()).sqrt();
         let a = std::f64::consts::TAU * self.uniform();
-        self.spare = Some((r * a.sin()) as f32);
-        (r * a.cos()) as f32
+        self.spare = Some((r * a.psin()) as f32);
+        (r * a.pcos()) as f32
     }
 }
 
@@ -1433,7 +1434,7 @@ mod tests {
             let mut fr: Vec<f32> = (0..dims.pixels())
                 .map(|p| {
                     let h = ((p * 2_654_435_761 + t * 40_503) % 1000) as f32 / 1000.0 - 0.5;
-                    10.0 + (t as f32 * 0.3).sin() * (p % 13) as f32 + 2.0 * h
+                    10.0 + (t as f32 * 0.3).psin() * (p % 13) as f32 + 2.0 * h
                 })
                 .collect();
             fr[3] = f32::NAN;
@@ -1537,7 +1538,7 @@ mod tests {
         let mut y = vec![0.0f32; t * p];
         for i in 0..t {
             for j in 0..p {
-                y[i * p + j] = 10.0 + (i as f32 / 5.0).sin() * (1.0 + j as f32);
+                y[i * p + j] = 10.0 + (i as f32 / 5.0).psin() * (1.0 + j as f32);
             }
             y[i * p + 4] = f32::NAN;
         }
@@ -1613,7 +1614,7 @@ mod tests {
                 for y in 0..side {
                     for x in 0..side {
                         let d2 = (y as f32 - cy).powi(2) + (x as f32 - cx).powi(2);
-                        clean[i * p + y * side + x] += tr * (-d2 / 18.0).exp();
+                        clean[i * p + y * side + x] += tr * (-d2 / 18.0).pexp();
                     }
                 }
             }
@@ -1812,7 +1813,7 @@ mod tests {
         for i in 0..t {
             for p in 0..w * h {
                 let (a, b) = (i as f32 / 7.0, p as f32 / 13.0);
-                frames.push(30.0 + 6.0 * a.sin() * b.cos() + 2.0 * (0.4 * a).cos() * b.sin());
+                frames.push(30.0 + 6.0 * a.psin() * b.pcos() + 2.0 * (0.4 * a).pcos() * b.psin());
             }
         }
         let cfg = CompressConfig {
@@ -1853,7 +1854,7 @@ mod tests {
             .map(|i| {
                 let (x, y) = ((i % dims.width) as f32, (i / dims.width) as f32);
                 let b = (x + 2.0 * y) / 11.0;
-                20.0 + 9.0 * a.sin() * b.cos() + 5.0 * (0.7 * a).cos() * (2.0 * b).sin()
+                20.0 + 9.0 * a.psin() * b.pcos() + 5.0 * (0.7 * a).pcos() * (2.0 * b).psin()
             })
             .collect()
     }
@@ -2123,9 +2124,9 @@ mod tests {
             for j in 0..p {
                 let (a, b) = (i as f32 / 40.0, j as f32 / 30.0);
                 y[i * p + j] = 20.0
-                    + 9.0 * a.sin() * b.cos()
-                    + 5.0 * (0.7 * a).cos() * (2.0 * b).sin()
-                    + 3.0 * (1.9 * a).sin() * (3.0 * b).cos();
+                    + 9.0 * a.psin() * b.pcos()
+                    + 5.0 * (0.7 * a).pcos() * (2.0 * b).psin()
+                    + 3.0 * (1.9 * a).psin() * (3.0 * b).pcos();
             }
         }
         let tf = compress_tile(&quantized(&y), t, p, &CompressConfig::default(), 5);
