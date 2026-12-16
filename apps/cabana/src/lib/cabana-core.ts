@@ -51,7 +51,15 @@ export function runPreprocess(
   s: PositionSeries,
   params: string,
 ): PreprocessedArrays {
-  const r = preprocessBehavior(neuralT, s.cameraT, s.x, s.y, s.units, params);
+  const r = preprocessBehavior(
+    neuralT,
+    s.cameraT,
+    s.x,
+    s.y,
+    s.units,
+    params,
+    s.frames ?? undefined,
+  );
   try {
     return {
       xCm: Float64Array.from(r.xCm()),

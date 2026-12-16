@@ -76,7 +76,9 @@ impl PreprocessedBehavior {
 
 /// Aligns one position series to the neural frames and derives speed, bins
 /// and masks. `units` is `"px"` or `"cm"`; `params_json` is a (partial)
-/// `preprocess` params block. A lost sample is `NaN` in `x` or `y`.
+/// `preprocess` params block. A lost sample is `NaN` in `x` or `y`. `frames`
+/// are the camera frame numbers of the samples, for
+/// `tracking.exclude_frames` (omit when the file had none).
 #[wasm_bindgen(js_name = preprocessBehavior)]
 pub fn preprocess_behavior_js(
     neural_t: &[f64],
@@ -85,6 +87,7 @@ pub fn preprocess_behavior_js(
     y: &[f64],
     units: &str,
     params_json: &str,
+    frames: Option<Vec<i32>>,
 ) -> Result<PreprocessedBehavior, JsError> {
     const F: &str = "preprocessBehavior";
     let params = parse_params(F, params_json)?;
@@ -93,12 +96,14 @@ pub fn preprocess_behavior_js(
         "cm" => PositionUnits::Cm,
         u => return Err(js_err(F, format!("unknown position units {u:?}"))),
     };
+    let frames: Option<Vec<i64>> = frames.map(|f| f.into_iter().map(i64::from).collect());
     let input = BehaviorInput {
         neural_t,
         camera_t,
         x,
         y,
         units,
+        frames: frames.as_deref(),
     };
     preprocess_behavior(&input, &params)
         .map(|inner| PreprocessedBehavior { inner })

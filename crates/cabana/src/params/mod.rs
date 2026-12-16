@@ -48,8 +48,8 @@ pub struct CabanaParams {
     /// clock.
     #[schemars(title = "Behaviour preprocessing")]
     pub preprocess: preprocess::Preprocess,
-    /// What counts as a problem in the tracked position (lost samples, gaps,
-    /// jumps, speed outliers, dropped camera frames).
+    /// What counts as a problem in the tracked position (lost samples,
+    /// long lost stretches, jumps, dropped camera frames).
     #[schemars(title = "Position checks")]
     pub qc: qc::PositionQc,
     /// The place-cell analysis.

@@ -104,7 +104,7 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
         pills={
           <Show when={inside()}>
             {(f) => (
-              <Badge tone={f() >= 0.99 ? 'ok' : 'warning'} testid="arena-inside">
+              <Badge tone={f() >= 0.95 ? 'ok' : 'warning'} testid="arena-inside">
                 {(f() * 100).toFixed(0)} % of tracked positions inside
               </Badge>
             )}
