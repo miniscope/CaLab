@@ -72,7 +72,7 @@ export {
   TESTER_TAG_MAX,
 } from './tester-tag.ts';
 
-// Data donation (apps/cala/docs/data-sharing.md)
+// Donated recordings: sign-in to their project and review
 export {
   donationAuthLoading,
   donationEnabled,
@@ -87,21 +87,12 @@ export {
   signOutDonation,
 } from './donation-auth.ts';
 export {
-  DONATION_CHUNK_NAME,
-  DONATION_MAX_BYTES,
   DONATION_MAX_CHUNK_BYTES,
-  DONATION_MAX_META_BYTES,
-  DONATION_MAX_TIMESTAMPS_BYTES,
   DonationApiError,
-  createDonation,
   donationPreviewUrl,
-  donationUploadUrl,
-  finishDonation,
   listDonations,
-  putPresigned,
   reviewDonation,
   setDonationBenchmark,
-  withdrawDonation,
 } from './donation-service.ts';
 export type {
   DonationFile,

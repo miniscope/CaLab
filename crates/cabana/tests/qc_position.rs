@@ -1,4 +1,4 @@
-//! The position checks against CaBaNA: every case of `tests/fixtures/qc_position.json`
+//! The position checks against CaBaNA: every case of `tests/fixtures/qc_position/`
 //! (CaBaNA's GUI outputs) must give the same verdicts, counts, jumps and
 //! review segments here. The WASM half is `tests/wasm-qc-position.mjs`; the
 //! Python half is `python/tests/test_cabana_qc.py`.
@@ -11,6 +11,10 @@
 //! Set `CABANA_EXAMPLE_DATA` to CaBaNA's `example_data` folder to also run the
 //! example sessions' outputs.
 
+mod common {
+    pub mod fixture_tree;
+}
+
 use std::collections::HashMap;
 
 use calab_cabana::params::{preprocess::Preprocess, qc::PositionQc};
@@ -19,12 +23,7 @@ use calab_cabana::qc::{jump_rows, position_qc, EventKind, QcResult, Verdict, FLA
 use serde_json::Value;
 
 fn fixture() -> Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/qc_position.json"
-    );
-    serde_json::from_str(&std::fs::read_to_string(path).expect("the fixture is checked in"))
-        .expect("the fixture is JSON")
+    common::fixture_tree::fixture("qc_position")
 }
 
 fn close(got: f64, want: f64, what: &str) {

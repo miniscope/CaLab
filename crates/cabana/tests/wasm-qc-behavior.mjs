@@ -1,6 +1,6 @@
 /**
  * WASM half of the behavior checks: every in-scope case and example session of
- * `tests/fixtures/qc_behavior.json` (CaBaNA's GUI outputs, checked natively by
+ * `tests/fixtures/qc_behavior/` (CaBaNA's GUI outputs, checked natively by
  * `tests/qc_behavior.rs`) must give the same verdicts, counts and flags from the
  * wasm32 build in `pkg/`. Left out because they test CaBaNA's file parsing: the
  * frame-label cases `duplicateFrames` and `notBinary`, the marker cases
@@ -11,15 +11,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { loadTree } from './fixture-tree.mjs';
 
 import { initSync } from '../pkg/calab_cabana.js';
 import * as cabana from '../pkg/calab_cabana.js';
 
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 initSync({ module: readFileSync(here('../pkg/calab_cabana_bg.wasm')) });
-const { limits, cases, sessions } = JSON.parse(
-  readFileSync(here('./fixtures/qc_behavior.json'), 'utf8'),
-);
+const { limits, cases, sessions } = loadTree(here('./fixtures/qc_behavior'));
 
 const check = (checks, id) => checks.find((c) => c.id === id);
 const leadingCount = (c) => Number(/^\d+/.exec(c.value ?? '')?.[0] ?? 0);
