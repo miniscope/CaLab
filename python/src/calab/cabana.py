@@ -294,6 +294,25 @@ def camera_to_neural(times_s: Any, params: dict[str, Any] | None = None) -> F64:
     return out
 
 
+def position_qc(
+    camera_t: Any, x: Any, y: Any, units: str, params: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """The position checks of one series on the camera's clock, by CaBaNA's rules.
+
+    ``params`` is a (partial) params dict: ``preprocess`` gives the scale and the longest
+    bridged gap, ``qc`` the limits. A lost sample is ``NaN`` in ``x`` or ``y``. Returns
+    ``report`` (keys as in ``crates/cabana/src/qc/mod.rs`` ``PositionQcReport``; the verdicts
+    are ``"pass"``, ``"warn"`` or ``"fail"``), ``events`` (lost runs, jumps and dropped
+    camera frames, by start time) and ``flags`` (one byte per sample: 1 lost and bridged,
+    2 gap, 4 lands a jump, 16 after dropped frames). A jump's replaced samples are the rows
+    between its ``first_sample`` and ``last_sample``.
+    """
+    out: dict[str, Any] = json.loads(
+        _cabana.position_qc(_f64(camera_t), _f64(x), _f64(y), units, json.dumps(params or {}))
+    )
+    return out
+
+
 def timing_report(times_s: Any) -> dict[str, Any]:
     """Dropped frames and jitter of one clock's frame times (s), with CaBaNA's verdict.
 
