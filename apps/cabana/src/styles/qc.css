@@ -1,0 +1,189 @@
+/* The QC pop-ups (components/qc): checks on the left, plots in the middle, controls on the right. */
+.dialog--qc .dialog__nav {
+  flex-basis: 230px;
+}
+.dialog--qc .dialog__aside {
+  flex-basis: 260px;
+  background: var(--inset);
+}
+
+.qc-checks__group {
+  margin: var(--space-2) var(--space-1) var(--space-1);
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.qc-checks__row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.qc-checks__row:hover {
+  background: var(--inset);
+}
+.qc-checks__row--on {
+  background: var(--accent-muted);
+}
+.qc-checks__name,
+.qc-checks__value {
+  display: block;
+}
+.qc-checks__value,
+.qc-checks__note,
+.qc-facts,
+.qc-item__where,
+.qc-item__note,
+.qc-item__totals {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+.qc-checks__note {
+  margin: var(--space-3) var(--space-1) 0;
+}
+
+.qc-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.1rem;
+  height: 1.1rem;
+  border-radius: 50%;
+  font-size: 0.7rem;
+  background: var(--inset);
+}
+.qc-icon--pass {
+  background: var(--status-ok-tint);
+  color: var(--status-ok);
+}
+.qc-icon--warn {
+  background: var(--status-warning-tint);
+  color: var(--status-warning);
+}
+.qc-icon--fail,
+.qc-icon--block {
+  background: var(--status-critical-tint);
+  color: var(--status-critical);
+}
+
+.qc-plots {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.qc-plot {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: var(--space-2);
+}
+.qc-plot__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.qc-plot__title {
+  flex: 1;
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+.qc-plot__body .qc-svg {
+  width: 100%;
+  max-height: 38vh;
+}
+.qc-plot--big .qc-plot__body .qc-svg {
+  max-height: 70vh;
+}
+.qc-svg__path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.4;
+}
+.qc-svg__fast {
+  stroke: var(--status-critical);
+  stroke-width: 2.6;
+}
+.qc-svg__ring {
+  fill: none;
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
+}
+.qc-svg__limit {
+  stroke: var(--status-critical);
+  stroke-dasharray: 5 4;
+}
+.qc-svg__band {
+  fill: rgba(0, 0, 0, 0.08);
+}
+.qc-svg__band-jump {
+  fill: rgba(180, 35, 24, 0.15);
+}
+.qc-svg__label {
+  font-size: 11px;
+  fill: var(--text-secondary);
+}
+.qc-where {
+  position: relative;
+  height: 6px;
+  margin-top: var(--space-1);
+  border-radius: 3px;
+  background: var(--inset);
+}
+.qc-where__window {
+  position: absolute;
+  top: 0;
+  height: 6px;
+  background: var(--text-primary);
+}
+
+.qc-item__step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.qc-item__count {
+  font-weight: 600;
+}
+.qc-item__choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+  padding: 0;
+  border: 0;
+}
+.qc-item__totals {
+  margin: var(--space-3) 0 var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.qc-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+}
+.qc-footer__status {
+  flex: 1;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+/* Read by screen readers, not shown. */
+.qc-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
