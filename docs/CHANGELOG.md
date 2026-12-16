@@ -12,6 +12,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ### Fixed
 
+- Python: **`load_minian` refuses Zarr folders that could run code.** A Zarr folder names the codecs that decode it, and zarr's pickle codec runs code taken from the data, so a folder from someone else could execute code in `calab.load_minian` or `calab convert --format minian` (with older numcodecs releases, or with the pickle switch of newer ones turned on). The loader now reads only numeric or boolean arrays stored with blosc, zstd, zlib, gzip, lz4, bz2 or lzma compression and the delta and shuffle filters, and raises `ValueError` naming the dtype or codec for anything else, before it decodes any data. The path must be a directory. Minian's own output (Blosc) loads as before.
 - Data sharing: **the `donation` function takes no uploads.** Its `create`, `upload_url` and `finish` actions answer 410 and it can no longer sign an upload to the bucket; an upload URL it handed out used to stay valid for an hour after the donation was withdrawn. Recordings are shared from Storage. Review and lab ingest of the recordings already donated are unchanged. The function needs a redeploy; `DONATION_MAX_BYTES`, `DONATION_GLOBAL_CAP_BYTES`, `DONATION_MAX_OPEN_PER_USER` and the `DONATION_NOTIFY_*` secrets are no longer read.
 
 ## [2.28.0] - 2026-12-14
