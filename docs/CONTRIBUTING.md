@@ -61,6 +61,7 @@ Run from the repo root:
 | `npm run test`                | Run Vitest tests across all workspaces                              |
 | `npm run test:watch`          | Run tests in watch mode (`apps/catune`)                             |
 | `npm run test:coverage`       | Run all tests once under V8 coverage (floors in `vitest.config.ts`) |
+| `npm run test:hosting`        | Test the dev site's server-side cleanup script (`scripts/hosting/`) |
 | `npm run build:e2e`           | Build the combined site for the smoke tests                         |
 | `npm run test:e2e`            | Playwright smoke tests against that build                           |
 | `npm run test:e2e:ui`         | The smoke tests in Playwright UI mode                               |
@@ -131,9 +132,10 @@ The CI pipeline runs on every PR and on pushes to `main`:
 3. Type check (`tsc -b`)
 4. Every app has a `test` script (`check:app-tests`)
 5. Tests (`vitest run` across all workspaces)
-6. Coverage (`test:coverage`, per-package floors; the lcov report is uploaded)
-7. Build (`build:apps`)
-8. Apps manifest (`combine-dist.mjs` + `check:apps-manifest`)
+6. Hosting scripts (`test:hosting`)
+7. Coverage (`test:coverage`, per-package floors; the lcov report is uploaded)
+8. Build (`build:apps`)
+9. Apps manifest (`combine-dist.mjs` + `check:apps-manifest`)
 
 `crates/solver/pkg/` is not committed: CI installs Rust + wasm-pack and builds it before
 these steps. Separate jobs run the Playwright smoke tests (`e2e`), `cargo fmt`/`clippy`/`test`
@@ -146,12 +148,19 @@ Python and Supabase jobs.
 A `v*` tag (e.g. `v2.23.1`; the Python package's `py/v*` tags don't trigger it) runs
 `deploy.yml`, which publishes the release to two hosts once the gating jobs pass:
 
-- **GitHub Pages**, <https://miniscope.github.io/CaLab/> (job `deploy`), unchanged:
+- **GitHub Pages**, <https://miniscope.github.io/CaLab/> (jobs `build-pages` and `deploy`):
   `npm run build:pages`, absolute base `/CaLab/<App>/`. Pages only ever has the newest
   release.
-- **The lab's server**, <https://calab.miniscope.org> (job `deploy-vps`):
+- **The lab's server**, <https://calab.miniscope.org> (jobs `build-vps` and `deploy-vps`):
   `npm run build:site`, the same combined site built with Vite base `./`, so every asset,
   worker and `.wasm` URL is relative to the page and one build works at any path.
+
+Each host has a build job and a deploy job, here and in `deploy-dev.yml`. The build job
+installs the dependencies and builds the site with no deploy credential, and hands the site
+to the deploy job as an artifact. The deploy job checks out nothing, runs no code from the
+repository or its dependencies, and is the only one that holds the SSH key (or the Pages
+grants). Keep it that way: a deploy secret named in any step of a build job is within reach
+of everything that job runs.
 
 URL layout on calab.miniscope.org (Caddy, static files from `/srv/calab/releases/`):
 
@@ -174,7 +183,19 @@ into the releases folder, so each `v<version>/` folder, and the URLs into it, st
 reachable after later releases. Old hashed assets pile up harmlessly in `latest/`. To
 withdraw a version, remove its folder on the server by hand.
 
-The job needs the repository secrets `CALAB_DEPLOY_KEY` (the deploy key's private key)
+Both deploy keys are restricted in `/home/calab-deploy/.ssh/authorized_keys` by a forced
+command, `rrsync -wo -no-del -munge <folder>` (`/srv/calab/releases` for the release key,
+`/srv/calab/releases/dev` for the dev key). `-munge` stores every uploaded symlink with a
+target that points nowhere: Caddy's file server follows symlinks and has no option to refuse
+them, so without it a key could publish any file Caddy can read. An entry without `-munge`
+gets it with (the command changes every rrsync entry and is safe to run again):
+
+```bash
+sudo sed -i.bak-munge -E 's#(rrsync -wo -no-del) (/)#\1 -munge \2#' /home/calab-deploy/.ssh/authorized_keys
+sudo find -P /srv/calab/releases -type l -ls   # symlinks uploaded before: remove any you did not put there
+```
+
+`deploy-vps` needs the repository secrets `CALAB_DEPLOY_KEY` (the deploy key's private key)
 and `CALAB_DEPLOY_KNOWN_HOSTS` (the server's `ssh-keyscan` line) and fails if either is
 missing. Pages deploys independently of it. Only per-app URLs are versioned: an old
 release's landing page and `apps.json` are not reachable; `/` is always the newest landing
@@ -198,11 +219,18 @@ that folder; the release key is never exposed to runs of `main`.
 - **Search engines**: Caddy sends `X-Robots-Tag: noindex, nofollow` for the whole subdomain.
 - **Cleanup**: the deploy key cannot delete, so each deploy also uploads `.files`, the list of
   that build's files. On the server, `calab-dev-cleanup` (weekly systemd timer, as
-  `calab-deploy`) removes files that are not on the list and are older than 7 days.
-- **Server setup**: `scripts/hosting/setup-dev-site.sh <public key>` (run once as root on the
+  `calab-deploy`) removes files that are not on the list and are older than 7 days. The dev
+  folder and `.files` are written with the deploy key, so the script trusts neither: it removes
+  only regular files that physically lie in the dev folder, never follows or removes a symlink,
+  and ignores `.files` lines that are absolute or have a `..` segment
+  (`npm run test:hosting`; needs GNU `sort` and `comm`).
+- **Server setup**: `scripts/hosting/setup-dev-site.sh <public key>` (run as root on the
   server, next to `scripts/hosting/calab-dev-cleanup.sh`) creates the folder, authorises the dev
-  key, adds the Caddy site and installs the timer. The DNS record for `dev.calab.miniscope.org` must exist first. Sign-in on
-  the dev site needs `https://dev.calab.miniscope.org/**` in Supabase's redirect allowlist.
+  key, adds the Caddy site and installs the cleanup script and its timer. It is safe to run
+  again, which is how a changed `calab-dev-cleanup.sh` gets installed; it does not rewrite a
+  key that is already authorised (see the `-munge` command above). The DNS record for
+  `dev.calab.miniscope.org` must exist first. Sign-in on the dev site needs
+  `https://dev.calab.miniscope.org/**` in Supabase's redirect allowlist.
 
 ## Commit Conventions
 

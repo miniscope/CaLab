@@ -100,6 +100,11 @@ jobs:
       - name: Tests
         run: npm run test
 
+      # The server-side cleanup of the dev site, against a folder holding
+      # hostile file names, symlinks and list lines.
+      - name: Hosting scripts
+        run: npm run test:hosting
+
       # Re-runs the suite once under V8 coverage (merged across workspaces via
       # the root vitest.config.ts) and fails if a packages/* floor regresses.
       - name: Coverage
