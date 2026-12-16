@@ -42,6 +42,7 @@ use super::local::{Cell, Rect};
 use super::SlowLoop;
 use crate::motion::session::{estimate, SessionAlignConfig, SessionTransform};
 use crate::motion::MotionError;
+use crate::pmath::Pm;
 use crate::preprocess::Dims;
 use crate::trace::{Footprint, Library, LibraryBuilder, TraceError};
 
@@ -112,7 +113,7 @@ impl ExportFootprints<'_> {
         if self.centers.iter().any(|c| !c.is_finite()) {
             return bad("centres must be finite");
         }
-        let max_r = (self.width as f32).hypot(self.height as f32);
+        let max_r = (self.width as f32).phypot(self.height as f32);
         if self.radii.iter().any(|&r| !(0.0..=max_r).contains(&r)) {
             return bad("radii must be in [0, the frame's diagonal]");
         }
@@ -276,7 +277,7 @@ impl Placement {
 
     fn trig(&self) -> (f64, f64) {
         let a = f64::from(self.transform.rotation_deg).to_radians();
-        (a.cos(), a.sin())
+        (a.pcos(), a.psin())
     }
 }
 

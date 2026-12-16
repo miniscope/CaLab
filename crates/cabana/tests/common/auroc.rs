@@ -162,6 +162,7 @@ fn auroc_case(case: &mut Value) {
             "p_adj": bits(&c.p_adj),
             "selective": c.selective,
             "plan_hash": c.plan_hash.to_string(),
+            "tied_pairs": bits(&c.tied_pairs),
             "info": c.info_json(),
         })).collect::<Vec<_>>(),
     });

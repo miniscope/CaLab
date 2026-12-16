@@ -35,6 +35,7 @@
 //! every test exactly as it was.
 
 use super::scales::noise_corr_scale_px;
+use crate::pmath::Pm;
 use crate::preprocess::Dims;
 
 /// Half-plane lags `(dy, dx)` within two pixels; with `(0, 0)` and their
@@ -205,7 +206,7 @@ impl NoiseCorr {
         let mut r = 1.0f64;
         for (&k, &(dy, dx)) in self.k.iter().zip(&LAGS) {
             let d2 = (dy * dy) as f64 + (dx * dx) as f64;
-            r += 2.0 * (k - self.base) * (-d2 / (4.0 * sc * sc)).exp();
+            r += 2.0 * (k - self.base) * (-d2 / (4.0 * sc * sc)).pexp();
         }
         r.max(1.0) as f32
     }

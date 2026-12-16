@@ -38,6 +38,10 @@ fn the_cases_cover_every_path() {
         .unwrap_or(0.0)
         > 0.0));
     assert!(has(&|c| c["params"]["auroc"]["speed_strata"] == true));
+    assert!(has(&|c| c["params"]["auroc"]["guard_s"]
+        .as_f64()
+        .unwrap_or(0.0)
+        > 0.0));
     assert!(has(&|c| c["states"]["camera"] == true));
     // Some cell is called selective, and some comparison is flagged as speed-confounded.
     assert!(has(&|c| c["out"]["comparisons"]

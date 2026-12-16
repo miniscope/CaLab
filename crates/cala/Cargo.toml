@@ -27,6 +27,8 @@ pybindings = ["pyo3"]
 # browser build (.cargo/config.toml); the output is bit-identical.
 # Dense linear algebra shared with crates/cabana.
 calab-numerics = { path = "../numerics" }
+# Transcendental functions (`src/pmath.rs`).
+libm = "=0.2.16"
 realfft = "3"
 rustfft = { version = "6", features = ["wasm_simd"] }
 # Float32 GEMMs of the compression (has a wasm simd128 kernel).

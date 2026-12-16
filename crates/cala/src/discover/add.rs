@@ -9,6 +9,7 @@ use super::scales::{
 use super::shard::Op;
 use super::solve::Frames;
 use super::{EditKind, SlowLoop};
+use crate::pmath::Pm;
 
 /// What a residual candidate became.
 // (Short-lived, one per candidate: boxing the cells buys nothing.)
@@ -446,7 +447,7 @@ impl SlowLoop {
             for x in 0..rect.w {
                 let dy = (rect.y0 + y) as f32 - center.0;
                 let dx = (rect.x0 + x) as f32 - center.1;
-                bump[y * rect.w + x] = (-(dy * dy + dx * dx) / (2.0 * s * s)).exp();
+                bump[y * rect.w + x] = (-(dy * dy + dx * dx) / (2.0 * s * s)).pexp();
             }
         }
         let bg = self.bgs[ti].as_ref().expect("basis").with_extra(&bump);

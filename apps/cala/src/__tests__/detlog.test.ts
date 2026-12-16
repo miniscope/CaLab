@@ -3,11 +3,14 @@
  * The determinism log (`?debug&detlog`): the hash, the page-side store, and the rows the slow
  * worker sends for a batch, a visit take and apply, and a library.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { fnvBytes, keepDetlog, type DetLogRow } from '../lib/detlog.ts';
 import { SlowRunner } from '../lib/slow-runner.ts';
 import type { FastToSlow, OwnerToVisit, SlowToMain } from '../workers/slow-types.ts';
 import { fakeLib, INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 function frames(start: number, count = 2): Extract<FastToSlow, { type: 'frames' }> {
   return {

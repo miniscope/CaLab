@@ -10,11 +10,14 @@
  *
  * Runs use the fakes of `settle-fixtures.ts` (see there).
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { windowPlan } from '../lib/settle.ts';
 import { LOOKBACK, lookbackTimeoutMs } from '../lib/slow-runner.ts';
 import { windowCuts } from '../lib/window-cuts.ts';
 import { FRAMES, factorWindows, settleRun, type Schedule } from './settle-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 const WINDOW = 64;
 const WINDOWS = Math.ceil(FRAMES / WINDOW);

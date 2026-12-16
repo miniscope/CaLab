@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import {
   addLookbackAnswer,
   BirthRate,
@@ -27,6 +27,9 @@ import type {
   VisitToOwner,
 } from '../workers/slow-types.ts';
 import { fakeLib, INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 describe('DutyClock', () => {
   it('charges time to the open duty, nested spans to the inner one only', () => {

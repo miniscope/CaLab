@@ -4,9 +4,15 @@
 //! It holds the framework defaults the port mirrors (place, auROC, PETH, the minimum-shift rule,
 //! the corrections) and seeded cases with the framework's outputs: split-half stability (rate maps
 //! and correlations), autocorrelation times, the max-statistic correction, smoothed rate maps,
-//! held-out smoothing scores and the place-field ratio.
+//! held-out smoothing scores, the place-field ratio and auROC on per-behavior masks (time bins,
+//! the guard, both together, and A against B) with its `tied_pairs`.
 
+use calab_cabana::auroc::{
+    analyze, comparison_left_out, leave_out, samples, tied_pairs, AurocInput, AurocStatistic,
+    AUROC_ANALYSIS_ID,
+};
 use calab_cabana::kernels::grid::{Arena, Grid};
+use calab_cabana::kernels::rank::Grouping;
 use calab_cabana::kernels::ratemap::OccupancyMap;
 use calab_cabana::kernels::smooth::Kernel;
 use calab_cabana::nullplan::bouts::{dilate, free_starts};
@@ -18,8 +24,9 @@ use calab_cabana::peth::{
     band, label_events, Edge, Geometry, PethStatistic, STAT_CURVE, STAT_STUDENT,
 };
 use calab_cabana::place::{PlaceInput, PlaceStatistic, STAT_FIELDS, STAT_STABILITY};
-use calab_cabana::shuffle::ShiftStatistic;
+use calab_cabana::shuffle::{Control, ShiftStatistic};
 use calab_cabana::smoothing::{heldout_scores, CANDIDATES_BINS};
+use calab_cabana::states::{groups, Comparison, Overlap, States};
 use calab_cabana::stats::{max_stat_p, Tail};
 use serde_json::Value;
 
@@ -550,5 +557,109 @@ fn bout_shuffle_free_onsets_reproduce_the_framework() {
         free_starts(&free, c["length"].as_u64().unwrap() as usize, &mut starts);
         let want: Vec<u32> = ints(&c["starts"]).iter().map(|&v| v as u32).collect();
         assert_eq!(starts, want, "case {i}: onsets");
+    }
+}
+
+/// auROC on per-behavior masks: a time bin partly in a behavior and, with the
+/// guard, frames near its own edges leave that behavior's comparison only; a
+/// pair compares A with B on A's mask. Group sizes, the auROC of every cell
+/// under the framework's own shifts, and `tied_pairs`, through the statistic
+/// and through `analyze`.
+#[test]
+fn auroc_state_masks_reproduce_the_framework() {
+    let f = fixture();
+    let c = &f["auroc_state_masks"];
+    let fs = c["fs_hz"].as_f64().unwrap();
+    let a = ints(&c["a"]);
+    let n = a.len();
+    let member: Vec<u8> = a.iter().chain(&ints(&c["b"])).map(|&v| v as u8).collect();
+    let states = States::new(2, member, vec![1; n]).unwrap();
+    let activity: Vec<f64> = c["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(floats)
+        .collect();
+    let n_cells = activity.len() / n;
+    let names = vec!["A".to_string(), "B".to_string()];
+    let input = AurocInput {
+        activity: &activity,
+        n_cells,
+        fs_hz: fs,
+        states: &states,
+        state_names: &names,
+        speed: None,
+    };
+    for case in c["cases"].as_array().unwrap() {
+        let what = case["name"].as_str().unwrap();
+        let mut p = CabanaParams::default();
+        p.auroc.min_group_s = c["min_group_s"].as_f64().unwrap();
+        p.auroc.guard_s = case["guard_s"].as_f64().unwrap();
+        p.auroc.time_bin_s = case["time_bin_s"].as_f64().unwrap();
+        let comparisons = if case["pair"].as_bool().unwrap() {
+            p.auroc.each_vs_rest = false;
+            p.auroc.pairs = vec![["A".into(), "B".into()]];
+            vec![Comparison::Pair(0, 1)]
+        } else {
+            vec![Comparison::VsRest(0), Comparison::VsRest(1)]
+        };
+        let smp = samples(&input, &p.auroc).unwrap();
+        let ns = smp.states.n_frames;
+        let min = p.auroc.min_group_s * fs / smp.k as f64;
+        let (mut grouped, mut defined) = (Vec::new(), Vec::new());
+        for (j, &cmp) in comparisons.iter().enumerate() {
+            let (mut code, _, _) = groups(&smp.states, cmp, Overlap::Allow).unwrap();
+            let left = comparison_left_out(&smp.left_out, smp.pair_overlap, &states, smp.k, cmp);
+            leave_out(&mut code, &left);
+            let g = Grouping::plain(code);
+            let sizes = (i64::from(g.total_pos()), i64::from(g.total_neg()));
+            let want = (ints(&case["n_pos"])[j], ints(&case["n_neg"])[j]);
+            assert_eq!(sizes, want, "{what}, comparison {j}: group sizes");
+            let tied: Vec<f64> = smp
+                .activity
+                .chunks_exact(ns)
+                .map(|x| tied_pairs(x, &g))
+                .collect();
+            assert_close(
+                &format!("{what} {j} tied_pairs"),
+                &tied,
+                &floats(&case["tied_pairs"][j]),
+            );
+            defined.push(f64::from(g.total_pos()) >= min && f64::from(g.total_neg()) >= min);
+            grouped.push(g);
+        }
+        let stat = AurocStatistic::new(&smp.activity, n_cells, grouped, defined);
+        let mut s = stat.scratch();
+        let mut at = |shift: u32| -> Vec<Vec<f64>> {
+            let mut by_cell = vec![vec![0.0; comparisons.len()]; n_cells];
+            for (cell, out) in by_cell.iter_mut().enumerate() {
+                stat.eval(cell, shift, &mut s, out);
+            }
+            (0..comparisons.len())
+                .map(|j| by_cell.iter().map(|v| v[j]).collect())
+                .collect()
+        };
+        let observed = at(0);
+        let shifts: Vec<u32> = ints(&case["shifts"]).iter().map(|&v| v as u32).collect();
+        for (j, want) in case["auroc"].as_array().unwrap().iter().enumerate() {
+            assert_close(&format!("{what} {j} auroc"), &observed[j], &floats(want));
+        }
+        for (i, &k) in shifts.iter().enumerate() {
+            let got = at(k);
+            for (j, want) in case["null"].as_array().unwrap().iter().enumerate() {
+                let want = floats(&want[i]);
+                assert_close(&format!("{what} {j} shift {k}"), &got[j], &want);
+            }
+        }
+        let r = analyze(&input, &comparisons, &p, AUROC_ANALYSIS_ID, &mut |_| {
+            Control::Continue
+        })
+        .unwrap();
+        for (j, cr) in r.comparisons.iter().enumerate() {
+            assert_close(&format!("{what} {j} analyze"), &cr.auroc, &observed[j]);
+            let want = floats(&case["tied_pairs"][j]);
+            assert_close(&format!("{what} {j} analyze tied"), &cr.tied_pairs, &want);
+            assert_eq!(i64::from(cr.n_pos), ints(&case["n_pos"])[j], "{what}");
+        }
     }
 }

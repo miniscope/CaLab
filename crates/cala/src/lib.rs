@@ -24,12 +24,16 @@
 //! Errors are typed ([`AviError`]); nothing on a public path panics, because a
 //! panic is a trap that leaves the WASM module unusable in its worker.
 
+// Tests may use std's transcendental functions (`clippy.toml`).
+#![cfg_attr(test, allow(clippy::disallowed_methods))]
+
 pub mod avi;
 pub mod compress;
 pub mod discover;
 pub mod heap;
 pub mod motion;
 pub mod params;
+mod pmath;
 pub mod preprocess;
 pub mod qc;
 pub mod timing;

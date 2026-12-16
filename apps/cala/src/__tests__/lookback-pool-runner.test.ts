@@ -5,7 +5,7 @@
  * the factors, one request out per worker, failures confined to one worker,
  * and the libraries every worker in the run gets.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { SlowRunner } from '../lib/slow-runner.ts';
 import { lookbackFrames } from '../lib/lookback-reader.ts';
 import { SETTLE } from '../lib/settle.ts';
@@ -13,6 +13,9 @@ import type { LookbackToSlow, SlowToLookback } from '../workers/lookback-types.t
 import type { FastToSlow, SlowToMain } from '../workers/slow-types.ts';
 import { fakeLib, INIT as BASE_INIT, stubSlowLoop } from './slow-fixtures.ts';
 import { frameParams } from './settle-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 const INIT: Extract<FastToSlow, { type: 'init' }> = { ...BASE_INIT, lookback: true };
 
