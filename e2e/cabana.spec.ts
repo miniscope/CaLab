@@ -145,7 +145,8 @@ test('CaBaNA: the position checks flag the planted problems with the expected co
     await openSession(page, 0);
     await openPositionQc(page);
     const lost = PLANTED.scattered.length + (PLANTED.dropout[1] - PLANTED.dropout[0] + 1);
-    const value = (id: string) => page.getByTestId(`qc-${id}`);
+    const value = (id: string) => page.getByTestId(`qc-fact-${id}`);
+    const check = (id: string) => page.getByTestId(`qc-check-${id}`);
     await expect(value('lost')).toHaveAttribute('data-value', String(lost));
     await expect(value('bridged-runs')).toHaveAttribute(
       'data-value',
@@ -153,14 +154,13 @@ test('CaBaNA: the position checks flag the planted problems with the expected co
     );
     await expect(value('gaps')).toHaveAttribute('data-value', '1');
     await expect(value('dropped')).toHaveAttribute('data-value', '1');
-    // A planted jump is one frame away and back: two fast steps, listed once below.
+    // A planted jump is one frame away and back: two fast steps, one jump to decide.
     await expect(value('jumps')).toHaveAttribute('data-value', String(2 * PLANTED.jumps.length));
-    await expect(value('lost')).toHaveAttribute('data-status', 'pass');
-    await expect(value('lost-stretch')).toHaveAttribute('data-status', 'warn');
-    await expect(value('jumps')).toHaveAttribute('data-status', 'fail');
-    await expect(page.getByTestId('qc-event')).not.toHaveCount(0);
-    await expect(page.locator('[data-testid="qc-event"][data-kind="jump"]')).toHaveCount(
-      PLANTED.jumps.length,
+    await expect(check('lost')).toHaveAttribute('data-result', 'pass');
+    await expect(check('lost-stretch')).toHaveAttribute('data-result', 'warn');
+    await expect(check('jumps')).toHaveAttribute('data-result', 'fail');
+    await expect(page.getByTestId('qc-item-count')).toContainText(
+      `Jump 1 of ${PLANTED.jumps.length}`,
     );
   });
 });
@@ -205,7 +205,7 @@ test('CaBaNA: a behavior import asks the units and clock, then writes a zip from
     // The import is used in the page at once: the position checks read it.
     await page.getByTestId('import-dialog-close').click();
     await openPositionQc(page);
-    await expect(page.getByTestId('qc-lost')).toHaveAttribute('data-value', '0');
+    await expect(page.getByTestId('qc-fact-lost')).toHaveAttribute('data-value', '0');
   });
 });
 
@@ -658,14 +658,33 @@ test('CaBaNA: a flagged pill opens the position checks and closing keeps the win
     await page.getByTestId('timeline-start').fill('30');
     const start = await page.getByTestId('timeline-start').inputValue();
     const pill = page.getByTestId('pill-qc-position');
-    await expect(pill).toContainText('2 flagged');
+    await expect(pill).toContainText('1 failed · 1 warning');
     await pill.click();
     await expect(page.getByTestId('qc-position')).toBeVisible();
-    await expect(page.getByTestId('qc-lost-stretch')).toHaveAttribute('data-status', 'warn');
+    await expect(page.getByTestId('qc-check-lost-stretch')).toHaveAttribute('data-result', 'warn');
     await page.getByTestId('qc-position-reviewed').click();
     await expect(page.getByTestId('qc-position')).toHaveCount(0);
+    await expect(pill).toContainText('reviewed');
     await expect(page.getByTestId('timeline-start')).toHaveValue(start);
     await expect(page.getByTestId('step-viz')).toContainText('1 of 4 reviewed');
+  });
+});
+
+test('CaBaNA: a jump left out is a draft until Apply, then counts as a correction', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await openPositionQc(page);
+    await page.getByTestId('qc-jump-choice').getByLabel('Leave out').check();
+    await expect(page.getByTestId('qc-position-status')).toContainText('1 choice not applied');
+    await expect(page.getByTestId('qc-jump-totals')).toContainText('1 left out');
+    await page.getByTestId('qc-next').click();
+    await expect(page.getByTestId('qc-item-count')).toContainText('Jump 2 of');
+    await page.getByTestId('qc-position-reviewed').click();
+    await expect(page.getByTestId('qc-position')).toHaveCount(0);
+    await expect(page.getByTestId('pill-qc-position-corrections')).toContainText('1 correction');
   });
 });
 

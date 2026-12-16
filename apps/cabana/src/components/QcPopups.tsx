@@ -3,9 +3,7 @@ import { createSignal } from 'solid-js';
 import { Badge, Dialog, FactTile, Menu } from '@calab/ui';
 import { opened, prepared, session, sessionActivity } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
-import { flaggedChecks } from '../lib/readiness.ts';
 import { markReviewed, type ReviewBox } from '../lib/review-marks.ts';
-import { PositionQcView } from './PositionQcView.tsx';
 import { SettingsFields } from './SettingsFields.tsx';
 
 /** Mark one box of the open session reviewed. */
@@ -65,26 +63,6 @@ const QcFrame: Component<{
     >
       {p.children}
     </Dialog>
-  );
-};
-
-/** The position checks of the session in the QC frame. */
-export const PositionQcPopup: Component<{ onClose: () => void }> = (p) => {
-  const n = () => flaggedChecks(prepared()?.qc?.report ?? null);
-  return (
-    <QcFrame
-      title="Position checks"
-      box="behavior"
-      testid="qc-position"
-      onClose={() => p.onClose()}
-      chip={
-        <Badge tone={n() > 0 ? 'warning' : 'ok'}>
-          {n() > 0 ? `${n()} flagged` : 'none flagged'}
-        </Badge>
-      }
-    >
-      <PositionQcView />
-    </QcFrame>
   );
 };
 
