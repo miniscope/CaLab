@@ -1,0 +1,14 @@
+{
+  "inputs": {
+    "neural_timestamps.csv": "2835cdc87d2224b2ced71c32bc7d31b8348ea18099f20ab21b30969fbf8790ca",
+    "behavior_timestamps.csv": "355e7f28291c559661e84d8b43124dea465b6f4b9ca33879d4d28dc26329ae8d",
+    "neural_raw.npy": "bbc75c5bf733d8fbe99fe38f4c4e23f27dd7328723e2ae37d4a34f091ed46ab1",
+    "neural_deconvolved.npy": "cbac43cd2ae4e95b53d5019b151f9f2ca6bdc5273183154e6457185d19e2120e",
+    "position.csv": "1a2d7e9c6382e90482bc038a7c28b88934b6e468e3d4493e499462389414cfec"
+  },
+  "annotations": {},
+  "derived": {
+    "span": [-0.022, 299.943],
+    "annotations": {}
+  }
+}

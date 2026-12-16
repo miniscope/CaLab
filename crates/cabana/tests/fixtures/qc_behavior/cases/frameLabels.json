@@ -1,0 +1,121 @@
+{
+  "agree": {
+    "input": {
+      "text": "frame,grooming,rearing,behavior\n0,1,0,grooming\n1,1,0,grooming\n2,1,0,grooming\n3,1,0,grooming\n4,1,0,grooming\n5,0,0,other\n6,0,0,other\n7,0,0,other\n8,0,0,other\n9,0,0,other\n10,0,1,rearing\n11,0,1,rearing\n12,0,1,rearing\n13,0,1,rearing\n14,0,1,rearing\n15,0,0,other\n16,0,0,other\n17,0,0,other\n18,0,0,other\n19,0,0,other",
+      "cameraFrames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      "mapping": null
+    },
+    "mapping": {"frameColumn": "frame", "binary": ["grooming", "rearing"], "categorical": ["behavior"], "signals": []},
+    "errors": [],
+    "unscored": 0,
+    "notInCamera": 0,
+    "agreement": [
+      {"label": "grooming", "conflicts": 0, "firstFrames": [], "oneSourceOnly": 0},
+      {"label": "rearing", "conflicts": 0, "firstFrames": [], "oneSourceOnly": 0}
+    ],
+    "derived": {
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      "binary": [
+        ["grooming", [1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+        ["rearing", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]]
+      ],
+      "categorical": [
+        ["behavior", ["grooming", "grooming", "grooming", "grooming", "grooming", "other", "other", "other", "other", "other", "rearing", "rearing", "rearing", "rearing", "rearing", "other", "other", "other", "other", "other"]]
+      ],
+      "cameraFrames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    }
+  },
+  "conflict": {
+    "input": {
+      "text": "frame,grooming,rearing,behavior\n0,1,0,grooming\n1,1,0,grooming\n2,1,0,grooming\n3,1,0,other\n4,1,0,grooming\n5,0,0,other\n6,0,0,other\n7,0,0,grooming\n8,0,0,other\n9,0,0,other\n10,0,1,rearing\n11,0,1,rearing\n12,0,1,rearing\n13,0,1,rearing\n14,0,1,rearing\n15,0,0,other\n16,0,0,other\n17,0,0,other\n18,0,0,other\n19,0,0,other",
+      "cameraFrames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      "mapping": null
+    },
+    "mapping": {"frameColumn": "frame", "binary": ["grooming", "rearing"], "categorical": ["behavior"], "signals": []},
+    "errors": [],
+    "unscored": 0,
+    "notInCamera": 0,
+    "agreement": [
+      {"label": "grooming", "conflicts": 2, "firstFrames": [3, 7], "oneSourceOnly": 0},
+      {"label": "rearing", "conflicts": 0, "firstFrames": [], "oneSourceOnly": 0}
+    ],
+    "derived": {
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      "binary": [
+        ["grooming", [1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+        ["rearing", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]]
+      ],
+      "categorical": [
+        ["behavior", ["grooming", "grooming", "grooming", "other", "grooming", "other", "other", "grooming", "other", "other", "rearing", "rearing", "rearing", "rearing", "rearing", "other", "other", "other", "other", "other"]]
+      ],
+      "cameraFrames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    }
+  },
+  "oneSource": {
+    "input": {
+      "text": "frame,grooming,rearing,behavior\n0,1,0,grooming\n1,1,0,grooming\n2,1,0,grooming\n3,1,0,grooming\n4,1,0,grooming\n5,0,0,other\n6,0,0,other\n7,0,0,other\n8,0,0,other\n9,0,0,other\n10,0,1,rearing\n11,0,1,rearing\n12,0,,rearing\n13,0,1,rearing\n14,0,1,rearing\n15,0,0,other\n16,0,0,\n17,0,0,other\n18,0,0,other\n19,0,0,other",
+      "cameraFrames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      "mapping": null
+    },
+    "mapping": {"frameColumn": "frame", "binary": ["grooming", "rearing"], "categorical": ["behavior"], "signals": []},
+    "errors": [],
+    "unscored": 0,
+    "notInCamera": 0,
+    "agreement": [
+      {"label": "grooming", "conflicts": 0, "firstFrames": [], "oneSourceOnly": 1},
+      {"label": "rearing", "conflicts": 0, "firstFrames": [], "oneSourceOnly": 2}
+    ],
+    "derived": {
+      "frames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      "binary": [
+        ["grooming", [1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+        ["rearing", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, null, 1, 1, 0, 0, 0, 0, 0]]
+      ],
+      "categorical": [
+        ["behavior", ["grooming", "grooming", "grooming", "grooming", "grooming", "other", "other", "other", "other", "other", "rearing", "rearing", "rearing", "rearing", "rearing", "other", null, "other", "other", "other"]]
+      ],
+      "cameraFrames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+    }
+  },
+  "unscoredAndExtra": {
+    "input": {
+      "text": "frame,grooming,rearing,behavior\n2,1,0,grooming\n3,1,0,grooming\n4,1,0,grooming\n5,0,0,other\n6,0,0,other\n7,0,0,other\n8,0,0,other\n9,0,0,other\n10,0,1,rearing\n11,0,1,rearing\n12,0,1,rearing\n13,0,1,rearing\n14,0,1,rearing\n15,0,0,other\n16,0,0,other\n17,0,0,other\n18,0,0,other\n19,0,0,other",
+      "cameraFrames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+      "mapping": null
+    },
+    "mapping": {"frameColumn": "frame", "binary": ["grooming", "rearing"], "categorical": ["behavior"], "signals": []},
+    "errors": [],
+    "unscored": 2,
+    "notInCamera": 4,
+    "agreement": [
+      {"label": "grooming", "conflicts": 0, "firstFrames": [], "oneSourceOnly": 0},
+      {"label": "rearing", "conflicts": 0, "firstFrames": [], "oneSourceOnly": 0}
+    ],
+    "derived": {
+      "frames": [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      "binary": [
+        ["grooming", [1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]],
+        ["rearing", [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0]]
+      ],
+      "categorical": [
+        ["behavior", ["grooming", "grooming", "grooming", "other", "other", "other", "other", "other", "rearing", "rearing", "rearing", "rearing", "rearing", "other", "other", "other", "other", "other"]]
+      ],
+      "cameraFrames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+    }
+  },
+  "duplicateFrames": {
+    "input": {
+      "text": "frame,grooming,rearing,behavior\n0,1,0,grooming\n1,1,0,grooming\n2,1,0,grooming\n3,1,0,grooming\n4,1,0,grooming\n5,0,0,other\n6,0,0,other\n7,0,0,other\n8,0,0,other\n9,0,0,other\n10,0,1,rearing\n11,0,1,rearing\n12,0,1,rearing\n13,0,1,rearing\n14,0,1,rearing\n15,0,0,other\n16,0,0,other\n17,0,0,other\n18,0,0,other\n19,0,0,other\n4,1,0,grooming",
+      "cameraFrames": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
+      "mapping": null
+    },
+    "mapping": {"frameColumn": "frame", "binary": ["grooming", "rearing"], "categorical": ["behavior"], "signals": []},
+    "errors": ["Duplicate frame numbers: 4."],
+    "agreement": []
+  },
+  "notBinary": {
+    "mapping": {"frameColumn": "frame", "binary": ["grooming", "rearing"], "categorical": ["behavior"], "signals": []},
+    "errors": ["Binary column \"grooming\" has values other than 0, 1 or blank."],
+    "agreement": []
+  }
+}
