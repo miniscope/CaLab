@@ -121,6 +121,11 @@ jobs:
       - name: Apps manifest
         run: node scripts/combine-dist.mjs && npm run check:apps-manifest
 
+      # The landing page shares its origin with every app, so it may load code
+      # only from the site itself: no CDN import.
+      - name: Landing page scripts
+        run: npm run check:landing-scripts
+
       # The scaffolder end to end (docs/NEW_APP.md): generate an app from
       # apps/_template and require it to lint, type-check, test and build, and
       # to appear on the landing page and in apps.json, with no other edits.
