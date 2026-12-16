@@ -100,8 +100,7 @@ pub struct BehaviorInput<'a> {
     pub y: &'a [f64],
     pub units: PositionUnits,
     /// The camera frame number of each position sample, for
-    /// `tracking.exclude_frames`. `None`: the sample's index is its frame
-    /// number.
+    /// `tracking.exclude_frames`. `None` is refused when frames are left out.
     pub frames: Option<&'a [i64]>,
 }
 
@@ -146,20 +145,32 @@ pub struct Preprocessed {
 }
 
 /// Marks the samples of the frames in `exclude` as lost (`NaN`), before gaps
-/// are bridged. `frames` are the samples' camera frame numbers; without them
-/// a sample's index is its frame number.
-fn leave_out_frames(x: &mut [f64], y: &mut [f64], frames: Option<&[i64]>, exclude: &[i64]) {
+/// are bridged. `frames` are the samples' camera frame numbers. Frames to leave
+/// out with no frame numbers to match them is an error: a sample's index is not
+/// its frame number once the file skips rows.
+fn leave_out_frames(
+    x: &mut [f64],
+    y: &mut [f64],
+    frames: Option<&[i64]>,
+    exclude: &[i64],
+) -> Result<(), PreprocessError> {
     if exclude.is_empty() {
-        return;
+        return Ok(());
     }
+    let frames = frames.ok_or_else(|| {
+        PreprocessError::BadParam(
+            "tracking.exclude_frames: needs the position file's frame numbers, which were not given"
+                .into(),
+        )
+    })?;
     let out: HashSet<i64> = exclude.iter().copied().collect();
-    for (i, (a, b)) in x.iter_mut().zip(y.iter_mut()).enumerate() {
-        let frame = frames.map_or(i as i64, |f| f[i]);
-        if out.contains(&frame) {
+    for ((a, b), f) in x.iter_mut().zip(y.iter_mut()).zip(frames) {
+        if out.contains(f) {
             *a = f64::NAN;
             *b = f64::NAN;
         }
     }
+    Ok(())
 }
 
 /// A frame is tracked only when both coordinates are.
@@ -226,7 +237,7 @@ pub fn preprocess_behavior(
         ));
     }
     let (mut x, mut y) = (input.x.to_vec(), input.y.to_vec());
-    leave_out_frames(&mut x, &mut y, input.frames, &p.tracking.exclude_frames);
+    leave_out_frames(&mut x, &mut y, input.frames, &p.tracking.exclude_frames)?;
     tie_missing(&mut x, &mut y);
     let (x, y) = to_cm.apply(&x, &y);
 

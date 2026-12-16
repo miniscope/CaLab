@@ -332,23 +332,23 @@ fn excluded_frames_are_lost_by_camera_frame_number_and_bridged_by_the_gap_settin
             units: PositionUnits::Cm,
             frames,
         };
-        preprocess_behavior(&input, &p).unwrap()
+        preprocess_behavior(&input, &p)
     };
     // Samples 40..43 (0.15 s) are left out, and 3 is not a frame number there.
     let out_frames = [180, 182, 184, 3];
-    let bridged = run(Some(&frames), &out_frames, 0.5);
+    let bridged = run(Some(&frames), &out_frames, 0.5).unwrap();
     assert!(bridged.info.n_bridged > 0);
     for (i, &t) in nt.iter().enumerate().take(130) {
         assert!((bridged.x_cm[i] - 3.0 * t).abs() < 1e-9, "{t}");
     }
-    let open = run(Some(&frames), &out_frames, 0.05);
+    let open = run(Some(&frames), &out_frames, 0.05).unwrap();
     assert_eq!(open.info.n_bridged, 0);
     let t_in = nt.iter().position(|&t| t > 2.05).unwrap();
     assert!(open.x_cm[t_in].is_nan());
-    // Without frame numbers a sample's index is its frame number.
-    let by_index = run(None, &[40, 41, 42], 0.05);
-    assert_eq!(by_index.x_cm[t_in].is_nan(), open.x_cm[t_in].is_nan());
-    let untouched = run(Some(&frames), &[3, 5], 0.05);
+    // Without frame numbers there is nothing to match, so it is refused.
+    assert!(run(None, &[40, 41, 42], 0.05).is_err());
+    assert!(run(None, &[], 0.05).is_ok());
+    let untouched = run(Some(&frames), &[3, 5], 0.05).unwrap();
     assert!(untouched.x_cm.iter().all(|v| v.is_finite()));
     let bad = BehaviorInput {
         neural_t: &nt,
