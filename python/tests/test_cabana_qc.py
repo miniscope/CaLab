@@ -19,9 +19,23 @@ from calab import cabana
 
 FIXTURES = Path(__file__).parents[2] / "crates" / "cabana" / "tests" / "fixtures"
 CASES = json.loads((FIXTURES / "qc_timing.json").read_text())["cases"]
-BEHAVIOR = json.loads((FIXTURES / "qc_behavior.json").read_text())
+
+
+def load_tree(folder: Path) -> dict:
+    """A fixture folder as one document: ``<key>.json`` is that key's value, a subfolder a key
+    split further (see the folder's README)."""
+    out: dict = {}
+    for p in sorted(folder.iterdir()):
+        if p.is_dir():
+            out[p.name] = load_tree(p)
+        elif p.suffix == ".json":
+            out[p.name.removesuffix(".json")] = json.loads(p.read_text())
+    return out
+
+
+BEHAVIOR = load_tree(FIXTURES / "qc_behavior")
 LIMITS = BEHAVIOR["limits"]
-POSITION = json.loads((FIXTURES / "qc_position.json").read_text())["cases"]["position"]
+POSITION = load_tree(FIXTURES / "qc_position")["cases"]["position"]
 
 
 def check(checks: list[dict], check_id: str) -> dict:

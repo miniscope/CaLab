@@ -1,0 +1,64 @@
+[
+  {
+    "id": "ann-total",
+    "group": "Behavior",
+    "title": "Epochs with an error",
+    "status": "pass",
+    "value": "0 of 144",
+    "limit": "allow 5%",
+    "detail": "0 of 144 epochs (0.0%) have a start and stop that cannot be right (allowed: 5%)."
+  },
+  {
+    "id": "ann-times",
+    "group": "Behavior",
+    "title": "Start and stop times",
+    "status": "pass",
+    "value": "None found",
+    "detail": "None found.",
+    "fix": "Correct these rows in the annotation file, then reload it."
+  },
+  {
+    "id": "ann-range",
+    "group": "Behavior",
+    "title": "Epochs inside the session",
+    "status": "pass",
+    "value": "None found",
+    "detail": "None found.",
+    "fix": "Check the annotation times against the video: they may use a different clock or start point. Correct the file and reload it."
+  },
+  {
+    "id": "ann-merge",
+    "group": "Behavior",
+    "title": "Bouts of one label closer than 0.5 s",
+    "status": "pass",
+    "value": "None found",
+    "detail": "None found.",
+    "fix": "Merge them with the button below, or fix the annotation file. Optional."
+  },
+  {
+    "id": "ann-short",
+    "group": "Behavior",
+    "title": "Bouts under 0.25 s",
+    "status": "pass",
+    "value": "None found",
+    "detail": "None found.",
+    "fix": "Remove them with the button below if they are slips. Optional."
+  },
+  {
+    "id": "ann-few",
+    "group": "Behavior",
+    "title": "Epochs per label",
+    "status": "pass",
+    "detail": "Every label has at least 5 epochs.",
+    "fix": "Annotate more of the session, or leave that label out of the analysis."
+  },
+  {
+    "id": "ann-pairs",
+    "group": "Behavior",
+    "title": "Onset and offset pairs",
+    "status": "pass",
+    "value": "None found",
+    "detail": "Every row has a start and a later stop.",
+    "fix": "Correct these rows in the annotation file, then reload it."
+  }
+]
