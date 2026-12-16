@@ -7,6 +7,7 @@
 //! the rank cut of two unrelated tiles.
 
 use super::WindowFactors;
+use crate::pmath::Pm;
 use crate::preprocess::Dims;
 
 /// How a frame is cut into tiles.
@@ -104,7 +105,7 @@ fn edge_window(span: Span, ramp: usize, cosine: bool) -> Vec<f32> {
     let shape = |u: f32| {
         let u = u.clamp(0.0, 1.0);
         if cosine {
-            0.5 - 0.5 * (std::f32::consts::PI * u).cos()
+            0.5 - 0.5 * (std::f32::consts::PI * u).pcos()
         } else {
             u
         }
@@ -404,11 +405,11 @@ mod tests {
         let mut out = vec![0.0f32; frames * px];
         for t in 0..frames {
             for (cy, cx, f) in blobs {
-                let c = 40.0 * (1.0 + (f * t as f32).sin());
+                let c = 40.0 * (1.0 + (f * t as f32).psin());
                 for y in 0..dims.height {
                     for x in 0..dims.width {
                         let d2 = (y as f32 - cy).powi(2) + (x as f32 - cx).powi(2);
-                        out[t * px + y * dims.width + x] += c * (-d2 / 32.0).exp();
+                        out[t * px + y * dims.width + x] += c * (-d2 / 32.0).pexp();
                     }
                 }
             }

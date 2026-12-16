@@ -153,9 +153,11 @@ test('CaBaNA: the position checks flag the planted problems with the expected co
     );
     await expect(value('gaps')).toHaveAttribute('data-value', '1');
     await expect(value('dropped')).toHaveAttribute('data-value', '1');
-    await expect(value('jumps')).toHaveAttribute('data-value', String(PLANTED.jumps.length));
-    await expect(value('lost')).toHaveAttribute('data-status', 'ok');
-    await expect(value('gaps')).toHaveAttribute('data-status', 'flagged');
+    // A planted jump is one frame away and back: two fast steps, listed once below.
+    await expect(value('jumps')).toHaveAttribute('data-value', String(2 * PLANTED.jumps.length));
+    await expect(value('lost')).toHaveAttribute('data-status', 'pass');
+    await expect(value('lost-stretch')).toHaveAttribute('data-status', 'warn');
+    await expect(value('jumps')).toHaveAttribute('data-status', 'fail');
     await expect(page.getByTestId('qc-event')).not.toHaveCount(0);
     await expect(page.locator('[data-testid="qc-event"][data-kind="jump"]')).toHaveCount(
       PLANTED.jumps.length,
@@ -614,7 +616,7 @@ test('CaBaNA: the steps are closed without a session and show the example sessio
     await openSession(page, 0);
     await expect(page.getByTestId('data-setup')).toBeVisible();
     await expect(page.getByTestId('step-setup')).toContainText('Complete');
-    await expect(page.getByTestId('step-viz')).toContainText('0 of 4 reviewed · 3 flagged');
+    await expect(page.getByTestId('step-viz')).toContainText('0 of 4 reviewed · 2 flagged');
     await expect(page.getByTestId('step-analysis')).toContainText('3 of 3 ready');
     await expect(page.getByTestId('step-results')).toContainText('No results yet');
     await page.getByTestId('session-next').click();
@@ -656,10 +658,10 @@ test('CaBaNA: a flagged pill opens the position checks and closing keeps the win
     await page.getByTestId('timeline-start').fill('30');
     const start = await page.getByTestId('timeline-start').inputValue();
     const pill = page.getByTestId('pill-qc-position');
-    await expect(pill).toContainText('3 flagged');
+    await expect(pill).toContainText('2 flagged');
     await pill.click();
     await expect(page.getByTestId('qc-position')).toBeVisible();
-    await expect(page.getByTestId('qc-gaps')).toHaveAttribute('data-status', 'flagged');
+    await expect(page.getByTestId('qc-lost-stretch')).toHaveAttribute('data-status', 'warn');
     await page.getByTestId('qc-position-reviewed').click();
     await expect(page.getByTestId('qc-position')).toHaveCount(0);
     await expect(page.getByTestId('timeline-start')).toHaveValue(start);

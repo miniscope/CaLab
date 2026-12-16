@@ -9,7 +9,7 @@
  * worker had posted before the point where that batch's request used to go
  * out (its cue now; the first batch's request itself).
  */
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import type { LookbackPrepared } from '../lib/lookback-reader.ts';
 import { LookbackService, type LookbackReaderLike } from '../lib/lookback-service.ts';
 import { SETTLE } from '../lib/settle.ts';
@@ -20,6 +20,9 @@ import type { FastToSlow, OwnerToVisit, SlowToMain, VisitToOwner } from '../work
 import { lcg } from './blob-movie.ts';
 import { fakeLib, stubSlowLoop } from './slow-fixtures.ts';
 import { DEFAULT_PARAMS } from './params-fixtures.ts';
+import { initTestWasm } from './wasm-test.ts';
+
+beforeAll(initTestWasm);
 
 /** A port: in order, each message a random 0..`maxMs` ms after the one before is delivered. */
 function port<T>(deliver: (m: T) => void, rand: () => number, maxMs: number) {

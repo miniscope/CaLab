@@ -60,6 +60,7 @@ use super::filter::{difference_of_gaussians, DogScratch};
 use super::warp::{cubic_weights, Interpolation, SourceMask};
 use super::xcorr::Correlator;
 use super::MotionError;
+use crate::pmath::Pm;
 
 /// A session-level similarity transform (scale 1).
 ///
@@ -213,7 +214,7 @@ impl SessionWarp {
 
     fn trig(&self) -> (f64, f64) {
         let a = f64::from(self.t.rotation_deg).to_radians();
-        (a.cos(), a.sin())
+        (a.pcos(), a.psin())
     }
 
     /// Warp one `h x w` frame from `src` into `out`.
@@ -691,7 +692,7 @@ mod tests {
             for y in y0..y1 {
                 for x in x0..x1 {
                     let d2 = (y as f32 - cy).powi(2) + (x as f32 - cx).powi(2);
-                    img[y * w + x] += a * (-d2 / (2.0 * r * r)).exp();
+                    img[y * w + x] += a * (-d2 / (2.0 * r * r)).pexp();
                 }
             }
         }
@@ -752,7 +753,7 @@ mod tests {
         // i.e. rotation −θ then shift −R⁻¹ t … as a transform of our form:
         // g(p) = f(c + R(−θ)(p − u − c)) with u = −R(θ)·t.
         let a = f64::from(t.rotation_deg).to_radians();
-        let (c, s) = (a.cos(), a.sin());
+        let (c, s) = (a.pcos(), a.psin());
         let (ty, tx) = (f64::from(t.dy), f64::from(t.dx));
         let _ = (h, w);
         SessionTransform {

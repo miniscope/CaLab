@@ -28,6 +28,7 @@
 //! the fast loop solved at the time (library version of that frame).
 
 /// Features per frame (including the intercept).
+use crate::pmath::Pm;
 pub const K: usize = 7;
 
 /// Normal equations of one fold.
@@ -96,7 +97,7 @@ impl ShiftRef {
     pub fn features(&self, dy: f32, dx: f32) -> [f64; K] {
         let y = (f64::from(dy) - self.dy) / self.scale;
         let x = (f64::from(dx) - self.dx) / self.scale;
-        [1.0, y, x, y.hypot(x), y * y, x * x, y * x]
+        [1.0, y, x, y.phypot(x), y * y, x * x, y * x]
     }
 }
 

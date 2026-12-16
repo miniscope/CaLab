@@ -1,6 +1,6 @@
-//! The Python surface of the timing and behavior checks: the calls of
+//! The Python surface of the position, timing and behavior checks: the calls of
 //! `js_qc.rs` over numpy arrays, each returning its report as JSON. Nothing is
-//! computed here: the logic is [`crate::qc::timing`], [`crate::qc::behavior`],
+//! computed here: the logic is [`crate::qc`] (position), [`crate::qc::timing`], [`crate::qc::behavior`],
 //! [`crate::qc::frame_labels`] and [`crate::qc::labels`].
 //! [`crate::py_api::register`] adds these to `calab._native._cabana`.
 
@@ -8,6 +8,8 @@ use numpy::PyReadonlyArray1;
 use pyo3::prelude::*;
 use serde::Serialize;
 
+use crate::params::CabanaParams;
+use crate::preprocess::PositionUnits;
 use crate::py_api::{json_err, slice, value_err};
 use crate::qc::behavior::{
     annotation_qc, drop_short_bouts, epochs_from_columns, merge_bouts, pair_check, pair_rows,
@@ -15,10 +17,47 @@ use crate::qc::behavior::{
 };
 use crate::qc::frame_labels::{agreement_from_json, join_counts};
 use crate::qc::labels::{label_registry_from_json, markers_outside};
+use crate::qc::position_qc;
 use crate::qc::timing::{camera_coverage, clock_progress, frame_counts, timing_report};
 
 fn to_json(func: &str, v: &impl Serialize) -> PyResult<String> {
     serde_json::to_string(v).map_err(|e| json_err(func, e))
+}
+
+/// The position checks of one series on the camera's clock, as JSON (`report`,
+/// `events`, `flags`). `params_json` is a (partial) params object: `preprocess`
+/// supplies the scale and the longest bridged gap, `qc` the thresholds. A lost
+/// sample is `NaN` in `x` or `y`.
+#[pyfunction]
+#[pyo3(name = "position_qc")]
+fn position_qc_py(
+    camera_t: PyReadonlyArray1<'_, f64>,
+    x: PyReadonlyArray1<'_, f64>,
+    y: PyReadonlyArray1<'_, f64>,
+    units: &str,
+    params_json: &str,
+) -> PyResult<String> {
+    const F: &str = "position_qc";
+    let p: CabanaParams = serde_json::from_str(params_json).map_err(|e| json_err(F, e))?;
+    p.check_behavior().map_err(|e| value_err(F, e))?;
+    let units = match units {
+        "px" => PositionUnits::Px,
+        "cm" => PositionUnits::Cm,
+        u => return Err(value_err(F, format!("unknown position units {u:?}"))),
+    };
+    let r = position_qc(
+        slice(F, "camera_t", &camera_t)?,
+        slice(F, "x", &x)?,
+        slice(F, "y", &y)?,
+        units,
+        &p.preprocess,
+        &p.qc,
+    )
+    .map_err(|e| value_err(F, e))?;
+    to_json(
+        F,
+        &serde_json::json!({ "report": r.report, "events": r.events, "flags": r.flags }),
+    )
 }
 
 #[pyfunction]
@@ -175,6 +214,7 @@ fn label_registry_py(inputs_json: &str, agreements_json: &str) -> PyResult<Strin
 }
 
 pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_function(wrap_pyfunction!(position_qc_py, m)?)?;
     m.add_function(wrap_pyfunction!(timing_report_py, m)?)?;
     m.add_function(wrap_pyfunction!(frame_counts_py, m)?)?;
     m.add_function(wrap_pyfunction!(camera_coverage_py, m)?)?;

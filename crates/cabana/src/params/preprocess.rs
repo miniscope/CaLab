@@ -105,6 +105,15 @@ pub struct Tracking {
         extend("x-unit" = "s", "x-level" = "main")
     )]
     pub smoothing_window_s: f64,
+    /// Camera frame numbers whose position is left out: treated as lost
+    /// before gaps are bridged, so the gap setting decides whether they are
+    /// filled. A jump the user chose to interpolate lists its inner frames
+    /// here.
+    #[schemars(
+        title = "Frames left out",
+        extend("x-unit" = "frames", "x-level" = "advanced")
+    )]
+    pub exclude_frames: Vec<i64>,
 }
 
 impl Default for Tracking {
@@ -113,6 +122,7 @@ impl Default for Tracking {
             max_gap_s: 0.5,
             smoothing: Smoothing::Median,
             smoothing_window_s: 0.25,
+            exclude_frames: Vec::new(),
         }
     }
 }

@@ -31,6 +31,9 @@
 //! Memory: the kept grid (3 x frames x pixels/K² floats) plus 200 frames for
 //! the motion template; ~0.5 GB for the defaults on 600x600.
 
+// Eval and test code: std's transcendental functions are allowed here (`clippy.toml`).
+#![allow(clippy::disallowed_methods)]
+
 #[path = "common/avi.rs"]
 mod avi;
 #[path = "common/util.rs"]

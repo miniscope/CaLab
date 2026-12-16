@@ -41,6 +41,7 @@ async function sessionA(): Promise<{ series: PositionSeries; params: CabanaParam
       x: Float64Array.from(pos.x, nan),
       y: Float64Array.from(pos.y, nan),
       units: 'px',
+      frames: Int32Array.from(pos.frames as number[]),
     },
     params: mergeLayer(
       schemaDefaults() as unknown as Record<string, unknown>,
@@ -65,7 +66,9 @@ describe('cabana-core in Node', () => {
     expect(r.report.n_bridged_runs).toBe(PLANTED.scattered.length);
     expect(r.report.n_gaps).toBe(1);
     expect(r.report.n_dropped).toBe(1);
-    expect(r.report.n_jumps).toBe(PLANTED.jumps.length);
+    // Each planted jump moves one frame away and back: two fast steps, listed once.
+    expect(r.events.filter((e) => e.kind === 'jump')).toHaveLength(PLANTED.jumps.length);
+    expect(r.report.n_jumps).toBe(2 * PLANTED.jumps.length);
     expect(r.report.speed_measured).toBe(true);
     expect(r.flags.length).toBe(series.cameraT.length);
   });
@@ -77,7 +80,7 @@ describe('cabana-core in Node', () => {
       JSON.stringify({ qc: schemaDefaults().qc, preprocess: schemaDefaults().preprocess }),
     );
     expect(r.report.speed_measured).toBe(false);
-    expect(r.report.jump_status).toBe('not_measured');
+    expect(r.report.jump_verdict).toBeNull();
   });
 
   it('preprocess answers on the neural frames through handle()', async () => {
@@ -97,6 +100,25 @@ describe('cabana-core in Node', () => {
     expect(out.info.n_frames).toBe(FRAMES);
     expect(out.info.n_positioned).toBeGreaterThan(FRAMES * 0.9);
     expect(out.info.extent_cm[1] - out.info.extent_cm[0]).toBeLessThanOrEqual(40.5);
+  });
+
+  it("preprocess leaves out tracking.exclude_frames by the file's frame numbers", async () => {
+    const { series, params } = await sessionA();
+    const neuralT = Float64Array.from({ length: FRAMES }, (_, f) => f / FPS);
+    const pre = behaviorParams(params, NO_CLOCKS, 'camera').preprocess;
+    const frames = Array.from(series.frames!.slice(300, 360)); // 2 s, longer than max_gap_s
+    const run = (s: PositionSeries, exclude: number[]) =>
+      handle({
+        type: 'preprocess',
+        id: 2,
+        neuralT,
+        series: s,
+        params: JSON.stringify({ ...pre, tracking: { ...pre.tracking, exclude_frames: exclude } }),
+      });
+    const all = run(series, []);
+    const cut = run(series, frames);
+    expect(cut.info.n_positioned).toBeLessThan(all.info.n_positioned - 40);
+    expect(() => run({ ...series, frames: null }, frames)).toThrow(/frame numbers/);
   });
 
   it('prepareBehavior prepares and checks a session through the same calls the client makes', async () => {
@@ -144,7 +166,7 @@ describe('cabana-core in Node', () => {
     expect(out.preError).toBeNull();
     expect(out.qcError).toBeNull();
     expect(out.pre?.xCm.length).toBe(FRAMES);
-    expect(out.qc?.report.n_jumps).toBe(PLANTED.jumps.length);
+    expect(out.qc?.events.filter((e) => e.kind === 'jump')).toHaveLength(PLANTED.jumps.length);
     expect(out.epochs[0].bouts[0].start_s).toBeCloseTo(1, 1);
     expect(out.markers[0].events[0].time_s).toBeCloseTo(3, 1);
   });

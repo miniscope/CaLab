@@ -8,6 +8,7 @@
 //! approximation's small shape error does not matter there.
 
 /// Sigmas up to this use an exact sampled kernel; wider ones the box cascade.
+use crate::pmath::Pm;
 pub const EXACT_SIGMA_MAX: f32 = 4.0;
 
 /// 3x3 median with replicated borders.
@@ -120,7 +121,7 @@ pub fn gaussian_blur(
 pub fn gaussian_kernel(sigma: f32) -> Vec<f32> {
     let r = (3.0 * sigma).ceil().max(1.0) as isize;
     let mut k: Vec<f32> = (-r..=r)
-        .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).exp())
+        .map(|i| (-(i * i) as f32 / (2.0 * sigma * sigma)).pexp())
         .collect();
     let s: f32 = k.iter().sum();
     k.iter_mut().for_each(|v| *v /= s);
@@ -260,7 +261,7 @@ pub fn tukey(n: usize, alpha: f32) -> Vec<f32> {
             let x = i as f32;
             let d = x.min(m - x);
             if d < edge {
-                0.5 * (1.0 - (std::f32::consts::PI * d / edge).cos())
+                0.5 * (1.0 - (std::f32::consts::PI * d / edge).pcos())
             } else {
                 1.0
             }

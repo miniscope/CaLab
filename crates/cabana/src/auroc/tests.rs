@@ -344,10 +344,21 @@ fn time_bins_equal_the_analysis_of_binned_input() {
     p.null.min_shift_s = 10.0;
     let binned = go(&s, &[Comparison::VsRest(1)], &p);
     assert_eq!(binned.frames_per_bin, 5);
-    // By hand: sum the activity, read the states per bin, no time bin.
-    let (st, mixed) = bin_states(&s.states, 5, crate::rebin::MixedBins::DropMixed);
-    assert_eq!(binned.n_mixed_dropped as usize, mixed);
-    assert!(mixed > 0);
+    // By hand: sum the activity, read the states per bin, no time bin. For
+    // one behavior against the rest, leaving its mixed bins out is the same
+    // as unscoring them.
+    let (mut st, flagged) = bin_states(&s.states, 5, crate::rebin::MixedBins::DropMixed);
+    let nb = st.n_frames;
+    let any = (0..nb)
+        .filter(|&b| flagged[b] == 1 || flagged[nb + b] == 1)
+        .count();
+    assert_eq!(binned.n_mixed_dropped as usize, any);
+    let left = flagged[nb..].iter().filter(|&&f| f == 1).count();
+    assert!(left > 0);
+    assert_eq!(binned.comparisons[0].n_left_out as usize, left);
+    for (sc, &f) in st.scored.iter_mut().zip(&flagged[nb..]) {
+        *sc &= 1 - f;
+    }
     let act = sum_bins(&s.activity, s.n_cells, 5);
     let sp = mean_bins(&s.speed_cm_s, 5);
     let nm = names(2);
@@ -369,7 +380,9 @@ fn time_bins_equal_the_analysis_of_binned_input() {
         &mut |_| Control::Continue,
     )
     .unwrap();
-    assert_eq!(binned.comparisons, by_hand.comparisons);
+    let mut want = by_hand.comparisons;
+    want[0].n_left_out = binned.comparisons[0].n_left_out;
+    assert_eq!(binned.comparisons, want);
     assert_eq!(binned.min_shift_samples, 20);
     // A majority bin keeps every scored bin.
     p.auroc.mixed_bins = MixedBinsPolicy::Majority;
@@ -377,6 +390,7 @@ fn time_bins_equal_the_analysis_of_binned_input() {
     assert_eq!(maj.n_mixed_dropped, 0);
     let c = &maj.comparisons[0];
     assert_eq!(c.n_pos + c.n_neg, maj.n_samples);
+    assert_eq!(c.n_left_out, 0);
 }
 
 #[test]
@@ -576,4 +590,17 @@ fn the_bout_shuffle_finds_state_cells_and_reports_its_bouts() {
     assert!(circ.bout_shuffle.is_none());
     p.auroc.null = AurocNull::BoutShuffle;
     assert_eq!(go(&s, &[Comparison::VsRest(1)], &p).comparisons[0].p, c.p);
+}
+
+#[test]
+fn tied_pairs_counts_equal_values_within_strata() {
+    use crate::kernels::rank::{NEG, POS};
+    // The framework's case: in 0, 0, 1 and out 0, 0, 2 give 4 tied pairs of 9.
+    let x = [0.0, -0.0, 1.0, 0.0, 0.0, 2.0];
+    let code = vec![POS, POS, POS, NEG, NEG, NEG];
+    assert_eq!(tied_pairs(&x, &Grouping::plain(code.clone())), 4.0 / 9.0);
+    // With strata only pairs within a stratum count: 1 of 1 and 1 of 4.
+    let g = Grouping::new(code, vec![0, 1, 1, 0, 1, 1], 2);
+    assert_eq!(tied_pairs(&x, &g), 2.0 / 5.0);
+    assert!(tied_pairs(&[f64::NAN; 6], &g).is_nan());
 }

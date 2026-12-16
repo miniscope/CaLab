@@ -29,12 +29,11 @@ fn a_clean_walk_passes_every_check() {
     assert!(r.events.is_empty());
     assert!(r.flags.iter().all(|&f| f == 0));
     let c = &r.report;
-    assert_eq!(
-        (c.n_lost, c.n_gaps, c.n_jumps, c.n_fast, c.n_dropped),
-        (0, 0, 0, 0, 0)
-    );
-    assert_eq!(c.lost_status, Status::Ok);
-    assert_eq!(c.jump_status, Status::Ok);
+    assert_eq!((c.n_lost, c.n_gaps, c.n_jumps, c.n_dropped), (0, 0, 0, 0));
+    assert_eq!(c.n_steps, 599);
+    assert_eq!(c.lost_verdict, Verdict::Pass);
+    assert_eq!(c.lost_stretch_verdict, Verdict::Pass);
+    assert_eq!(c.jump_verdict, Some(Verdict::Pass));
     assert!((c.fps_hz - FS).abs() < 1e-9);
 }
 
@@ -42,7 +41,7 @@ fn a_clean_walk_passes_every_check() {
 fn planted_problems_are_found_exactly() {
     let (mut t, mut x, mut y) = walk(900);
     // Eight scattered lost samples (bridged), one 4 s dropout, five jumps that
-    // return after two samples, and one 150 cm/s sprint (out and back, one event).
+    // return after two samples, and one 150 cm/s sprint (out and back).
     for i in [20, 70, 130, 200, 260, 330, 400, 460] {
         x[i] = f64::NAN;
         y[i] = f64::NAN;
@@ -69,11 +68,14 @@ fn planted_problems_are_found_exactly() {
     assert_eq!(c.n_lost, 8 + 120);
     assert_eq!((c.n_bridged_runs, c.n_bridged_samples), (8, 8));
     assert_eq!((c.n_gaps, c.n_gap_samples), (1, 120));
-    assert!((c.longest_gap_s - 4.0).abs() < 1e-9);
-    assert_eq!(c.gap_status, Status::Flagged);
+    assert_eq!(c.longest_lost_samples, 120);
+    assert!((c.longest_lost_s - 4.0).abs() < 0.05);
+    assert_eq!(c.lost_stretch_verdict, Verdict::Warn);
+    assert_eq!(c.lost_verdict, Verdict::Fail);
     assert_eq!(c.n_dropped, 1);
-    assert_eq!(c.n_jumps, 5);
-    assert_eq!(c.n_fast, 1);
+    // Each of the 6 jumps has two fast steps, out and back.
+    assert_eq!(c.n_jumps, 12);
+    assert_eq!(c.jump_verdict, Some(Verdict::Fail));
     // The gap's samples carry the gap bit and only it.
     assert!(r.flags[500..620].iter().all(|&f| f == FLAG_GAP));
     assert_eq!(r.flags[20], FLAG_LOST);
@@ -84,9 +86,14 @@ fn planted_problems_are_found_exactly() {
         .iter()
         .filter(|e| e.kind == EventKind::Jump)
         .collect();
-    assert_eq!(jumps.len(), 5);
+    assert_eq!(jumps.len(), 6);
     assert_eq!((jumps[0].first_sample, jumps[0].last_sample), (100, 103));
-    assert!(jumps[0].value > 25.0);
+    assert!(jumps[0].value > 25.0 * FS);
+    assert_eq!(jump_rows(jumps[0]), vec![101, 102]);
+    // The sprint: 150 cm/s out and 150 cm/s back.
+    let sprint = jumps.iter().find(|e| e.first_sample == 799).unwrap();
+    assert_eq!((sprint.last_sample, jump_rows(sprint)), (801, vec![800]));
+    assert!((sprint.value - 150.0).abs() < 5.0);
 }
 
 #[test]
@@ -125,8 +132,8 @@ fn pixels_without_a_scale_leave_speed_checks_unmeasured() {
     x[100] = 400.0;
     let r = run(&t, &x, &y, PositionUnits::Px, None);
     assert!(!r.report.speed_measured);
-    assert_eq!(r.report.jump_status, Status::NotMeasured);
-    assert_eq!(r.report.fast_status, Status::NotMeasured);
+    assert_eq!(r.report.jump_verdict, None);
+    assert_eq!(r.report.fastest_cm_s, None);
     assert_eq!(r.report.n_jumps, 0);
     assert_eq!(r.report.n_bridged_runs, 1);
 }
@@ -164,6 +171,78 @@ fn speed_is_not_judged_across_a_gap_that_stays_missing() {
 }
 
 #[test]
+fn speed_is_not_judged_across_a_lost_sample_that_is_bridged() {
+    let (t, mut x, mut y) = walk(200);
+    x[50] = f64::NAN;
+    y[50] = f64::NAN;
+    for v in x.iter_mut().skip(51) {
+        *v += 15.0;
+    }
+    let r = run(&t, &x, &y, PositionUnits::Cm, None);
+    assert_eq!((r.report.n_bridged_runs, r.report.n_jumps), (1, 0));
+    assert_eq!(r.report.n_steps, 197);
+}
+
+#[test]
+fn steps_at_most_two_samples_apart_are_one_jump() {
+    let jumps = |displaced: std::ops::Range<usize>| {
+        let (t, mut x, y) = walk(300);
+        for v in &mut x[displaced] {
+            *v += 15.0;
+        }
+        let r = run(&t, &x, &y, PositionUnits::Cm, None);
+        let events: Vec<_> = r
+            .events
+            .iter()
+            .filter(|e| e.kind == EventKind::Jump)
+            .map(|e| (e.first_sample, e.last_sample, jump_rows(e)))
+            .collect();
+        (r.report.n_jumps, events)
+    };
+    assert_eq!(jumps(100..101), (2, vec![(99, 101, vec![100])]));
+    assert_eq!(jumps(100..102), (2, vec![(99, 102, vec![100, 101])]));
+    // Out at 100, back at 103: three samples apart, so two jumps.
+    let (n, events) = jumps(100..103);
+    assert_eq!(n, 2);
+    assert_eq!(events.len(), 2);
+    // A move that stays is one step with no samples to replace.
+    assert_eq!(jumps(150..300), (1, vec![(149, 150, vec![])]));
+}
+
+#[test]
+fn jumps_fail_over_their_share_of_steps_and_only_there() {
+    let (t, mut x, y) = walk(2001);
+    x[1000] += 15.0; // 2 of 2000 steps
+    let at = |limit: f64| {
+        let qc = PositionQc {
+            max_jump_fraction: limit,
+            ..PositionQc::default()
+        };
+        let r = position_qc(&t, &x, &y, PositionUnits::Cm, &Preprocess::default(), &qc).unwrap();
+        r.report.jump_verdict
+    };
+    assert_eq!(at(0.0009), Some(Verdict::Fail));
+    assert_eq!(at(0.001), Some(Verdict::Pass));
+}
+
+#[test]
+fn the_longest_lost_stretch_is_its_samples_times_the_mean_interval() {
+    let lost_run = |k: usize| {
+        let (t, mut x, mut y) = walk(300);
+        for i in 100..100 + k {
+            x[i] = f64::NAN;
+            y[i] = f64::NAN;
+        }
+        run(&t, &x, &y, PositionUnits::Cm, None).report
+    };
+    let short = lost_run(25);
+    assert_eq!(short.lost_stretch_verdict, Verdict::Pass);
+    assert!((short.longest_lost_s - 25.0 / FS).abs() < 1e-9);
+    let long = lost_run(36);
+    assert_eq!(long.lost_stretch_verdict, Verdict::Warn);
+}
+
+#[test]
 fn too_much_lost_flags_tracking() {
     let (t, mut x, mut y) = walk(100);
     for i in (0..100).step_by(10) {
@@ -183,7 +262,7 @@ fn too_much_lost_flags_tracking() {
         &lenient,
     )
     .unwrap();
-    assert_eq!(r.report.lost_status, Status::Ok);
+    assert_eq!(r.report.lost_verdict, Verdict::Pass);
     let strict = PositionQc {
         max_lost_fraction: 0.05,
         ..PositionQc::default()
@@ -197,7 +276,7 @@ fn too_much_lost_flags_tracking() {
         &strict,
     )
     .unwrap();
-    assert_eq!(r.report.lost_status, Status::Flagged);
+    assert_eq!(r.report.lost_verdict, Verdict::Fail);
 }
 
 #[test]
@@ -209,7 +288,7 @@ fn bad_input_is_an_error_not_a_panic() {
     assert!(position_qc(&[0.0], &[1.0], &[1.0], u, &pre, &qc).is_err());
     assert!(position_qc(&[1.0, 0.5], &[1.0, 2.0], &[1.0, 2.0], u, &pre, &qc).is_err());
     let bad = PositionQc {
-        jump_speed_cm_s: 10.0,
+        max_speed_cm_s: 0.0,
         ..PositionQc::default()
     };
     assert!(position_qc(&[0.0, 1.0], &[1.0, 2.0], &[1.0, 2.0], u, &pre, &bad).is_err());

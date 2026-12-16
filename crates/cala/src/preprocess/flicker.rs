@@ -80,6 +80,7 @@
 use super::fov::FovMask;
 use super::stats::{quantile_in_place, MAD_GAUSSIAN};
 use super::{Dims, PreprocessError};
+use crate::pmath::Pm;
 
 /// Trimmed least-squares rounds after the median / MAD start.
 pub const FIT_ITERATIONS: usize = 3;
@@ -252,7 +253,7 @@ fn fov_runs(mask: &[u8]) -> Vec<(usize, usize)> {
 fn truncation_correction(c: f32) -> f32 {
     let c = f64::from(c);
     // Φ(c) − Φ(−c) via erf, φ(c) the density.
-    let phi = (-0.5 * c * c).exp() / (2.0 * std::f64::consts::PI).sqrt();
+    let phi = (-0.5 * c * c).pexp() / (2.0 * std::f64::consts::PI).sqrt();
     let mass = erf(c / std::f64::consts::SQRT_2);
     let ratio = 1.0 - 2.0 * c * phi / mass;
     if ratio > 1e-6 {
@@ -271,7 +272,7 @@ fn erf(x: f64) -> f64 {
         * (0.254_829_592
             + t * (-0.284_496_736
                 + t * (1.421_413_741 + t * (-1.453_152_027 + t * 1.061_405_429))));
-    s * (1.0 - p * (-x * x).exp())
+    s * (1.0 - p * (-x * x).pexp())
 }
 
 impl FlickerCorrector {
@@ -506,8 +507,8 @@ mod tests {
             for x in 0..W {
                 let dx = x as f32 - W as f32 / 2.0;
                 let dy = y as f32 - H as f32 / 2.0;
-                let vig = 120.0 * (-(dx * dx + dy * dy) / 900.0).exp() + 20.0;
-                let tex = 6.0 * ((x as f32 * 0.7).sin() * (y as f32 * 0.5).cos());
+                let vig = 120.0 * (-(dx * dx + dy * dy) / 900.0).pexp() + 20.0;
+                let tex = 6.0 * ((x as f32 * 0.7).psin() * (y as f32 * 0.5).pcos());
                 // Deterministic pseudo-noise, ±1.5.
                 let h = (x * 7919 + y * 104_729 + t * 1_299_709) % 1000;
                 let noise = (h as f32 / 1000.0 - 0.5) * 3.0;
@@ -534,8 +535,8 @@ mod tests {
     fn flicker_series(t: usize) -> (f32, f32) {
         let tf = t as f32;
         (
-            3.0 * (0.9 * tf).sin() + 1.5 * (2.3 * tf).cos(),
-            0.03 * (1.3 * tf).sin() + 0.015 * (0.4 * tf + 1.0).cos(),
+            3.0 * (0.9 * tf).psin() + 1.5 * (2.3 * tf).pcos(),
+            0.03 * (1.3 * tf).psin() + 0.015 * (0.4 * tf + 1.0).pcos(),
         )
     }
 
