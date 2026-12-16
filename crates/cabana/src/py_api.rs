@@ -269,6 +269,7 @@ impl PreprocessedBehavior {
 /// and masks. `units` is `"px"` or `"cm"`; `params_json` is a (partial)
 /// `preprocess` params block. A lost sample is `NaN` in `x` or `y`.
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 #[pyo3(name = "preprocess_behavior", signature = (neural_t, camera_t, x, y, units, params_json, frames=None))]
 fn preprocess_behavior_py(
     py: Python<'_>,
