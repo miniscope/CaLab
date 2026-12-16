@@ -1,11 +1,15 @@
 //! The behavior checks against CaBaNA: every in-scope case and example session
-//! of `tests/fixtures/qc_behavior.json` (CaBaNA's GUI outputs) must give the same
+//! of `tests/fixtures/qc_behavior/` (CaBaNA's GUI outputs) must give the same
 //! verdicts, counts and flags here. The WASM half is `tests/wasm-qc-behavior.mjs`;
 //! the Python half is `python/tests/test_cabana_qc.py`.
 //!
 //! Left out because they test CaBaNA's file parsing, not a check: the frame-label
 //! cases `duplicateFrames` and `notBinary`, and the marker cases `badRows` and
 //! `noTimeColumn`.
+
+mod common {
+    pub mod fixture_tree;
+}
 
 use calab_cabana::qc::behavior::{
     annotation_qc, drop_short_bouts, merge_bouts, pair_check, AnnotationLimits, Epoch, EpochFlag,
@@ -17,12 +21,7 @@ use calab_cabana::qc::Verdict;
 use serde_json::Value;
 
 fn fixture() -> Value {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/qc_behavior.json"
-    );
-    serde_json::from_str(&std::fs::read_to_string(path).expect("the fixture is checked in"))
-        .expect("the fixture is JSON")
+    common::fixture_tree::fixture("qc_behavior")
 }
 
 fn verdict(v: Verdict) -> &'static str {
