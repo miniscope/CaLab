@@ -170,11 +170,57 @@ export interface PethEventCount {
   enoughEvents: boolean;
 }
 
+/** Dropped frames and jitter of one clock's frame times (`timingReport`). */
+export interface TimingReport {
+  n_frames: number;
+  fs_median_hz: number;
+  fs_mean_hz: number;
+  n_dropped: number;
+  dropped_fraction: number;
+  gap_start_s: number[];
+  gap_frames: number[];
+  jitter_s: number;
+  jitter_limit_s: number;
+  verdict: QcVerdict;
+}
+
+/** How much of the neural recording the camera covers (`cameraCoverage`), on the neural clock. */
+export interface CameraCoverage {
+  neural_start_s: number;
+  neural_stop_s: number;
+  camera_start_s: number;
+  camera_stop_s: number;
+  n_outside: number;
+  outside_fraction: number;
+  verdict: QcVerdict;
+}
+
+/** Both recordings' progress (%) on one time axis (`clockProgress`); null where a clock has no frame. */
+export interface ClockProgress {
+  t: number[];
+  a_pct: (number | null)[];
+  b_pct: (number | null)[];
+}
+
+/** The timing checks of a session; an entry is null when its input is missing, or holds the error. */
+export interface TimingChecks {
+  neural: TimingReport | { error: string };
+  camera: TimingReport | { error: string } | null;
+  coverage: CameraCoverage | { error: string } | null;
+  progress: ClockProgress | null;
+}
+
 /** The calls the worker answers. `params` is a (partial) params object as JSON text. */
 export type CabanaRequest =
   | { type: 'preprocess'; neuralT: Float64Array; series: PositionSeries; params: string }
   | { type: 'qc'; series: PositionSeries; params: string }
   | { type: 'toNeural'; cameraT: Float64Array; params: string }
+  | {
+      type: 'timing';
+      neuralT: Float64Array;
+      cameraT: Float64Array | null;
+      cameraOnNeural: Float64Array | null;
+    }
   | ({ type: 'place' } & PlaceRequest)
   | ({ type: 'auroc' } & AurocRequest)
   | ({ type: 'peth' } & PethRequest)
@@ -189,6 +235,7 @@ export interface CabanaReplies {
   preprocess: PreprocessedArrays;
   qc: PositionQcResult;
   toNeural: Float64Array;
+  timing: TimingChecks;
   place: PlaceResults;
   auroc: AurocResults;
   peth: PethResults;
