@@ -84,8 +84,15 @@ def load_minian(
         If zarr is not installed.
     FileNotFoundError
         If the Zarr directory does not exist.
+    NotADirectoryError
+        If ``path`` is not a directory.
     KeyError
         If ``trace_key`` is not found in the store.
+    ValueError
+        If the traces array is not numeric or boolean, or names a filter or
+        compressor other than standard lossless compression (blosc, zstd, zlib,
+        gzip, lz4, bz2, lzma, delta, shuffle). Raised before any data is decoded:
+        a Zarr folder chooses its own decoders, and some run code from the data.
     """
     from ._minian import load_minian as _load
 

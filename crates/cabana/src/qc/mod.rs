@@ -8,7 +8,7 @@
 //!
 //! Ported from CaBaNA's GUI (`lib/qc.ts` `positionQc`, `lib/qc-segments.ts`
 //! `positionSegments`, `lib/position-corrections.ts` `jumpRows`).
-//! `tests/fixtures/qc_position.json` holds CaBaNA's outputs;
+//! `tests/fixtures/qc_position/` holds CaBaNA's outputs;
 //! `tests/qc_position.rs` checks this module against them.
 //!
 //! The checks read the raw samples on the behaviour camera's own clock, before

@@ -34,6 +34,7 @@ All tables share a common set of base columns defined in `000_base_template.sql`
 | `025_shares_revoke_anon.sql`               | **Donation project only.** `anon` holds no privilege on `shares`: a read with the public anon key is refused outright, whatever the policies.                                                                                                        |
 | `026_share_new_account_tier.sql`           | **Donation project only.** `share_create` takes new-account limits: an account without an approved share gets a small storage, one open share, and a pool shared by all such accounts. Apply before deploying the `share` function that passes them. |
 | `027_share_transfer.sql`                   | **Donation project only.** R2 only holds a share until the lab server has it: `share_usage_total()` (the bucket cap) counts the shares not pulled yet. Apply before deploying the `share` function that pulls uploaded shares.                       |
+| `028_insert_limits.sql`                    | **Community project.** Insert limits (see below): `analytics_sessions` shape CHECKs (`NOT VALID`), sessions per user per day, submissions per user, server-set `created_at` / `id`, exact event cap. Run `019` again afterwards.                     |
 
 ## Applying migrations
 
@@ -54,8 +55,9 @@ Production migrations are applied **by hand** in the SQL editor and there is no
 (008 and 015 were once skipped, which broke Admin and rejected `cala` sessions).
 
 The Admin app's Overview tab has a read-only **Schema status** panel. It calls
-`public.schema_fingerprint()` (migration `019`, **the project owner must apply it by hand**, once;
-until then the panel shows "unknown" and the rest of the dashboard is unaffected). The function is
+`public.schema_fingerprint()` (migration `019`, **the project owner must apply it by hand**, and
+again after a migration that adds a key to it, such as `028`; until then the panel shows "unknown"
+for what it does not report and the rest of the dashboard is unaffected). The function is
 admin-only (`app_metadata.role = 'admin'`), `SECURITY DEFINER`, modifies nothing and returns only
 booleans. Expected result on a fully migrated database: **every key below is `true`**. The same
 keys are listed in `apps/admin/src/lib/fingerprint.ts`; keep the migration, that file and this
@@ -83,6 +85,7 @@ table in sync when a migration adds objects.
 | 016       | `016_cadecon_max_firing_rate`       | `max_firing_rate` present, `upsample_factor` gone                   |
 | 017       | `017_event_name_shape_check`        | constraint `analytics_events_event_name_shape_check`                |
 | 018       | `018_admin_read_indexes`            | `idx_sessions_created_at_id`, `idx_events_created_at_id` (optional) |
+| 028       | `028_insert_limits`                 | the session shape CHECKs and the cap and `created_at` triggers      |
 
 Without 019, run the same checks by hand in the SQL editor (read-only), for example for the
 two that were skipped:
@@ -98,12 +101,35 @@ select
 The Admin app itself reads analytics tables with `select('*')` and never names a column an older
 schema may lack, so a missing column degrades a metric to "n/a" instead of failing the page.
 
+## Insert limits
+
+Anyone can get an anonymous-auth token with the public anon key, and anyone with an email address
+can sign in, so the database bounds what one identity can add (migrations `008`, `013`, `014`,
+`028`). The caps are constants in the trigger functions of `028`; to change one, edit it and run
+that function's `CREATE OR REPLACE` again.
+
+| Table                                       | Limit                                                                                                                               |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `analytics_sessions`                        | 200 sessions per `user_id` in 24 hours (a browser profile or an account; one page load is one session); every role is bound.        |
+| `analytics_sessions`                        | Text columns by shape, at most 64 characters (`referrer_domain` 253, `user_agent_family` 32); screen size 0 to 65535.               |
+| `analytics_events`                          | 500 events per session, exact under parallel and multi-row inserts; `event_data` at most 4096 characters.                           |
+| `catune_submissions`, `cadecon_submissions` | 500 rows per `user_id` per table, 50 of them created in the last 24 hours; every role is bound, admins too; a delete frees a place. |
+| submissions, `analytics_events`             | `created_at` (and the submission `id`) set by the server for `anon` / `authenticated`; roles that bypass RLS keep what they give.   |
+
+A refused submission reaches the user as "Submit failed: Daily submission limit reached: ..." or
+"Submit failed: Submission limit reached: ...". A session over its cap is not recorded (the
+`geo-session` function answers 429 and the app carries on without analytics).
+
+The caps are per identity. Anonymous identities are free to make (Supabase Auth rate-limits
+anonymous sign-ins per IP address), so the caps slow a flood down and bound a single account;
+they are not a size limit on the tables.
+
 ## Edge Functions
 
 CaLab uses three Edge Functions:
 
 - `geo-session`: server-side GeoIP resolution during analytics session creation.
-- `donation`: the backend for raw data donations from cala (see below).
+- `donation`: review and lab ingest of the recordings donated from cala; takes no uploads (see below).
 - `share`: the backend for CaLab shares (Storage page, cala Share data; see below).
 
 ### Deploying the Edge Function
@@ -134,14 +160,23 @@ Your project ref is the subdomain in your Supabase URL (e.g., `abcdefghijk` from
 
 The Edge Function uses `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` which Supabase auto-injects — no extra configuration needed.
 
+`geo-session` reads at most 4 KiB of request body (413 beyond), refuses a field of the wrong
+type, length or shape with 400 (the shapes of the `analytics_sessions` CHECKs of migration `028`;
+nothing is truncated), verifies the caller with Supabase Auth before it looks up the IP's
+country, and stores a `cf-ipcountry` / `cf-region` header only when well formed. A database error
+is written to the function log; the caller gets a fixed message (429 for the sessions-per-day
+cap, otherwise 500). Tests:
+`cd supabase/functions/geo-session && deno test --allow-env --allow-net index.test.ts`.
+
 ### `donation` Edge Function
 
-Backend for raw data donations (`apps/cala/docs/data-donation.md`). It is the
-only writer of `cala_donations` (migrations `020` and `021` must be applied first; the function writes `sharing = 'lab'` on every row) and the
-only holder of the R2 keys: browsers and the lab server get presigned URLs.
-Donor and admin actions verify the caller's Supabase session themselves; lab
-ingest uses the `x-ingest-token` header instead of a JWT, so deploy without
-gateway JWT verification:
+Review, withdrawal and lab ingest of the recordings in `cala_donations`
+(migrations `020` and `021`). It takes no uploads: `create`, `upload_url` and
+`finish` answer `410 Gone`, and it can only read, copy and delete objects in
+the bucket. Data is shared through the `share` function below. Admin actions
+verify the caller's Supabase session themselves; lab ingest uses the
+`x-ingest-token` header instead of a JWT, so deploy without gateway JWT
+verification:
 
 ```bash
 supabase functions deploy donation --no-verify-jwt --project-ref <your-project-ref>
@@ -150,21 +185,16 @@ supabase secrets set --project-ref <your-project-ref> \
   INGEST_TOKEN="$(openssl rand -hex 32)"
 ```
 
-| Secret                                                                   | Purpose                                                                                                                                            |
-| ------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Cloudflare R2 bucket via the S3 API (key needs object read/write on that bucket).                                                                  |
-| `INGEST_TOKEN`                                                           | Shared secret of the lab-server ingest job (at least 32 characters; ingest is disabled without it).                                                |
-| `DONATION_MAX_BYTES`                                                     | Optional. Per-donation cap in bytes (default 10 GiB).                                                                                              |
-| `DONATION_GLOBAL_CAP_BYTES`                                              | Optional. Cap on bytes declared by donations still in the bucket (default 200 GiB).                                                                |
-| `DONATION_MAX_OPEN_PER_USER`                                             | Optional. Donations per user not yet ingested/rejected/withdrawn (default 2).                                                                      |
-| `DONATION_STALE_HOURS`                                                   | Optional. An upload unfinished after this many hours is withdrawn and its files deleted (default 48).                                              |
-| `RESEND_API_KEY`, `DONATION_NOTIFY_EMAILS`                               | Optional. Email (via Resend) to these comma-separated addresses when a donation finishes uploading. Both needed; failures never fail the donation. |
-| `DONATION_NOTIFY_FROM`, `DONATION_ADMIN_URL`                             | Optional. Sender (default `onboarding@resend.dev`, which only delivers to the Resend account's own address) and a review link in the email.        |
-| `DONATION_EXTRA_ORIGINS`                                                 | Optional. Comma-separated extra CORS origins (e.g. preview deploys). localhost is not allowed by default.                                          |
+| Secret                                                                   | Purpose                                                                                                   |
+| ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET` | Cloudflare R2 bucket via the S3 API.                                                                      |
+| `INGEST_TOKEN`                                                           | Shared secret of the lab-server ingest job (at least 32 characters; ingest is disabled without it).       |
+| `DONATION_STALE_HOURS`                                                   | Optional. An upload unfinished after this many hours is withdrawn and its files deleted (default 48).     |
+| `DONATION_EXTRA_ORIGINS`                                                 | Optional. Comma-separated extra CORS origins (e.g. preview deploys). localhost is not allowed by default. |
 
-Bucket setup: a CORS rule allowing `PUT` and `GET` from the app origins (the
-browser uploads straight to R2), and a lifecycle rule that expires objects
-under `pending/` after a few weeks (abandoned uploads). Tests:
+Bucket setup: a lifecycle rule that expires objects under `pending/` after a
+few weeks removes whatever an upload URL signed before this function stopped
+taking uploads may still have written. Tests:
 `cd supabase/functions/donation && deno test --allow-env --allow-net index.test.ts`.
 
 ### `share` Edge Function

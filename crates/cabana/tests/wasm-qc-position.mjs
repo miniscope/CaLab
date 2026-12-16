@@ -1,5 +1,5 @@
 /**
- * WASM half of the position checks: every case of `tests/fixtures/qc_position.json`
+ * WASM half of the position checks: every case of `tests/fixtures/qc_position/`
  * (CaBaNA's GUI outputs, checked natively by `tests/qc_position.rs`) must give the
  * same verdicts, counts, jumps and review segments from the wasm32 build in `pkg/`.
  * Run through `npm run test:wasm-parity` after `npm run build:wasm`.
@@ -8,13 +8,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { loadTree } from './fixture-tree.mjs';
 
 import { initSync } from '../pkg/calab_cabana.js';
 import * as cabana from '../pkg/calab_cabana.js';
 
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 initSync({ module: readFileSync(here('../pkg/calab_cabana_bg.wasm')) });
-const { cases } = JSON.parse(readFileSync(here('./fixtures/qc_position.json'), 'utf8'));
+const { cases } = loadTree(here('./fixtures/qc_position'));
 
 const close = (got, want, label) =>
   assert.ok(

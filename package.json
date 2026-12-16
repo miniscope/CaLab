@@ -26,6 +26,7 @@
     "pretest": "npm run ensure-wasm",
     "test": "npm run test --workspaces --if-present",
     "test:watch": "npm run test:watch -w apps/catune",
+    "test:hosting": "node --test scripts/hosting/__tests__/calab-dev-cleanup.test.mjs",
     "pretest:coverage": "npm run ensure-wasm",
     "test:coverage": "vitest run --coverage",
     "prebuild:e2e": "npm run ensure-wasm",

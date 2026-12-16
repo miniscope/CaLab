@@ -1,0 +1,41 @@
+{
+  "inside": {
+    "input": {"text": "label,time_s\ntone,1\ntone,5\nshock,9", "span": [0, 10]},
+    "count": 3,
+    "problems": [],
+    "rejected": 0,
+    "outside": [],
+    "derived": {
+      "markers": [["tone", 1.0], ["tone", 5.0], ["shock", 9.0]],
+      "span": [0, 10]
+    }
+  },
+  "outside": {
+    "input": {"text": "label,time_s\ntone,-0.5\ntone,5\ntone,10.2\nshock,10", "span": [0, 10]},
+    "count": 4,
+    "problems": [],
+    "rejected": 0,
+    "outside": [
+      {"label": "tone", "timeS": -0.5},
+      {"label": "tone", "timeS": 10.2}
+    ],
+    "derived": {
+      "markers": [["tone", -0.5], ["tone", 5.0], ["tone", 10.2], ["shock", 10.0]],
+      "span": [0, 10]
+    }
+  },
+  "badRows": {
+    "input": {"text": "label,time_s,note\ntone,1,a\n,2,b\ntone,x,c\nshock,3,d", "span": [0, 10]},
+    "count": 2,
+    "problems": ["2 row(s) rejected: missing label or time is not a number.", "Ignored columns: note."],
+    "rejected": 2,
+    "outside": []
+  },
+  "noTimeColumn": {
+    "input": {"text": "label,time\ntone,1", "span": [0, 10]},
+    "count": 0,
+    "problems": ["No \"time_s\" column (time in seconds).", "Found: label, time."],
+    "rejected": 0,
+    "outside": []
+  }
+}
