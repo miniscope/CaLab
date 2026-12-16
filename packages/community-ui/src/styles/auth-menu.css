@@ -170,6 +170,21 @@
   margin: 0;
 }
 
+.auth-callback__text + .auth-callback__text {
+  margin-top: var(--space-sm);
+}
+
+.auth-callback__text--warning {
+  color: var(--warning);
+}
+
+.auth-callback__actions {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-md);
+}
+
 .auth-callback__status {
   color: var(--text-secondary);
   font-size: 0.9rem;

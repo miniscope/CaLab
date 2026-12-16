@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fakeAuth, linkFragment, tokensOf } from './fake-auth.ts';
 
 const auth = {
   signInWithOtp: vi.fn(async (): Promise<{ error: { message: string } | null }> => ({
@@ -7,7 +8,7 @@ const auth = {
   })),
   signOut: vi.fn(async () => ({ error: null })),
 };
-const createClient = vi.fn((..._args: unknown[]) => ({ auth }));
+const createClient = vi.fn((..._args: unknown[]): unknown => ({ auth }));
 
 vi.mock('@supabase/supabase-js', () => ({
   createClient: (...args: unknown[]) => createClient(...args),
@@ -17,6 +18,11 @@ import { mountLandingAuth } from '../landing-auth.ts';
 
 const CONFIG = { supabaseUrl: 'https://abcdefgh.supabase.co', supabaseAnonKey: 'anon-key' };
 const STORAGE_KEY = 'sb-abcdefgh-auth-token';
+const NONCE_KEY = 'calab-signin-nonce';
+const CLIENT_OPTIONS = { auth: { detectSessionInUrl: false } };
+const ALICE = { id: 'u-alice', email: 'alice@lab.edu' };
+const MALLORY = { id: 'u-mallory', email: 'mallory@evil.example' };
+const ACCOUNTS = { alice: ALICE, mallory: MALLORY };
 
 let menu: HTMLElement;
 
@@ -44,14 +50,41 @@ async function nextFrame(): Promise<void> {
   await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
 }
 
+/** The element of the sign-in link's card with exactly this text, once it is shown. */
+async function inCard(text: string): Promise<HTMLElement> {
+  return vi.waitFor(() => {
+    const el = [...document.querySelectorAll<HTMLElement>('main .auth-cb__card *')].find(
+      (node) => node.textContent === text,
+    );
+    if (!el) throw new Error(`"${text}" is not in the card`);
+    return el;
+  });
+}
+
+/**
+ * Mount the menu as a page opened at `url` would, with `auth` as the project.
+ * The module is loaded anew, because it reads the page's address as it loads.
+ */
+async function openLanding(url: string, auth: ReturnType<typeof fakeAuth>): Promise<void> {
+  window.history.replaceState(null, '', url);
+  vi.resetModules();
+  createClient.mockReturnValueOnce(auth.client);
+  vi.stubGlobal('fetch', auth.fetchUser);
+  const landing = await import('../landing-auth.ts');
+  landing.mountLandingAuth(menu, CONFIG);
+}
+
 beforeEach(() => {
   document.body.innerHTML = '<div id="auth-menu"></div><main><p>apps</p></main>';
   menu = document.getElementById('auth-menu')!;
-  window.location.hash = '';
+  window.history.replaceState(null, '', '/');
+  vi.spyOn(console, 'error').mockImplementation(() => {});
 });
 
 afterEach(() => {
   localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   vi.clearAllMocks();
 });
 
@@ -86,10 +119,13 @@ describe('mountLandingAuth', () => {
     expect(createClient).toHaveBeenCalledExactlyOnceWith(
       CONFIG.supabaseUrl,
       CONFIG.supabaseAnonKey,
+      CLIENT_OPTIONS,
     );
+    const nonce = localStorage.getItem(NONCE_KEY);
+    expect(nonce).toMatch(/^[0-9a-f]{32}$/);
     expect(auth.signInWithOtp).toHaveBeenCalledExactlyOnceWith({
       email: 'a@lab.edu',
-      options: { emailRedirectTo: window.location.origin + window.location.pathname },
+      options: { emailRedirectTo: `http://localhost:3000/?signin=${nonce}` },
     });
     expect(menu.querySelector('input')).toBeNull();
   });
@@ -150,23 +186,98 @@ describe('mountLandingAuth', () => {
     mountLandingAuth(menu, CONFIG);
     expect(byText('Sign In')).toBeDefined();
   });
+});
 
-  it.each(['#access_token=a.b.c&refresh_token=r&type=magiclink', '#token_hash=abc&type=email'])(
-    'on the return of a sign-in link (%s) confirms and creates the client',
-    async (hash) => {
-      window.location.hash = hash;
-      mountLandingAuth(menu, CONFIG);
-      expect(document.querySelector('main .auth-cb__heading')?.textContent).toBe(
-        "You're signed in",
-      );
-      expect(document.querySelector('main')?.textContent).not.toContain('apps');
-      expect(menu.childElementCount).toBe(0);
-      await vi.waitFor(() =>
-        expect(createClient).toHaveBeenCalledExactlyOnceWith(
-          CONFIG.supabaseUrl,
-          CONFIG.supabaseAnonKey,
-        ),
-      );
-    },
-  );
+describe('mountLandingAuth on the return of a sign-in link', () => {
+  it('signs in at once with the nonce this browser stored, which is then spent', async () => {
+    localStorage.setItem(NONCE_KEY, 'n-mine');
+    const server = fakeAuth(ACCOUNTS);
+    await openLanding(`/?signin=n-mine${linkFragment('alice')}`, server);
+
+    await inCard("You're signed in");
+    expect(server.setSession).toHaveBeenCalledExactlyOnceWith(tokensOf('alice'));
+    expect(server.signedInAs()).toEqual(ALICE);
+    expect(localStorage.getItem(NONCE_KEY)).toBeNull();
+    expect(createClient).toHaveBeenCalledExactlyOnceWith(
+      CONFIG.supabaseUrl,
+      CONFIG.supabaseAnonKey,
+      CLIENT_OPTIONS,
+    );
+    expect(window.location.href).toBe('http://localhost:3000/');
+    expect(document.querySelector('main')?.textContent).not.toContain('apps');
+    expect(document.querySelector('main button')).toBeNull();
+    expect(menu.childElementCount).toBe(0);
+  });
+
+  it.each([
+    ['without a nonce', ''],
+    ['with a nonce this browser did not store', '?signin=n-other'],
+  ])('asks before a link %s signs in, and signs in on Continue', async (_name, query) => {
+    localStorage.setItem(NONCE_KEY, 'n-mine');
+    const server = fakeAuth(ACCOUNTS);
+    await openLanding(`/${query}${linkFragment('mallory')}`, server);
+
+    await inCard('Sign in with this link?');
+    expect(document.querySelector('[data-testid="signin-link-email"]')?.textContent).toBe(
+      MALLORY.email,
+    );
+    expect(document.querySelector('.auth-cb__text--warning')).toBeNull();
+    expect(server.setSession).not.toHaveBeenCalled();
+    expect(server.signedInAs()).toBeNull();
+    expect(window.location.href).toBe('http://localhost:3000/');
+
+    const proceed = (await inCard('Continue')) as HTMLButtonElement;
+    const cancel = (await inCard('Cancel')) as HTMLButtonElement;
+    proceed.click();
+    expect(proceed.disabled).toBe(true);
+    expect(cancel.disabled).toBe(true);
+    await inCard('This browser is signed in.');
+    expect(server.setSession).toHaveBeenCalledExactlyOnceWith(tokensOf('mallory'));
+    expect(server.signedInAs()).toEqual(MALLORY);
+    await inCard('Open CaLab');
+  });
+
+  it('names the sign-in a link replaces, and keeps it on Cancel', async () => {
+    const server = fakeAuth(ACCOUNTS, ALICE);
+    await openLanding(`/${linkFragment('mallory')}`, server);
+
+    await inCard(`You are signed in here as ${ALICE.email}. Continuing replaces that sign-in.`);
+    (await inCard('Cancel')).click();
+    await inCard('Sign-in cancelled');
+    expect(server.setSession).not.toHaveBeenCalled();
+    expect(server.signedInAs()).toEqual(ALICE);
+  });
+
+  it('does not ask for a link of the account already signed in', async () => {
+    const server = fakeAuth(ACCOUNTS, ALICE);
+    await openLanding(`/${linkFragment('alice')}`, server);
+
+    await inCard("You're signed in");
+    expect(server.setSession).not.toHaveBeenCalled();
+  });
+
+  it("shows the account's email as text", async () => {
+    const markup = '<img src=x onerror=alert(1)>@lab.edu';
+    const server = fakeAuth({ eve: { id: 'u-eve', email: markup } });
+    await openLanding(`/${linkFragment('eve')}`, server);
+
+    await inCard(markup);
+    expect(document.querySelector('main img')).toBeNull();
+  });
+
+  it.each([
+    ['#token_hash=abc&type=email', 'Reason: the link carried no sign-in tokens'],
+    [
+      '#access_token=at-nobody&refresh_token=rt-nobody',
+      'Reason: the link is invalid or has expired',
+    ],
+  ])('reports a link that cannot sign in (%s)', async (fragment, reason) => {
+    const server = fakeAuth(ACCOUNTS);
+    await openLanding(`/${fragment}`, server);
+
+    await inCard('Sign-in failed');
+    await inCard(reason);
+    expect(server.setSession).not.toHaveBeenCalled();
+    expect(menu.childElementCount).toBe(0);
+  });
 });

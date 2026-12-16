@@ -6,8 +6,13 @@ type AuthCallback = (event: string, session: { user: User } | null) => void;
 const handlers: AuthCallback[] = [];
 let initialSession: { user: User } | null = null;
 
+const signInWithOtp = vi.fn(
+  async (_request: { email: string; options: { emailRedirectTo: string } }) => ({ error: null }),
+);
+
 vi.mock('../supabase.ts', () => ({
   supabaseEnabled: true,
+  communitySignInLink: { issueNonce: () => 'n-issued' },
   getSupabase: vi.fn(async () => ({
     auth: {
       onAuthStateChange: (cb: AuthCallback) => {
@@ -15,11 +20,12 @@ vi.mock('../supabase.ts', () => ({
         return { data: { subscription: { unsubscribe: () => {} } } };
       },
       getSession: async () => ({ data: { session: initialSession } }),
+      signInWithOtp,
     },
   })),
 }));
 
-import { appRootUrl, isAuthReturnFragment, realUser, subscribeAuth } from '../auth.ts';
+import { appRootUrl, realUser, signInWithEmail, subscribeAuth } from '../auth.ts';
 import type { AuthState } from '../auth.ts';
 
 const anonymous = { id: 'anon', is_anonymous: true } as User;
@@ -80,15 +86,14 @@ describe('appRootUrl', () => {
   });
 });
 
-describe('isAuthReturnFragment', () => {
-  it('spots a sign-in link result in the fragment', () => {
-    expect(isAuthReturnFragment('#access_token=a&refresh_token=b&type=magiclink')).toBe(true);
-    expect(isAuthReturnFragment('#error=access_denied&error_description=expired')).toBe(true);
-  });
-
-  it('leaves app routes alone', () => {
-    expect(isAuthReturnFragment('')).toBe(false);
-    expect(isAuthReturnFragment('#/overview')).toBe(false);
-    expect(isAuthReturnFragment('#/cala?app=cala&range=30d')).toBe(false);
+describe('signInWithEmail', () => {
+  it("asks for a link that returns with this browser's nonce", async () => {
+    expect(await signInWithEmail('a@lab.edu', 'https://calab.miniscope.org/CaTune/')).toEqual({
+      error: null,
+    });
+    expect(signInWithOtp).toHaveBeenCalledExactlyOnceWith({
+      email: 'a@lab.edu',
+      options: { emailRedirectTo: 'https://calab.miniscope.org/CaTune/?signin=n-issued' },
+    });
   });
 });

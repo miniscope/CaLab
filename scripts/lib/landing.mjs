@@ -547,6 +547,23 @@ ${designTokens()}
     .auth-cb__icon { font-size: 2.5rem; color: var(--success); line-height: 1; margin-bottom: 8px; }
     .auth-cb__heading { font-size: 1.25rem; color: var(--text-primary); margin: 0 0 8px; font-weight: 600; }
     .auth-cb__text { color: var(--text-secondary); font-size: 0.9rem; line-height: 1.5; margin: 0; }
+    .auth-cb__text + .auth-cb__text { margin-top: 8px; }
+    /* --warning itself is too light for text on white; darken it for contrast */
+    .auth-cb__text--warning { color: color-mix(in srgb, var(--warning) 62%, #000); }
+    .auth-cb__heading--error { color: var(--error); }
+    .auth-cb__email {
+      color: var(--accent); font-family: var(--font-mono); font-size: 0.9rem;
+      margin: 0 0 16px; word-break: break-all;
+    }
+    .auth-cb__actions { display: flex; justify-content: center; gap: 8px; margin-top: 16px; }
+    .auth-cb__button {
+      padding: 6px 16px; border: 1px solid var(--border-default); border-radius: var(--radius-md);
+      background: var(--bg-primary); font: inherit; font-size: 0.85rem; cursor: pointer; color: var(--text-primary);
+    }
+    .auth-cb__button:hover { border-color: var(--accent); }
+    .auth-cb__button--primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    .auth-cb__button--primary:hover { background: var(--accent-hover); }
+    .auth-cb__button:disabled { opacity: 0.6; cursor: default; }
   </style>
 </head>
 <body>
@@ -660,7 +677,7 @@ function inlineJson(value) {
 
 /**
  * Starts the sign-in menu (packages/community/src/landing-auth.ts): the
- * magic-link menu in #auth-menu, and the confirmation a sign-in link lands on.
+ * magic-link menu in #auth-menu, and the card a sign-in link lands on.
  * `authScript` is imported relative to the page, so it loads under any path
  * the site is served at.
  */
