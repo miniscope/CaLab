@@ -1,0 +1,158 @@
+{
+  "duplicateAcrossFiles": {
+    "input": {
+      "inputs": [
+        {
+          "source": "epochs",
+          "file": "zones.csv",
+          "slot": "zone_annotations",
+          "labels": [
+            {"name": "center", "count": 8}
+          ]
+        },
+        {
+          "source": "epochs",
+          "file": "behavior.csv",
+          "slot": "behavior_annotations",
+          "labels": [
+            {"name": "center ", "count": 3},
+            {"name": "rear", "count": 6}
+          ]
+        },
+        {
+          "source": "markers",
+          "file": "markers.csv",
+          "slot": "time_markers",
+          "labels": [
+            {"name": "rear", "count": 2},
+            {"name": "tone", "count": 6}
+          ]
+        }
+      ],
+      "agreements": []
+    },
+    "entries": [
+      {
+        "name": "center",
+        "source": "epochs",
+        "file": "zones.csv",
+        "slot": "zone_annotations",
+        "count": 8,
+        "problems": ["Duplicate label: also in behavior.csv (epochs). Rename one or unload a file."],
+        "blocked": true
+      },
+      {
+        "name": "center",
+        "source": "epochs",
+        "file": "behavior.csv",
+        "slot": "behavior_annotations",
+        "count": 3,
+        "problems": ["Duplicate label: also in zones.csv (epochs). Rename one or unload a file."],
+        "blocked": true
+      },
+      {
+        "name": "rear",
+        "source": "epochs",
+        "file": "behavior.csv",
+        "slot": "behavior_annotations",
+        "count": 6,
+        "problems": ["Duplicate label: also in markers.csv (markers). Rename one or unload a file."],
+        "blocked": true
+      },
+      {
+        "name": "rear",
+        "source": "markers",
+        "file": "markers.csv",
+        "slot": "time_markers",
+        "count": 2,
+        "problems": ["Duplicate label: also in behavior.csv (epochs). Rename one or unload a file."],
+        "blocked": true
+      },
+      {
+        "name": "tone",
+        "source": "markers",
+        "file": "markers.csv",
+        "slot": "time_markers",
+        "count": 6,
+        "problems": [],
+        "blocked": false
+      }
+    ]
+  },
+  "framePairWithConflict": {
+    "input": {
+      "inputs": [
+        {
+          "source": "frame_binary",
+          "file": "frame_labels.csv",
+          "slot": "frame_labels",
+          "labels": [
+            {"name": "grooming", "count": 5},
+            {"name": "rearing", "count": 5}
+          ]
+        },
+        {
+          "source": "frame_categorical",
+          "file": "frame_labels.csv",
+          "slot": "frame_labels",
+          "labels": [
+            {"name": "grooming", "count": 5},
+            {"name": "rearing", "count": 5},
+            {"name": "other", "count": 10}
+          ]
+        }
+      ],
+      "agreements": [
+        {"label": "grooming", "conflicts": 2, "firstFrames": [3, 7], "oneSourceOnly": 0},
+        {"label": "rearing", "conflicts": 0, "firstFrames": [], "oneSourceOnly": 0}
+      ]
+    },
+    "entries": [
+      {
+        "name": "grooming",
+        "source": "frame_binary",
+        "file": "frame_labels.csv",
+        "slot": "frame_labels",
+        "count": 5,
+        "problems": ["Binary column and category disagree on 2 frame(s), first: 3, 7."],
+        "blocked": true
+      },
+      {
+        "name": "rearing",
+        "source": "frame_binary",
+        "file": "frame_labels.csv",
+        "slot": "frame_labels",
+        "count": 5,
+        "problems": [],
+        "blocked": false
+      },
+      {
+        "name": "grooming",
+        "source": "frame_categorical",
+        "file": "frame_labels.csv",
+        "slot": "frame_labels",
+        "count": 5,
+        "problems": ["Binary column and category disagree on 2 frame(s), first: 3, 7."],
+        "blocked": true
+      },
+      {
+        "name": "rearing",
+        "source": "frame_categorical",
+        "file": "frame_labels.csv",
+        "slot": "frame_labels",
+        "count": 5,
+        "problems": [],
+        "blocked": false
+      },
+      {
+        "name": "other",
+        "source": "frame_categorical",
+        "file": "frame_labels.csv",
+        "slot": "frame_labels",
+        "count": 10,
+        "problems": [],
+        "blocked": false
+      }
+    ]
+  }
+}

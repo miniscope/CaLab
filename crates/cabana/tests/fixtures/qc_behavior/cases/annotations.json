@@ -1,0 +1,376 @@
+{
+  "clean": {
+    "input": {
+      "table": {
+        "columns": ["label", "start_s", "stop_s"],
+        "rows": [["a", "0", "2"], ["a", "10", "12"], ["a", "20", "22"], ["a", "30", "32"], ["a", "40", "42"], ["b", "5", "7"], ["b", "15", "17"], ["b", "25", "27"], ["b", "35", "37"], ["b", "45", "47"]]
+      },
+      "durationS": 60
+    },
+    "checks": [
+      {
+        "id": "ann-total",
+        "group": "Behavior",
+        "title": "Epochs with an error",
+        "status": "pass",
+        "value": "0 of 10",
+        "limit": "allow 5%",
+        "detail": "0 of 10 epochs (0.0%) have a start and stop that cannot be right (allowed: 5%)."
+      },
+      {
+        "id": "ann-times",
+        "group": "Behavior",
+        "title": "Start and stop times",
+        "status": "pass",
+        "value": "None found",
+        "detail": "None found.",
+        "fix": "Correct these rows in the annotation file, then reload it."
+      },
+      {
+        "id": "ann-range",
+        "group": "Behavior",
+        "title": "Epochs inside the session",
+        "status": "pass",
+        "value": "None found",
+        "detail": "None found.",
+        "fix": "Check the annotation times against the video: they may use a different clock or start point. Correct the file and reload it."
+      },
+      {
+        "id": "ann-merge",
+        "group": "Behavior",
+        "title": "Bouts of one label closer than 0.5 s",
+        "status": "pass",
+        "value": "None found",
+        "detail": "None found.",
+        "fix": "Merge them with the button below, or fix the annotation file. Optional."
+      },
+      {
+        "id": "ann-short",
+        "group": "Behavior",
+        "title": "Bouts under 0.25 s",
+        "status": "pass",
+        "value": "None found",
+        "detail": "None found.",
+        "fix": "Remove them with the button below if they are slips. Optional."
+      },
+      {
+        "id": "ann-few",
+        "group": "Behavior",
+        "title": "Epochs per label",
+        "status": "pass",
+        "detail": "Every label has at least 5 epochs.",
+        "fix": "Annotate more of the session, or leave that label out of the analysis."
+      },
+      {
+        "id": "ann-pairs",
+        "group": "Behavior",
+        "title": "Onset and offset pairs",
+        "status": "pass",
+        "value": "None found",
+        "detail": "Every row has a start and a later stop.",
+        "fix": "Correct these rows in the annotation file, then reload it."
+      }
+    ],
+    "epochs": [
+      {"label": "a", "start": 0, "stop": 2, "flags": [], "notes": []},
+      {"label": "a", "start": 10, "stop": 12, "flags": [], "notes": []},
+      {"label": "a", "start": 20, "stop": 22, "flags": [], "notes": []},
+      {"label": "a", "start": 30, "stop": 32, "flags": [], "notes": []},
+      {"label": "a", "start": 40, "stop": 42, "flags": [], "notes": []},
+      {"label": "b", "start": 5, "stop": 7, "flags": [], "notes": []},
+      {"label": "b", "start": 15, "stop": 17, "flags": [], "notes": []},
+      {"label": "b", "start": 25, "stop": 27, "flags": [], "notes": []},
+      {"label": "b", "start": 35, "stop": 37, "flags": [], "notes": []},
+      {"label": "b", "start": 45, "stop": 47, "flags": [], "notes": []}
+    ],
+    "pairs": [],
+    "merge": {
+      "merged": 0,
+      "epochs": [
+        {"label": "a", "start": 0, "stop": 2, "flags": [], "notes": []},
+        {"label": "b", "start": 5, "stop": 7, "flags": [], "notes": []},
+        {"label": "a", "start": 10, "stop": 12, "flags": [], "notes": []},
+        {"label": "b", "start": 15, "stop": 17, "flags": [], "notes": []},
+        {"label": "a", "start": 20, "stop": 22, "flags": [], "notes": []},
+        {"label": "b", "start": 25, "stop": 27, "flags": [], "notes": []},
+        {"label": "a", "start": 30, "stop": 32, "flags": [], "notes": []},
+        {"label": "b", "start": 35, "stop": 37, "flags": [], "notes": []},
+        {"label": "a", "start": 40, "stop": 42, "flags": [], "notes": []},
+        {"label": "b", "start": 45, "stop": 47, "flags": [], "notes": []}
+      ]
+    },
+    "drop": {
+      "removed": 0,
+      "epochs": [
+        {"label": "a", "start": 0, "stop": 2, "flags": [], "notes": []},
+        {"label": "a", "start": 10, "stop": 12, "flags": [], "notes": []},
+        {"label": "a", "start": 20, "stop": 22, "flags": [], "notes": []},
+        {"label": "a", "start": 30, "stop": 32, "flags": [], "notes": []},
+        {"label": "a", "start": 40, "stop": 42, "flags": [], "notes": []},
+        {"label": "b", "start": 5, "stop": 7, "flags": [], "notes": []},
+        {"label": "b", "start": 15, "stop": 17, "flags": [], "notes": []},
+        {"label": "b", "start": 25, "stop": 27, "flags": [], "notes": []},
+        {"label": "b", "start": 35, "stop": 37, "flags": [], "notes": []},
+        {"label": "b", "start": 45, "stop": 47, "flags": [], "notes": []}
+      ]
+    }
+  },
+  "problems": {
+    "checks": [
+      {
+        "id": "ann-total",
+        "group": "Behavior",
+        "title": "Epochs with an error",
+        "status": "fail",
+        "value": "5 of 14",
+        "limit": "allow 5%",
+        "detail": "5 of 14 epochs (35.7%) have a start and stop that cannot be right (allowed: 5%)."
+      },
+      {
+        "id": "ann-times",
+        "group": "Behavior",
+        "title": "Start and stop times",
+        "status": "warn",
+        "value": "3 of 14",
+        "detail": "3 of 14 epochs end before they start. They are outlined in red below and count toward the allowed percent of epochs with an error.",
+        "fix": "Correct these rows in the annotation file, then reload it."
+      },
+      {
+        "id": "ann-range",
+        "group": "Behavior",
+        "title": "Epochs inside the session",
+        "status": "warn",
+        "value": "2 of 14",
+        "detail": "2 of 14 epochs fall outside the 60 s session. They are outlined in red below and count toward the allowed percent of epochs with an error.",
+        "fix": "Check the annotation times against the video: they may use a different clock or start point. Correct the file and reload it."
+      },
+      {
+        "id": "ann-merge",
+        "group": "Behavior",
+        "title": "Bouts of one label closer than 0.5 s",
+        "status": "warn",
+        "value": "3 pairs",
+        "detail": "3 pairs of bouts with the same label overlap or are less than 0.5 s apart. These are most likely one bout split by a pause in scoring. They are outlined in amber below.",
+        "fix": "Merge them with the button below, or fix the annotation file. Optional."
+      },
+      {
+        "id": "ann-short",
+        "group": "Behavior",
+        "title": "Bouts under 0.25 s",
+        "status": "warn",
+        "value": "1 bouts",
+        "detail": "1 bouts are shorter than 0.25 s. A bout that short covers only a few frames, so a slip of a frame or two in scoring is a large share of it, and neural responses to it are hard to tell from noise. Some behaviors really are brief, so check before removing.",
+        "fix": "Remove them with the button below if they are slips. Optional."
+      },
+      {
+        "id": "ann-few",
+        "group": "Behavior",
+        "title": "Epochs per label",
+        "status": "warn",
+        "detail": "Fewer than 5 epochs: b, c. That is too few for most analyses.",
+        "fix": "Annotate more of the session, or leave that label out of the analysis."
+      },
+      {
+        "id": "ann-pairs",
+        "group": "Behavior",
+        "title": "Onset and offset pairs",
+        "status": "warn",
+        "value": "4 of 14 rows",
+        "detail": "1 row has a start but no stop; 1 row has a stop but no start; 1 row stops before it starts; 1 row stops at the time it starts. Data table rows 7 (b), 8 (b), 12 (c), 13 (c). Such rows are read as written; an empty time reads as 0.",
+        "fix": "Correct these rows in the annotation file, then reload it."
+      }
+    ],
+    "epochs": [
+      {"label": "a", "start": 0, "stop": 2, "flags": [], "notes": ["only 0.20 s before the next a bout: same bout?"]},
+      {"label": "a", "start": 10, "stop": 12, "flags": [], "notes": ["overlaps the next a bout: same bout?"]},
+      {"label": "a", "start": 20, "stop": 22, "flags": [], "notes": []},
+      {"label": "a", "start": 30, "stop": 32, "flags": [], "notes": []},
+      {"label": "a", "start": 40, "stop": 42, "flags": [], "notes": []},
+      {"label": "a", "start": 2.2, "stop": 3, "flags": [], "notes": []},
+      {"label": "a", "start": 11, "stop": 13, "flags": [], "notes": []},
+      {"label": "b", "start": 5, "stop": 4, "flags": ["stop is not after start"], "notes": []},
+      {"label": "b", "start": 7, "stop": 7, "flags": ["stop is not after start"], "notes": []},
+      {"label": "b", "start": 70, "stop": 72, "flags": ["outside the session"], "notes": []},
+      {"label": "b", "start": -1, "stop": 1, "flags": ["outside the session"], "notes": []},
+      {"label": "c", "start": 30, "stop": 30.1, "flags": [], "notes": ["under 0.25 s"]},
+      {"label": "c", "start": 0, "stop": 40, "flags": [], "notes": ["overlaps the next c bout: same bout?"]},
+      {"label": "c", "start": 45, "stop": 0, "flags": ["stop is not after start"], "notes": []}
+    ],
+    "pairs": [
+      {"row": 7, "label": "b", "kind": "reversed"},
+      {"row": 8, "label": "b", "kind": "zero"},
+      {"row": 12, "label": "c", "kind": "no-start"},
+      {"row": 13, "label": "c", "kind": "no-stop"}
+    ],
+    "merge": {
+      "merged": 3,
+      "epochs": [
+        {"label": "b", "start": -1, "stop": 1, "flags": [], "notes": []},
+        {"label": "a", "start": 0, "stop": 3, "flags": [], "notes": []},
+        {"label": "c", "start": 0, "stop": 40, "flags": [], "notes": []},
+        {"label": "b", "start": 5, "stop": 4, "flags": [], "notes": []},
+        {"label": "b", "start": 7, "stop": 7, "flags": [], "notes": []},
+        {"label": "a", "start": 10, "stop": 13, "flags": [], "notes": []},
+        {"label": "a", "start": 20, "stop": 22, "flags": [], "notes": []},
+        {"label": "a", "start": 30, "stop": 32, "flags": [], "notes": []},
+        {"label": "a", "start": 40, "stop": 42, "flags": [], "notes": []},
+        {"label": "c", "start": 45, "stop": 0, "flags": [], "notes": []},
+        {"label": "b", "start": 70, "stop": 72, "flags": [], "notes": []}
+      ]
+    },
+    "drop": {
+      "removed": 4,
+      "epochs": [
+        {"label": "a", "start": 0, "stop": 2, "flags": [], "notes": []},
+        {"label": "a", "start": 10, "stop": 12, "flags": [], "notes": []},
+        {"label": "a", "start": 20, "stop": 22, "flags": [], "notes": []},
+        {"label": "a", "start": 30, "stop": 32, "flags": [], "notes": []},
+        {"label": "a", "start": 40, "stop": 42, "flags": [], "notes": []},
+        {"label": "a", "start": 2.2, "stop": 3, "flags": [], "notes": []},
+        {"label": "a", "start": 11, "stop": 13, "flags": [], "notes": []},
+        {"label": "b", "start": 70, "stop": 72, "flags": [], "notes": []},
+        {"label": "b", "start": -1, "stop": 1, "flags": [], "notes": []},
+        {"label": "c", "start": 0, "stop": 40, "flags": [], "notes": []}
+      ]
+    },
+    "input": {
+      "table": {
+        "columns": ["label", "start_s", "stop_s"],
+        "rows": [["a", "0", "2"], ["a", "10", "12"], ["a", "20", "22"], ["a", "30", "32"], ["a", "40", "42"], ["a", "2.2", "3"], ["a", "11", "13"], ["b", "5", "4"], ["b", "7", "7"], ["b", "70", "72"], ["b", "-1", "1"], ["c", "30", "30.1"], ["c", "", "40"], ["c", "45", ""]]
+      },
+      "durationS": 60
+    }
+  },
+  "tooManyErrors": {
+    "checks": [
+      {
+        "id": "ann-total",
+        "group": "Behavior",
+        "title": "Epochs with an error",
+        "status": "fail",
+        "value": "10 of 15",
+        "limit": "allow 5%",
+        "detail": "10 of 15 epochs (66.7%) have a start and stop that cannot be right (allowed: 5%)."
+      },
+      {
+        "id": "ann-times",
+        "group": "Behavior",
+        "title": "Start and stop times",
+        "status": "warn",
+        "value": "10 of 15",
+        "detail": "10 of 15 epochs end before they start. They are outlined in red below and count toward the allowed percent of epochs with an error.",
+        "fix": "Correct these rows in the annotation file, then reload it."
+      },
+      {
+        "id": "ann-range",
+        "group": "Behavior",
+        "title": "Epochs inside the session",
+        "status": "pass",
+        "value": "None found",
+        "detail": "None found.",
+        "fix": "Check the annotation times against the video: they may use a different clock or start point. Correct the file and reload it."
+      },
+      {
+        "id": "ann-merge",
+        "group": "Behavior",
+        "title": "Bouts of one label closer than 0.5 s",
+        "status": "pass",
+        "value": "None found",
+        "detail": "None found.",
+        "fix": "Merge them with the button below, or fix the annotation file. Optional."
+      },
+      {
+        "id": "ann-short",
+        "group": "Behavior",
+        "title": "Bouts under 0.25 s",
+        "status": "pass",
+        "value": "None found",
+        "detail": "None found.",
+        "fix": "Remove them with the button below if they are slips. Optional."
+      },
+      {
+        "id": "ann-few",
+        "group": "Behavior",
+        "title": "Epochs per label",
+        "status": "pass",
+        "detail": "Every label has at least 5 epochs.",
+        "fix": "Annotate more of the session, or leave that label out of the analysis."
+      },
+      {
+        "id": "ann-pairs",
+        "group": "Behavior",
+        "title": "Onset and offset pairs",
+        "status": "warn",
+        "value": "10 of 15 rows",
+        "detail": "10 rows stop before they start. Data table rows 0 (a), 1 (a), 2 (a), 3 (a), 4 (a), 5 (a), 6 (a), 7 (a), 8 (a), 9 (a). Such rows are read as written; an empty time reads as 0.",
+        "fix": "Correct these rows in the annotation file, then reload it."
+      }
+    ],
+    "epochs": [
+      {"label": "a", "start": 3, "stop": 1, "flags": ["stop is not after start"], "notes": []},
+      {"label": "a", "start": 8, "stop": 6, "flags": ["stop is not after start"], "notes": []},
+      {"label": "a", "start": 13, "stop": 11, "flags": ["stop is not after start"], "notes": []},
+      {"label": "a", "start": 18, "stop": 16, "flags": ["stop is not after start"], "notes": []},
+      {"label": "a", "start": 23, "stop": 21, "flags": ["stop is not after start"], "notes": []},
+      {"label": "a", "start": 28, "stop": 26, "flags": ["stop is not after start"], "notes": []},
+      {"label": "a", "start": 33, "stop": 31, "flags": ["stop is not after start"], "notes": []},
+      {"label": "a", "start": 38, "stop": 36, "flags": ["stop is not after start"], "notes": []},
+      {"label": "a", "start": 43, "stop": 41, "flags": ["stop is not after start"], "notes": []},
+      {"label": "a", "start": 48, "stop": 46, "flags": ["stop is not after start"], "notes": []},
+      {"label": "b", "start": 2, "stop": 4, "flags": [], "notes": []},
+      {"label": "b", "start": 12, "stop": 14, "flags": [], "notes": []},
+      {"label": "b", "start": 22, "stop": 24, "flags": [], "notes": []},
+      {"label": "b", "start": 32, "stop": 34, "flags": [], "notes": []},
+      {"label": "b", "start": 42, "stop": 44, "flags": [], "notes": []}
+    ],
+    "pairs": [
+      {"row": 0, "label": "a", "kind": "reversed"},
+      {"row": 1, "label": "a", "kind": "reversed"},
+      {"row": 2, "label": "a", "kind": "reversed"},
+      {"row": 3, "label": "a", "kind": "reversed"},
+      {"row": 4, "label": "a", "kind": "reversed"},
+      {"row": 5, "label": "a", "kind": "reversed"},
+      {"row": 6, "label": "a", "kind": "reversed"},
+      {"row": 7, "label": "a", "kind": "reversed"},
+      {"row": 8, "label": "a", "kind": "reversed"},
+      {"row": 9, "label": "a", "kind": "reversed"}
+    ],
+    "merge": {
+      "merged": 0,
+      "epochs": [
+        {"label": "b", "start": 2, "stop": 4, "flags": [], "notes": []},
+        {"label": "a", "start": 3, "stop": 1, "flags": [], "notes": []},
+        {"label": "a", "start": 8, "stop": 6, "flags": [], "notes": []},
+        {"label": "b", "start": 12, "stop": 14, "flags": [], "notes": []},
+        {"label": "a", "start": 13, "stop": 11, "flags": [], "notes": []},
+        {"label": "a", "start": 18, "stop": 16, "flags": [], "notes": []},
+        {"label": "b", "start": 22, "stop": 24, "flags": [], "notes": []},
+        {"label": "a", "start": 23, "stop": 21, "flags": [], "notes": []},
+        {"label": "a", "start": 28, "stop": 26, "flags": [], "notes": []},
+        {"label": "b", "start": 32, "stop": 34, "flags": [], "notes": []},
+        {"label": "a", "start": 33, "stop": 31, "flags": [], "notes": []},
+        {"label": "a", "start": 38, "stop": 36, "flags": [], "notes": []},
+        {"label": "b", "start": 42, "stop": 44, "flags": [], "notes": []},
+        {"label": "a", "start": 43, "stop": 41, "flags": [], "notes": []},
+        {"label": "a", "start": 48, "stop": 46, "flags": [], "notes": []}
+      ]
+    },
+    "drop": {
+      "removed": 10,
+      "epochs": [
+        {"label": "b", "start": 2, "stop": 4, "flags": [], "notes": []},
+        {"label": "b", "start": 12, "stop": 14, "flags": [], "notes": []},
+        {"label": "b", "start": 22, "stop": 24, "flags": [], "notes": []},
+        {"label": "b", "start": 32, "stop": 34, "flags": [], "notes": []},
+        {"label": "b", "start": 42, "stop": 44, "flags": [], "notes": []}
+      ]
+    },
+    "input": {
+      "table": {
+        "columns": ["label", "start_s", "stop_s"],
+        "rows": [["a", "3", "1"], ["a", "8", "6"], ["a", "13", "11"], ["a", "18", "16"], ["a", "23", "21"], ["a", "28", "26"], ["a", "33", "31"], ["a", "38", "36"], ["a", "43", "41"], ["a", "48", "46"], ["b", "2", "4"], ["b", "12", "14"], ["b", "22", "24"], ["b", "32", "34"], ["b", "42", "44"]]
+      },
+      "durationS": 60
+    }
+  }
+}
