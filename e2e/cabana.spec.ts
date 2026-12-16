@@ -707,6 +707,27 @@ test('CaBaNA: the timing checks judge both clocks and are marked reviewed', asyn
   });
 });
 
+test('CaBaNA: the behavior checks list each annotation file and are marked reviewed', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('pill-behavior').click();
+    await expect(page.getByTestId('qc-behavior')).toBeVisible();
+    await expect(page.getByTestId('qc-check-0:errors')).toBeVisible();
+    await expect(page.getByTestId('qc-epochs')).toBeVisible();
+    await expect(page.getByTestId('qc-check-names')).not.toHaveAttribute(
+      'data-result',
+      'not_measured',
+    );
+    await page.getByTestId('qc-behavior-reviewed').click();
+    await expect(page.getByTestId('qc-behavior')).toHaveCount(0);
+    await expect(page.getByTestId('pill-behavior')).toContainText('reviewed');
+  });
+});
+
 test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in Changes', async ({
   page,
 }) => {
