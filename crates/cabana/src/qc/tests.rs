@@ -29,12 +29,11 @@ fn a_clean_walk_passes_every_check() {
     assert!(r.events.is_empty());
     assert!(r.flags.iter().all(|&f| f == 0));
     let c = &r.report;
-    assert_eq!(
-        (c.n_lost, c.n_gaps, c.n_jumps, c.n_fast, c.n_dropped),
-        (0, 0, 0, 0, 0)
-    );
-    assert_eq!(c.lost_status, Status::Ok);
-    assert_eq!(c.jump_status, Status::Ok);
+    assert_eq!((c.n_lost, c.n_gaps, c.n_jumps, c.n_dropped), (0, 0, 0, 0));
+    assert_eq!(c.n_steps, 599);
+    assert_eq!(c.lost_verdict, Verdict::Pass);
+    assert_eq!(c.lost_stretch_verdict, Verdict::Pass);
+    assert_eq!(c.jump_verdict, Some(Verdict::Pass));
     assert!((c.fps_hz - FS).abs() < 1e-9);
 }
 
@@ -42,7 +41,7 @@ fn a_clean_walk_passes_every_check() {
 fn planted_problems_are_found_exactly() {
     let (mut t, mut x, mut y) = walk(900);
     // Eight scattered lost samples (bridged), one 4 s dropout, five jumps that
-    // return after two samples, and one 150 cm/s sprint (out and back, one event).
+    // return after two samples, and one 150 cm/s sprint (out and back).
     for i in [20, 70, 130, 200, 260, 330, 400, 460] {
         x[i] = f64::NAN;
         y[i] = f64::NAN;
@@ -69,11 +68,14 @@ fn planted_problems_are_found_exactly() {
     assert_eq!(c.n_lost, 8 + 120);
     assert_eq!((c.n_bridged_runs, c.n_bridged_samples), (8, 8));
     assert_eq!((c.n_gaps, c.n_gap_samples), (1, 120));
-    assert!((c.longest_gap_s - 4.0).abs() < 1e-9);
-    assert_eq!(c.gap_status, Status::Flagged);
+    assert_eq!(c.longest_lost_samples, 120);
+    assert!((c.longest_lost_s - 4.0).abs() < 0.05);
+    assert_eq!(c.lost_stretch_verdict, Verdict::Warn);
+    assert_eq!(c.lost_verdict, Verdict::Fail);
     assert_eq!(c.n_dropped, 1);
-    assert_eq!(c.n_jumps, 5);
-    assert_eq!(c.n_fast, 1);
+    // Each of the 6 jumps has two fast steps, out and back.
+    assert_eq!(c.n_jumps, 12);
+    assert_eq!(c.jump_verdict, Some(Verdict::Fail));
     // The gap's samples carry the gap bit and only it.
     assert!(r.flags[500..620].iter().all(|&f| f == FLAG_GAP));
     assert_eq!(r.flags[20], FLAG_LOST);
@@ -84,9 +86,14 @@ fn planted_problems_are_found_exactly() {
         .iter()
         .filter(|e| e.kind == EventKind::Jump)
         .collect();
-    assert_eq!(jumps.len(), 5);
+    assert_eq!(jumps.len(), 6);
     assert_eq!((jumps[0].first_sample, jumps[0].last_sample), (100, 103));
-    assert!(jumps[0].value > 25.0);
+    assert!(jumps[0].value > 25.0 * FS);
+    assert_eq!(jump_rows(jumps[0]), vec![101, 102]);
+    // The sprint: 150 cm/s out and 150 cm/s back.
+    let sprint = jumps.iter().find(|e| e.first_sample == 799).unwrap();
+    assert_eq!((sprint.last_sample, jump_rows(sprint)), (801, vec![800]));
+    assert!((sprint.value - 150.0).abs() < 5.0);
 }
 
 #[test]
@@ -125,8 +132,8 @@ fn pixels_without_a_scale_leave_speed_checks_unmeasured() {
     x[100] = 400.0;
     let r = run(&t, &x, &y, PositionUnits::Px, None);
     assert!(!r.report.speed_measured);
-    assert_eq!(r.report.jump_status, Status::NotMeasured);
-    assert_eq!(r.report.fast_status, Status::NotMeasured);
+    assert_eq!(r.report.jump_verdict, None);
+    assert_eq!(r.report.fastest_cm_s, None);
     assert_eq!(r.report.n_jumps, 0);
     assert_eq!(r.report.n_bridged_runs, 1);
 }
@@ -183,7 +190,7 @@ fn too_much_lost_flags_tracking() {
         &lenient,
     )
     .unwrap();
-    assert_eq!(r.report.lost_status, Status::Ok);
+    assert_eq!(r.report.lost_verdict, Verdict::Pass);
     let strict = PositionQc {
         max_lost_fraction: 0.05,
         ..PositionQc::default()
@@ -197,7 +204,7 @@ fn too_much_lost_flags_tracking() {
         &strict,
     )
     .unwrap();
-    assert_eq!(r.report.lost_status, Status::Flagged);
+    assert_eq!(r.report.lost_verdict, Verdict::Fail);
 }
 
 #[test]
@@ -209,7 +216,7 @@ fn bad_input_is_an_error_not_a_panic() {
     assert!(position_qc(&[0.0], &[1.0], &[1.0], u, &pre, &qc).is_err());
     assert!(position_qc(&[1.0, 0.5], &[1.0, 2.0], &[1.0, 2.0], u, &pre, &qc).is_err());
     let bad = PositionQc {
-        jump_speed_cm_s: 10.0,
+        max_speed_cm_s: 0.0,
         ..PositionQc::default()
     };
     assert!(position_qc(&[0.0, 1.0], &[1.0, 2.0], &[1.0, 2.0], u, &pre, &bad).is_err());

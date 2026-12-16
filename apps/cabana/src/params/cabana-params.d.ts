@@ -21,7 +21,7 @@ export interface CabanaParams {
    */
   preprocess: Preprocess;
   /**
-   * What counts as a problem in the tracked position (lost samples, gaps, jumps, speed outliers, dropped camera frames).
+   * What counts as a problem in the tracked position (lost samples, long lost stretches, jumps, dropped camera frames).
    */
   qc: PositionQc;
   /**
@@ -258,7 +258,7 @@ export interface Grid {
 }
 
 /**
- * What counts as a problem in a tracked position series. The checks read the raw samples, before bridging and smoothing hide them.
+ * What counts as a problem in a tracked position series, by CaBaNA's rules. The checks read the raw samples, before bridging and smoothing hide them.
  */
 export interface PositionQc {
   /**
@@ -267,25 +267,25 @@ export interface PositionQc {
    */
   max_lost_fraction: number;
   /**
-   * Speed between two tracked samples above this, and up to the jump speed, is a speed outlier: faster than the animal plausibly runs.
+   * Speed between two neighboring tracked samples above this is a jump: faster than the animal plausibly runs, so the tracker moved to another place.
    * Unit: cm/s.
    */
   max_speed_cm_s: number;
   /**
-   * Speed between two tracked samples above this is a jump: the tracker moved to another place, not the animal. At least the fastest plausible speed.
-   * Unit: cm/s.
+   * The share of steps between tracked samples that may be jumps; above it, tracking fails.
+   * Unit: ratio.
    */
-  jump_speed_cm_s: number;
+  max_jump_fraction: number;
+  /**
+   * A lost stretch longer than this (frames lost times the mean frame interval) is flagged for review.
+   * Unit: s.
+   */
+  max_lost_stretch_s: number;
   /**
    * An interval between camera frames longer than this many median intervals means camera frames were dropped.
    * Unit: ratio.
    */
   dropped_frame_factor: number;
-  /**
-   * Jumps or outliers closer together than this are one problem (a jump out and the jump back).
-   * Unit: s.
-   */
-  event_merge_s: number;
 }
 
 /**
