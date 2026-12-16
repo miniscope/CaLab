@@ -2,6 +2,7 @@ import { render } from 'solid-js/web';
 import { configureStorageKey } from '@calab/tutorials';
 import { initCommunityStore, initSession } from '@calab/community';
 import App from './App.tsx';
+import './lib/qc-record-store.ts';
 import '@calab/ui/styles/base.css';
 import '@calab/ui/styles/app-global.css';
 import '@calab/ui/styles/tutorial.css';

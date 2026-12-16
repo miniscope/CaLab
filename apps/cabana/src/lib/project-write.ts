@@ -78,7 +78,7 @@ export function folderWritable(): boolean {
   return !!p?.folder.handle && typeof p.folder.handle.getDirectoryHandle === 'function';
 }
 
-async function writableProjectDir(handle: ReadDirLike): Promise<WritableDirLike | null> {
+export async function writableProjectDir(handle: ReadDirLike): Promise<WritableDirLike | null> {
   const h = handle as ReadDirLike & {
     requestPermission?: (o: { mode: 'readwrite' }) => Promise<PermissionState>;
   };
