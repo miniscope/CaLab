@@ -171,6 +171,78 @@ fn speed_is_not_judged_across_a_gap_that_stays_missing() {
 }
 
 #[test]
+fn speed_is_not_judged_across_a_lost_sample_that_is_bridged() {
+    let (t, mut x, mut y) = walk(200);
+    x[50] = f64::NAN;
+    y[50] = f64::NAN;
+    for v in x.iter_mut().skip(51) {
+        *v += 15.0;
+    }
+    let r = run(&t, &x, &y, PositionUnits::Cm, None);
+    assert_eq!((r.report.n_bridged_runs, r.report.n_jumps), (1, 0));
+    assert_eq!(r.report.n_steps, 197);
+}
+
+#[test]
+fn steps_at_most_two_samples_apart_are_one_jump() {
+    let jumps = |displaced: std::ops::Range<usize>| {
+        let (t, mut x, y) = walk(300);
+        for v in &mut x[displaced] {
+            *v += 15.0;
+        }
+        let r = run(&t, &x, &y, PositionUnits::Cm, None);
+        let events: Vec<_> = r
+            .events
+            .iter()
+            .filter(|e| e.kind == EventKind::Jump)
+            .map(|e| (e.first_sample, e.last_sample, jump_rows(e)))
+            .collect();
+        (r.report.n_jumps, events)
+    };
+    assert_eq!(jumps(100..101), (2, vec![(99, 101, vec![100])]));
+    assert_eq!(jumps(100..102), (2, vec![(99, 102, vec![100, 101])]));
+    // Out at 100, back at 103: three samples apart, so two jumps.
+    let (n, events) = jumps(100..103);
+    assert_eq!(n, 2);
+    assert_eq!(events.len(), 2);
+    // A move that stays is one step with no samples to replace.
+    assert_eq!(jumps(150..300), (1, vec![(149, 150, vec![])]));
+}
+
+#[test]
+fn jumps_fail_over_their_share_of_steps_and_only_there() {
+    let (t, mut x, y) = walk(2001);
+    x[1000] += 15.0; // 2 of 2000 steps
+    let at = |limit: f64| {
+        let qc = PositionQc {
+            max_jump_fraction: limit,
+            ..PositionQc::default()
+        };
+        let r = position_qc(&t, &x, &y, PositionUnits::Cm, &Preprocess::default(), &qc).unwrap();
+        r.report.jump_verdict
+    };
+    assert_eq!(at(0.0009), Some(Verdict::Fail));
+    assert_eq!(at(0.001), Some(Verdict::Pass));
+}
+
+#[test]
+fn the_longest_lost_stretch_is_its_samples_times_the_mean_interval() {
+    let lost_run = |k: usize| {
+        let (t, mut x, mut y) = walk(300);
+        for i in 100..100 + k {
+            x[i] = f64::NAN;
+            y[i] = f64::NAN;
+        }
+        run(&t, &x, &y, PositionUnits::Cm, None).report
+    };
+    let short = lost_run(25);
+    assert_eq!(short.lost_stretch_verdict, Verdict::Pass);
+    assert!((short.longest_lost_s - 25.0 / FS).abs() < 1e-9);
+    let long = lost_run(36);
+    assert_eq!(long.lost_stretch_verdict, Verdict::Warn);
+}
+
+#[test]
 fn too_much_lost_flags_tracking() {
     let (t, mut x, mut y) = walk(100);
     for i in (0..100).step_by(10) {
