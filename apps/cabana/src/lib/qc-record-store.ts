@@ -55,7 +55,7 @@ createRoot(() => {
         if (!s || !p) return;
         const project = p.folder.rootName;
         void readSaved(s.session).then((saved) => {
-          const record = saved;
+          const record = saved ?? s.folder?.qc ?? null;
           if (!record || session()?.session !== s.session) return;
           records.set(key(project, s.session), record);
           setMarks(project, s.session, boxesOf(record));
