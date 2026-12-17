@@ -46,6 +46,7 @@ test('CaBaNA: the timeline holds its ranges until the user fits them', async ({ 
     await expect(page.getByTestId('timeline-canvas')).toBeVisible();
     await expect(range).toContainText('set at load');
     await (await windowStart(page)).fill('30');
+    await page.keyboard.press('Escape');
     await expect(range).toContainText('set at load');
     await page.getByTestId('timeline-fit').click();
     await expect(range).toContainText('fitted by you');
@@ -187,5 +188,71 @@ test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in C
     await expect(page.getByTestId('change-item')).toContainText('0.25 s → 1 s');
     await page.getByTestId('change-revert').click();
     await expect(page.getByTestId('changes-empty')).toBeVisible();
+  });
+});
+
+test('CaBaNA: Data visualization has four boxes, each with its pills and Actions, and fits the window', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    const box = (id: string) => page.getByTestId(`${id}-box`);
+    await expect(box('footprints').getByTestId('footprint-qc')).toHaveText('QC in cala');
+    await expect(box('neural').getByTestId('neural-signal')).toBeVisible();
+    await expect(box('arena').getByTestId('pill-qc-position')).toContainText('1 failed');
+    await expect(box('arena').getByTestId('arena-edit')).toContainText('Open arena editor');
+    await expect(box('behavior').getByTestId('pill-timing')).toBeVisible();
+    await expect(box('behavior').getByTestId('pill-behavior')).toBeVisible();
+    // The position flags are not mixed into the behavior box's pills.
+    await expect(box('behavior').getByTestId('pill-qc-position')).toHaveCount(0);
+    await page.getByTestId('neural-actions').click();
+    await expect(page.getByTestId('neural-display')).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.getByTestId('neural-display')).toContainText('Coming with display settings');
+    await page.keyboard.press('Escape');
+    // Both time plots are on screen at the laptop sizes without the page scrolling.
+    for (const [width, height] of [
+      [1440, 800],
+      [1280, 720],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByTestId('timeline-canvas')).toBeVisible();
+      await expect(page.getByTestId('behavior-canvas')).toBeVisible();
+      const scrolls = await page.evaluate(
+        () => document.documentElement.scrollHeight > window.innerHeight + 1,
+      );
+      expect(scrolls, `${width} x ${height}`).toBe(false);
+    }
+  });
+});
+
+test('CaBaNA: Expand view shows one box large with the same cell and window, and closes unchanged', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('cell-next').click();
+    const cell = await page.getByTestId('cell-current').textContent();
+    const slider = await windowStart(page);
+    await slider.fill('30');
+    const start = await slider.inputValue();
+    await page.keyboard.press('Escape');
+    await pickFromMenu(page, 'neural-actions', 'neural-expand');
+    await expect(page.getByTestId('neural-expanded')).toBeVisible();
+    await expect(page.getByTestId('neural-expanded').getByTestId('timeline-canvas')).toBeVisible();
+    await page.getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByTestId('neural-expanded')).toHaveCount(0);
+    await expect(page.getByTestId('cell-current')).toHaveText(cell ?? '');
+    await expect(await windowStart(page)).toHaveValue(start);
+    // The arena opens large too, and its Actions reach the position checks.
+    await page.keyboard.press('Escape');
+    await pickFromMenu(page, 'arena-actions', 'arena-expand');
+    await expect(page.getByTestId('arena-expanded')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await pickFromMenu(page, 'arena-actions', 'arena-review');
+    await expect(page.getByTestId('qc-position')).toBeVisible();
   });
 });
