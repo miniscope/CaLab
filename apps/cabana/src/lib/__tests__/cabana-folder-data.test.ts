@@ -79,14 +79,18 @@ describe('reading a CaBaNA session', () => {
     await expect(readCabanaActivity(folder, wrong)).rejects.toThrow(/has 3 frames but/);
   });
 
-  it('imports the behavior with the config’s names, clock and epoch cleanup', async () => {
+  it('imports the behavior with the config’s names and clock, bouts as annotated', async () => {
     const { folder, session } = await tiny();
     const { behavior } = await readCabanaBehavior(folder, session, new Date(0));
     const { doc } = behavior;
     expect(doc.position?.x_cm).not.toBeNull();
     expect(doc.epochs).toHaveLength(1);
     expect(doc.epochs[0]).toMatchObject({ name: 'zones', clock: 'neural', exclusive: true });
-    expect(doc.epochs[0].bouts).toEqual([{ label: 'center', start_s: 0, stop_s: 0.06 }]);
+    // merge_gap_s and min_duration_s become settings (preprocess.bouts), not a cleanup at load.
+    expect(doc.epochs[0].bouts.map((b) => b.label)).toEqual(['center', 'center', 'wall']);
+    expect(session.settings).toMatchObject({
+      preprocess: { bouts: { merge_gap_s: 0.5, min_bout_s: 0.05 } },
+    });
     expect(doc.markers.map((m) => [m.name, m.clock, m.events.length])).toEqual([
       ['time_markers', 'neural', 1],
     ]);
@@ -118,7 +122,7 @@ describe('reading a CaBaNA session', () => {
       -0.02, 0.013, 0.046, 0.08,
     ]);
     expect(doc.epochs[0]).toMatchObject({ name: 'zones', clock: 'neural' });
-    expect(doc.epochs[0].bouts).toHaveLength(1);
+    expect(doc.epochs[0].bouts).toHaveLength(3);
     // Without the neural frames there is nothing to place the position by.
     await expect(readCabanaBehavior(folder, session, new Date(0))).rejects.toThrow(
       /counts camera frames/,

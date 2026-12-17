@@ -13,7 +13,7 @@ import {
   type BehaviorFileInput,
   type ProjectFolder,
 } from '@calab/project';
-import { cleanBouts, type CabanaSession } from './cabana-folder.ts';
+import { type CabanaSession } from './cabana-folder.ts';
 import { negativeSamples, SessionInputError, type SessionActivity } from './session-data.ts';
 
 /** A file a session was read from, as a run's `inputs` keep it. */
@@ -164,9 +164,7 @@ export async function readCabanaBehavior(
   const { doc } = imported.behavior;
   const epochs = doc.epochs.map((e) => {
     const cfg = b.epochs.find((x) => x.path === e.source);
-    return cfg
-      ? { ...e, name: cfg.name, bouts: cleanBouts(e.bouts, cfg.mergeGapS, cfg.minDurationS) }
-      : e;
+    return cfg ? { ...e, name: cfg.name } : e;
   });
   const markers = doc.markers.map((m) => {
     const cfg = b.markers.find((x) => x.path === m.source);
