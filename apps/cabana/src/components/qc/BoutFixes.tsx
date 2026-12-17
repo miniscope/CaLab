@@ -2,6 +2,7 @@ import type { Component } from 'solid-js';
 import { For, Show, createSignal } from 'solid-js';
 import { prepared } from '../../lib/project-store.ts';
 import { params, setParams } from '../../lib/settings-store.ts';
+import { PreviewTick } from './PreviewTick.tsx';
 
 /** One fix: whether it is on, and its value in s (kept while off). */
 interface Fix {
@@ -38,19 +39,31 @@ export function createBoutDrafts() {
     return { on: v > 0, value: v > 0 ? v : FIXES.find((f) => f.key === k)!.fallback };
   };
   const [drafts, setDrafts] = createSignal<Partial<Record<Key, Fix>>>({});
-  const fix = (k: Key) => drafts()[k] ?? saved(k);
+  /** Previewing the original data: both fixes off. Nothing is saved until Apply. */
+  const [restoring, setRestoring] = createSignal(false);
+  const fix = (k: Key): Fix =>
+    restoring() ? { ...saved(k), on: false } : (drafts()[k] ?? saved(k));
   const value = (f: Fix) => (f.on ? f.value : 0);
   const changed = () =>
     FIXES.filter((f) => value(fix(f.key)) !== params().preprocess.bouts[f.key]).length;
   return {
     fix,
-    set: (k: Key, f: Fix) => setDrafts({ ...drafts(), [k]: f }),
+    restoring,
+    setRestoring,
+    /** Whether any fix is applied now, so there is something to restore. */
+    canRestore: () => FIXES.some((f) => params().preprocess.bouts[f.key] > 0),
+    set: (k: Key, f: Fix) => {
+      // Editing a fix leaves the preview and goes back to the draft with this edit.
+      setRestoring(false);
+      setDrafts({ ...drafts(), [k]: f });
+    },
     changed,
     apply: () => {
       setParams(
         Object.fromEntries(FIXES.map((f) => [`/preprocess/bouts/${f.key}`, value(fix(f.key))])),
       );
       setDrafts({});
+      setRestoring(false);
     },
   };
 }
@@ -101,6 +114,14 @@ export const BoutFixes: Component<{ drafts: ReturnType<typeof createBoutDrafts> 
           Now in use: {done()!.merged} merged into an earlier bout, {done()!.removed} removed.
         </p>
       </Show>
+      <PreviewTick
+        label="Restore original data"
+        previews="the bouts as annotated, with both fixes off"
+        checked={p.drafts.restoring()}
+        onChange={p.drafts.setRestoring}
+        disabled={p.drafts.canRestore() ? null : 'No fixes applied yet.'}
+        testid="qc-restore-bouts"
+      />
     </div>
   );
 };
