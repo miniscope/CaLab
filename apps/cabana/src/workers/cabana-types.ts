@@ -170,6 +170,13 @@ export interface PethEventCount {
   enoughEvents: boolean;
 }
 
+/** Annotated bouts after `preprocess.bouts` (`cleanBouts`). */
+export interface CleanedBouts {
+  epochs: { label: string; start_s: number; stop_s: number }[];
+  merged: number;
+  removed: number;
+}
+
 /** Dropped frames and jitter of one clock's frame times (`timingReport`). */
 export interface TimingReport {
   n_frames: number;
@@ -216,6 +223,13 @@ export type CabanaRequest =
   | { type: 'qc'; series: PositionSeries; params: string }
   | { type: 'toNeural'; cameraT: Float64Array; params: string }
   | {
+      type: 'cleanBouts';
+      labels: string[];
+      starts: Float64Array;
+      stops: Float64Array;
+      params: string;
+    }
+  | {
       type: 'timing';
       neuralT: Float64Array;
       cameraT: Float64Array | null;
@@ -235,6 +249,7 @@ export interface CabanaReplies {
   preprocess: PreprocessedArrays;
   qc: PositionQcResult;
   toNeural: Float64Array;
+  cleanBouts: CleanedBouts;
   timing: TimingChecks;
   place: PlaceResults;
   auroc: AurocResults;

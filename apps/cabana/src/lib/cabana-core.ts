@@ -16,6 +16,7 @@ import {
   statesFromLabels,
   cabanaVersion,
   cameraToNeural,
+  cleanBouts,
   placeAnalysisId,
   initCabanaWasm,
   placeCells,
@@ -47,6 +48,7 @@ import type {
   PositionSeries,
   PreprocessInfo,
   PreprocessedArrays,
+  CleanedBouts,
   CameraCoverage,
   ClockProgress,
   TimingChecks,
@@ -403,6 +405,8 @@ export function handle(
       return runPreprocess(m.neuralT, m.series, m.params);
     case 'qc':
       return runQc(m.series, m.params);
+    case 'cleanBouts':
+      return JSON.parse(cleanBouts(m.labels, m.starts, m.stops, m.params)) as CleanedBouts;
     case 'toNeural':
       return Float64Array.from(cameraToNeural(m.cameraT, m.params));
     case 'timing':

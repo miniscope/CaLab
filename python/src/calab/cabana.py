@@ -413,6 +413,23 @@ def drop_short_bouts(
     return out
 
 
+def clean_bouts(
+    labels: list[str], starts_s: Any, stops_s: Any, params: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Bouts cleaned as ``preprocess.bouts`` of ``params`` asks: per label, bouts closer than
+    ``merge_gap_s`` merged, then bouts shorter than ``min_bout_s`` removed. Both are off at 0 (the
+    default), which returns the bouts as given. Use the same params as the analysis, so a saved run
+    records the cleaning.
+
+    Returns ``epochs`` (label, start_s, stop_s), ``merged`` and ``removed``.
+    """
+    p = json.dumps(resolve_params(params))
+    out: dict[str, Any] = json.loads(
+        _cabana.clean_bouts(list(labels), _f64(starts_s), _f64(stops_s), p)
+    )
+    return out
+
+
 def join_counts(label_frames: Any, camera_frames: Any) -> dict[str, int]:
     """Camera frames with no row in a frame-label file (``unscored``) and rows that are no
     camera frame (``not_in_camera``)."""

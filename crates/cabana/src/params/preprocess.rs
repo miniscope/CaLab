@@ -30,6 +30,9 @@ pub struct Preprocess {
     /// The grid of position bins.
     #[schemars(title = "Grid")]
     pub grid: Grid,
+    /// How annotated bouts are cleaned before analyses use them.
+    #[schemars(title = "Bouts")]
+    pub bouts: Bouts,
 }
 
 /// How the behavior camera's clock maps to the neural clock.
@@ -322,4 +325,27 @@ impl Preprocess {
         }
         Ok(())
     }
+}
+
+/// How annotated bouts are cleaned before analyses use them. Both are off at
+/// 0, which leaves the bouts as annotated. The annotation files are never
+/// changed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Bouts {
+    /// Bouts of one label that overlap or are less than this apart become one
+    /// bout. 0: no merging.
+    #[schemars(
+        title = "Merge bouts closer than",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "main")
+    )]
+    pub merge_gap_s: f64,
+    /// Bouts shorter than this are removed, after merging. 0: none removed.
+    #[schemars(
+        title = "Remove bouts shorter than",
+        range(min = 0.0),
+        extend("x-unit" = "s", "x-level" = "main")
+    )]
+    pub min_bout_s: f64,
 }

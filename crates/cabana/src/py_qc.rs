@@ -9,6 +9,7 @@ use pyo3::prelude::*;
 use serde::Serialize;
 
 use crate::params::CabanaParams;
+use crate::preprocess::bouts::clean_bouts;
 use crate::preprocess::PositionUnits;
 use crate::py_api::{json_err, slice, value_err};
 use crate::qc::behavior::{
@@ -137,6 +138,26 @@ fn annotation_qc_py(
 }
 
 #[pyfunction]
+#[pyo3(name = "clean_bouts")]
+fn clean_bouts_py(
+    labels: Vec<String>,
+    starts_s: PyReadonlyArray1<'_, f64>,
+    stops_s: PyReadonlyArray1<'_, f64>,
+    params_json: &str,
+) -> PyResult<String> {
+    const F: &str = "clean_bouts";
+    let p: CabanaParams = serde_json::from_str(params_json).map_err(|e| json_err(F, e))?;
+    let epochs = epochs_from_columns(
+        &labels,
+        slice(F, "starts_s", &starts_s)?,
+        slice(F, "stops_s", &stops_s)?,
+    )
+    .map_err(|e| value_err(F, e))?;
+    let c = clean_bouts(&epochs, &p.preprocess.bouts).map_err(|e| value_err(F, e))?;
+    to_json(F, &c)
+}
+
+#[pyfunction]
 #[pyo3(name = "merge_bouts")]
 fn merge_bouts_py(
     labels: Vec<String>,
@@ -227,5 +248,6 @@ pub(crate) fn register(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(frame_agreement_py, m)?)?;
     m.add_function(wrap_pyfunction!(markers_outside_py, m)?)?;
     m.add_function(wrap_pyfunction!(label_registry_py, m)?)?;
+    m.add_function(wrap_pyfunction!(clean_bouts_py, m)?)?;
     Ok(())
 }

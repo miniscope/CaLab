@@ -84,6 +84,10 @@
         },
         "grid": {
           "bin_cm": 3
+        },
+        "bouts": {
+          "merge_gap_s": 0,
+          "min_bout_s": 0
         }
       },
       "qc": {
@@ -191,6 +195,10 @@
         },
         "grid": {
           "bin_cm": 3
+        },
+        "bouts": {
+          "merge_gap_s": 0,
+          "min_bout_s": 0
         }
       },
       "qc": {
