@@ -22,6 +22,12 @@ or logs the IP address). Start and end time.
   user switched statistics on.
 - When off, no session is created, no anonymous sign-in happens and no request is made.
 
+Where the community project asks for a CAPTCHA (`supabase/README.md`, "CAPTCHA on sign-in"), the
+anonymous sign-in of a browser without a session first loads Cloudflare Turnstile
+(`challenges.cloudflare.com`) and runs a check the visitor does not see. If the check cannot
+finish on its own (blocked script, a challenge that wants a click), no session is created for
+that page load.
+
 ## Cala events
 
 Every payload is filtered through an allowlist (`ALLOWED_FIELDS` in Cala's integration) and

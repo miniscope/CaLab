@@ -124,6 +124,33 @@ The caps are per identity. Anonymous identities are free to make (Supabase Auth 
 anonymous sign-ins per IP address), so the caps slow a flood down and bound a single account;
 they are not a size limit on the tables.
 
+## CAPTCHA on sign-in
+
+Cloudflare Turnstile through Supabase Auth, so a script cannot mint accounts or anonymous
+identities. CAPTCHA protection is a setting of the whole project: once it is on, Supabase refuses
+every sign-in request without a token, the anonymous sign-in of analytics included. With
+`VITE_TURNSTILE_SITE_KEY` set, the apps send one:
+
+| Sign-in                                                    | Check                                                                                          |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Header menu, submit dialog, Admin                          | Shown in the form; the button waits for it. The header menu runs it when the menu opens.       |
+| Landing page's Sign In menu                                | Shown in the form while it is open, which is the only time the page loads Cloudflare's script. |
+| Storage, Cala's Share data, Admin's Shares                 | As above, when shares use this project (no `VITE_DONATION_SUPABASE_*`).                        |
+| Anonymous sign-in of analytics (a browser with no session) | Not shown. A check that cannot finish on its own gives no sign-in: no analytics that load.     |
+
+Setup, in this order: (1) a Turnstile widget (mode Managed) in the CaLab Cloudflare account for
+`calab.miniscope.org`, `dev.calab.miniscope.org` and `miniscope.github.io` (add `localhost` for
+local sign-in); a project that shares the widget of the donation project uses the same site key
+and secret key; (2) set the repository variable `TURNSTILE_SITE_KEY` to its site key and deploy
+the apps (`VITE_TURNSTILE_SITE_KEY` in `.env` locally); (3) in the project, Authentication →
+Attack Protection, turn on CAPTCHA protection with provider Turnstile and the widget's secret
+key. To turn it off, reverse the order. A build with the site key against a project without
+CAPTCHA protection still works (Supabase ignores the token); a build without it against a project
+with protection cannot sign in at all.
+
+A browser that already has a session (anonymous or not) keeps it: refreshing a session needs no
+token.
+
 ## Edge Functions
 
 CaLab uses three Edge Functions:
@@ -345,7 +372,9 @@ spending limit, so the limits are what bounds the bill.
   Protection, turn on CAPTCHA protection with provider Turnstile and the
   widget's secret key. From step 3 on, a sign-in without a token is refused,
   so every app that signs in to this project (Storage, Cala, Admin) must be
-  deployed with the site key first. To turn it off, reverse the order.
+  deployed with the site key first. To turn it off, reverse the order. Where
+  shares use the community project, its CAPTCHA applies instead ("CAPTCHA on
+  sign-in" above).
 - There is no per-IP limit: a campus shares few addresses, so a cap would lock
   out labs. Supabase Auth's own per-IP rate limits on sign-in emails stay on.
 
@@ -433,5 +462,10 @@ Community features gracefully degrade when credentials are not configured — th
 ## Privacy
 
 Analytics collects: anonymous session ID (per-tab), country/region (resolved server-side: the `geo-session` function sends the IP once over HTTPS to a geolocation service, ipwho.is with geojs.io as a backup, and never stores or logs it; Supabase's gateway does not forward a country header), browser family, screen dimensions, referrer domain, app name/version, and event names (lowercase slugs, validated by shape since migration 017).
+
+Where the project asks for a CAPTCHA, the browser loads Cloudflare Turnstile
+(`challenges.cloudflare.com`) before its first anonymous sign-in and when a sign-in form is shown;
+Cloudflare then sees the request as it sees any page load. Opting out of analytics skips the
+first of the two.
 
 **Not stored:** IP addresses, full user agent strings, full referrer URLs, file contents or names, persistent cross-session identifiers.

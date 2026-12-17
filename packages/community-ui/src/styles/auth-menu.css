@@ -108,6 +108,12 @@
   width: 100%;
 }
 
+/* Width of the Turnstile widget, so the menu grows to hold it. */
+.auth-menu__form .auth-gate__captcha {
+  min-width: 300px;
+  margin: 0;
+}
+
 .auth-menu__error {
   margin: 0;
   font-size: 0.75rem;

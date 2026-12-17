@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Added
+
+- Community sign-in: **CAPTCHA support for the community project.** With `VITE_TURNSTILE_SITE_KEY` set (repository variable `TURNSTILE_SITE_KEY`), the landing page's and the apps' header sign-in menus, the submit dialog and Admin show a Cloudflare Turnstile check and send its token, and the anonymous sign-in of analytics runs a check the visitor does not see, so CAPTCHA protection can be turned on in that Supabase project. Where shares use the community project, Storage, Cala's Share data and Admin's Shares use the same key. Setup: `supabase/README.md`, "CAPTCHA on sign-in".
+
 ## [2.29.0] - 2026-12-16
 
 Security hardening, and the CaBaNA port continues. Sign-in links, the landing page, data sharing, the community database, `load_minian` and the hosting scripts are hardened (Fixed and Security below). CaBaNA gains two more nulls for auROC, quality-check pop-ups for position and timing, and saved review marks; **its auROC, PETH and position-check results can change** (Changed below). Cala, CaDecon and CaTune results are unchanged. One migration, `028_insert_limits.sql`, for the community project.

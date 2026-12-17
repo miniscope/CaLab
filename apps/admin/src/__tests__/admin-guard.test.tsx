@@ -37,6 +37,7 @@ vi.mock('@calab/community', () => {
     get separateDonationProject() {
       return state.separate;
     },
+    communityCaptchaSiteKey: undefined,
     donationCaptchaSiteKey: undefined,
     donationUser: () => state.donationUser(),
     donationAuthLoading: () => state.donationLoading(),
@@ -47,6 +48,7 @@ vi.mock('@calab/community', () => {
 });
 vi.mock('@calab/community-ui', () => ({
   AuthGate: (props: { prompt?: string }) => <div data-testid="auth-gate">{props.prompt}</div>,
+  CaptchaCheck: () => null,
 }));
 vi.mock('../lib/admin-store.ts', async () => {
   const { hasAdminRole, viewsFor } = await import('../lib/access.ts');

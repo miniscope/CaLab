@@ -114,7 +114,7 @@ export async function signInForDonation(
   email: string,
   captchaToken?: string,
 ): Promise<{ error: string | null }> {
-  if (!separateDonationProject) return signInWithEmail(email);
+  if (!separateDonationProject) return signInWithEmail(email, captchaToken);
   const client = await getDonationSupabase();
   if (!client) return { error: 'Sharing is not configured' };
   const { error } = await client.auth.signInWithOtp({
