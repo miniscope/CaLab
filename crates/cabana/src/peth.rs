@@ -1173,6 +1173,7 @@ pub fn analyze(
             n_stats: 1,
             observed: vec![r.observed[tested]],
             counts: vec![r.counts[tested]],
+            moments: vec![r.moments[tested]],
             null: None,
         });
     }
