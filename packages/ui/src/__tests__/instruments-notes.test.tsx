@@ -7,23 +7,9 @@ import { Icon, ICON_NAMES } from '../Icon.tsx';
 import { MetricTile } from '../MetricTile.tsx';
 import { OKABE_ITO } from '../palette.ts';
 import { OKABE_ITO as CHART_OKABE_ITO } from '../chart/series-utils.ts';
+import { cleanupAfterEach, mount, unmount, q } from './instruments-helpers.ts';
 
-let dispose: (() => void) | undefined;
-afterEach(() => {
-  dispose?.();
-  dispose = undefined;
-  document.body.replaceChildren();
-});
-
-function mount(fn: () => JSX.Element): HTMLElement {
-  const host = document.createElement('div');
-  document.body.appendChild(host);
-  dispose = render(fn, host);
-  return host;
-}
-
-const q = <T extends Element = HTMLElement>(host: Element, sel: string) =>
-  host.querySelector<T>(sel)!;
+cleanupAfterEach();
 
 describe('Legend', () => {
   it('renders each swatch as its mark and the label in the text ink', () => {
@@ -147,8 +133,7 @@ describe('Icon', () => {
 describe('MetricTile extensions', () => {
   it('renders the same DOM as before when status and meter are absent', () => {
     const plain = mount(() => <MetricTile title="Cells" value="298" testid="t" />).innerHTML;
-    dispose?.();
-    document.body.replaceChildren();
+    unmount();
     const withUndefined = mount(() => (
       <MetricTile title="Cells" value="298" testid="t" status={undefined} meter={undefined} />
     )).innerHTML;
