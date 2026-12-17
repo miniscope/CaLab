@@ -41,7 +41,8 @@ export function Dialog(p: DialogProps): JSX.Element {
   const opener = document.activeElement as HTMLElement | null;
   const token = pushModal();
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && isTopModal(token)) p.onClose();
+    // A menu inside the dialog uses Escape to close itself (it marks the key as handled).
+    if (e.key === 'Escape' && !e.defaultPrevented && isTopModal(token)) p.onClose();
   };
   onMount(() => {
     closeBtn.focus();
