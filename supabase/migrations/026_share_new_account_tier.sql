@@ -1,4 +1,4 @@
--- CaLab shares: a smaller quota for new accounts (donation project only, like
+-- CaLab shares: a smaller quota for new accounts (the sharing project, like
 -- 020-025). Idempotent: safe to run again. Apply before deploying the `share`
 -- edge function that passes the p_new_* limits.
 --

@@ -1,6 +1,6 @@
-// Shares live in the donation Supabase project ("Cala"). With a
-// separate donation project (VITE_DONATION_SUPABASE_*) they need their own
-// sign-in: an admin account of that project, as for Legacy donations.
+// Shares live in the project sharing uses. With a separate donation project
+// (VITE_DONATION_SUPABASE_*) they need their own sign-in: an admin account of
+// that project, as for Legacy donations.
 
 import { type JSX, Show } from 'solid-js';
 import {

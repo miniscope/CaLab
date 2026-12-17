@@ -1,5 +1,5 @@
 -- CaLab shares: the R2 bucket only holds a share until the lab server has it
--- (donation project only, like 020-026). Idempotent: safe to run again. Apply
+-- (the sharing project, like 020-026). Idempotent: safe to run again. Apply
 -- before deploying the `share` edge function that pulls uploaded shares.
 --
 -- The lab server (solaris) pulls every finished share, reviewed or not. Once

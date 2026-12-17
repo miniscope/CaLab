@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Changed
+
+- Storage, Cala, Admin: **one sign-in for sharing and the community.** The deployed site keeps shares in the community Supabase project, so the account that signs in for community submissions is the one that shares data, and the Admin panel's Shares tab needs no second sign-in. A separate project for sharing stays possible (`VITE_DONATION_SUPABASE_URL` and `VITE_DONATION_SUPABASE_ANON_KEY`).
+
 ## [2.29.0] - 2026-12-16
 
 Security hardening, and the CaBaNA port continues. Sign-in links, the landing page, data sharing, the community database, `load_minian` and the hosting scripts are hardened (Fixed and Security below). CaBaNA gains two more nulls for auROC, quality-check pop-ups for position and timing, and saved review marks; **its auROC, PETH and position-check results can change** (Changed below). Cala, CaDecon and CaTune results are unchanged. One migration, `028_insert_limits.sql`, for the community project.
