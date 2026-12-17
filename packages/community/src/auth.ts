@@ -92,10 +92,12 @@ export function appRootUrl(href: string, baseUrl: string | undefined): string {
 /**
  * Email a sign-in link (magic link). It returns to `redirectTo` (default: the
  * app's root) with a nonce of this browser, so that opening it here signs in
- * without a prompt (signin-link.ts).
+ * without a prompt (signin-link.ts). `captchaToken`: the Turnstile token of
+ * this attempt (single use), required when `communityCaptchaSiteKey` is set.
  */
 export async function signInWithEmail(
   email: string,
+  captchaToken?: string,
   redirectTo?: string,
 ): Promise<{ error: string | null }> {
   const client = await getSupabase();
@@ -111,6 +113,7 @@ export async function signInWithEmail(
     email,
     options: {
       emailRedirectTo: signInReturnUrl(returnTo, SIGNIN_PARAM, communitySignInLink.issueNonce()),
+      ...(captchaToken ? { captchaToken } : {}),
     },
   });
 

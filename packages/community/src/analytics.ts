@@ -14,7 +14,14 @@
 // for this page load. Clients may afterwards update only `ended_at` /
 // `duration_seconds` on their own row.
 
-import { getSupabase, supabaseEnabled, supabaseUrl, supabaseAnonKey } from './supabase.ts';
+import {
+  communityCaptchaSiteKey,
+  getSupabase,
+  supabaseEnabled,
+  supabaseUrl,
+  supabaseAnonKey,
+} from './supabase.ts';
+import { backgroundTurnstileToken } from './turnstile.ts';
 import { analyticsEnabled } from './analytics-consent.ts';
 import { getTesterTag, setTesterTag } from './tester-tag.ts';
 
@@ -108,7 +115,10 @@ function screenDimension(value: number): number | null {
  * unavailable / sign-in fails.
  *
  * If the user is already signed in (real account), reuse that session.
- * Otherwise call `signInAnonymously` to get a short-lived anon user.
+ * Otherwise call `signInAnonymously` to get a short-lived anon user. Where the
+ * project asks for a CAPTCHA (`communityCaptchaSiteKey`), that sign-in carries
+ * the token of a check the visitor does not see; a check that cannot finish on
+ * its own means no sign-in, and so no analytics for this page load.
  */
 async function ensureAuth(): Promise<string | null> {
   if (!supabaseEnabled) return null;
@@ -128,7 +138,14 @@ async function ensureAuth(): Promise<string | null> {
     return cachedAccessToken;
   }
 
-  const { data, error } = await supabase.auth.signInAnonymously();
+  let captchaToken: string | null = null;
+  if (communityCaptchaSiteKey) {
+    captchaToken = await backgroundTurnstileToken(communityCaptchaSiteKey);
+    if (!captchaToken) return null;
+  }
+  const { data, error } = await supabase.auth.signInAnonymously(
+    captchaToken ? { options: { captchaToken } } : undefined,
+  );
   if (error || !data.session) return null;
   cachedAccessToken = data.session.access_token;
   return cachedAccessToken;

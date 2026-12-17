@@ -390,6 +390,7 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           # Optional: a separate Supabase project for sharing (repository secrets
           # DONATION_SUPABASE_URL and DONATION_SUPABASE_ANON_KEY). Unset: sharing
           # uses the project above.
@@ -478,6 +479,7 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
           VITE_DONATION_SUPABASE_URL: ${{ secrets.DONATION_SUPABASE_URL }}
           VITE_DONATION_SUPABASE_ANON_KEY: ${{ secrets.DONATION_SUPABASE_ANON_KEY }}
           VITE_DONATION_TURNSTILE_SITE_KEY: ${{ vars.DONATION_TURNSTILE_SITE_KEY }}

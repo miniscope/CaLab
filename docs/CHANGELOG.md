@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Added
+
+- Community sign-in: **CAPTCHA support for the community project.** With `VITE_TURNSTILE_SITE_KEY` set (repository variable `TURNSTILE_SITE_KEY`), the landing page's and the apps' header sign-in menus, the submit dialog and Admin show a Cloudflare Turnstile check and send its token, and the anonymous sign-in of analytics runs a check the visitor does not see, so CAPTCHA protection can be turned on in that Supabase project. Where shares use the community project, Storage, Cala's Share data and Admin's Shares use the same key. Setup: `supabase/README.md`, "CAPTCHA on sign-in".
+
 ### Changed
 
 - Storage, Cala, Admin: **one sign-in for sharing and the community.** The deployed site keeps shares in the community Supabase project, so the account that signs in for community submissions is the one that shares data, and the Admin panel's Shares tab needs no second sign-in. A separate project for sharing stays possible (`VITE_DONATION_SUPABASE_URL` and `VITE_DONATION_SUPABASE_ANON_KEY`).

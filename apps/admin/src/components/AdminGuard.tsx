@@ -1,5 +1,6 @@
 import { Switch, Match, Show, type JSX, createSignal } from 'solid-js';
 import {
+  communityCaptchaSiteKey,
   donationAuthLoading,
   donationCaptchaSiteKey,
   donationUser,
@@ -9,7 +10,7 @@ import {
   signOutDonation,
   supabaseEnabled,
 } from '@calab/community';
-import { AuthGate } from '@calab/community-ui';
+import { AuthGate, CaptchaCheck } from '@calab/community-ui';
 import { user, authLoading, allowedViews, isAdmin } from '../lib/admin-store.ts';
 import { FIXTURE_MODE } from '../lib/fixture/flag.ts';
 
@@ -30,16 +31,21 @@ function SignInForm(): JSX.Element {
   const [sending, setSending] = createSignal(false);
   const [sent, setSent] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  const [captchaToken, setCaptchaToken] = createSignal<string | null>(null);
+  let resetCaptcha: (() => void) | undefined;
+  const waitingForCaptcha = () => !!communityCaptchaSiteKey && captchaToken() === null;
 
   const handleSignIn = async () => {
     const addr = email().trim();
-    if (!addr) return;
+    if (!addr || waitingForCaptcha()) return;
     setSending(true);
     setError(null);
-    // Return to the app root, not the current `#/view` address: Supabase puts
-    // the session in the fragment, and a fragment already holding a route
-    // would garble it.
-    const result = await signInWithEmail(addr);
+    // Return to the app root (the default), not the current `#/view` address:
+    // Supabase puts the session in the fragment, and a fragment already
+    // holding a route would garble it.
+    const result = await signInWithEmail(addr, captchaToken() ?? undefined);
+    // A token is spent by one attempt, whatever its outcome.
+    resetCaptcha?.();
     if (result.error) {
       setError(result.error);
     } else {
@@ -66,10 +72,16 @@ function SignInForm(): JSX.Element {
               if (e.key === 'Enter') handleSignIn();
             }}
           />
-          <button onClick={handleSignIn} disabled={sending()}>
+          <button onClick={handleSignIn} disabled={sending() || waitingForCaptcha()}>
             {sending() ? 'Sending...' : 'Send Sign-In Link'}
           </button>
         </div>
+        <CaptchaCheck
+          siteKey={communityCaptchaSiteKey}
+          onToken={setCaptchaToken}
+          ref={(reset) => (resetCaptcha = reset)}
+          errorClass="admin-guard__error"
+        />
         <Show when={error()}>
           <p class="admin-guard__error">{error()}</p>
         </Show>

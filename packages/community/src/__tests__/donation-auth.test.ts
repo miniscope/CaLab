@@ -66,6 +66,29 @@ describe('asking for a donation sign-in link', () => {
   });
 });
 
+describe('asking for a sign-in link where sharing uses the community project', () => {
+  it("sends the attempt's CAPTCHA token to the community project", async () => {
+    const auth = fakeAuth(ACCOUNTS);
+    window.history.replaceState(null, '', '/Storage/');
+    vi.resetModules();
+    vi.doMock('../supabase.ts', async (importOriginal) => ({
+      ...(await importOriginal<typeof import('../supabase.ts')>()),
+      separateDonationProject: false,
+      supabaseEnabled: true,
+      getSupabase: async () => auth.client,
+    }));
+    const page = await import('../donation-auth.ts');
+
+    expect(await page.signInForDonation('alice@lab.edu', 'captcha-2')).toEqual({ error: null });
+    const request = auth.signInWithOtp.mock.calls[0][0];
+    expect(request).toMatchObject({
+      email: 'alice@lab.edu',
+      options: { captchaToken: 'captcha-2' },
+    });
+    expect(new URL(request.options.emailRedirectTo).searchParams.has('signin')).toBe(true);
+  });
+});
+
 describe('the page a donation sign-in link opens', () => {
   it('signs in at once with the nonce this browser stored, which is then spent', async () => {
     localStorage.setItem(NONCE_KEY, 'n-mine');
