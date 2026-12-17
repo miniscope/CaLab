@@ -32,6 +32,7 @@ import {
 import { load } from '../lib/project-store.ts';
 import { savePethRun } from '../lib/project-write.ts';
 import { ExportBar, NoRunShown, QuickLookNote, RunDetails, SavedRuns } from './RunWorkspace.tsx';
+import { Help } from './Help.tsx';
 import { HowToRead } from './HowToRead.tsx';
 
 const fmtP = (p: number): string =>
@@ -172,6 +173,14 @@ export const PethOverview: Component<{ run: PethRunView }> = (props) => {
             (neural signal units, fixed)
           </label>
         </div>
+        <p class="place-overview__title">
+          Response of every cell
+          <Help label="About the heat map">
+            One row per cell, one column per bin around the time marker. Color is the cell's neural
+            signal minus its baseline before the marker: orange above, purple below, on one fixed
+            range for all cells. Click a row to inspect that cell.
+          </Help>
+        </p>
         <div class="peth-heatmap" data-testid="peth-heatmap">
           <canvas
             ref={canvas}
@@ -313,6 +322,16 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
             <Badge tone="neutral">not responsive</Badge>
           )}
         </h3>
+        <Show when={geom()}>
+          <p class="place-overview__title">
+            Mean response
+            <Help label="About the mean response plot">
+              The cell's mean neural signal around the time markers, minus its baseline, with the
+              standard error. The shaded band is what shifted copies of the cell's signal give; the
+              response counts as significant where it leaves the simultaneous threshold.
+            </Help>
+          </p>
+        </Show>
         <Show when={geom()}>
           {(g) => (
             <svg
@@ -457,6 +476,11 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
               from 0 to the session's highest neural signal over all cells (
               {sessionTop().toPrecision(3)}), the same range for every cell; red cells lie outside
               the recording.
+              <Help label="About the single-marker trace">
+                The cell's raw neural signal around each time marker, with no baseline subtracted.
+                Rows that look alike across markers point to a consistent response; the mean
+                response above averages these rows.
+              </Help>
             </figcaption>
           </figure>
         </Show>

@@ -47,6 +47,7 @@ import {
   SavedRuns,
   WarningList,
 } from './RunWorkspace.tsx';
+import { Help } from './Help.tsx';
 import { HowToRead } from './HowToRead.tsx';
 
 const HIGHER_FILL = OKABE_ITO.blue;
@@ -234,14 +235,54 @@ export const AurocOverview: Component<{ run: AurocRunView }> = (props) => {
         )}
       </For>
       <div class="place-overview__tiles">
-        <MetricTile title="Cells" value={String(props.run.record.cells)} />
         <MetricTile
-          title="Selective in some comparison"
+          title={
+            <>
+              Cells
+              <Help label="About the cell count">
+                Cells scored in this run. Each is tested separately against shifted copies of its
+                own neural signal.
+              </Help>
+            </>
+          }
+          value={String(props.run.record.cells)}
+        />
+        <MetricTile
+          title={
+            <>
+              Selective in some comparison
+              <Help label="About selective cells">
+                Cells whose auROC differs significantly from 0.5 in at least one behavior
+                comparison, after the correction set for the run.
+              </Help>
+            </>
+          }
           value={String(props.run.record.selective_cells)}
         />
-        <MetricTile title="Samples" value={String(r().nSamples)} />
+        <MetricTile
+          title={
+            <>
+              Samples
+              <Help label="About the samples">
+                Frames, or bins when frames are grouped, that went into the scoring of each cell.
+              </Help>
+            </>
+          }
+          value={String(r().nSamples)}
+        />
         <Show when={r().framesPerBin > 1}>
-          <MetricTile title="Frames per bin" value={String(r().framesPerBin)} />
+          <MetricTile
+            title={
+              <>
+                Frames per bin
+                <Help label="About frames per bin">
+                  The neural signal is summed over bins of this many frames before scoring, and each
+                  behavior is read per bin.
+                </Help>
+              </>
+            }
+            value={String(r().framesPerBin)}
+          />
         </Show>
       </div>
       <svg
@@ -347,6 +388,14 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
       >
         <h3>Cell {props.run.cellIds[c() as number]}</h3>
         <Show when={split().length > 0}>
+          <p class="place-overview__title">
+            Neural signal by behavior
+            <Help label="About the signal by behavior plot">
+              For each behavior, over its scored frames: the bar is the mean neural signal, the line
+              the quartiles and the tick the median. All behaviors share one axis. Deconvolved
+              events are mostly 0, so the median and quartiles can sit at 0.
+            </Help>
+          </p>
           <svg
             viewBox={`0 0 ${W} ${20 + split().length * 26}`}
             class="auroc-inspector__split"
