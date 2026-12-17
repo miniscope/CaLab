@@ -12,6 +12,7 @@ import {
   baselineGapWarning,
   pethWarnings,
   shortSessionWarning,
+  TRACE_AUROC_WARNING,
 } from '../run-warnings.ts';
 import { preparedSession, sessionInputs } from './place-session.ts';
 
@@ -124,11 +125,16 @@ describe('auROC results', () => {
     expect(split[0].n).toBe(auroc.comparisons[0].nPos);
   });
 
-  it('words the speed and short-session warnings as the Python run does', async () => {
+  it('words the speed, short-session and trace warnings as the Python run does', async () => {
     const { auroc } = await runs();
-    const w = aurocWarnings(auroc, 120, 600);
+    const w = aurocWarnings(auroc, 120, 600, 'cadecon');
     expect(w.at(-1)).toBe(shortSessionWarning(120, 600));
-    expect(aurocWarnings(auroc, 900, 600).some((x) => x.includes('shorter than'))).toBe(false);
+    expect(w).not.toContain(TRACE_AUROC_WARNING);
+    expect(aurocWarnings(auroc, 900, 600, 'cadecon').some((x) => x.includes('shorter than'))).toBe(
+      false,
+    );
+    expect(aurocWarnings(auroc, 900, 600, 'cala:traces')[0]).toBe(TRACE_AUROC_WARNING);
+    expect(aurocWarnings(auroc, 900, 600, 'cabana:events')).not.toContain(TRACE_AUROC_WARNING);
   });
 });
 

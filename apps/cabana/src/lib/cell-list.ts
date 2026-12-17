@@ -18,7 +18,10 @@ export interface CellList {
 export const num = (v: number): string =>
   Number.isFinite(v) ? String(Number(v.toPrecision(3))) : '';
 
-/** Place cells: the call, information, stability and the field test with their corrected p-values. */
+/**
+ * Place cells: the call, information with its corrected p-value, its value minus the null mean
+ * and the events used, then stability and the field test with their corrected p-values.
+ */
 export function placeCellList(r: PlaceResults, cellIds: ArrayLike<number>): CellList {
   return {
     columns: [
@@ -26,6 +29,8 @@ export function placeCellList(r: PlaceResults, cellIds: ArrayLike<number>): Cell
       { label: 'Place cell' },
       { label: 'Information (bits)', numeric: true },
       { label: 'Information p adj', numeric: true },
+      { label: 'Information − null mean (bits)', numeric: true },
+      { label: 'Events used', numeric: true },
       { label: 'Stability', numeric: true },
       { label: 'Stability p adj', numeric: true },
       { label: 'Field ratio', numeric: true },
@@ -36,6 +41,8 @@ export function placeCellList(r: PlaceResults, cellIds: ArrayLike<number>): Cell
       r.isPlace[c] ? 'yes' : 'no',
       num(r.information[c]),
       num(r.informationPAdj[c]),
+      num(r.informationBiasCorrected[c]),
+      Number.isFinite(r.nEventsUsed[c]) ? String(r.nEventsUsed[c]) : '',
       num(r.stability[c]),
       num(r.stabilityPAdj[c]),
       num(r.fieldRatio[c]),
@@ -48,7 +55,7 @@ const CALL: Record<number, string> = { 1: 'higher', [-1]: 'lower', 0: 'neither' 
 
 /**
  * auROC: per cell, its comparison with the smallest corrected p-value (the first on a tie or
- * when none is defined), that comparison's auROC, corrected p-value and call.
+ * when none is defined), that comparison's auROC, corrected p-value, call and corrected magnitude.
  */
 export function aurocCellList(r: AurocResults, cellIds: ArrayLike<number>): CellList {
   const rows: string[][] = [];
@@ -61,8 +68,15 @@ export function aurocCellList(r: AurocResults, cellIds: ArrayLike<number>): Cell
     const k = r.comparisons[best];
     rows.push(
       k
-        ? [String(cellIds[c]), k.name, num(k.auroc[c]), num(k.pAdj[c]), CALL[k.selective[c]] ?? '']
-        : [String(cellIds[c]), '', '', '', ''],
+        ? [
+            String(cellIds[c]),
+            k.name,
+            num(k.auroc[c]),
+            num(k.pAdj[c]),
+            CALL[k.selective[c]] ?? '',
+            num(k.correctedMagnitude[c]),
+          ]
+        : [String(cellIds[c]), '', '', '', '', ''],
     );
   }
   return {
@@ -72,6 +86,7 @@ export function aurocCellList(r: AurocResults, cellIds: ArrayLike<number>): Cell
       { label: 'auROC', numeric: true },
       { label: 'p adj', numeric: true },
       { label: 'Call' },
+      { label: 'Corrected magnitude', numeric: true },
     ],
     rows,
   };
