@@ -1,0 +1,108 @@
+/* Instrument primitives, part of instruments.css. */
+
+/* ========================
+   Stage track
+   ======================== */
+.stage-track {
+  display: flex;
+  gap: 2px;
+  height: 22px;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+}
+
+.stage-track__seg {
+  position: relative;
+  flex-basis: 0;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--stage-tint);
+  border-radius: var(--radius-control);
+}
+
+.stage-track__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: var(--stage-fill);
+  background: var(--stage-color);
+}
+
+/* Lead-in: setup work before the stage's own progress, hatched in the stage hue under the fill. */
+.stage-track__lead {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: repeating-linear-gradient(
+    135deg,
+    color-mix(in srgb, var(--stage-color) 38%, transparent) 0 3px,
+    transparent 3px 6px
+  );
+}
+
+.stage-track__label {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-2);
+  color: var(--ink-1);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* The same label in the on-fill ink, visible only over the fill. */
+.stage-track__label--on-fill {
+  color: var(--stage-on-fill);
+  clip-path: inset(0 calc(100% - var(--stage-fill)) 0 0);
+}
+
+/* Running: a top edge in the full hue marks the live segment. */
+.stage-track__seg--running {
+  box-shadow: inset 0 2px 0 var(--stage-color);
+}
+
+.stage-track__seg--off {
+  background: repeating-linear-gradient(45deg, var(--inset) 0 4px, var(--track) 4px 8px);
+}
+
+.stage-track__seg--off .stage-track__label {
+  color: var(--ink-3);
+  font-weight: var(--font-weight-normal);
+}
+
+.stage-track__seg--error {
+  box-shadow: inset 0 0 0 2px var(--status-critical);
+}
+
+.stage-track__seg--error .stage-track__label {
+  color: var(--status-critical);
+}
+
+/* ========================
+   Metric tile: status dot and meter slot
+   ======================== */
+.metric-tile__status {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-1);
+  border-radius: 50%;
+  vertical-align: 0.05em;
+  background: var(--mark-neutral);
+}
+
+.metric-tile__status--ok {
+  background: var(--status-ok);
+}
+
+.metric-tile__status--warning {
+  background: var(--status-warning-mark);
+}
+
+.metric-tile__status--critical {
+  background: var(--status-critical);
+}
+
+.metric-tile__meter {
+  margin-top: var(--space-1);
+}
