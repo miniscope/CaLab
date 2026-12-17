@@ -339,8 +339,13 @@ pub fn indeca_estimate_kernel_valid(
 /// grid search. This gives faster convergence when the kernel evolves smoothly.
 /// Pass `use_warm=false` (and any values for warm_* fields) for cold-start only.
 ///
+/// `realign_counts` first realigns the counts behind `h_free` by the shift, in
+/// frames and in either direction, that fits best (see
+/// `biexp_fit::fit_biexponential_realigned`).
+///
 /// Returns a JsValue containing the serialized BiexpResult:
-/// { tau_rise, tau_decay, beta, residual, tau_rise_fast, tau_decay_fast, beta_fast, fit_mode }
+/// { tau_rise, tau_decay, beta, residual, tau_rise_fast, tau_decay_fast, beta_fast, fit_mode,
+///   count_shift } (`count_shift`: frames the counts were moved, positive = later; a diagnostic)
 ///
 /// Throws a JS error if `h_free` contains a non-finite value, `fs <= 0`, or
 /// (with `use_warm`) a warm field is non-finite (`warm_residual` may be +inf)
@@ -359,6 +364,7 @@ pub fn indeca_fit_biexponential(
     warm_beta_fast: f64,
     warm_residual: f64,
     use_warm: bool,
+    realign_counts: bool,
 ) -> Result<JsValue, JsError> {
     const F: &str = "indeca_fit_biexponential";
     let warm_start = validate::biexp_fit_inputs(
@@ -374,7 +380,11 @@ pub fn indeca_fit_biexponential(
         warm_residual,
     )
     .map_err(|e| js_err(F, e))?;
-    let result = biexp_fit::fit_biexponential(h_free, fs, refine, skip, warm_start.as_ref());
+    let result = if realign_counts {
+        biexp_fit::fit_biexponential_realigned(h_free, fs, refine, skip, warm_start.as_ref())
+    } else {
+        biexp_fit::fit_biexponential(h_free, fs, refine, skip, warm_start.as_ref())
+    };
     to_js(F, &result)
 }
 
