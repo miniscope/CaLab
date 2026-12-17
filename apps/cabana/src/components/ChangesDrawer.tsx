@@ -33,7 +33,7 @@ export const ChangesDrawer: Component<{ onClose: () => void }> = (p) => {
   const [all, setAll] = createSignal(false);
   return (
     <>
-      <Drawer title={`Changes · ${changes().length}`} closeIcon onClose={() => p.onClose()}>
+      <Drawer title="Changes" closeIcon onClose={() => p.onClose()}>
         <StatusNote tone="ok">Original files unchanged.</StatusNote>
         <p class="cabana-drawer-hint">
           Values set on this page or by a loaded config file, over the project's own settings.

@@ -46,7 +46,7 @@ export const BehaviorChecks: Component<{ onClose: () => void }> = (p) => {
   };
   return (
     <QcFrame
-      title="Behavior checks"
+      title="Behavior · QC"
       group="behavior"
       testid="qc-behavior"
       help="Checks of the annotations as read: epochs with an error, bouts very close together or very short, labels in two files, frame-label columns that disagree, and time markers outside the recording. The files are never changed here."
