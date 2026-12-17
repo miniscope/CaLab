@@ -12,6 +12,7 @@ import '@calab/ui/styles/step-nav.css';
 import '@calab/ui/styles/data-table.css';
 import '@calab/ui/styles/toast.css';
 import './styles/shared.css';
+import './styles/place.css';
 import './styles/global.css';
 import './styles/qc.css';
 
