@@ -10,10 +10,70 @@
   font: inherit;
 }
 
-/* Timeline */
-.timeline__controls,
-.timeline__range,
-.timeline__readout,
+/* Time plots (Data visualization) */
+.viz-plot {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+}
+.viz-plot__bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--font-size-sm);
+}
+.viz-plot__readout {
+  display: inline-flex;
+  gap: var(--space-2);
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+.viz-plot__muted {
+  color: var(--ink-2);
+}
+.viz-plot__scale {
+  display: inline-block;
+  width: 120px;
+  height: 10px;
+  border-radius: 2px;
+}
+/* The canvas fills the box; it is positioned so its size never feeds back into the layout. */
+.viz-plot__canvas {
+  position: relative;
+  flex: 1;
+  min-height: 120px;
+}
+.viz-plot__canvas canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  cursor: crosshair;
+}
+.viz-window {
+  min-width: 280px;
+  padding: var(--space-2) var(--space-3);
+  gap: var(--space-1);
+}
+.viz-window__label {
+  font-size: var(--font-size-xs);
+  color: var(--ink-3);
+}
+.viz-window__start {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.viz-window__start input {
+  flex: 1;
+}
+
 .settings__actions,
 .arena__sources,
 .arena__tools,
@@ -25,34 +85,11 @@
   flex-wrap: wrap;
   margin-bottom: var(--space-2);
 }
-.timeline__controls input[type='range'] {
-  flex: 1 1 160px;
-}
-.timeline__canvas {
-  width: 100%;
-  display: block;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  cursor: crosshair;
-}
-.timeline__bar {
-  display: inline-block;
-  width: 120px;
-  height: 10px;
-  border-radius: 2px;
-}
-.timeline__muted,
 .settings__hint,
 .arena__legend {
   color: var(--ink-2);
   font-size: var(--font-size-sm);
 }
-.timeline__readout {
-  font-size: var(--font-size-sm);
-  min-height: 1.5em;
-  font-variant-numeric: tabular-nums;
-}
-
 /* Settings, arena, import */
 .settings__file input {
   display: none;

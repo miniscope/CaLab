@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { expect } from '../fixtures.ts';
 import { runnerImport } from 'vite';
 import type { ExampleOptions } from '../../apps/cabana/src/lib/examples/example-project.ts';
@@ -123,6 +123,13 @@ export async function configure(
 export async function openPositionQc(page: Page): Promise<void> {
   await page.getByTestId('step-viz').click();
   await page.getByTestId('pill-qc-position').click();
+}
+
+/** The shared window's start slider, from the Window menu of Data visualization. */
+export async function windowStart(page: Page): Promise<Locator> {
+  const slider = page.getByTestId('timeline-start');
+  if (!(await slider.isVisible())) await page.getByTestId('window-menu').click();
+  return slider;
 }
 
 /** The project's settings, from Manage project. */

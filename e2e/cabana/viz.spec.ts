@@ -6,6 +6,7 @@ import {
   pickFromMenu,
   openPositionQc,
   PLANTED,
+  windowStart,
 } from './helpers.ts';
 
 test('CaBaNA: the position checks flag the planted problems with the expected counts', async ({
@@ -44,7 +45,8 @@ test('CaBaNA: the timeline holds its ranges until the user fits them', async ({ 
     const range = page.getByTestId('timeline-range');
     await expect(page.getByTestId('timeline-canvas')).toBeVisible();
     await expect(range).toContainText('set at load');
-    await page.getByTestId('timeline-start').fill('30');
+    await (await windowStart(page)).fill('30');
+    await page.keyboard.press('Escape');
     await expect(range).toContainText('set at load');
     await page.getByTestId('timeline-fit').click();
     await expect(range).toContainText('fitted by you');
@@ -60,8 +62,10 @@ test('CaBaNA: a flagged pill opens the position checks and closing keeps the win
     await openExample(page, root);
     await openSession(page, 0);
     await page.getByTestId('step-viz').click();
-    await page.getByTestId('timeline-start').fill('30');
-    const start = await page.getByTestId('timeline-start').inputValue();
+    const slider = await windowStart(page);
+    await slider.fill('30');
+    const start = await slider.inputValue();
+    await page.keyboard.press('Escape');
     const pill = page.getByTestId('pill-qc-position');
     await expect(pill).toContainText('1 failed · 1 warning');
     await pill.click();
@@ -70,7 +74,7 @@ test('CaBaNA: a flagged pill opens the position checks and closing keeps the win
     await pickFromMenu(page, 'qc-position-actions', 'qc-position-reviewed');
     await expect(page.getByTestId('qc-position')).toHaveCount(0);
     await expect(pill).toContainText('reviewed');
-    await expect(page.getByTestId('timeline-start')).toHaveValue(start);
+    await expect(await windowStart(page)).toHaveValue(start);
     await expect(page.getByTestId('step-viz')).toContainText('1 of 4 reviewed');
   });
 });
@@ -166,7 +170,7 @@ test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in C
     await openSession(page, 0);
     await page.getByTestId('step-viz').click();
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
-    await page.getByTestId('pill-prep-position').click();
+    await pickFromMenu(page, 'behavior-actions', 'behavior-preprocess');
     const win = '[data-pointer="/preprocess/tracking/smoothing_window_s"]';
     const field = page.getByTestId('prep-position').locator(`${win} input`);
     await field.fill('1');
@@ -175,15 +179,80 @@ test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in C
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
     await pickFromMenu(page, 'prep-actions', 'prep-discard');
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
-    await page.getByTestId('pill-prep-position').click();
+    await pickFromMenu(page, 'behavior-actions', 'behavior-preprocess');
     await field.fill('1');
     await field.blur();
     await pickFromMenu(page, 'prep-actions', 'prep-apply');
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 1');
-    await expect(page.getByTestId('pill-prep-position')).toContainText('1 changed');
     await page.getByTestId('changes-open').click();
     await expect(page.getByTestId('change-item')).toContainText('0.25 s → 1 s');
     await page.getByTestId('change-revert').click();
     await expect(page.getByTestId('changes-empty')).toBeVisible();
+  });
+});
+
+test('CaBaNA: Data visualization has four boxes, each with its pills and Actions, and fits the window', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    const box = (id: string) => page.getByTestId(`${id}-box`);
+    await expect(box('footprints').getByTestId('footprint-qc')).toHaveText('QC in cala');
+    await expect(box('neural').getByTestId('neural-signal')).toBeVisible();
+    await expect(box('arena').getByTestId('pill-qc-position')).toContainText('1 failed');
+    await expect(box('arena').getByTestId('arena-edit')).toContainText('Open arena editor');
+    await expect(box('behavior').getByTestId('pill-timing')).toBeVisible();
+    await expect(box('behavior').getByTestId('pill-behavior')).toBeVisible();
+    // The position flags are not mixed into the behavior box's pills.
+    await expect(box('behavior').getByTestId('pill-qc-position')).toHaveCount(0);
+    await page.getByTestId('neural-actions').click();
+    await expect(page.getByTestId('neural-display')).toHaveAttribute('aria-disabled', 'true');
+    await expect(page.getByTestId('neural-display')).toContainText('Coming with display settings');
+    await page.keyboard.press('Escape');
+    // Both time plots are on screen at the laptop sizes without the page scrolling.
+    for (const [width, height] of [
+      [1440, 800],
+      [1280, 720],
+    ]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByTestId('timeline-canvas')).toBeVisible();
+      await expect(page.getByTestId('behavior-canvas')).toBeVisible();
+      const scrolls = await page.evaluate(
+        () => document.documentElement.scrollHeight > window.innerHeight + 1,
+      );
+      expect(scrolls, `${width} x ${height}`).toBe(false);
+    }
+  });
+});
+
+test('CaBaNA: Expand view shows one box large with the same cell and window, and closes unchanged', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('cell-next').click();
+    const cell = await page.getByTestId('cell-current').textContent();
+    const slider = await windowStart(page);
+    await slider.fill('30');
+    const start = await slider.inputValue();
+    await page.keyboard.press('Escape');
+    await pickFromMenu(page, 'neural-actions', 'neural-expand');
+    await expect(page.getByTestId('neural-expanded')).toBeVisible();
+    await expect(page.getByTestId('neural-expanded').getByTestId('timeline-canvas')).toBeVisible();
+    await page.getByRole('button', { name: 'Close' }).click();
+    await expect(page.getByTestId('neural-expanded')).toHaveCount(0);
+    await expect(page.getByTestId('cell-current')).toHaveText(cell ?? '');
+    await expect(await windowStart(page)).toHaveValue(start);
+    // The arena opens large too, and its Actions reach the position checks.
+    await page.keyboard.press('Escape');
+    await pickFromMenu(page, 'arena-actions', 'arena-expand');
+    await expect(page.getByTestId('arena-expanded')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await pickFromMenu(page, 'arena-actions', 'arena-review');
+    await expect(page.getByTestId('qc-position')).toBeVisible();
   });
 });

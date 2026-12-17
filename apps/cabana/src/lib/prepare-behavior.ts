@@ -8,6 +8,7 @@
 import { errMsg } from '@calab/core';
 import { behaviorF64, clockToNeural, type Behavior, type BehaviorFile } from '@calab/project';
 import type { CabanaClient } from './cabana-client.ts';
+import type { FlagSpan } from './viz-flags.ts';
 import { behaviorQcRequest } from './behavior-qc-request.ts';
 import type {
   PositionQcResult,
@@ -56,6 +57,8 @@ export interface PreparedBehavior {
   /** The timing checks; null when they could not run at all (see `timingError`). */
   timing: TimingChecks | null;
   timingError: string | null;
+  /** Each position QC event with its start and stop on the neural clock (for marking on plots). */
+  qcSpans: FlagSpan[];
   /** The behavior checks; null when they could not run (see `behaviorQcError`). */
   behaviorQc: BehaviorQcResult | null;
   behaviorQcError: string | null;
@@ -147,6 +150,7 @@ export async function prepareBehavior(
     qcError: null,
     timing: null,
     timingError: null,
+    qcSpans: [],
     behaviorQc: null,
     behaviorQcError: null,
     epochs: [],
@@ -244,6 +248,21 @@ export async function prepareBehavior(
       return { name: m.name, events: m.events.map((v, i) => ({ label: v.label, time_s: t[i] })) };
     }),
   );
+  if (out.qc && clock !== null && out.qc.events.length > 0) {
+    try {
+      const t = await neural(
+        out.qc.events.flatMap((e) => [e.start_s, e.stop_s]),
+        clock,
+      );
+      out.qcSpans = out.qc.events.map((e, i) => ({
+        kind: e.kind,
+        start_s: t[2 * i],
+        stop_s: t[2 * i + 1],
+      }));
+    } catch {
+      // The marks are only a display aid: without them the plots show no flagged times.
+    }
+  }
   out.frameLabels = await frameLabelsOf(b, neural);
   try {
     out.behaviorQc = await client.behaviorQc(
