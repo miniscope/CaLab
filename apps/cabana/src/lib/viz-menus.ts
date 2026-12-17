@@ -4,7 +4,7 @@
  */
 import type { MenuEntry, MenuMany, MenuOne } from '@calab/ui';
 import type { NeuralSignal } from './session-data.ts';
-import { behaviorRows, TRACES } from './behavior-rows.ts';
+import { plotRows, TRACES } from './behavior-rows.ts';
 import {
   arenaShow,
   cellVisibility,
@@ -76,7 +76,7 @@ export function neuralDisplay(signal: NeuralSignal | null): MenuEntry {
 }
 
 /** Behavior and position: which rows and traces are drawn. */
-export function behaviorDisplay(rows: ReturnType<typeof behaviorRows>): MenuEntry {
+export function behaviorDisplay(rows: ReturnType<typeof plotRows>): MenuEntry {
   const lanes = rows.filter((r) => r.kind === 'epoch' || r.kind === 'label');
   const markers = rows.filter((r) => r.kind === 'marker');
   const toggles = [...lanes, ...markers];

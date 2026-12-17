@@ -5,7 +5,7 @@
  */
 import { OKABE_ITO } from '@calab/ui/palette';
 import type { NeuralEpochSet, NeuralFrameLabels, PreparedBehavior } from './prepare-behavior.ts';
-import { rowKey, type RowKind } from './viz-display.ts';
+import { isShown, rowKey, type RowKind } from './viz-display.ts';
 
 export interface BehaviorRow {
   key: string;
@@ -88,7 +88,7 @@ export function frameLabelLanes(p: PreparedBehavior | null): NeuralEpochSet[] {
 }
 
 /** Every row of the plot, in drawing order: traces, epoch sets, frame labels, marker sets. */
-export function behaviorRows(p: PreparedBehavior | null): BehaviorRow[] {
+export function plotRows(p: PreparedBehavior | null): BehaviorRow[] {
   if (!p) return [];
   const traces: BehaviorRow[] = p.pre
     ? TRACES.map((t) => ({
@@ -116,3 +116,13 @@ export function behaviorRows(p: PreparedBehavior | null): BehaviorRow[] {
     })),
   ];
 }
+
+/** What the legend lists: each row with a swatch and whether the plot draws it now. */
+export const legendItems = (
+  rows: readonly BehaviorRow[],
+): (BehaviorRow & { title: string; checked: boolean })[] =>
+  rows.map((r) => ({
+    ...r,
+    title: r.kind === 'trace' ? (TRACES.find((t) => t.name === r.name)?.title ?? r.name) : r.name,
+    checked: isShown(r.key),
+  }));

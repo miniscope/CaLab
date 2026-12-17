@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { MenuCategory, MenuEntry, MenuMany, MenuOne } from '@calab/ui';
 import type { PreparedBehavior } from '../prepare-behavior.ts';
-import { behaviorRows, frameLabelBouts, frameLabelLanes } from '../behavior-rows.ts';
+import { frameLabelBouts, frameLabelLanes, legendItems, plotRows } from '../behavior-rows.ts';
 import {
   arenaShow,
   cellDrawn,
@@ -66,7 +66,7 @@ describe('frame label rows', () => {
   });
 
   it('lists traces, epoch sets, frame labels and markers in drawing order', () => {
-    expect(behaviorRows(prepared).map((r) => r.key)).toEqual([
+    expect(plotRows(prepared).map((r) => r.key)).toEqual([
       'trace:x',
       'trace:y',
       'trace:speed',
@@ -98,7 +98,7 @@ describe('display state', () => {
 
 describe('Display settings menus bind to the state', () => {
   it('Shown rows: Hide all and Show all drive the same keys as the row checkboxes', () => {
-    const rows = behaviorRows(prepared);
+    const rows = plotRows(prepared);
     const items = () => inside(behaviorDisplay(rows), 'Shown rows');
     expect(items().map((e) => ('label' in e ? e.label : e.kind))).toEqual([
       'Show all',
@@ -121,7 +121,7 @@ describe('Display settings menus bind to the state', () => {
   });
 
   it('Traces: x, y and speed checkboxes', () => {
-    const t = () => inside(behaviorDisplay(behaviorRows(prepared)), 'Traces');
+    const t = () => inside(behaviorDisplay(plotRows(prepared)), 'Traces');
     expect(t().map((e) => ('label' in e ? e.label : ''))).toEqual([
       'x (cm)',
       'y (cm)',
@@ -165,5 +165,28 @@ describe('Display settings menus bind to the state', () => {
     named<MenuOne>(inside(on, 'Trajectory'), 'Time in bin').onSelect();
     named<MenuMany>(inside(on, 'Show'), 'Cursor').onToggle(false);
     expect([trajMode(), arenaShow.cursor]).toEqual(['time', false]);
+  });
+
+  it('the legend lists the same rows and follows the menu, and the menu follows the legend', () => {
+    const rows = plotRows(prepared);
+    const legend = () => legendItems(rows);
+    expect(legend().map((i) => i.title)).toEqual([
+      'x (cm)',
+      'y (cm)',
+      'speed (cm/s)',
+      'bouts',
+      'moving',
+      'zone',
+      'cues',
+    ]);
+    expect(legend().every((i) => i.checked)).toBe(true);
+    // The menu hides a row: the legend checkbox clears.
+    const traces = () => inside(behaviorDisplay(rows), 'Traces');
+    named<MenuMany>(traces(), 'y (cm)').onToggle(false);
+    expect(legend().find((i) => i.key === 'trace:y')?.checked).toBe(false);
+    // The legend hides a row: the menu checkbox clears.
+    setShown(['label:zone'], false);
+    const lanes = inside(behaviorDisplay(rows), 'Shown rows');
+    expect(named<MenuMany>(lanes, 'zone').checked).toBe(false);
   });
 });

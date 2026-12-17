@@ -188,3 +188,26 @@
 .cabana-results .cabana-facts-grid {
   margin-bottom: var(--space-3);
 }
+
+/* Legend under the behavior and position plot: one checkbox and swatch per trace and row. */
+.behavior-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-xs);
+}
+.behavior-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+.behavior-legend__swatch {
+  display: inline-block;
+  width: 12px;
+  height: 4px;
+  border-radius: 2px;
+}
