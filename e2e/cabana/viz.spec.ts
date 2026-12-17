@@ -1,0 +1,189 @@
+import { test, expect } from '../fixtures.ts';
+import {
+  openExample,
+  withRoot,
+  openSession,
+  pickFromMenu,
+  openPositionQc,
+  PLANTED,
+} from './helpers.ts';
+
+test('CaBaNA: the position checks flag the planted problems with the expected counts', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await openPositionQc(page);
+    const lost = PLANTED.scattered.length + (PLANTED.dropout[1] - PLANTED.dropout[0] + 1);
+    const value = (id: string) => page.getByTestId(`qc-fact-${id}`);
+    const check = (id: string) => page.getByTestId(`qc-check-${id}`);
+    await expect(value('lost')).toHaveAttribute('data-value', String(lost));
+    await expect(value('bridged-runs')).toHaveAttribute(
+      'data-value',
+      String(PLANTED.scattered.length),
+    );
+    await expect(value('gaps')).toHaveAttribute('data-value', '1');
+    await expect(value('dropped')).toHaveAttribute('data-value', '1');
+    // A planted jump is one frame away and back: two fast steps, one jump to decide.
+    await expect(value('jumps')).toHaveAttribute('data-value', String(2 * PLANTED.jumps.length));
+    await expect(check('lost')).toHaveAttribute('data-result', 'pass');
+    await expect(check('lost-stretch')).toHaveAttribute('data-result', 'warn');
+    await expect(check('jumps')).toHaveAttribute('data-result', 'fail');
+    await expect(page.getByTestId('qc-item-count')).toContainText(
+      `Jump 1 of ${PLANTED.jumps.length}`,
+    );
+  });
+});
+
+test('CaBaNA: the timeline holds its ranges until the user fits them', async ({ page }) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    const range = page.getByTestId('timeline-range');
+    await expect(page.getByTestId('timeline-canvas')).toBeVisible();
+    await expect(range).toContainText('set at load');
+    await page.getByTestId('timeline-start').fill('30');
+    await expect(range).toContainText('set at load');
+    await page.getByTestId('timeline-fit').click();
+    await expect(range).toContainText('fitted by you');
+    await page.getByTestId('timeline-reset').click();
+    await expect(range).toContainText('set at load');
+  });
+});
+
+test('CaBaNA: a flagged pill opens the position checks and closing keeps the window', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('timeline-start').fill('30');
+    const start = await page.getByTestId('timeline-start').inputValue();
+    const pill = page.getByTestId('pill-qc-position');
+    await expect(pill).toContainText('1 failed · 1 warning');
+    await pill.click();
+    await expect(page.getByTestId('qc-position')).toBeVisible();
+    await expect(page.getByTestId('qc-check-lost-stretch')).toHaveAttribute('data-result', 'warn');
+    await pickFromMenu(page, 'qc-position-actions', 'qc-position-reviewed');
+    await expect(page.getByTestId('qc-position')).toHaveCount(0);
+    await expect(pill).toContainText('reviewed');
+    await expect(page.getByTestId('timeline-start')).toHaveValue(start);
+    await expect(page.getByTestId('step-viz')).toContainText('1 of 4 reviewed');
+  });
+});
+
+test('CaBaNA: a jump left out is a draft until Apply, then counts as a correction', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await openPositionQc(page);
+    await page.getByTestId('qc-jump-choice').getByLabel('Leave out').check();
+    await expect(page.getByTestId('qc-position-status')).toContainText('1 choice not applied');
+    await expect(page.getByTestId('qc-jump-totals')).toContainText('1 left out');
+    await page.getByTestId('qc-next').click();
+    await expect(page.getByTestId('qc-item-count')).toContainText('Jump 2 of');
+    await pickFromMenu(page, 'qc-position-actions', 'qc-position-reviewed');
+    await expect(page.getByTestId('qc-position')).toHaveCount(0);
+    await expect(page.getByTestId('pill-qc-position-corrections')).toContainText('1 correction');
+  });
+});
+
+test('CaBaNA: the timing checks judge both clocks and are marked reviewed', async ({ page }) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('pill-timing').click();
+    await expect(page.getByTestId('qc-timing')).toBeVisible();
+    await expect(page.getByTestId('qc-check-neural')).toHaveAttribute('data-result', 'pass');
+    await expect(page.getByTestId('qc-check-camera')).not.toHaveAttribute(
+      'data-result',
+      'not_measured',
+    );
+    await expect(page.getByTestId('qc-recordings').locator('tbody tr')).toHaveCount(2);
+    await pickFromMenu(page, 'qc-timing-actions', 'qc-timing-reviewed');
+    await expect(page.getByTestId('qc-timing')).toHaveCount(0);
+    await expect(page.getByTestId('pill-timing')).toContainText('reviewed');
+  });
+});
+
+test('CaBaNA: the behavior checks list each annotation file and are marked reviewed', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('pill-behavior').click();
+    await expect(page.getByTestId('qc-behavior')).toBeVisible();
+    await expect(page.getByTestId('qc-check-0:errors')).toBeVisible();
+    await expect(page.getByTestId('qc-epochs')).toBeVisible();
+    await expect(page.getByTestId('qc-check-names')).not.toHaveAttribute(
+      'data-result',
+      'not_measured',
+    );
+    await pickFromMenu(page, 'qc-behavior-actions', 'qc-behavior-reviewed');
+    await expect(page.getByTestId('qc-behavior')).toHaveCount(0);
+    await expect(page.getByTestId('pill-behavior')).toContainText('reviewed');
+  });
+});
+
+test('CaBaNA: a bout fix is a draft until Apply, then a setting kept when reopened', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('pill-behavior').click();
+    const merge = page.getByTestId('qc-fix-merge_gap_s');
+    await expect(merge).not.toBeChecked();
+    await page.getByTestId('qc-behavior-actions').click();
+    await expect(page.getByTestId('qc-behavior-reviewed')).toHaveText('Mark reviewed');
+    await page.keyboard.press('Escape');
+    await merge.check();
+    await page.getByTestId('qc-behavior-actions').click();
+    await expect(page.getByTestId('qc-behavior-reviewed')).toHaveText('Apply changes');
+    await page.keyboard.press('Escape');
+    await pickFromMenu(page, 'qc-behavior-actions', 'qc-behavior-reviewed');
+    await expect(page.getByTestId('qc-behavior')).toHaveCount(0);
+    await page.getByTestId('pill-behavior').click();
+    await expect(page.getByTestId('qc-fix-merge_gap_s')).toBeChecked();
+    await expect(page.getByTestId('qc-fix-merge_gap_s-value')).toHaveValue('0.5');
+  });
+});
+
+test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in Changes', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
+    await page.getByTestId('pill-prep-position').click();
+    const win = '[data-pointer="/preprocess/tracking/smoothing_window_s"]';
+    const field = page.getByTestId('prep-position').locator(`${win} input`);
+    await field.fill('1');
+    await field.blur();
+    await expect(page.getByTestId('prep-draft-count')).toContainText('1 changed');
+    await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
+    await pickFromMenu(page, 'prep-actions', 'prep-discard');
+    await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
+    await page.getByTestId('pill-prep-position').click();
+    await field.fill('1');
+    await field.blur();
+    await pickFromMenu(page, 'prep-actions', 'prep-apply');
+    await expect(page.getByTestId('changes-open')).toHaveText('Changes · 1');
+    await expect(page.getByTestId('pill-prep-position')).toContainText('1 changed');
+    await page.getByTestId('changes-open').click();
+    await expect(page.getByTestId('change-item')).toContainText('0.25 s → 1 s');
+    await page.getByTestId('change-revert').click();
+    await expect(page.getByTestId('changes-empty')).toBeVisible();
+  });
+});
