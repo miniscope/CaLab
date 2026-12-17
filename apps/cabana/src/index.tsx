@@ -15,6 +15,7 @@ import './styles/shared.css';
 import './styles/place.css';
 import './styles/shell.css';
 import './styles/data-setup.css';
+import './styles/data-viz.css';
 import './styles/global.css';
 import './styles/qc.css';
 
