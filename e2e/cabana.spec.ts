@@ -728,6 +728,27 @@ test('CaBaNA: the behavior checks list each annotation file and are marked revie
   });
 });
 
+test('CaBaNA: a bout fix is a draft until Apply, then a setting kept when reopened', async ({
+  page,
+}) => {
+  await withRoot(async (root) => {
+    await openExample(page, root);
+    await openSession(page, 0);
+    await page.getByTestId('step-viz').click();
+    await page.getByTestId('pill-behavior').click();
+    const merge = page.getByTestId('qc-fix-merge_gap_s');
+    await expect(merge).not.toBeChecked();
+    await expect(page.getByTestId('qc-behavior-reviewed')).toHaveText('Mark reviewed');
+    await merge.check();
+    await expect(page.getByTestId('qc-behavior-reviewed')).toHaveText('Apply and mark reviewed');
+    await page.getByTestId('qc-behavior-reviewed').click();
+    await expect(page.getByTestId('qc-behavior')).toHaveCount(0);
+    await page.getByTestId('pill-behavior').click();
+    await expect(page.getByTestId('qc-fix-merge_gap_s')).toBeChecked();
+    await expect(page.getByTestId('qc-fix-merge_gap_s-value')).toHaveValue('0.5');
+  });
+});
+
 test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in Changes', async ({
   page,
 }) => {
