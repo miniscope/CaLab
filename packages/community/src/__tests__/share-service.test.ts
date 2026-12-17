@@ -258,6 +258,10 @@ describe('file names and kinds', () => {
     expect(shareFileNameError('a'.repeat(200))).toBeNull();
     expect(shareFileNameError('a'.repeat(201))).not.toBeNull();
     expect(shareFileNameError('.hidden.csv')).not.toBeNull();
+    for (const name of ['-rf.avi', ' a.avi', '_a.avi']) {
+      expect(shareFileNameError(name)).toBe('file name must start with a letter or a digit');
+    }
+    expect(shareFileNameError('a-b _c.avi')).toBeNull();
     expect(shareFileNameError('dir/a.avi')).not.toBeNull();
     expect(shareFileNameError('ä.avi')).not.toBeNull();
   });
@@ -310,7 +314,7 @@ describe('file names and kinds', () => {
     expect(shareFilesError([f('a.avi'), f('A.AVI')])).toMatch(/twice/);
     expect(shareFilesError([{ ...f('a.avi'), bytes: 0 }])).toMatch(/empty/);
     expect(shareFilesError([f('a.avi', 'other')])).toMatch(/not accepted/);
-    expect(shareFilesError([f('.a.avi')])).toMatch(/dot/);
+    expect(shareFilesError([f('.a.avi')])).toMatch(/start with a letter or a digit/);
     expect(shareFilesError([{ ...f('a.avi'), bytes: -1 }])).toMatch(/size/);
   });
 });

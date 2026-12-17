@@ -11,7 +11,7 @@ export { AuthGate } from './AuthGate.tsx';
 export type { AuthGateProps } from './AuthGate.tsx';
 export { TurnstileWidget } from './TurnstileWidget.tsx';
 export type { TurnstileApi, TurnstileWidgetProps } from './TurnstileWidget.tsx';
-export { isAuthCallback } from './auth-utils.ts';
+export { isAuthCallback } from '@calab/community';
 
 // Data sharing
 export { SHARE_TERMS_ID, ShareTerms } from './ShareTerms.tsx';

@@ -21,9 +21,10 @@ import { focusPageTitle } from './lib/focus.ts';
 import { AuthCallback, CommunityAuthMenu, FeedbackMenu, isAuthCallback } from '@calab/community-ui';
 import {
   authLoading,
-  donationAuthError,
+  communitySignInLink,
   donationAuthLoading,
   donationEnabled,
+  donationSignInLink,
   donationUser,
   initDonationAuth,
   isDonationAuthReturn,
@@ -136,19 +137,20 @@ import type { ShareSource } from './workers/share-types.ts';
 import { errMsg } from './lib/errors.ts';
 
 const App: Component = () => {
-  // Magic-link redirect: show the sign-in confirmation instead of the app.
-  // `isAuthCallback()` inspects window.location at mount time; the URL
-  // doesn't change within a single component lifetime, so the early
-  // return is safe.
-  // A sharing sign-in link (its own Supabase project) is confirmed against that project.
+  // A sign-in link opened this page: show its outcome, or its prompt, instead
+  // of the app. A sharing sign-in link (its own Supabase project) is checked
+  // against that project. Both checks report on the address the page was
+  // opened with, which never changes, so the early returns are safe.
   if (isDonationAuthReturn()) {
     // eslint-disable-next-line solid/components-return-once
     return (
-      <AuthCallback user={donationUser} loading={donationAuthLoading} error={donationAuthError} />
+      <AuthCallback user={donationUser} loading={donationAuthLoading} link={donationSignInLink} />
     );
   }
-  // eslint-disable-next-line solid/components-return-once
-  if (isAuthCallback()) return <AuthCallback user={user} loading={authLoading} />;
+  if (isAuthCallback()) {
+    // eslint-disable-next-line solid/components-return-once
+    return <AuthCallback user={user} loading={authLoading} link={communitySignInLink} />;
+  }
 
   // The page's URL flags, read once (`lib/page-flags.ts`).
   const flags = parsePageFlags(window.location.search);

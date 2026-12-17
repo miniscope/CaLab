@@ -17,7 +17,7 @@ import {
 import type { SidebarTabConfig } from '@calab/community-ui';
 import { getBridgeUrl, startBridgeHeartbeat } from '@calab/io';
 import { initBridgeConfig, setupBridgeEffects } from './lib/bridge-effects.ts';
-import { trackEvent } from '@calab/community';
+import { communitySignInLink, trackEvent } from '@calab/community';
 import { supabaseEnabled, user, authLoading } from './lib/community/index.ts';
 import { CaDeconHeader } from './components/layout/CaDeconHeader.tsx';
 import { tutorials } from './lib/tutorial/content/index.ts';
@@ -78,11 +78,12 @@ function DiceIcon(): JSX.Element {
 
 const App: Component = () => {
   // Magic-link callback: show lightweight confirmation instead of full app.
-  // `isAuthCallback()` inspects window.location at mount time; the URL
-  // doesn't change within a single component lifetime, so the early
-  // return is safe.
-  // eslint-disable-next-line solid/components-return-once
-  if (isAuthCallback()) return <AuthCallback user={user} loading={authLoading} />;
+  // `isAuthCallback()` reports on the address the page was opened with,
+  // which never changes, so the early return is safe.
+  if (isAuthCallback()) {
+    // eslint-disable-next-line solid/components-return-once
+    return <AuthCallback user={user} loading={authLoading} link={communitySignInLink} />;
+  }
 
   const bridgeUrlParam = getBridgeUrl();
   if (bridgeUrlParam) {

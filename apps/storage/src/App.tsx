@@ -4,8 +4,9 @@ import { CompactHeader, ConfirmHost, DashboardShell, ToastHost } from '@calab/ui
 import { AuthCallback, FeedbackMenu, isAuthCallback } from '@calab/community-ui';
 import {
   authLoading,
-  donationAuthError,
+  communitySignInLink,
   donationAuthLoading,
+  donationSignInLink,
   donationUser,
   isDonationAuthReturn,
   user,
@@ -21,18 +22,20 @@ function sharer() {
 }
 
 const App: Component = () => {
-  // A sign-in link opens this page: confirm the sign-in instead of showing the
-  // app. A link for the sharing project (its own Supabase project) is checked
-  // against that project. The URL does not change while the component lives,
-  // so the early return is safe.
+  // A sign-in link opened this page: show its outcome, or its prompt, instead
+  // of the app. A link for the sharing project (its own Supabase project) is
+  // checked against that project. Both checks report on the address the page
+  // was opened with, which never changes, so the early returns are safe.
   if (isDonationAuthReturn()) {
     // eslint-disable-next-line solid/components-return-once
     return (
-      <AuthCallback user={donationUser} loading={donationAuthLoading} error={donationAuthError} />
+      <AuthCallback user={donationUser} loading={donationAuthLoading} link={donationSignInLink} />
     );
   }
-  // eslint-disable-next-line solid/components-return-once
-  if (isAuthCallback()) return <AuthCallback user={user} loading={authLoading} />;
+  if (isAuthCallback()) {
+    // eslint-disable-next-line solid/components-return-once
+    return <AuthCallback user={user} loading={authLoading} link={communitySignInLink} />;
+  }
 
   // Keyed on the user id only: a token refresh hands out a new user object,
   // which must not remount the page (and stop an upload).

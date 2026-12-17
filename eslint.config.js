@@ -105,6 +105,7 @@ export default tseslint.config(
       'packages/community/src/supabase.ts',
       'packages/community/src/auth.ts',
       'packages/community/src/donation-auth.ts',
+      'packages/community/src/landing-auth.ts',
       'packages/community/src/submission-service.ts',
     ],
     rules: {
