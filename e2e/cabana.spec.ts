@@ -92,6 +92,12 @@ async function runFromCard(page: Page, id: Analysis): Promise<void> {
   await expect(page.getByTestId(`last-run-${id}`)).toContainText('Last run', { timeout: 120_000 });
 }
 
+/** Open the menu `menu` and choose its entry `item`. */
+async function pickFromMenu(page: Page, menu: string, item: string): Promise<void> {
+  await page.getByTestId(menu).click();
+  await page.getByTestId(item).click();
+}
+
 /** Set one setting in the Configure pop-up of `id` (its section `section`) and save. */
 async function configure(
   page: Page,
@@ -109,7 +115,7 @@ async function configure(
     await dialog.locator('summary', { hasText: 'Advanced' }).click();
   await row.locator('input').fill(value);
   await row.locator('input').blur();
-  await page.getByTestId('configure-save').click();
+  await pickFromMenu(page, 'configure-actions', 'configure-save');
   await expect(dialog).toHaveCount(0);
 }
 
@@ -340,7 +346,7 @@ test('CaBaNA: the tutorial advances with the user through session, card, run and
   await next.click();
   await expect(page.locator('.driver-popover-title')).toHaveText('The analyses');
   await page.getByTestId('step-analysis').click();
-  await expect(page.locator('.driver-popover-title')).toHaveText('Configure');
+  await expect(page.locator('.driver-popover-title')).toHaveText('Actions');
   await next.click();
   await expect(page.locator('.driver-popover-title')).toHaveText('Run');
   await page.getByTestId('place-run-start').click();
@@ -416,15 +422,15 @@ test('CaBaNA: the auROC workspace runs on the example behaviors, warns and expor
     await openCards(page);
     // The example session is two minutes: the short-session warning is visible before any run.
     await expect(page.getByTestId('auroc-live-warnings')).toContainText('shorter than 600 s');
-    await page.getByTestId('configure-open-auroc').click();
+    await pickFromMenu(page, 'actions-auroc', 'configure-open-auroc');
     await expect(page.getByTestId('auroc-state')).toHaveCount(2);
     await page.getByTestId('auroc-state').first().uncheck();
-    await page.getByTestId('configure-discard').click();
+    await pickFromMenu(page, 'configure-actions', 'configure-discard');
     // Discarded: both behaviors are still chosen.
     await expect(page.getByTestId('configure-auroc')).toHaveCount(0);
-    await page.getByTestId('configure-open-auroc').click();
+    await pickFromMenu(page, 'actions-auroc', 'configure-open-auroc');
     await expect(page.getByTestId('auroc-state').first()).toBeChecked();
-    await page.getByTestId('configure-discard').click();
+    await pickFromMenu(page, 'configure-actions', 'configure-discard');
     await runFromCard(page, 'auroc');
     await openResultsPage(page, 'auroc');
     await expect(page.getByTestId('auroc-results')).toBeVisible();
@@ -453,7 +459,7 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
     await openSession(page, 0);
     await openCards(page);
     await expect(page.getByTestId('peth-live-warnings')).toContainText('shorter than 600 s');
-    await page.getByTestId('configure-open-peth').click();
+    await pickFromMenu(page, 'actions-peth', 'configure-open-peth');
     await page.getByRole('radio', { name: 'Epoch onsets' }).click();
     await page.getByTestId('peth-value').selectOption('center');
     // The events table counts each label as a run would take it; a row click chooses it.
@@ -467,7 +473,7 @@ test('CaBaNA: the PETH workspace runs on epoch onsets and shows curves, counts a
     await expect(page.getByTestId('peth-value')).toHaveValue('periphery');
     await rows.filter({ hasText: 'center' }).click();
     await expect(page.getByTestId('peth-value')).toHaveValue('center');
-    await page.getByTestId('configure-save').click();
+    await pickFromMenu(page, 'configure-actions', 'configure-save');
     await runFromCard(page, 'peth');
     await openResultsPage(page, 'peth');
     await expect(page.getByTestId('peth-results')).toBeVisible();
@@ -662,7 +668,7 @@ test('CaBaNA: a flagged pill opens the position checks and closing keeps the win
     await pill.click();
     await expect(page.getByTestId('qc-position')).toBeVisible();
     await expect(page.getByTestId('qc-check-lost-stretch')).toHaveAttribute('data-result', 'warn');
-    await page.getByTestId('qc-position-reviewed').click();
+    await pickFromMenu(page, 'qc-position-actions', 'qc-position-reviewed');
     await expect(page.getByTestId('qc-position')).toHaveCount(0);
     await expect(pill).toContainText('reviewed');
     await expect(page.getByTestId('timeline-start')).toHaveValue(start);
@@ -682,7 +688,7 @@ test('CaBaNA: a jump left out is a draft until Apply, then counts as a correctio
     await expect(page.getByTestId('qc-jump-totals')).toContainText('1 left out');
     await page.getByTestId('qc-next').click();
     await expect(page.getByTestId('qc-item-count')).toContainText('Jump 2 of');
-    await page.getByTestId('qc-position-reviewed').click();
+    await pickFromMenu(page, 'qc-position-actions', 'qc-position-reviewed');
     await expect(page.getByTestId('qc-position')).toHaveCount(0);
     await expect(page.getByTestId('pill-qc-position-corrections')).toContainText('1 correction');
   });
@@ -701,7 +707,7 @@ test('CaBaNA: the timing checks judge both clocks and are marked reviewed', asyn
       'not_measured',
     );
     await expect(page.getByTestId('qc-recordings').locator('tbody tr')).toHaveCount(2);
-    await page.getByTestId('qc-timing-reviewed').click();
+    await pickFromMenu(page, 'qc-timing-actions', 'qc-timing-reviewed');
     await expect(page.getByTestId('qc-timing')).toHaveCount(0);
     await expect(page.getByTestId('pill-timing')).toContainText('reviewed');
   });
@@ -722,7 +728,7 @@ test('CaBaNA: the behavior checks list each annotation file and are marked revie
       'data-result',
       'not_measured',
     );
-    await page.getByTestId('qc-behavior-reviewed').click();
+    await pickFromMenu(page, 'qc-behavior-actions', 'qc-behavior-reviewed');
     await expect(page.getByTestId('qc-behavior')).toHaveCount(0);
     await expect(page.getByTestId('pill-behavior')).toContainText('reviewed');
   });
@@ -738,10 +744,14 @@ test('CaBaNA: a bout fix is a draft until Apply, then a setting kept when reopen
     await page.getByTestId('pill-behavior').click();
     const merge = page.getByTestId('qc-fix-merge_gap_s');
     await expect(merge).not.toBeChecked();
+    await page.getByTestId('qc-behavior-actions').click();
     await expect(page.getByTestId('qc-behavior-reviewed')).toHaveText('Mark reviewed');
+    await page.keyboard.press('Escape');
     await merge.check();
-    await expect(page.getByTestId('qc-behavior-reviewed')).toHaveText('Apply and mark reviewed');
-    await page.getByTestId('qc-behavior-reviewed').click();
+    await page.getByTestId('qc-behavior-actions').click();
+    await expect(page.getByTestId('qc-behavior-reviewed')).toHaveText('Apply changes');
+    await page.keyboard.press('Escape');
+    await pickFromMenu(page, 'qc-behavior-actions', 'qc-behavior-reviewed');
     await expect(page.getByTestId('qc-behavior')).toHaveCount(0);
     await page.getByTestId('pill-behavior').click();
     await expect(page.getByTestId('qc-fix-merge_gap_s')).toBeChecked();
@@ -764,12 +774,12 @@ test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in C
     await field.blur();
     await expect(page.getByTestId('prep-draft-count')).toContainText('1 changed');
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
-    await page.getByTestId('prep-discard').click();
+    await pickFromMenu(page, 'prep-actions', 'prep-discard');
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
     await page.getByTestId('pill-prep-position').click();
     await field.fill('1');
     await field.blur();
-    await page.getByTestId('prep-apply').click();
+    await pickFromMenu(page, 'prep-actions', 'prep-apply');
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 1');
     await expect(page.getByTestId('pill-prep-position')).toContainText('1 changed');
     await page.getByTestId('changes-open').click();
@@ -785,7 +795,7 @@ test('CaBaNA: a Configure draft changes nothing until Save', async ({ page }) =>
     await openSession(page, 0);
     await openCards(page);
     const sigma = '[data-pointer="/place/smooth_sigma_cm"]';
-    await page.getByTestId('configure-open-place').click();
+    await pickFromMenu(page, 'actions-place', 'configure-open-place');
     const dialog = page.getByTestId('configure-place');
     // Sections list their main values with units; "changes the test" marks the settings that do.
     await expect(page.getByTestId('configure-section-place')).toContainText('3 cm');
@@ -794,15 +804,15 @@ test('CaBaNA: a Configure draft changes nothing until Save', async ({ page }) =>
     await dialog.locator(`${sigma} input`).blur();
     await expect(page.getByTestId('configure-state')).toContainText('1 unsaved change');
     await expect(page.getByTestId('configure-section-place')).toContainText('7 cm');
-    await page.getByTestId('configure-discard').click();
+    await pickFromMenu(page, 'configure-actions', 'configure-discard');
     // Discarded: the value in force is unchanged.
-    await page.getByTestId('configure-open-place').click();
+    await pickFromMenu(page, 'actions-place', 'configure-open-place');
     await expect(dialog.locator(`${sigma} input`)).toHaveValue('3');
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
     // Saved: the value is in force, set on the page.
     await configure(page, 'place', 'place', '/place/smooth_sigma_cm', '7');
-    await page.getByTestId('configure-open-place').click();
+    await pickFromMenu(page, 'actions-place', 'configure-open-place');
     await expect(dialog.locator(`${sigma} input`)).toHaveValue('7');
     await expect(dialog.locator(sigma)).toHaveAttribute('data-source', 'ui');
   });
@@ -861,7 +871,7 @@ test('CaBaNA: a quick look is labelled and never saved', async ({ page }) => {
     await openExample(page, root);
     await openSession(page, 0);
     await openCards(page);
-    await page.getByTestId('quick-look-place').click();
+    await pickFromMenu(page, 'actions-place', 'quick-look-place');
     await expect(page.getByTestId('last-run-place')).toContainText('Quick look · 50 shuffles', {
       timeout: 120_000,
     });
@@ -912,9 +922,11 @@ test('CaBaNA: a saved run opens in the Results window, whose views switch and ex
     await expect(page.getByTestId('rw-plot-type').locator('option')).toHaveCount(2);
     await page.getByTestId('rw-plot-type').selectOption({ label: 'Rate maps of the place cells' });
     await expect(page.getByTestId('place-map-grid')).toBeVisible();
+    await page.getByTestId('rw-figure-export').click();
     await expect(page.getByTestId('rw-figure-csv')).toHaveCount(0);
+    await page.keyboard.press('Escape');
     const grid = page.waitForEvent('download');
-    await page.getByTestId('rw-figure-png').click();
+    await pickFromMenu(page, 'rw-figure-export', 'rw-figure-png');
     expect((await grid).suggestedFilename()).toMatch(/-place-maps\.png$/);
     const how = page.getByTestId('rw-figure').getByTestId('how-to-read');
     await how.locator('summary').click();
@@ -965,7 +977,7 @@ test('CaBaNA: a saved run opens in the Results window, whose views switch and ex
       .selectOption({ label: 'Responsive cells and their latency' });
     await expect(page.getByTestId('peth-latency')).toContainText('not responsive, of 24 cells');
     const lat = page.waitForEvent('download');
-    await page.getByTestId('rw-figure-csv').click();
+    await pickFromMenu(page, 'rw-figure-export', 'rw-figure-csv');
     expect((await lat).suggestedFilename()).toMatch(/-peth-latency\.csv$/);
     await expect(page.getByTestId('rw-cell-list')).toContainText('responsive');
     // The auROC run's second figure: every cell in every comparison.
@@ -990,7 +1002,7 @@ test('CaBaNA: PETH Configure says when the engine refuses the drafted windows', 
     await openExample(page, root);
     await openSession(page, 0);
     await openCards(page);
-    await page.getByTestId('configure-open-peth').click();
+    await pickFromMenu(page, 'actions-peth', 'configure-open-peth');
     const dialog = page.getByTestId('configure-peth');
     await page.getByTestId('configure-section-events').click();
     await expect(page.getByTestId('peth-events-row').first()).toContainText(/Ready|Too few/);
@@ -1003,7 +1015,7 @@ test('CaBaNA: PETH Configure says when the engine refuses the drafted windows', 
     await expect(page.getByTestId('peth-events-plan')).toContainText('Time markers not counted');
     await expect(page.getByTestId('peth-events-timeline')).toHaveCount(0);
     await expect(dialog).toBeVisible();
-    await page.getByTestId('configure-discard').click();
+    await pickFromMenu(page, 'configure-actions', 'configure-discard');
     await expect(dialog).toHaveCount(0);
   });
 });

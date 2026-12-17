@@ -1,6 +1,6 @@
 import type { Component, JSX } from 'solid-js';
 import { Show, createSignal } from 'solid-js';
-import { Dialog, StatusNote } from '@calab/ui';
+import { Dialog, Menu, StatusNote } from '@calab/ui';
 import { canvasPng, svgMarkup, svgPng } from '@calab/ui/chart';
 import { errMsg } from '@calab/core';
 import { downloadBlob, downloadText } from '@calab/io';
@@ -67,32 +67,24 @@ export const FigureFrame: Component<{
           >
             Expand
           </button>
-          <button
-            type="button"
-            class="btn-secondary btn-small"
-            data-testid={`${p.testid}-svg`}
-            onClick={svg}
-          >
-            SVG
-          </button>
-          <button
-            type="button"
-            class="btn-secondary btn-small"
-            data-testid={`${p.testid}-png`}
-            onClick={() => void png()}
-          >
-            PNG
-          </button>
-          <Show when={p.csv}>
-            <button
-              type="button"
-              class="btn-secondary btn-small"
-              data-testid={`${p.testid}-csv`}
-              onClick={() => downloadText(`${p.name}.csv`, p.csv!())}
-            >
-              CSV
-            </button>
-          </Show>
+          <Menu
+            label="Export"
+            alignEnd
+            testid={`${p.testid}-export`}
+            items={[
+              { label: 'SVG', testid: `${p.testid}-svg`, onSelect: svg },
+              { label: 'PNG', testid: `${p.testid}-png`, onSelect: () => void png() },
+              ...(p.csv
+                ? [
+                    {
+                      label: 'CSV',
+                      testid: `${p.testid}-csv`,
+                      onSelect: () => downloadText(`${p.name}.csv`, p.csv!()),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         </span>
       </figcaption>
       <div ref={host} class="figure-frame__body">

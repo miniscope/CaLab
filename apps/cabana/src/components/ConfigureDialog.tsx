@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import { For, Match, Show, Switch, createMemo, createSignal, onCleanup } from 'solid-js';
 import { getAt, schemaFields, setAt } from '@calab/core';
-import { Dialog, StatusNote, formatParam } from '@calab/ui';
+import { Dialog, Menu, StatusNote, formatParam } from '@calab/ui';
 import { CABANA_PARAMS_SCHEMA, schemaDefaults } from '../params/schema.ts';
 import {
   params,
@@ -103,13 +103,49 @@ export const ConfigureDialog: Component<{ id: AnalysisId; onClose: () => void }>
       testid={`configure-${p.id}`}
       onClose={p.onClose}
       chips={
-        <Show when={a()}>
-          {(x) => (
-            <span class="cabana-dialog-chip">
-              {x().cellIds.length} cells · {x().kind}
-            </span>
-          )}
-        </Show>
+        <>
+          <Show when={a()}>
+            {(x) => (
+              <span class="cabana-dialog-chip">
+                {x().cellIds.length} cells · {x().kind}
+              </span>
+            )}
+          </Show>
+          <span class="configure-footer__state" data-testid="configure-state">
+            {edited().length === 0
+              ? 'No unsaved changes'
+              : `${edited().length} unsaved ${edited().length === 1 ? 'change' : 'changes'}` +
+                (testChanged().length > 0
+                  ? ` · changes the test: ${testChanged().join(', ')}`
+                  : '')}
+          </span>
+        </>
+      }
+      actions={
+        <Menu
+          label="Actions"
+          alignEnd
+          testid="configure-actions"
+          items={[
+            {
+              label: 'Save settings',
+              testid: 'configure-save',
+              onSelect: () => {
+                setParams(Object.fromEntries(edited()));
+                saved = true;
+                p.onClose();
+              },
+            },
+            { label: 'Discard changes', testid: 'configure-discard', onSelect: p.onClose },
+            {
+              label: 'Reset section to defaults',
+              testid: 'configure-reset',
+              separatorBefore: true,
+              disabled: current().prefixes.length > 0 ? null : 'This section has no settings',
+              onSelect: sectionResets,
+            },
+          ]}
+        />
       }
       note="Settings are project-wide: every session's analyses read them. Edits take effect on Save."
       nav={
@@ -132,48 +168,6 @@ export const ConfigureDialog: Component<{ id: AnalysisId; onClose: () => void }>
             )}
           </For>
         </ul>
-      }
-      footer={
-        <>
-          <span class="configure-footer__state" data-testid="configure-state">
-            {edited().length === 0
-              ? 'No unsaved changes'
-              : `${edited().length} unsaved ${edited().length === 1 ? 'change' : 'changes'}` +
-                (testChanged().length > 0
-                  ? ` · changes the test: ${testChanged().join(', ')}`
-                  : '')}
-          </span>
-          <Show when={current().prefixes.length > 0}>
-            <button
-              type="button"
-              class="btn-secondary"
-              data-testid="configure-reset"
-              onClick={sectionResets}
-            >
-              Reset section to defaults
-            </button>
-          </Show>
-          <button
-            type="button"
-            class="btn-secondary"
-            data-testid="configure-discard"
-            onClick={p.onClose}
-          >
-            Discard
-          </button>
-          <button
-            type="button"
-            class="btn-primary"
-            data-testid="configure-save"
-            onClick={() => {
-              setParams(Object.fromEntries(edited()));
-              saved = true;
-              p.onClose();
-            }}
-          >
-            Save
-          </button>
-        </>
       }
     >
       <div class="configure-body" data-testid="configure-body">

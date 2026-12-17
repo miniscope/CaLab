@@ -101,27 +101,25 @@ export const AnalysisCard: Component<{
         </div>
       </Show>
       <footer class="analysis-card__actions">
-        <button
-          type="button"
-          class="btn-secondary"
-          data-testid={`configure-open-${p.id}`}
-          onClick={() => p.onConfigure()}
-        >
-          Configure
-        </button>
-        <button
-          type="button"
-          class="btn-secondary"
-          data-testid={`quick-look-${p.id}`}
-          disabled={block() !== null}
-          title={
-            block() ??
-            'Run with the quick-look shuffle count to check the inputs and settings; never saved.'
-          }
-          onClick={() => void def.start({ quickLook: true })}
-        >
-          Quick look
-        </button>
+        <Menu
+          label="Actions"
+          testid={`actions-${p.id}`}
+          items={[
+            {
+              label: 'Configure settings',
+              testid: `configure-open-${p.id}`,
+              onSelect: () => p.onConfigure(),
+            },
+            {
+              label: 'Quick look',
+              testid: `quick-look-${p.id}`,
+              description:
+                'Runs with the quick-look shuffle count to check the inputs and settings; never saved.',
+              disabled: block(),
+              onSelect: () => void def.start({ quickLook: true }),
+            },
+          ]}
+        />
         <Menu
           label="View results"
           testid={`view-results-${p.id}`}

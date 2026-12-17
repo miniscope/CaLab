@@ -114,7 +114,7 @@ export const PlotCard: Component<{
 
 /**
  * The frame the QC pop-ups share: checks on the left, the selected check's plots in the middle,
- * its controls on the right, and the review actions in the footer. Choices in a pop-up are drafts
+ * its controls on the right, and the review actions in the Actions menu. Choices in a pop-up are drafts
  * until Apply; closing with drafts asks first.
  */
 export const QcFrame: Component<{
@@ -168,64 +168,57 @@ export const QcFrame: Component<{
           testid={`${p.testid}-actions`}
           items={[
             {
+              label: p.onApply ? 'Apply changes' : 'Mark reviewed',
+              onSelect: () => finish(false),
+              testid: `${p.testid}-reviewed`,
+            },
+            ...(summary().worst !== 'pass'
+              ? [
+                  {
+                    label: 'Continue without changes',
+                    onSelect: () => finish(true),
+                    testid: `${p.testid}-continue`,
+                  },
+                ]
+              : []),
+            {
               label: limits() ? 'Hide QC limits' : 'QC limits',
               onSelect: () => setLimits(!limits()),
               testid: `${p.testid}-limits`,
+              separatorBefore: true,
             },
           ]}
         />
       }
       nav={<CheckList rows={p.rows} selected={p.selected} onSelect={p.onSelect} />}
       aside={limits() ? <SettingsFields prefixes={['/qc']} testid="qc-limits" /> : p.aside}
+      note={
+        <span data-testid={`${p.testid}-status`}>
+          <Show when={drafts() > 0} fallback={p.status ?? reviewWord(state())}>
+            {drafts()} {drafts() === 1 ? 'choice' : 'choices'} not applied yet
+          </Show>
+        </span>
+      }
       footer={
-        <Show
-          when={!confirm()}
-          fallback={
-            <div class="qc-footer" role="alertdialog" aria-label="Close without applying?">
-              <span class="qc-footer__status">
-                {drafts()} {drafts() === 1 ? 'choice is' : 'choices are'} not applied. Closing
-                discards {drafts() === 1 ? 'it' : 'them'} and leaves this section not reviewed.
-              </span>
-              <button type="button" class="btn-secondary" onClick={() => setConfirm(false)}>
-                Keep editing
-              </button>
-              <button
-                type="button"
-                class="btn-secondary"
-                data-testid={`${p.testid}-discard`}
-                onClick={() => p.onClose()}
-              >
-                Discard and close
-              </button>
-            </div>
-          }
-        >
-          <div class="qc-footer">
-            <span class="qc-footer__status" data-testid={`${p.testid}-status`}>
-              <Show when={drafts() > 0} fallback={p.status ?? reviewWord(state())}>
-                {drafts()} {drafts() === 1 ? 'choice' : 'choices'} not applied yet
-              </Show>
+        confirm() ? (
+          <div class="qc-footer" role="alertdialog" aria-label="Close without applying?">
+            <span class="qc-footer__status">
+              {drafts()} {drafts() === 1 ? 'choice is' : 'choices are'} not applied. Closing
+              discards {drafts() === 1 ? 'it' : 'them'} and leaves this section not reviewed.
             </span>
-            <Show when={summary().worst !== 'pass'}>
-              <button
-                type="button"
-                class="btn-secondary"
-                data-testid={`${p.testid}-continue`}
-                onClick={() => finish(true)}
-              >
-                Continue without fixing
-              </button>
-            </Show>
+            <button type="button" class="btn-secondary" onClick={() => setConfirm(false)}>
+              Keep editing
+            </button>
             <button
               type="button"
-              class="btn-primary"
-              data-testid={`${p.testid}-reviewed`}
-              onClick={() => finish(false)}
+              class="btn-secondary"
+              data-testid={`${p.testid}-discard`}
+              onClick={() => p.onClose()}
             >
-              {p.onApply ? 'Apply and mark reviewed' : 'Mark reviewed'}
+              Discard and close
             </button>
           </div>
-        </Show>
+        ) : undefined
       }
       onClose={close}
     >

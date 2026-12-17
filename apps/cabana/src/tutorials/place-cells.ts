@@ -46,10 +46,10 @@ export const placeCellsTutorial: Tutorial = {
       waitForAction: ACTION_OPEN_PLACE_TAB,
     },
     {
-      element: '[data-testid="configure-open-place"]',
-      title: 'Configure',
+      element: '[data-testid="actions-place"]',
+      title: 'Actions',
       description:
-        'Configure opens the settings of Place cells, one section per block, with units and ranges. Shuffles set the smallest p-value (1 / (shuffles + 1)); the default rule needs significant information and significant stability, each corrected across cells. Settings marked "changes the test" change what the test computes. Edits apply on Save and are project-wide. Quick look runs with a few shuffles to check the inputs; it is never saved.',
+        'Actions › Configure settings opens the settings of Place cells, one section per block, with units and ranges. Shuffles set the smallest p-value (1 / (shuffles + 1)); the default rule needs significant information and significant stability, each corrected across cells. Settings marked "changes the test" change what the test computes. Edits apply on Save and are project-wide. Actions › Quick look runs with a few shuffles to check the inputs; it is never saved.',
       side: 'bottom',
     },
     {
