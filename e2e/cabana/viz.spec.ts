@@ -6,6 +6,7 @@ import {
   pickFromMenu,
   openPositionQc,
   PLANTED,
+  windowStart,
 } from './helpers.ts';
 
 test('CaBaNA: the position checks flag the planted problems with the expected counts', async ({
@@ -44,7 +45,7 @@ test('CaBaNA: the timeline holds its ranges until the user fits them', async ({ 
     const range = page.getByTestId('timeline-range');
     await expect(page.getByTestId('timeline-canvas')).toBeVisible();
     await expect(range).toContainText('set at load');
-    await page.getByTestId('timeline-start').fill('30');
+    await (await windowStart(page)).fill('30');
     await expect(range).toContainText('set at load');
     await page.getByTestId('timeline-fit').click();
     await expect(range).toContainText('fitted by you');
@@ -60,8 +61,10 @@ test('CaBaNA: a flagged pill opens the position checks and closing keeps the win
     await openExample(page, root);
     await openSession(page, 0);
     await page.getByTestId('step-viz').click();
-    await page.getByTestId('timeline-start').fill('30');
-    const start = await page.getByTestId('timeline-start').inputValue();
+    const slider = await windowStart(page);
+    await slider.fill('30');
+    const start = await slider.inputValue();
+    await page.keyboard.press('Escape');
     const pill = page.getByTestId('pill-qc-position');
     await expect(pill).toContainText('1 failed · 1 warning');
     await pill.click();
@@ -70,7 +73,7 @@ test('CaBaNA: a flagged pill opens the position checks and closing keeps the win
     await pickFromMenu(page, 'qc-position-actions', 'qc-position-reviewed');
     await expect(page.getByTestId('qc-position')).toHaveCount(0);
     await expect(pill).toContainText('reviewed');
-    await expect(page.getByTestId('timeline-start')).toHaveValue(start);
+    await expect(await windowStart(page)).toHaveValue(start);
     await expect(page.getByTestId('step-viz')).toContainText('1 of 4 reviewed');
   });
 });

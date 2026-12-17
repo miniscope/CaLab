@@ -6,7 +6,9 @@ import { changes } from '../lib/settings-store.ts';
 import { focusCell, picked, resetWindow, sessionWindow } from '../lib/viz-window.ts';
 import { Box } from './Box.tsx';
 import { ReviewButton } from './ReviewButton.tsx';
-import { Timeline } from './Timeline.tsx';
+import { NeuralPlot } from './NeuralPlot.tsx';
+import { BehaviorPlot } from './BehaviorPlot.tsx';
+import { WindowMenu } from './WindowMenu.tsx';
 import { FootprintBox } from './FootprintBox.tsx';
 import { ArenaBox } from './ArenaBox.tsx';
 import { TimingChecks, timingRows } from './qc/TimingChecks.tsx';
@@ -70,6 +72,7 @@ export const DataViz: Component = () => {
             </button>
           </span>
         </Show>
+        <WindowMenu />
         <button
           type="button"
           class="btn-secondary btn-small cabana-viz__changes"
@@ -126,7 +129,8 @@ export const DataViz: Component = () => {
             </>
           }
         >
-          <Timeline />
+          <NeuralPlot />
+          <BehaviorPlot />
         </Box>
       </div>
       <Show when={popup() === 'qc'}>
