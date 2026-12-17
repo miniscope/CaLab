@@ -10,6 +10,7 @@ import { behaviorF64, clockToNeural, type Behavior, type BehaviorFile } from '@c
 import type { CabanaClient } from './cabana-client.ts';
 import type {
   PositionQcResult,
+  TimingChecks,
   PositionSeries,
   PreprocessedArrays,
 } from '../workers/cabana-types.ts';
@@ -48,6 +49,9 @@ export interface PreparedBehavior {
   preError: string | null;
   qc: PositionQcResult | null;
   qcError: string | null;
+  /** The timing checks; null when they could not run at all (see `timingError`). */
+  timing: TimingChecks | null;
+  timingError: string | null;
   epochs: NeuralEpochSet[];
   markers: NeuralMarkerSet[];
   frameLabels: NeuralFrameLabels | null;
@@ -129,6 +133,8 @@ export async function prepareBehavior(
     preError: null,
     qc: null,
     qcError: null,
+    timing: null,
+    timingError: null,
     epochs: [],
     markers: [],
     frameLabels: null,
@@ -156,6 +162,21 @@ export async function prepareBehavior(
       if (qc.status === 'fulfilled') out.qc = qc.value;
       else out.qcError = errMsg(qc.reason);
     }
+  }
+  try {
+    const cameraOnNeural =
+      series && clock !== null
+        ? clockToNeural(doc, clock).kind === 'identity'
+          ? series.cameraT.slice()
+          : await client.toNeural(series.cameraT.slice(), behaviorParams(params, doc, clock))
+        : null;
+    out.timing = await client.timing(
+      neuralT.slice(),
+      series ? series.cameraT.slice() : null,
+      cameraOnNeural,
+    );
+  } catch (e) {
+    out.timingError = errMsg(e);
   }
   const neural = async (times: number[], clockOf: string) => {
     const route = clockToNeural(doc, clockOf);

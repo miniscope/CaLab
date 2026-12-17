@@ -13,6 +13,7 @@ vi.mock('../cabana-client.ts', () => ({ cabanaClient: () => ({}) }));
 const store = await import('../project-store.ts');
 const marks = await import('../review-marks.ts');
 await import('../qc-record-store.ts');
+const review = await import('../qc-review.ts');
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const FILES: Record<string, Uint8Array> = {
@@ -44,6 +45,32 @@ describe('the QC record', () => {
     await vi.waitFor(() => {
       const saved = JSON.parse(new TextDecoder().decode(dir.allFiles().get(RECORD)));
       expect(saved.reviewed).toEqual(['timing', 'cells', 'decon', 'position']);
+    });
+  });
+
+  it('keeps reviewed and continued apart for each QC group', async () => {
+    const dir = MemoryDir.fromFiles(
+      'mouse9',
+      Object.entries(FILES).map(([p, b]) => [p, new Uint8Array(b)]),
+    );
+    vi.stubGlobal('window', { showDirectoryPicker: async () => dir });
+    await store.pickProjectFolder();
+    const [id] = store.folderSessions().keys();
+    store.selectSession(id);
+    await vi.waitFor(() => expect(review.reviewState('position')).toBe('reviewed'));
+    expect(review.reviewState('behavior')).toBeNull();
+
+    review.endReview('timing', true);
+    expect(review.reviewState('timing')).toBe('continued');
+    review.endReview('timing', false);
+    expect(review.reviewState('timing')).toBe('reviewed');
+    review.setKeptFrames([12, 10, 12]);
+    expect(review.keptFrames()).toEqual([10, 12]);
+    await vi.waitFor(() => {
+      const saved = JSON.parse(new TextDecoder().decode(dir.allFiles().get(RECORD)));
+      expect(saved.reviewed).toContain('timing');
+      expect(saved.continued_without_fixing).toEqual([]);
+      expect(saved.position_jumps.kept_frames).toEqual([10, 12]);
     });
   });
 });

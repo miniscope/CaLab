@@ -1,3 +1,4 @@
+import { errMsg } from '@calab/core';
 /**
  * The CaBaNA WASM calls as plain functions of typed arrays, run in whichever thread loaded the
  * module (the worker; tests call them directly). The logic is in `crates/cabana`; nothing is
@@ -19,6 +20,9 @@ import {
   initCabanaWasm,
   placeCells,
   positionQc,
+  timingReport,
+  cameraCoverage,
+  clockProgress,
   preprocessBehavior,
   rngVersion,
 } from './cabana-wasm.ts';
@@ -43,6 +47,10 @@ import type {
   PositionSeries,
   PreprocessInfo,
   PreprocessedArrays,
+  CameraCoverage,
+  ClockProgress,
+  TimingChecks,
+  TimingReport,
 } from '../workers/cabana-types.ts';
 
 /** Behavior onto the neural frames (`preprocessBehavior`). */
@@ -84,6 +92,36 @@ export function runQc(s: PositionSeries, params: string): PositionQcResult {
   } finally {
     r.free();
   }
+}
+
+/** A check's JSON result, or its error text: one check that cannot run does not hide the others. */
+function attempt<T>(run: () => string): T | { error: string } {
+  try {
+    return JSON.parse(run()) as T;
+  } catch (e) {
+    return { error: errMsg(e) };
+  }
+}
+
+/**
+ * The timing checks: dropped frames and jitter of each clock's own frame times, and, with camera
+ * times on the neural clock, how much of the recording the camera covers and both clocks' progress.
+ */
+export function runTiming(
+  neuralT: Float64Array,
+  cameraT: Float64Array | null,
+  cameraOnNeural: Float64Array | null,
+): TimingChecks {
+  return {
+    neural: attempt<TimingReport>(() => timingReport(neuralT)),
+    camera: cameraT ? attempt<TimingReport>(() => timingReport(cameraT)) : null,
+    coverage: cameraOnNeural
+      ? attempt<CameraCoverage>(() => cameraCoverage(neuralT, cameraOnNeural))
+      : null,
+    progress: cameraOnNeural
+      ? (JSON.parse(clockProgress(neuralT, cameraOnNeural)) as ClockProgress)
+      : null,
+  };
 }
 
 /**
@@ -367,6 +405,8 @@ export function handle(
       return runQc(m.series, m.params);
     case 'toNeural':
       return Float64Array.from(cameraToNeural(m.cameraT, m.params));
+    case 'timing':
+      return runTiming(m.neuralT, m.cameraT, m.cameraOnNeural);
     case 'place':
       return runPlace(m, onProgress);
     case 'auroc':

@@ -386,6 +386,8 @@ createRoot(() => {
             preError: errMsg(e),
             qc: null,
             qcError: errMsg(e),
+            timing: null,
+            timingError: errMsg(e),
             epochs: [],
             markers: [],
             frameLabels: null,

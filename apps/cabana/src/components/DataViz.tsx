@@ -3,18 +3,20 @@ import { Show, createEffect, createSignal, on } from 'solid-js';
 import { Badge } from '@calab/ui';
 import { prepared, sessionActivity } from '../lib/project-store.ts';
 import { changes } from '../lib/settings-store.ts';
-import { flaggedChecks } from '../lib/readiness.ts';
 import { focusCell, picked, resetWindow, sessionWindow } from '../lib/viz-window.ts';
 import { Box } from './Box.tsx';
 import { ReviewButton } from './ReviewButton.tsx';
 import { Timeline } from './Timeline.tsx';
 import { FootprintBox } from './FootprintBox.tsx';
 import { ArenaBox } from './ArenaBox.tsx';
-import { BehaviorTimingPopup, PositionQcPopup } from './QcPopups.tsx';
+import { TimingChecks, timingRows } from './qc/TimingChecks.tsx';
+import { ExperimentSetup } from './ExperimentSetup.tsx';
+import { PositionChecks, positionCorrections, positionRows } from './qc/PositionChecks.tsx';
+import { QcPill } from './qc/QcPill.tsx';
 import { PositionPrepPopup } from './PositionPrepPopup.tsx';
 import { ChangesDrawer } from './ChangesDrawer.tsx';
 
-type Popup = 'qc' | 'prep' | 'timing' | 'changes' | null;
+type Popup = 'qc' | 'prep' | 'timing' | 'setup' | 'changes' | null;
 
 /**
  * Data visualization: the session's footprints, neural activity, arena and behavior on one
@@ -27,7 +29,10 @@ export const DataViz: Component = () => {
   createEffect(on(activity, resetWindow));
   const nCells = () => activity()?.cellIds.length ?? 0;
   const cell = () => picked()[0] ?? 0;
-  const flagged = () => flaggedChecks(prepared()?.qc?.report ?? null);
+  const posRows = () => {
+    const q = prepared()?.qc;
+    return q ? positionRows(q) : [];
+  };
   const prepChanged = () => changes().filter((c) => c.pointer.startsWith('/preprocess/')).length;
   const win = () => {
     const a = activity();
@@ -85,19 +90,24 @@ export const DataViz: Component = () => {
           help="Heat map: every cell on one fixed range. Traces: the picked cells (click the heat map or a footprint). Below: position, speed, epochs and time markers on the same time axis."
           pills={
             <Show when={prepared()?.series}>
-              <Badge
-                tone={flagged() > 0 ? 'warning' : 'ok'}
-                onClick={() => setPopup('qc')}
+              <QcPill
+                group="position"
+                label="QC position"
+                rows={posRows()}
+                corrections={positionCorrections()}
+                onOpen={() => setPopup('qc')}
                 testid="pill-qc-position"
-              >
-                QC: {flagged() > 0 ? `${flagged()} flagged` : 'none flagged'}
-              </Badge>
+              />
               <Badge tone="prep" onClick={() => setPopup('prep')} testid="pill-prep-position">
                 Preprocess: {prepChanged() > 0 ? `${prepChanged()} changed` : 'project settings'}
               </Badge>
-              <Badge tone="neutral" onClick={() => setPopup('timing')} testid="pill-timing">
-                Timing
-              </Badge>
+              <QcPill
+                group="timing"
+                label="QC timing"
+                rows={prepared()?.timing ? timingRows(prepared()!.timing!) : []}
+                onOpen={() => setPopup('timing')}
+                testid="pill-timing"
+              />
             </Show>
           }
         >
@@ -105,13 +115,16 @@ export const DataViz: Component = () => {
         </Box>
       </div>
       <Show when={popup() === 'qc'}>
-        <PositionQcPopup onClose={() => setPopup(null)} />
+        <PositionChecks onClose={() => setPopup(null)} />
       </Show>
       <Show when={popup() === 'prep'}>
         <PositionPrepPopup onClose={() => setPopup(null)} />
       </Show>
       <Show when={popup() === 'timing'}>
-        <BehaviorTimingPopup onClose={() => setPopup(null)} />
+        <TimingChecks onClose={() => setPopup(null)} onOpenSetup={() => setPopup('setup')} />
+      </Show>
+      <Show when={popup() === 'setup'}>
+        <ExperimentSetup onClose={() => setPopup(null)} />
       </Show>
       <Show when={popup() === 'changes'}>
         <ChangesDrawer onClose={() => setPopup(null)} />

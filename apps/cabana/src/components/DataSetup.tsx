@@ -8,7 +8,7 @@ import type { InputStatus } from '../lib/resolve-inputs.ts';
 import { Box } from './Box.tsx';
 import { BehaviorImportView } from './BehaviorImportView.tsx';
 import { ExperimentSetup } from './ExperimentSetup.tsx';
-import { BehaviorTimingPopup } from './QcPopups.tsx';
+import { TimingChecks } from './qc/TimingChecks.tsx';
 
 type RowStatus = InputStatus | 'importable';
 
@@ -288,7 +288,7 @@ export const DataSetup: Component = () => {
         <ExperimentSetup onClose={() => setPopup(null)} />
       </Show>
       <Show when={popup() === 'timing'}>
-        <BehaviorTimingPopup onClose={() => setPopup(null)} />
+        <TimingChecks onClose={() => setPopup(null)} onOpenSetup={() => setPopup('setup')} />
       </Show>
     </div>
   );
