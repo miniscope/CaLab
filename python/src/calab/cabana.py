@@ -242,6 +242,10 @@ class PethResult:
     responsive: NDArray[np.uint8]
     response_null_mean: F64
     response_null_sd: F64
+    #: ``(R - B) / (R + B)`` of the event-averaged response and baseline means, in [-1, 1]: the
+    #: relative response size to compare between groups (the t and p also grow with the event
+    #: rate and number of events). NaN on negative activity (traces).
+    modulation_index: F64
     trial_diffs: F64
     #: The baseline-subtracted curve, its standard error over events, the null curve's mean and
     #: its pointwise ``alpha / 2`` and ``1 − alpha / 2`` quantiles.
@@ -538,6 +542,7 @@ def peth(
         responsive=r.responsive,
         response_null_mean=r.response_null_mean,
         response_null_sd=r.response_null_sd,
+        modulation_index=r.modulation_index,
         trial_diffs=r.trial_diffs.reshape(n_cells, n_ev),
         curve=r.curve.reshape(n_cells, nb),
         curve_sem=r.curve_sem.reshape(n_cells, nb),
@@ -793,6 +798,15 @@ TRACE_AUROC_WARNING = (
     "auROC from fluorescence traces mixes selectivity with signal-to-noise, which falls when "
     "activity falls: a group with lower activity looks less selective with the same tuning. "
     "Compare groups (animals, conditions) on deconvolved events where possible."
+)
+
+
+#: The warning on a PETH from fluorescence traces; the app's ``TRACE_PETH_WARNING`` has the same
+#: text.
+TRACE_PETH_WARNING = (
+    "On fluorescence traces the slow decay carries activity from before the time marker into the "
+    "response window, so a cell whose activity rises before it can look responsive. Compare "
+    "groups (animals, conditions) on deconvolved events where possible."
 )
 
 
@@ -1199,7 +1213,7 @@ def analyze_peth_session(
     full = resolve_params(params)
     times = _event_times(session, full, events)
     res = peth(session.activity, session.frame_times_s, times, full, analysis)
-    warnings = _short_session_warning(session, full)
+    warnings = [] if session.activity_source == "cadecon" else [TRACE_PETH_WARNING]
     if np.isfinite(res.period_s):
         warnings.append(
             f"The events are strictly periodic (every {res.period_s:.2f} s): shifts near "
@@ -1213,6 +1227,16 @@ def analyze_peth_session(
             "than about 10 s can then look like a response (false positives up to 0.16 in "
             "tools/cabana-eval/results/2026-12-01-peth.md); a baseline that ends at onset avoids this."
         )
+    end = float(full["peth"]["baseline_end_s"])
+    if end > -1:
+        warnings.append(
+            f"The baseline window ends at {end:.1f} s, within 1 s of the time marker: "
+            "activity that rises before the marker falls in the baseline, so the response can "
+            "look suppressed. A gap (default −4 to −1 s) avoids this but lets slow "
+            "drift between baseline and response pass into the difference."
+        )
+    warnings += _short_session_warning(session, full)
+    mi = res.modulation_index
     act = session.activity
     record = {
         "analysis": "peth",
@@ -1228,6 +1252,7 @@ def analyze_peth_session(
         "cells": int(act.shape[0]),
         "frames": int(act.shape[1]),
         "events": events,
+        "median_modulation_index": float(np.nanmedian(mi)) if np.isfinite(mi).any() else None,
         "warnings": warnings,
     }
     return PethSessionRun(session, full, res, record)

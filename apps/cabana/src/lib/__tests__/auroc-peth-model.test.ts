@@ -10,9 +10,11 @@ import { eventCounts, eventTrials, pethCellOrder } from '../peth-view-model.ts';
 import {
   aurocWarnings,
   baselineGapWarning,
+  baselineNearOnsetWarning,
   pethWarnings,
   shortSessionWarning,
   TRACE_AUROC_WARNING,
+  TRACE_PETH_WARNING,
 } from '../run-warnings.ts';
 import { preparedSession, sessionInputs } from './place-session.ts';
 
@@ -201,8 +203,11 @@ describe('PETH results', () => {
 
   it('words the warnings', async () => {
     const { peth } = await runs();
-    expect(pethWarnings({ ...peth, baselineGapS: 1.5, periodS: Number.NaN }, 900, 600)).toEqual([
-      baselineGapWarning(1.5),
+    const base = { ...peth, baselineGapS: 1.5, periodS: Number.NaN };
+    expect(pethWarnings(base, 900, 600, 'cadecon', -1)).toEqual([baselineGapWarning(1.5)]);
+    expect(pethWarnings({ ...base, baselineGapS: 0 }, 900, 600, 'cala:traces', -0.5)).toEqual([
+      TRACE_PETH_WARNING,
+      baselineNearOnsetWarning(-0.5),
     ]);
   });
 });
