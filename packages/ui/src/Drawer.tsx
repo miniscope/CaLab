@@ -3,6 +3,8 @@ import { isTopModal, popModal, pushModal } from './modal-stack.ts';
 
 export interface DrawerProps {
   title: string;
+  /** Show the close control as a small × (tooltip "Close") instead of a "Close" text button. */
+  closeIcon?: boolean;
   onClose: () => void;
   children: JSX.Element;
 }
@@ -38,8 +40,14 @@ export function Drawer(props: DrawerProps): JSX.Element {
       >
         <header class="drawer__head">
           <h3>{props.title}</h3>
-          <button ref={closeBtn} class="btn-secondary" onClick={() => props.onClose()}>
-            Close
+          <button
+            ref={closeBtn}
+            class={props.closeIcon ? 'close-x' : 'btn-secondary'}
+            aria-label={props.closeIcon ? 'Close' : undefined}
+            title={props.closeIcon ? 'Close' : undefined}
+            onClick={() => props.onClose()}
+          >
+            {props.closeIcon ? '×' : 'Close'}
           </button>
         </header>
         <div class="drawer__body">{props.children}</div>

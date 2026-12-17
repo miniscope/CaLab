@@ -38,6 +38,15 @@
   outline-offset: 1px;
 }
 
+.help-tip--info {
+  width: 16px;
+  height: 16px;
+  font:
+    italic 600 0.75rem Georgia,
+    'Times New Roman',
+    serif;
+}
+
 .help-tip__pop {
   position: absolute;
   z-index: 20;

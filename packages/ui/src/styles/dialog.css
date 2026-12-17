@@ -181,3 +181,33 @@
   font-size: var(--font-size-xs);
   white-space: normal;
 }
+
+/* Opt-in × close control of Dialog and Drawer */
+.close-x {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 1.25rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.close-x:hover {
+  background: var(--inset);
+  color: var(--text-primary);
+}
+
+.close-x:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.menu__item--separated {
+  margin-top: var(--space-1);
+  padding-top: calc(var(--space-1) + var(--space-1));
+  border-top: 1px solid var(--line);
+}

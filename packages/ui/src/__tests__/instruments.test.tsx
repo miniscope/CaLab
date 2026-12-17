@@ -603,4 +603,26 @@ describe('HelpTip', () => {
     q(host, '.outside').dispatchEvent(new Event('pointerdown', { bubbles: true }));
     expect(host.querySelector('.help-tip__pop')).toBeNull();
   });
+
+  it('info variant shows "i", opens on hover and focus, pins on click', async () => {
+    const { HelpTip } = await import('../HelpTip.tsx');
+    const host = mount(() => (
+      <HelpTip label="About x" variant="info" testid="tip">
+        <p>Note.</p>
+      </HelpTip>
+    ));
+    const btn = q<HTMLButtonElement>(host, '[data-testid="tip"]');
+    expect(btn.textContent).toBe('i');
+    btn.dispatchEvent(new Event('pointerenter'));
+    expect(q(host, '.help-tip__pop').textContent).toContain('Note.');
+    btn.dispatchEvent(new Event('pointerleave'));
+    expect(host.querySelector('.help-tip__pop')).toBeNull();
+    btn.dispatchEvent(new Event('focus'));
+    expect(host.querySelector('.help-tip__pop')).not.toBeNull();
+    btn.dispatchEvent(new Event('blur'));
+    expect(host.querySelector('.help-tip__pop')).toBeNull();
+    btn.click();
+    btn.dispatchEvent(new Event('pointerleave'));
+    expect(host.querySelector('.help-tip__pop')).not.toBeNull();
+  });
 });
