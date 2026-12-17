@@ -31,7 +31,7 @@ async function open(host: ParentNode) {
 }
 
 describe('Menu entry kinds', () => {
-  it('opens a category in place under Back, and Back returns to the list', async () => {
+  it('opens categories in place under Back, two deep at most', async () => {
     const host = mount(() => (
       <Menu
         label="Actions"
@@ -44,7 +44,14 @@ describe('Menu entry kinds', () => {
             items: [
               { kind: 'header', label: 'Show' },
               { kind: 'many', label: 'x', checked: true, onToggle: () => {} },
-              { kind: 'category', label: 'Too deep', items: [] },
+              {
+                kind: 'category',
+                label: 'Inner',
+                items: [
+                  { kind: 'one', label: 'y', checked: false, onSelect: () => {} },
+                  { kind: 'category', label: 'Too deep', items: [] },
+                ],
+              },
             ],
           },
         ]}
@@ -54,9 +61,16 @@ describe('Menu entry kinds', () => {
     expect(labels(host)).toEqual(['Review', 'Display settings›']);
     rows(host)[1].click();
     await tick();
-    // Back row first; a category inside a category is dropped (two levels at most).
-    expect(labels(host)).toEqual(['‹ Back', '✓x']);
+    expect(labels(host)).toEqual(['‹ Back', '✓x', 'Inner›']);
     expect(host.querySelector('.menu__header')?.textContent).toBe('Display settings');
+    rows(host)[2].click();
+    await tick();
+    // A third level is dropped.
+    expect(labels(host)).toEqual(['‹ Back', 'y']);
+    host.querySelector<HTMLElement>('[data-testid="menu-back"]')!.click();
+    await tick();
+    expect(labels(host)).toEqual(['‹ Back', '✓x', 'Inner›']);
+    expect(document.activeElement).toBe(rows(host)[2]);
     host.querySelector<HTMLElement>('[data-testid="menu-back"]')!.click();
     await tick();
     expect(labels(host)).toEqual(['Review', 'Display settings›']);

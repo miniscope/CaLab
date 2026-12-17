@@ -25,7 +25,7 @@ export interface MenuItem {
   separatorBefore?: boolean;
 }
 
-/** Opens its entries in place, under a "‹ Back" row. Only one level deep: a category inside one is dropped. */
+/** Opens its entries in place, under a "‹ Back" row. Categories nest two deep at most: a category inside those is dropped. */
 export interface MenuCategory {
   kind: 'category';
   label: string;
@@ -75,6 +75,9 @@ export interface MenuProps {
   testid?: string;
 }
 
+/** Categories open this many deep (Actions › Display settings › Heat map signal). */
+const MAX_DEPTH = 2;
+
 const isFocusable = (e: MenuEntry): boolean => e.kind !== 'header' && e.kind !== 'separator';
 
 /**
@@ -88,27 +91,30 @@ const isFocusable = (e: MenuEntry): boolean => e.kind !== 'header' && e.kind !==
  */
 export function Menu(p: MenuProps): JSX.Element {
   const [open, setOpen] = createSignal(false);
-  /** The label of the category shown in place of the list, or null at the top level. */
-  const [inside, setInside] = createSignal<string | null>(null);
+  /** The labels of the categories opened, outermost first; empty at the top level. */
+  const [path, setPath] = createSignal<readonly string[]>([]);
   let root!: HTMLDivElement;
   let button!: HTMLButtonElement;
   const entries = () => Array.from(root.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]'));
   const focusAt = (i: number) => queueMicrotask(() => entries()[i]?.focus());
-  const category = createMemo(() => {
-    const label = inside();
-    const c =
-      label === null ? undefined : p.items.find((e) => e.kind === 'category' && e.label === label);
-    return c && c.kind === 'category' ? c : null;
-  });
-  const shown = createMemo<readonly MenuEntry[]>(() => {
-    const c = category();
-    return c ? c.items.filter((e) => e.kind !== 'category') : p.items;
+  /** The category on screen and the entries it shows, walking `path` and dropping a third level. */
+  const view = createMemo<{ title: string | null; list: readonly MenuEntry[] }>(() => {
+    let list: readonly MenuEntry[] = p.items;
+    let title: string | null = null;
+    for (const label of path()) {
+      const c = list.find((e) => e.kind === 'category' && e.label === label);
+      if (!c || c.kind !== 'category') break;
+      list = c.items;
+      title = c.label;
+    }
+    const nested = path().length >= MAX_DEPTH;
+    return { title, list: nested ? list.filter((e) => e.kind !== 'category') : list };
   });
   const scrolls = () =>
     p.items.some((e) => e.kind !== undefined && e.kind !== 'action' && e.kind !== 'separator');
   const close = (refocus: boolean) => {
     setOpen(false);
-    setInside(null);
+    setPath([]);
     if (refocus) button.focus();
   };
   const onDoc = (e: MouseEvent) => {
@@ -118,20 +124,21 @@ export function Menu(p: MenuProps): JSX.Element {
   onCleanup(() => document.removeEventListener('mousedown', onDoc));
   const toggle = () => {
     setOpen(!open());
-    setInside(null);
+    setPath([]);
     if (open()) focusAt(0);
   };
   const enter = (label: string) => {
-    setInside(label);
+    setPath([...path(), label]);
     focusAt(1);
   };
   const back = () => {
-    const label = inside();
-    const index = p.items
-      .filter(isFocusable)
-      .findIndex((e) => e.kind === 'category' && e.label === label);
-    setInside(null);
-    focusAt(Math.max(0, index));
+    const left = path()[path().length - 1];
+    setPath(path().slice(0, -1));
+    // Focus the row of the category just left.
+    const i = view()
+      .list.filter(isFocusable)
+      .findIndex((e) => e.kind === 'category' && e.label === left);
+    focusAt(Math.max(0, i) + (path().length > 0 ? 1 : 0));
   };
   const onKey = (e: KeyboardEvent) => {
     if (!open()) return;
@@ -140,7 +147,7 @@ export function Menu(p: MenuProps): JSX.Element {
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
-      if (inside() !== null) back();
+      if (path().length > 0) back();
       else close(true);
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
@@ -179,10 +186,10 @@ export function Menu(p: MenuProps): JSX.Element {
         <div
           class={`menu__list${scrolls() ? ' menu__list--scroll' : ''}`}
           role="menu"
-          aria-label={category()?.label ?? p.label}
+          aria-label={view().title ?? p.label}
         >
-          <Show when={category()}>
-            {(c) => (
+          <Show when={view().title}>
+            {(title) => (
               <>
                 <button
                   type="button"
@@ -193,11 +200,11 @@ export function Menu(p: MenuProps): JSX.Element {
                 >
                   ‹ Back
                 </button>
-                <div class="menu__header">{c().label}</div>
+                <div class="menu__header">{title()}</div>
               </>
             )}
           </Show>
-          <Index each={shown()}>
+          <Index each={view().list}>
             {(entry) => (
               <Switch
                 fallback={<ActionRow item={entry() as MenuItem} onChosen={() => close(true)} />}
