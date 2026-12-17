@@ -28,14 +28,17 @@ export function setShown(keys: readonly string[], on: boolean): void {
 /** The keys among `all` the plot draws. */
 export const shownAmong = (all: readonly string[]): string[] => all.filter(isShown);
 
-/** Heat map and footprint colors: each cell its own color, or by cala's accept / reject label. */
+/**
+ * Footprint ring colors: each cell its own color, or cala's accept / reject label (the default,
+ * used only when the session has the labels).
+ */
 export type FootprintColor = 'cell' | 'cala';
 export type CellVisibility = 'all' | 'hide-rejected';
 
 const FOOTPRINT_DEFAULT = { outlines: true, selected: true };
 const ARENA_DEFAULT = { full: true, window: true, cursor: true, excluded: true };
 
-const [footprintColor, setFootprintColor] = createSignal<FootprintColor>('cell');
+const [footprintColor, setFootprintColor] = createSignal<FootprintColor>('cala');
 const [cellVisibility, setCellVisibility] = createSignal<CellVisibility>('all');
 const [footprintShow, setFootprintShow] = createStore({ ...FOOTPRINT_DEFAULT });
 /** Path of the animal, or the time spent in each arena bin. */
@@ -65,7 +68,7 @@ export function cellDrawn(qc: string, mode: CellVisibility, isPicked: boolean): 
 /** Back to the defaults (every row and trace shown, path, all cells). */
 export function resetDisplay(): void {
   setHidden(new Set<string>());
-  setFootprintColor('cell');
+  setFootprintColor('cala');
   setCellVisibility('all');
   setFootprintShow(reconcile({ ...FOOTPRINT_DEFAULT }));
   setTrajMode('path');

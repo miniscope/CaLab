@@ -153,7 +153,9 @@ describe('Display settings menus bind to the state', () => {
     const some = footprintDisplay(true);
     named<MenuOne>(inside(some, 'Color'), 'By cala label').onSelect();
     named<MenuOne>(inside(some, 'Cell visibility'), 'Hide rejected cells').onSelect();
-    expect([footprintColor(), cellVisibility()]).toEqual(['cala', 'hide-rejected']);
+    expect(footprintColor()).toBe('cala');
+    named<MenuOne>(inside(some, 'Color'), 'By cell').onSelect();
+    expect([footprintColor(), cellVisibility()]).toEqual(['cell', 'hide-rejected']);
   });
 
   it('Arena: Time in bin and Excluded regions need the arena set up', () => {
