@@ -7,6 +7,9 @@ import { framesIn } from '../lib/timeline-model.ts';
 import { setPopup } from '../lib/viz-popups.ts';
 import { hover, lenS, start } from '../lib/viz-window.ts';
 import { insideFraction, pathBounds } from '../lib/arena-geometry.ts';
+import { binRect, framesPerBin } from '../lib/arena-occupancy.ts';
+import { arenaShow, trajMode } from '../lib/viz-display.ts';
+import { arenaDisplay } from '../lib/viz-menus.ts';
 import { ringFrames } from '../lib/viz-flags.ts';
 import { ArenaView } from './ArenaView.tsx';
 import { positionCorrections, positionRows } from './qc/PositionChecks.tsx';
@@ -27,6 +30,8 @@ export const ArenaBox: Component<{
   const [editing, setEditing] = createSignal(false);
   const activity = sessionActivity;
   const arena = () => params().preprocess.arena;
+  /** Whether the arena outline has a real size, which the bin grid and the outline need. */
+  const arenaSet = () => !!(arena().width_cm && arena().height_cm);
 
   const draw = () => {
     theme();
@@ -50,7 +55,30 @@ export const ArenaBox: Component<{
     const X = (x: number) => pad + (x - b.x0) * k;
     // Arena y grows upward; the canvas grows downward.
     const Y = (y: number) => H - pad - (y - b.y0) * k;
-    if (arena().width_cm && arena().height_cm) {
+    if (arenaShow.excluded && arenaSet()) {
+      // The area outside the arena outline is excluded: tracked positions there are not counted.
+      ctx.fillStyle = resolveCssColor(canvas, 'var(--status-warning-mark)');
+      ctx.globalAlpha = 0.12;
+      ctx.beginPath();
+      ctx.rect(0, 0, cw, H);
+      ctx.rect(X(0), Y(arena().height_cm!), arena().width_cm! * k, arena().height_cm! * k);
+      ctx.fill('evenodd');
+      ctx.globalAlpha = 1;
+    }
+    if (trajMode() === 'time') {
+      const { bins_x: bx, bins_y: by, extent_cm: ext } = pre.info;
+      const counts = framesPerBin(pre.bin, bx * by);
+      const top = Math.max(1, ...counts);
+      ctx.fillStyle = resolveCssColor(canvas, 'var(--accent)');
+      counts.forEach((n, b) => {
+        if (n === 0) return;
+        const r = binRect(b, bx, by, ext);
+        ctx.globalAlpha = 0.1 + 0.8 * (n / top);
+        ctx.fillRect(X(r.x0), Y(r.y0 + r.h), r.w * k, r.h * k);
+      });
+      ctx.globalAlpha = 1;
+    }
+    if (arenaSet()) {
       ctx.strokeStyle = resolveCssColor(canvas, 'var(--line-control)');
       ctx.strokeRect(X(0), Y(arena().height_cm!), arena().width_cm! * k, arena().height_cm! * k);
     }
@@ -73,9 +101,10 @@ export const ArenaBox: Component<{
       }
       ctx.stroke();
     };
-    line(0, a.frames, resolveCssColor(canvas, 'var(--track)'), 1);
+    if (arenaShow.full && trajMode() === 'path')
+      line(0, a.frames, resolveCssColor(canvas, 'var(--track)'), 1);
     const [w0, w1] = framesIn(a.frameTimes, p.window());
-    line(w0, w1, resolveCssColor(canvas, 'var(--accent)'), 1.5);
+    if (arenaShow.window) line(w0, w1, resolveCssColor(canvas, 'var(--accent)'), 1.5);
     // Amber rings where the position checks flagged the track.
     ctx.strokeStyle = resolveCssColor(canvas, 'var(--status-warning-mark)');
     ctx.lineWidth = 2;
@@ -85,7 +114,7 @@ export const ArenaBox: Component<{
       ctx.stroke();
     }
     const h = hover();
-    if (h !== null) {
+    if (h !== null && arenaShow.cursor) {
       const [f] = framesIn(a.frameTimes, { t0: h, t1: h + 1 });
       const i = Math.min(f, a.frames - 1);
       if (Number.isFinite(pre.xCm[i]) && Number.isFinite(pre.yCm[i])) {
@@ -119,7 +148,7 @@ export const ArenaBox: Component<{
       <VizBox
         box="arena"
         expanded={p.expanded}
-        help="The arena outline in the position units, the region the tracked positions are measured in. The share of tracked positions inside it is in the line under the title; positions outside can mean a wrong outline or tracking errors. Open arena editor changes the outline and its real size. Amber rings mark positions flagged by the position checks."
+        help="The arena outline in the position units, the region the tracked positions are measured in. The share of tracked positions inside it is in the line under the title; positions outside can mean a wrong outline or tracking errors. Open arena editor changes the outline and its real size. Amber rings mark positions flagged by the position checks. Display settings switch between the path and the time spent in each bin of the grid, and choose which layers are drawn."
         summary={summary()}
         pills={
           <Show when={prepared()?.series}>
@@ -146,6 +175,7 @@ export const ArenaBox: Component<{
             disabled: noPosition('No position to preprocess'),
             testid: 'arena-preprocess',
           },
+          arenaDisplay(arenaSet()),
         ]}
       >
         <button
