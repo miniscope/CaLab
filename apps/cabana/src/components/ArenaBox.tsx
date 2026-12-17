@@ -1,12 +1,15 @@
 import type { Component } from 'solid-js';
 import { Show, createEffect, createSignal, untrack } from 'solid-js';
-import { Badge, Dialog, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
+import { Dialog, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
 import { prepared, sessionActivity } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
 import { framesIn } from '../lib/timeline-model.ts';
+import { setPopup } from '../lib/viz-popups.ts';
 import { hover, lenS, start } from '../lib/viz-window.ts';
 import { insideFraction, pathBounds } from '../lib/arena-geometry.ts';
 import { ArenaView } from './ArenaView.tsx';
+import { positionCorrections, positionRows } from './qc/PositionChecks.tsx';
+import { QcPill } from './qc/QcPill.tsx';
 import { VizBox } from './VizBox.tsx';
 import { redrawOnResize } from '../lib/time-plot.ts';
 
@@ -95,32 +98,54 @@ export const ArenaBox: Component<{
     const size =
       ar.width_cm && ar.height_cm ? `${ar.width_cm} × ${ar.height_cm} cm` : 'size not set';
     const scale = ar.cm_per_px ? `${(1 / ar.cm_per_px).toFixed(2)} px/cm` : 'positions in cm';
-    return `${size} · ${scale}`;
+    const share = inside();
+    return (
+      `${size} · ${scale}` +
+      (share === null ? '' : ` · ${(share * 100).toFixed(0)} % of tracked positions inside`)
+    );
   };
+  const noPosition = (why: string) => (prepared()?.series ? null : why);
   return (
     <>
       <VizBox
         box="arena"
         expanded={p.expanded}
-        help="The arena outline in the position units, the region the tracked positions are measured in. The share of tracked positions inside it is shown; positions outside can mean a wrong outline or tracking errors. Edit arena changes the outline and its real size."
+        help="The arena outline in the position units, the region the tracked positions are measured in. The share of tracked positions inside it is in the line under the title; positions outside can mean a wrong outline or tracking errors. Open arena editor changes the outline and its real size. Amber rings mark positions flagged by the position checks."
         summary={summary()}
         pills={
-          <Show when={inside()}>
-            {(f) => (
-              <Badge tone={f() >= 0.95 ? 'ok' : 'warning'} testid="arena-inside">
-                {(f() * 100).toFixed(0)} % of tracked positions inside
-              </Badge>
-            )}
+          <Show when={prepared()?.series}>
+            <QcPill
+              group="position"
+              label="QC position"
+              rows={prepared()?.qc ? positionRows(prepared()!.qc!) : []}
+              corrections={positionCorrections()}
+              onOpen={() => setPopup('qc')}
+              testid="pill-qc-position"
+            />
           </Show>
         }
+        items={[
+          {
+            label: 'Review QC issues',
+            onSelect: () => setPopup('qc'),
+            disabled: noPosition('No position to check'),
+            testid: 'arena-review',
+          },
+          {
+            label: 'Preprocess',
+            onSelect: () => setPopup('prep'),
+            disabled: noPosition('No position to preprocess'),
+            testid: 'arena-preprocess',
+          },
+        ]}
       >
         <button
           type="button"
-          class="btn-secondary btn-small"
+          class="btn-primary btn-small cabana-arena-edit"
           data-testid="arena-edit"
           onClick={() => setEditing(true)}
         >
-          Edit arena
+          ✎ Open arena editor
         </button>
         <Show
           when={prepared()?.pre}

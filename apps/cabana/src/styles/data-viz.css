@@ -52,6 +52,9 @@
 .dialog:has(.cabana-viz__expanded) {
   width: 80vw;
 }
+.cabana-arena-edit {
+  align-self: flex-start;
+}
 .cabana-footprints-wrap,
 .cabana-arena-wrap {
   position: relative;
