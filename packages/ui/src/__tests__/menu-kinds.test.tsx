@@ -200,4 +200,20 @@ describe('Menu entry kinds', () => {
     await tick();
     expect(host.querySelector('[role="menu"]')).toBeNull();
   });
+
+  it('an action marked keepOpen leaves the menu open', async () => {
+    const go = vi.fn();
+    const host = mount(() => (
+      <Menu
+        label="Actions"
+        testid="m"
+        items={[{ label: 'Show all', onSelect: go, keepOpen: true }]}
+      />
+    ));
+    await open(host);
+    rows(host)[0].click();
+    await tick();
+    expect(go).toHaveBeenCalledTimes(1);
+    expect(host.querySelector('[role="menu"]')).not.toBeNull();
+  });
 });

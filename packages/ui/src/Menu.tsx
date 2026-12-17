@@ -19,6 +19,8 @@ export interface MenuItem {
   /** A line under the label saying what the entry does. */
   description?: string;
   testid?: string;
+  /** Keep the menu open after the action (a view setting such as "Show all"). */
+  keepOpen?: boolean;
   /** Draw a thin rule above this entry (groups the list). */
   separatorBefore?: boolean;
 }
@@ -278,7 +280,7 @@ function ActionRow(p: { item: MenuItem; onChosen: () => void }): JSX.Element {
       data-testid={p.item.testid}
       onClick={() => {
         if (p.item.disabled) return;
-        p.onChosen();
+        if (!p.item.keepOpen) p.onChosen();
         p.item.onSelect();
       }}
     >
