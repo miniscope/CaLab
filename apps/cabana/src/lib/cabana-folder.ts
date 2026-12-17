@@ -28,10 +28,6 @@ export interface CabanaEpochFile {
   name: string;
   path: string;
   exclusive: boolean;
-  /** Same-label bouts closer than this are merged, s; 0 merges none. */
-  mergeGapS: number;
-  /** Bouts shorter than this are dropped after merging, s; 0 drops none. */
-  minDurationS: number;
 }
 
 /** The neural input of a session. */
@@ -184,8 +180,34 @@ export function settingsFromConfig(cfg: Obj): Record<string, unknown> {
       Object.assign(a, { flip_y: true, offset_y_cm: h });
     pre.arena = a;
   }
+  const bouts = boutsFromConfig(beh);
+  if (bouts) pre.bouts = bouts;
   return Object.keys(pre).length ? { preprocess: pre } : {};
 }
+
+/**
+ * The epoch files' `merge_gap_s` and `min_duration_s` as `preprocess.bouts`, which applies to every
+ * file. Unset when no file sets them or when the files disagree (`boutsDisagree` notes that).
+ */
+function boutsFromConfig(beh: Obj): { merge_gap_s: number; min_bout_s: number } | null {
+  const files = isObj(beh.epochs) ? Object.values(beh.epochs).filter(isObj) : [];
+  const one = (key: string) => {
+    const values = new Set(files.map((e) => num(e[key]) ?? 0));
+    return values.size === 1 ? [...values][0] : null;
+  };
+  const merge = one('merge_gap_s');
+  const min = one('min_duration_s');
+  if (merge === null || min === null || !(merge > 0 || min > 0)) return null;
+  return { merge_gap_s: merge, min_bout_s: min };
+}
+
+/** True when the epoch files set different `merge_gap_s` or `min_duration_s`. */
+const boutsDisagree = (beh: Obj): boolean =>
+  !boutsFromConfig(beh) &&
+  isObj(beh.epochs) &&
+  Object.values(beh.epochs).some(
+    (e) => isObj(e) && ((num(e.merge_gap_s) ?? 0) > 0 || (num(e.min_duration_s) ?? 0) > 0),
+  );
 
 /** Where the files a config names are: a project's data entries first, then beside the config. */
 type Locate = (name: string) => string | null;
@@ -245,8 +267,6 @@ function fromConfig(
         name,
         path,
         exclusive: e.exclusive === true,
-        mergeGapS: num(e.merge_gap_s) ?? 0,
-        minDurationS: num(e.min_duration_s) ?? 0,
       });
     }
   const groups = (v: unknown, what: string) =>
@@ -281,6 +301,10 @@ function fromConfig(
     notes.push('Arena zones and enclosures are not read as geometry.');
   if (isObj(cfg.arena) && (cfg.arena.units ?? 'cm') !== 'cm')
     notes.push(`arena.units "${String(cfg.arena.units)}" is not cm: the arena size is not read.`);
+  if (isObj(cfg.behavior) && boutsDisagree(cfg.behavior))
+    notes.push(
+      'The epoch files set different merge_gap_s or min_duration_s; bouts are not merged or removed. One setting applies to every file: set it in Behavior checks.',
+    );
 
   const session: CabanaSession = {
     id: dir,
@@ -327,8 +351,6 @@ function fillByName(s: CabanaSession, files: string[]): void {
         name: stem(path),
         path,
         exclusive: slot === 'zone_annotations',
-        mergeGapS: 0,
-        minDurationS: 0,
       });
     else if (slot === 'head_orientation') s.notes.push(`${baseName(path)} is not read.`);
   }
@@ -484,29 +506,6 @@ function projectNotes(dir: string, all: ReadonlySet<string>): string[] {
   return out;
 }
 
-/**
- * `bouts` cleaned as the config asks: per label, bouts closer than `mergeGapS` are merged, then
- * bouts shorter than `minDurationS` are dropped. Times are seconds; order is by start.
- */
-export function cleanBouts<T extends { label: string; start_s: number; stop_s: number }>(
-  bouts: readonly T[],
-  mergeGapS: number,
-  minDurationS: number,
-): T[] {
-  const sorted = [...bouts].sort((a, b) => a.start_s - b.start_s);
-  if (!(mergeGapS > 0) && !(minDurationS > 0)) return sorted;
-  /** Index in `merged` of each label's latest bout. */
-  const last = new Map<string, number>();
-  const merged: T[] = [];
-  for (const b of sorted) {
-    const i = last.get(b.label);
-    if (mergeGapS > 0 && i !== undefined && b.start_s - merged[i].stop_s < mergeGapS)
-      merged[i] = { ...merged[i], stop_s: Math.max(merged[i].stop_s, b.stop_s) };
-    else last.set(b.label, merged.push({ ...b }) - 1);
-  }
-  return merged.filter((b) => b.stop_s - b.start_s >= minDurationS);
-}
-
 /** The settings a config fixes, in words for Data setup ("arena 40 × 40 cm, ..."); `none` when empty. */
 export function describeSettings(settings: Record<string, unknown>): string {
   const pre = (isObj(settings.preprocess) ? settings.preprocess : {}) as Obj;
@@ -518,5 +517,10 @@ export function describeSettings(settings: Record<string, unknown>): string {
   if (clock) out.push(`camera clock offset ${clock.offset_s ?? 0} s, scale ${clock.scale ?? 1}`);
   const tracking = isObj(pre.tracking) ? pre.tracking : null;
   if (tracking) out.push(`longest gap bridged ${tracking.max_gap_s} s`);
+  const bouts = isObj(pre.bouts) ? pre.bouts : null;
+  if (bouts)
+    out.push(
+      `bouts merged closer than ${bouts.merge_gap_s} s, removed shorter than ${bouts.min_bout_s} s`,
+    );
   return out.length ? out.join(', ') : 'none';
 }

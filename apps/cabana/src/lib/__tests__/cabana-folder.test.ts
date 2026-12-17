@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import {
-  cleanBouts,
   describeSettings,
   findCabanaSessions,
   matchSlot,
@@ -64,7 +63,7 @@ describe('CaBaNA session folders', () => {
       behavior: {
         timestamps: 'behavior_timestamps.csv',
         position: { path: 'position.csv', units: 'cm' },
-        epochs: [{ name: 'zones', path: 'zone_annotations.csv', exclusive: true, mergeGapS: 0 }],
+        epochs: [{ name: 'zones', path: 'zone_annotations.csv', exclusive: true }],
         markers: [],
         frameLabels: null,
       },
@@ -74,7 +73,7 @@ describe('CaBaNA session folders', () => {
     expect(s.notes.join(' ')).toMatch(/zones and enclosures/);
   });
 
-  it('prefers a real session config over a YAML of notes, with its name and epoch cleanup', async () => {
+  it('prefers a real session config over a YAML of notes, with its name and bout settings', async () => {
     const [s] = await folder({
       'hipp/config.yaml': 'session: F1647\npx_per_cm: 12.1\n',
       'hipp/session.yaml': `name: F1647_T2
@@ -99,10 +98,27 @@ behavior:
       config: 'hipp/session.yaml',
       neural: { path: 'hipp/neural_deconvolved.npy', orientation: 'frames_x_cells' },
       behavior: {
-        epochs: [{ name: 'investigation', exclusive: false, mergeGapS: 0.5, minDurationS: 0.5 }],
+        epochs: [{ name: 'investigation', exclusive: false }],
       },
+      settings: { preprocess: { bouts: { merge_gap_s: 0.5, min_bout_s: 0.5 } } },
     });
     expect(s.notes.join(' ')).toMatch(/behavior.head_orientation is not read/);
+  });
+
+  it('notes epoch files that set different bout cleanup', async () => {
+    const [s] = await folder({
+      'x/config.yaml': `neural: {file: neural_deconvolved.npy, fs: 30}
+behavior:
+  epochs:
+    a: {file: a.csv, merge_gap_s: 0.5}
+    b: {file: b.csv, merge_gap_s: 1}
+`,
+      'x/neural_deconvolved.npy': '',
+      'x/a.csv': '',
+      'x/b.csv': '',
+    });
+    expect(s.settings).toEqual({});
+    expect(s.notes.join(' ')).toMatch(/set different merge_gap_s or min_duration_s/);
   });
 
   it('takes time markers by name and a frame-label file named as position for both', async () => {
@@ -259,6 +275,20 @@ describe('settings and names', () => {
       }),
     ).toBe('arena 40 × 40 cm, camera clock offset 0.35 s, scale 1.0004, longest gap bridged 0.5 s');
     expect(describeSettings({})).toBe('none');
+    expect(
+      describeSettings({ preprocess: { bouts: { merge_gap_s: 0.5, min_bout_s: 0.25 } } }),
+    ).toBe('bouts merged closer than 0.5 s, removed shorter than 0.25 s');
+  });
+
+  it('takes bout settings only when every epoch file agrees', () => {
+    const epochs = (a: object, b: object) => ({
+      behavior: { epochs: { a: { file: 'a.csv', ...a }, b: { file: 'b.csv', ...b } } },
+    });
+    expect(settingsFromConfig(epochs({ merge_gap_s: 1 }, { merge_gap_s: 1 }))).toEqual({
+      preprocess: { bouts: { merge_gap_s: 1, min_bout_s: 0 } },
+    });
+    expect(settingsFromConfig(epochs({ merge_gap_s: 1 }, { merge_gap_s: 2 }))).toEqual({});
+    expect(settingsFromConfig(epochs({}, {}))).toEqual({});
   });
 
   it('matches file names as CaBaNA does', () => {
@@ -269,16 +299,5 @@ describe('settings and names', () => {
     expect(matchSlot('tone_ttl.csv')).toBe('time_markers');
     expect(matchSlot('footprints.npy')).toBe('footprints');
     expect(matchSlot('footprints.csv')).toBeNull();
-  });
-});
-
-describe('epoch cleanup', () => {
-  const b = (label: string, start_s: number, stop_s: number) => ({ label, start_s, stop_s });
-  it('merges close bouts of one label, then drops short ones', () => {
-    const bouts = [b('a', 0, 1), b('b', 1.1, 1.2), b('a', 1.3, 2), b('a', 3, 3.2), b('b', 5, 6)];
-    expect(cleanBouts(bouts, 0.5, 0.5)).toEqual([b('a', 0, 2), b('b', 5, 6)]);
-  });
-  it('leaves bouts as they are when neither is set', () => {
-    expect(cleanBouts([b('a', 2, 3), b('a', 0, 1)], 0, 0)).toEqual([b('a', 0, 1), b('a', 2, 3)]);
   });
 });
