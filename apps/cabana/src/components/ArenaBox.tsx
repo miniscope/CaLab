@@ -7,6 +7,7 @@ import { framesIn } from '../lib/timeline-model.ts';
 import { setPopup } from '../lib/viz-popups.ts';
 import { hover, lenS, start } from '../lib/viz-window.ts';
 import { insideFraction, pathBounds } from '../lib/arena-geometry.ts';
+import { ringFrames } from '../lib/viz-flags.ts';
 import { ArenaView } from './ArenaView.tsx';
 import { positionCorrections, positionRows } from './qc/PositionChecks.tsx';
 import { QcPill } from './qc/QcPill.tsx';
@@ -75,6 +76,14 @@ export const ArenaBox: Component<{
     line(0, a.frames, resolveCssColor(canvas, 'var(--track)'), 1);
     const [w0, w1] = framesIn(a.frameTimes, p.window());
     line(w0, w1, resolveCssColor(canvas, 'var(--accent)'), 1.5);
+    // Amber rings where the position checks flagged the track.
+    ctx.strokeStyle = resolveCssColor(canvas, 'var(--status-warning-mark)');
+    ctx.lineWidth = 2;
+    for (const i of ringFrames(prepared()?.qcSpans ?? [], a.frameTimes, pre.xCm, pre.yCm)) {
+      ctx.beginPath();
+      ctx.arc(X(pre.xCm[i]), Y(pre.yCm[i]), 7, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
     const h = hover();
     if (h !== null) {
       const [f] = framesIn(a.frameTimes, { t0: h, t1: h + 1 });
@@ -167,7 +176,8 @@ export const ArenaBox: Component<{
           <p class="cabana-legend-line">
             <span class="cabana-swatch cabana-swatch--track" /> whole session{' '}
             <span class="cabana-swatch cabana-swatch--accent" /> window{' '}
-            <span class="cabana-swatch cabana-swatch--cursor" /> cursor
+            <span class="cabana-swatch cabana-swatch--cursor" /> cursor{' '}
+            <span class="cabana-swatch cabana-swatch--flag" /> flagged
           </p>
         </Show>
       </VizBox>

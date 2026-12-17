@@ -124,6 +124,9 @@
   height: 3px;
   border-radius: 1px;
 }
+.cabana-swatch--flag {
+  background: var(--status-warning-mark);
+}
 .cabana-swatch--grey {
   background: var(--mark-neutral);
 }

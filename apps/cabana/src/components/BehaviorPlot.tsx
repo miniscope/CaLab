@@ -28,6 +28,7 @@ import {
   type LaneSpec,
   type PlotFrame,
 } from '../lib/time-plot.ts';
+import { annotationSpans } from '../lib/viz-flags.ts';
 import { Note } from './Note.tsx';
 
 const SET_PX = 14;
@@ -114,6 +115,25 @@ function drawPosition(
   ctx.setLineDash([]);
 }
 
+/** Shade the flagged times of the window over `[y0, y1]`, amber, under the lanes' own drawing. */
+function shadeFlags(
+  f: PlotFrame,
+  spans: readonly { start_s: number; stop_s: number }[],
+  w: TimeWindow,
+  y0: number,
+  y1: number,
+): void {
+  f.ctx.fillStyle = f.col('var(--status-warning-mark, #e09800)');
+  f.ctx.globalAlpha = 0.18;
+  for (const s of spans) {
+    if (s.stop_s < w.t0 || s.start_s > w.t1) continue;
+    const x0 = Math.max(GUTTER, f.xOf(Math.min(s.start_s, s.stop_s)));
+    const x1 = Math.min(GUTTER + f.plotW, f.xOf(Math.max(s.start_s, s.stop_s)));
+    f.ctx.fillRect(x0, y0, Math.max(2, x1 - x0), y1 - y0);
+  }
+  f.ctx.globalAlpha = 1;
+}
+
 /**
  * Behavior and position on the shared time window: x and y, speed with its "moving" floor, one
  * lane per epoch set and the time markers. Untracked frames are shaded in the position lane.
@@ -165,6 +185,11 @@ export const BehaviorPlot: Component = () => {
     const sets = rest.slice(0, epochs().length);
     const mk = markers().length > 0 ? rest[epochs().length] : null;
     const top = L.lanes[0][0];
+    const flagged = [
+      ...(prepared()?.qcSpans ?? []),
+      ...annotationSpans(prepared()?.annotatedEpochs ?? [], prepared()?.behaviorQc ?? null),
+    ];
+    shadeFlags(f, flagged, w, top, L.axis - 2);
     if (pre) drawPosition(f, a, pre, L.lanes[0], L.lanes[1], w, speed());
     // Epoch sets: one lane each, a rectangle per bout colored by label.
     epochs().forEach((set, i) => {
