@@ -17,7 +17,7 @@ import './styles/shell.css';
 import './styles/data-setup.css';
 import './styles/data-viz.css';
 import './styles/analysis.css';
-import './styles/global.css';
+import './styles/results.css';
 import './styles/qc.css';
 
 // Per-app localStorage key for tutorial progress. Bump the suffix when a
