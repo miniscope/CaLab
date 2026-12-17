@@ -7,7 +7,10 @@ const handlers: AuthCallback[] = [];
 let initialSession: { user: User } | null = null;
 
 const signInWithOtp = vi.fn(
-  async (_request: { email: string; options: { emailRedirectTo: string } }) => ({ error: null }),
+  async (_request: {
+    email: string;
+    options: { emailRedirectTo: string; captchaToken?: string };
+  }) => ({ error: null }),
 );
 
 vi.mock('../supabase.ts', () => ({
@@ -88,12 +91,25 @@ describe('appRootUrl', () => {
 
 describe('signInWithEmail', () => {
   it("asks for a link that returns with this browser's nonce", async () => {
-    expect(await signInWithEmail('a@lab.edu', 'https://calab.miniscope.org/CaTune/')).toEqual({
-      error: null,
-    });
+    signInWithOtp.mockClear();
+    expect(
+      await signInWithEmail('a@lab.edu', undefined, 'https://calab.miniscope.org/CaTune/'),
+    ).toEqual({ error: null });
     expect(signInWithOtp).toHaveBeenCalledExactlyOnceWith({
       email: 'a@lab.edu',
       options: { emailRedirectTo: 'https://calab.miniscope.org/CaTune/?signin=n-issued' },
+    });
+  });
+
+  it("sends the attempt's CAPTCHA token", async () => {
+    signInWithOtp.mockClear();
+    await signInWithEmail('a@lab.edu', 'captcha-1', 'https://calab.miniscope.org/CaTune/');
+    expect(signInWithOtp).toHaveBeenCalledExactlyOnceWith({
+      email: 'a@lab.edu',
+      options: {
+        emailRedirectTo: 'https://calab.miniscope.org/CaTune/?signin=n-issued',
+        captchaToken: 'captcha-1',
+      },
     });
   });
 });

@@ -1,11 +1,14 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeAuth, linkFragment, tokensOf } from './fake-auth.ts';
+import { fakeTurnstile, installTurnstile, removeTurnstile } from './fake-turnstile.ts';
 
 const auth = {
-  signInWithOtp: vi.fn(async (): Promise<{ error: { message: string } | null }> => ({
-    error: null,
-  })),
+  signInWithOtp: vi.fn(
+    async (_request: unknown): Promise<{ error: { message: string } | null }> => ({
+      error: null,
+    }),
+  ),
   signOut: vi.fn(async () => ({ error: null })),
 };
 const createClient = vi.fn((..._args: unknown[]): unknown => ({ auth }));
@@ -185,6 +188,93 @@ describe('mountLandingAuth', () => {
     localStorage.setItem(STORAGE_KEY, '{not json');
     mountLandingAuth(menu, CONFIG);
     expect(byText('Sign In')).toBeDefined();
+  });
+});
+
+describe('mountLandingAuth with a CAPTCHA', () => {
+  const WITH_CAPTCHA = { ...CONFIG, captchaSiteKey: 'site-key' };
+  let turnstile: ReturnType<typeof fakeTurnstile>;
+
+  beforeEach(() => {
+    turnstile = fakeTurnstile();
+    installTurnstile(turnstile);
+  });
+  afterEach(() => removeTurnstile());
+
+  /** Open the sign-in form and wait for the check to be rendered in it. */
+  async function openForm(): Promise<HTMLButtonElement> {
+    byText('Sign In')!.click();
+    await vi.waitFor(() => expect(turnstile.api.render).toHaveBeenCalledTimes(1));
+    return byText('Send Sign-In Link') as HTMLButtonElement;
+  }
+
+  it('runs the check only while the sign-in form is open', async () => {
+    mountLandingAuth(menu, WITH_CAPTCHA);
+    await settle();
+    expect(turnstile.api.render).not.toHaveBeenCalled();
+
+    await openForm();
+    expect(turnstile.host().className).toBe('auth-landing__captcha');
+    expect(menu.contains(turnstile.host())).toBe(true);
+    expect(turnstile.opts().sitekey).toBe('site-key');
+
+    await nextFrame();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(turnstile.api.remove).toHaveBeenCalledExactlyOnceWith('w1');
+  });
+
+  it('keeps the button off until the check passes, then sends the token', async () => {
+    mountLandingAuth(menu, WITH_CAPTCHA);
+    const send = await openForm();
+    menu.querySelector('input')!.value = 'a@lab.edu';
+    expect(send.disabled).toBe(true);
+    send.click();
+    await settle();
+    expect(createClient).not.toHaveBeenCalled();
+
+    turnstile.opts().callback('token-1');
+    expect(send.disabled).toBe(false);
+    turnstile.opts()['expired-callback']();
+    expect(send.disabled).toBe(true);
+    turnstile.opts().callback('token-2');
+    send.click();
+    await appears('Check your email for a sign-in link.');
+    expect(auth.signInWithOtp).toHaveBeenCalledExactlyOnceWith({
+      email: 'a@lab.edu',
+      options: {
+        emailRedirectTo: `http://localhost:3000/?signin=${localStorage.getItem(NONCE_KEY)}`,
+        captchaToken: 'token-2',
+      },
+    });
+    expect(turnstile.api.remove).toHaveBeenCalledExactlyOnceWith('w1');
+  });
+
+  it('runs the check again after a refused attempt', async () => {
+    auth.signInWithOtp.mockResolvedValueOnce({
+      error: { message: 'captcha verification process failed' },
+    });
+    mountLandingAuth(menu, WITH_CAPTCHA);
+    const send = await openForm();
+    menu.querySelector('input')!.value = 'a@lab.edu';
+    turnstile.opts().callback('token-1');
+    send.click();
+    await appears('captcha verification process failed');
+    expect(turnstile.api.reset).toHaveBeenCalledExactlyOnceWith('w1');
+    expect(send.disabled).toBe(true);
+
+    turnstile.opts().callback('token-2');
+    expect(send.disabled).toBe(false);
+    expect(byText('captcha verification process failed')).toBeUndefined();
+  });
+
+  it('says so when the check cannot run', async () => {
+    mountLandingAuth(menu, WITH_CAPTCHA);
+    const send = await openForm();
+    turnstile.opts().callback('token-1');
+    turnstile.opts()['error-callback']();
+    const error = menu.querySelector('[data-testid="captcha-error"]')!;
+    expect(error.textContent).toContain('challenges.cloudflare.com');
+    expect(send.disabled).toBe(true);
   });
 });
 

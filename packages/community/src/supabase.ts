@@ -42,13 +42,23 @@ export const donationSupabaseAnonKey = env.VITE_DONATION_SUPABASE_ANON_KEY;
 /** True when donations have a Supabase project of their own. */
 export const separateDonationProject: boolean = !!(donationSupabaseUrl && donationSupabaseAnonKey);
 /**
- * Site key of the Cloudflare Turnstile widget the sharing project's sign-in
- * asks for (VITE_DONATION_TURNSTILE_SITE_KEY), or undefined: no CAPTCHA. Set it
- * exactly when CAPTCHA protection is on in that project's Auth settings.
+ * Site key of the Cloudflare Turnstile widget the community project's sign-ins
+ * ask for (VITE_TURNSTILE_SITE_KEY), or undefined: no CAPTCHA. Set it exactly
+ * when CAPTCHA protection is on in that project's Auth settings: the email
+ * sign-in and the anonymous sign-in of analytics then both send a token.
+ */
+export const communityCaptchaSiteKey: string | undefined = supabaseEnabled
+  ? env.VITE_TURNSTILE_SITE_KEY || undefined
+  : undefined;
+/**
+ * Site key of the Turnstile widget the sign-in for sharing asks for, or
+ * undefined: no CAPTCHA. A separate donation project has its own
+ * (VITE_DONATION_TURNSTILE_SITE_KEY, set exactly when CAPTCHA protection is on
+ * in that project); otherwise sharing signs in to the community project.
  */
 export const donationCaptchaSiteKey: string | undefined = separateDonationProject
   ? env.VITE_DONATION_TURNSTILE_SITE_KEY || undefined
-  : undefined;
+  : communityCaptchaSiteKey;
 
 /** True on the page a donation sign-in link opened (separate donation project only). */
 export function isDonationAuthReturn(): boolean {

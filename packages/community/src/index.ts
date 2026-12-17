@@ -1,5 +1,9 @@
 // Supabase client
-export { getSupabase, supabaseEnabled } from './supabase.ts';
+export { communityCaptchaSiteKey, getSupabase, supabaseEnabled } from './supabase.ts';
+
+// CAPTCHA of the sign-ins
+export { TURNSTILE_BLOCKED_MESSAGE, showTurnstile } from './turnstile.ts';
+export type { TurnstileApi, TurnstileCheck, TurnstileOptions } from './turnstile.ts';
 
 // Auth
 export { subscribeAuth, signInWithEmail, signOut } from './auth.ts';

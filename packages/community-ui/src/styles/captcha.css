@@ -1,0 +1,5 @@
+.auth-gate__captcha {
+  margin-bottom: var(--space-sm);
+  /* Height of the Turnstile widget, so the form does not jump when it loads. */
+  min-height: 65px;
+}

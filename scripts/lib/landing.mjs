@@ -199,10 +199,19 @@ ${apps.map(renderAsideApp).join('\n')}
  * @param {string} opts.version release name (e.g. v2.13.0), or ''
  * @param {string} opts.supabaseUrl community project URL, or ''
  * @param {string} opts.supabaseAnonKey community project anon key, or ''
+ * @param {string} [opts.captchaSiteKey] Turnstile site key of that project's
+ *   sign-in, or '' (no CAPTCHA)
  * @param {string} [opts.authScript] file name of the sign-in bundle's entry
  *   module, in the page's folder (`entry` of buildLandingAuth())
  */
-export function renderLandingPage({ apps, version, supabaseUrl, supabaseAnonKey, authScript }) {
+export function renderLandingPage({
+  apps,
+  version,
+  supabaseUrl,
+  supabaseAnonKey,
+  captchaSiteKey,
+  authScript,
+}) {
   const listed = apps.filter((a) => !a.hidden);
   const released = listed.filter((a) => a.status !== 'coming-soon' && !a.aside);
   const aside = listed.filter((a) => a.status !== 'coming-soon' && a.aside);
@@ -534,6 +543,8 @@ ${designTokens()}
       border-radius: var(--radius-md); background: var(--bg-primary); font-size: 0.8rem; cursor: pointer; color: var(--text-primary);
     }
     .auth-landing__form button:hover { border-color: var(--accent); }
+    /* Size of the Turnstile widget: the dropdown grows to hold it and does not jump when it loads. */
+    .auth-landing__captcha { min-width: 300px; min-height: 65px; margin-top: 8px; }
     .auth-landing__sent { font-size: 0.8rem; color: var(--text-secondary); margin: 0; }
     .auth-landing__error { font-size: 0.75rem; color: var(--error); margin: 8px 0 0; }
 
@@ -664,7 +675,7 @@ ${renderStages(released)}
       set();
     })();
   </script>
-  ${authEnabled ? authLoader(authScript, { supabaseUrl, supabaseAnonKey }) : ''}
+  ${authEnabled ? authLoader(authScript, { supabaseUrl, supabaseAnonKey, ...(captchaSiteKey ? { captchaSiteKey } : {}) }) : ''}
 </body>
 </html>
 `;
