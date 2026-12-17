@@ -107,7 +107,7 @@ async function configure(
   value: string,
 ): Promise<void> {
   await openCards(page);
-  await page.getByTestId(`configure-open-${id}`).click();
+  await pickFromMenu(page, `actions-${id}`, `configure-open-${id}`);
   await page.getByTestId(`configure-section-${section}`).click();
   const dialog = page.getByTestId(`configure-${id}`);
   const row = dialog.locator(`[data-pointer="${pointer}"]`);
@@ -909,7 +909,7 @@ test('CaBaNA: a saved run opens in the Results window, whose views switch and ex
       ['csv', /\.csv$/],
     ] as const) {
       const dl = page.waitForEvent('download');
-      await page.getByTestId(`rw-figure-${id}`).click();
+      await pickFromMenu(page, 'rw-figure-export', `rw-figure-${id}`);
       const d = await dl;
       expect(d.suggestedFilename()).toMatch(ext);
       if (id === 'svg') expect(readFileSync(await d.path(), 'utf8')).toContain('<svg');
