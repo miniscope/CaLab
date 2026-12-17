@@ -6,6 +6,7 @@ import { behaviorRows, blockedReason, flaggedBouts } from '../../lib/behavior-ch
 import type { FrameAgreement, LabelEntry } from '../../workers/cabana-types.ts';
 import { Note } from '../Note.tsx';
 import { PlotCard, QcFrame } from './QcFrame.tsx';
+import { BoutFixes, createBoutDrafts } from './BoutFixes.tsx';
 
 const W = 600;
 const ROW = 18;
@@ -22,6 +23,7 @@ export const BehaviorChecks: Component<{ onClose: () => void }> = (p) => {
   const rows = createMemo(() => (qc() ? behaviorRows(qc()!) : []));
   const [check, setCheck] = createSignal(rows()[0]?.id ?? '');
   const [at, setAt] = createSignal(0);
+  const fixes = createBoutDrafts();
   const select = (id: string) => {
     setCheck(id);
     setAt(0);
@@ -34,7 +36,7 @@ export const BehaviorChecks: Component<{ onClose: () => void }> = (p) => {
   };
   const bouts = createMemo(() => {
     const fc = fileCheck();
-    const set = fc && prepared()?.epochs[fc.file];
+    const set = fc && prepared()?.annotatedEpochs[fc.file];
     const q = fc && qc()?.epochs[fc.file]?.qc;
     return set && q && !('error' in q) ? flaggedBouts(set, q, fc.check) : [];
   });
@@ -52,25 +54,30 @@ export const BehaviorChecks: Component<{ onClose: () => void }> = (p) => {
       selected={check()}
       onSelect={select}
       status={
-        <Show when={blocked().length} fallback="Nothing to correct here">
+        <Show when={blocked().length} fallback="Bout fixes apply to every file">
           {blocked().length} blocked: analyses cannot use a blocked label until its files agree.
         </Show>
       }
+      drafts={fixes.changed()}
+      onApply={fixes.changed() ? fixes.apply : undefined}
       onClose={() => p.onClose()}
       aside={
-        <Show
-          when={fileCheck()}
-          fallback={
-            <div class="qc-item">
-              <p class="qc-item__note">
-                A blocked label stays out of every analysis. Rename it in one file, or make the
-                frame-label columns agree, and import the behavior again.
-              </p>
-            </div>
-          }
-        >
-          <BoutStepper bouts={bouts()} at={at()} onStep={setAt} />
-        </Show>
+        <>
+          <Show
+            when={fileCheck()}
+            fallback={
+              <div class="qc-item">
+                <p class="qc-item__note">
+                  A blocked label stays out of every analysis. Rename it in one file, or make the
+                  frame-label columns agree, and import the behavior again.
+                </p>
+              </div>
+            }
+          >
+            <BoutStepper bouts={bouts()} at={at()} onStep={setAt} />
+          </Show>
+          <BoutFixes drafts={fixes} />
+        </>
       }
     >
       <Show
@@ -156,10 +163,6 @@ const BoutStepper: Component<{
           </>
         )}
       </Show>
-      <p class="qc-item__note">
-        Merging close bouts and removing short ones are not available yet. Continue without fixing
-        to use the bouts as they are.
-      </p>
     </div>
   );
 };
@@ -169,7 +172,7 @@ const EpochsPlot: Component<{
   file: number;
   selected: ReturnType<typeof flaggedBouts>[number] | null;
 }> = (p) => {
-  const set = () => prepared()!.epochs[p.file];
+  const set = () => prepared()!.annotatedEpochs[p.file];
   const t = () => sessionActivity()?.frameTimes ?? [0, 1];
   const labels = () => [...new Set(set().bouts.map((b) => b.label))];
   const win = () => {

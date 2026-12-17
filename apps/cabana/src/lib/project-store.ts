@@ -391,6 +391,8 @@ createRoot(() => {
             behaviorQc: null,
             behaviorQcError: errMsg(e),
             epochs: [],
+            annotatedEpochs: [],
+            boutCleanup: { merged: 0, removed: 0 },
             markers: [],
             frameLabels: null,
           });
