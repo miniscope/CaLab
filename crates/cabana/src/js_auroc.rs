@@ -201,6 +201,21 @@ impl AurocCells {
     pub fn tied_pairs(&self, j: u32) -> Result<Vec<f64>, JsError> {
         Ok(self.at(j)?.tied_pairs.clone())
     }
+    /// Per cell of comparison `j`: the mean of the finite null auROCs.
+    #[wasm_bindgen(js_name = nullMean)]
+    pub fn null_mean(&self, j: u32) -> Result<Vec<f64>, JsError> {
+        Ok(self.at(j)?.null_mean.clone())
+    }
+    /// Per cell of comparison `j`: the sample standard deviation of the null auROCs.
+    #[wasm_bindgen(js_name = nullSd)]
+    pub fn null_sd(&self, j: u32) -> Result<Vec<f64>, JsError> {
+        Ok(self.at(j)?.null_sd.clone())
+    }
+    /// Per cell of comparison `j`: the corrected auROC magnitude.
+    #[wasm_bindgen(js_name = correctedMagnitude)]
+    pub fn corrected_magnitude(&self, j: u32) -> Result<Vec<f64>, JsError> {
+        Ok(self.at(j)?.corrected_magnitude.clone())
+    }
     /// Per cell of comparison `j`: 1 higher in the state, −1 lower, 0 neither.
     pub fn selective(&self, j: u32) -> Result<Vec<i8>, JsError> {
         Ok(self.at(j)?.selective.clone())

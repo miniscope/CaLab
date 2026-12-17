@@ -1,12 +1,15 @@
 //! The port's reporting against the CaBaNA framework (`tests/fixtures/framework.json`, written
 //! by the framework's `scripts/export_calab_fixture.py`): the bias-corrected place statistics
-//! with the frames and events behind them (`place_reporting`). The method cases are in
+//! with the frames and events behind them (`place_reporting`), and the corrected auROC
+//! magnitude with its null mean and SD (`auroc_reporting`). The method cases are in
 //! `tests/framework_parity.rs`.
 
+use calab_cabana::auroc::corrected_magnitude;
 use calab_cabana::kernels::grid::Arena;
 use calab_cabana::params::Place;
 use calab_cabana::place::{events_used, PlaceInput, PlaceStatistic, STAT_INFORMATION};
 use calab_cabana::shuffle::{run, Control, PlanSlice, RunOptions};
+use calab_cabana::stats::NullMoments;
 use serde_json::Value;
 
 fn fixture() -> Value {
@@ -120,4 +123,36 @@ fn place_reporting_reproduces_the_framework() {
     assert_eq!(i64::from(frames), want["n_frames_used"].as_i64().unwrap());
     let events: Vec<i64> = events.into_iter().map(i64::from).collect();
     assert_eq!(events, ints(&want["n_events_used"]));
+}
+
+/// The null mean and SD (`n − 1`) of the `bins` case of `auroc_state_masks`, under the
+/// framework's own null auROCs, and the corrected magnitude from them and `tied_pairs`.
+#[test]
+fn corrected_auroc_magnitude_reproduces_the_framework() {
+    let f = fixture();
+    let want = &f["auroc_reporting"];
+    let cases = f["auroc_state_masks"]["cases"].as_array().unwrap();
+    let case = cases
+        .iter()
+        .find(|c| c["name"] == want["from_case"])
+        .expect("the case the reporting names");
+    for (j, null) in case["null"].as_array().unwrap().iter().enumerate() {
+        let auroc = floats(&case["auroc"][j]);
+        let tied = floats(&case["tied_pairs"][j]);
+        let mut moments = vec![NullMoments::default(); auroc.len()];
+        for draw in null.as_array().unwrap() {
+            for (m, v) in moments.iter_mut().zip(floats(draw)) {
+                m.push(v);
+            }
+        }
+        let mean: Vec<f64> = moments.iter().map(NullMoments::mean).collect();
+        let sd: Vec<f64> = moments.iter().map(NullMoments::sd).collect();
+        let magnitude: Vec<f64> = (0..auroc.len())
+            .map(|c| corrected_magnitude(auroc[c], mean[c], sd[c], tied[c]))
+            .collect();
+        assert_close("null mean", &mean, &floats(&want["null_mean"][j]), 1e-12);
+        assert_close("null sd", &sd, &floats(&want["null_sd"][j]), 1e-12);
+        let cm = floats(&want["corrected_magnitude"][j]);
+        assert_close("corrected magnitude", &magnitude, &cm, 1e-12);
+    }
 }

@@ -142,6 +142,9 @@ for (const c of fixture.cases) {
       assertBits(r.pAdj(j), want.p_adj, `${want.name} p_adj`);
       assert.deepEqual(Array.from(r.selective(j)), want.selective);
       assertBits(r.tiedPairs(j), want.tied_pairs, `${want.name} tied_pairs`);
+      assertBits(r.nullMean(j), want.null_mean, `${want.name} null_mean`);
+      assertBits(r.nullSd(j), want.null_sd, `${want.name} null_sd`);
+      assertBits(r.correctedMagnitude(j), want.corrected_magnitude, `${want.name} magnitude`);
       assert.equal(r.planHash(j).toString(), want.plan_hash);
       assert.equal(r.infoJson(j), want.info);
     });

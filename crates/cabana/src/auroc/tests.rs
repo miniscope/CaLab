@@ -192,6 +192,12 @@ fn planted_state_cells_are_found_and_untuned_ones_mostly_not() {
     assert!(down >= 6, "{down} of 10 suppressed cells");
     let fp = c.selective[..30].iter().filter(|&&v| v != 0).count();
     assert!(fp <= 2, "{fp} of 30 untuned cells");
+    // The corrected magnitude is near 0 for untuned cells and clearly above it for tuned ones.
+    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+    let m = &c.corrected_magnitude;
+    assert!(mean(&m[..30]).abs() < 0.02, "{}", mean(&m[..30]));
+    assert!(mean(&m[30..40]) > 0.1, "{}", mean(&m[30..40]));
+    assert!(c.null_sd.iter().all(|&v| v > 0.0));
 }
 
 #[test]
