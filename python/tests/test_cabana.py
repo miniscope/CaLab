@@ -79,10 +79,21 @@ def test_place_cells_bit_identical_to_native_rust(i):
     assert bits([r.sigma_cm]) == c["sigma_cm"]
     assert str(r.plan_hash) == c["plan_hash"]
     assert r.min_shift_frames == c["min_shift_frames"]
-    for name in ("information", "information_p", "information_p_adj", "stability", "stability_p", "stability_p_adj"):
+    for name in (
+        "information",
+        "information_p",
+        "information_p_adj",
+        "stability",
+        "stability_p",
+        "stability_p_adj",
+        "information_bias_corrected",
+        "stability_bias_corrected",
+    ):
         assert bits(getattr(r, name)) == c[name], name
     assert r.is_place.tolist() == c["is_place"]
     assert r.n_fields.tolist() == c["n_fields"]
+    assert r.n_frames_used == c["n_frames_used"]
+    assert r.n_events_used.tolist() == c["n_events_used"]
 
 
 def test_place_cells_rejects_bad_input():

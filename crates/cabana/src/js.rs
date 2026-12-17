@@ -327,6 +327,31 @@ impl PlaceCells {
     pub fn field_p_adj(&self) -> Vec<f64> {
         self.0.field_p_adj.clone()
     }
+    /// Information minus the mean of its null, per cell.
+    #[wasm_bindgen(getter, js_name = informationBiasCorrected)]
+    pub fn information_bias_corrected(&self) -> Vec<f64> {
+        self.0.information_bias_corrected.clone()
+    }
+    /// Stability minus the mean of its null, per cell.
+    #[wasm_bindgen(getter, js_name = stabilityBiasCorrected)]
+    pub fn stability_bias_corrected(&self) -> Vec<f64> {
+        self.0.stability_bias_corrected.clone()
+    }
+    /// Field ratio minus the mean of its null, per cell.
+    #[wasm_bindgen(getter, js_name = fieldBiasCorrected)]
+    pub fn field_bias_corrected(&self) -> Vec<f64> {
+        self.0.field_bias_corrected.clone()
+    }
+    /// Frames that count: moving and in a bin of the grid.
+    #[wasm_bindgen(getter, js_name = nFramesUsed)]
+    pub fn n_frames_used(&self) -> u32 {
+        self.0.n_frames_used
+    }
+    /// Per cell, the counted frames with activity above 0.
+    #[wasm_bindgen(getter, js_name = nEventsUsed)]
+    pub fn n_events_used(&self) -> Vec<u32> {
+        self.0.n_events_used.clone()
+    }
     /// 1 for a place cell, 0 otherwise.
     #[wasm_bindgen(getter, js_name = isPlace)]
     pub fn is_place(&self) -> Vec<u8> {

@@ -93,6 +93,14 @@ class PlaceResult:
     field_ratio: F64
     field_p: F64
     field_p_adj: F64
+    #: Each statistic minus the mean of its null: the values to compare between groups, since
+    #: information rises with the number of events alone.
+    information_bias_corrected: F64
+    stability_bias_corrected: F64
+    field_bias_corrected: F64
+    #: Frames that count (moving, in a bin of the grid) and, per cell, those with activity above 0.
+    n_frames_used: int
+    n_events_used: NDArray[np.uint32]
     #: 1 for a place cell, 0 otherwise.
     is_place: NDArray[np.uint8]
     n_fields: NDArray[np.uint32]
@@ -163,6 +171,11 @@ def place_cells(
         field_ratio=r.field_ratio,
         field_p=r.field_p,
         field_p_adj=r.field_p_adj,
+        information_bias_corrected=r.information_bias_corrected,
+        stability_bias_corrected=r.stability_bias_corrected,
+        field_bias_corrected=r.field_bias_corrected,
+        n_frames_used=int(r.n_frames_used),
+        n_events_used=r.n_events_used,
         is_place=r.is_place,
         n_fields=r.n_fields,
         bin_cm=r.bin_cm,
