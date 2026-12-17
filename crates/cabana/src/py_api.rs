@@ -452,6 +452,31 @@ impl PlaceCells {
     fn field_p_adj<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
         PyArray1::from_slice(py, &self.0.field_p_adj)
     }
+    /// Information minus the mean of its null, per cell.
+    #[getter]
+    fn information_bias_corrected<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.information_bias_corrected)
+    }
+    /// Stability minus the mean of its null, per cell.
+    #[getter]
+    fn stability_bias_corrected<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.stability_bias_corrected)
+    }
+    /// Field ratio minus the mean of its null, per cell.
+    #[getter]
+    fn field_bias_corrected<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<f64>> {
+        PyArray1::from_slice(py, &self.0.field_bias_corrected)
+    }
+    /// Frames that count: moving and in a bin of the grid.
+    #[getter]
+    fn n_frames_used(&self) -> u32 {
+        self.0.n_frames_used
+    }
+    /// Per cell, the counted frames with activity above 0.
+    #[getter]
+    fn n_events_used<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<u32>> {
+        PyArray1::from_slice(py, &self.0.n_events_used)
+    }
     /// 1 for a place cell, 0 otherwise.
     #[getter]
     fn is_place<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray1<u8>> {

@@ -207,6 +207,11 @@ export function runPlace(q: PlaceRequest, onProgress?: (p: PlaceProgress) => voi
       fieldRatio: Float64Array.from(r.fieldRatio),
       fieldP: Float64Array.from(r.fieldP),
       fieldPAdj: Float64Array.from(r.fieldPAdj),
+      informationBiasCorrected: Float64Array.from(r.informationBiasCorrected),
+      stabilityBiasCorrected: Float64Array.from(r.stabilityBiasCorrected),
+      fieldBiasCorrected: Float64Array.from(r.fieldBiasCorrected),
+      nFramesUsed: r.nFramesUsed,
+      nEventsUsed: Float64Array.from(r.nEventsUsed),
       isPlace: Uint8Array.from(r.isPlace),
       nFields: Uint32Array.from(r.nFields),
       fields: parseFields(r.fields),
@@ -270,6 +275,9 @@ export function runAuroc(q: AurocRequest, onProgress?: (p: PlaceProgress) => voi
           pAdj: Float64Array.from(r.pAdj(j)),
           selective: Int8Array.from(r.selective(j)),
           tiedPairs: Float64Array.from(r.tiedPairs(j)),
+          nullMean: Float64Array.from(r.nullMean(j)),
+          nullSd: Float64Array.from(r.nullSd(j)),
+          correctedMagnitude: Float64Array.from(r.correctedMagnitude(j)),
         });
       }
       return {

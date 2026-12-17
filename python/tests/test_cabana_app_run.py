@@ -13,6 +13,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from calab import cabana
 from calab.project import Project
@@ -66,6 +67,9 @@ def test_the_app_run_re_runs_headless_with_identical_results():
         "stability",
         "stability_p",
         "stability_p_adj",
+        "information_bias_corrected",
+        "stability_bias_corrected",
+        "field_bias_corrected",
         "rate_maps",
         "rate_maps_a",
         "rate_maps_b",
@@ -78,6 +82,9 @@ def test_the_app_run_re_runs_headless_with_identical_results():
     assert np.array_equal(p.is_place, app["is_place"])
     assert np.array_equal(p.n_fields, app["n_fields"])
     assert np.array_equal(p.fields, app["fields"])
+    assert np.array_equal(p.n_events_used, app["n_events_used"])
+    assert record["n_frames_used"] == p.n_frames_used == run.record["n_frames_used"]
+    assert record["median_information_bias_corrected"] == run.record["median_information_bias_corrected"]
     assert int(p.is_place.sum()) > 0
 
 
@@ -93,8 +100,12 @@ def test_the_app_auroc_run_re_runs_headless_with_identical_p_values():
         c["plan_hash"] for c in run.record["comparisons"]
     ]
     assert record["warnings"] == run.record["warnings"]
-    for key, name in (("auroc", "auroc"), ("p", "p"), ("p_adj", "p_adj")):
-        _same_bits(np.stack([getattr(c, name) for c in a.comparisons]), app[key], f"auroc {key}")
+    for key in ("auroc", "p", "p_adj", "null_mean", "null_sd", "corrected_magnitude"):
+        _same_bits(np.stack([getattr(c, key) for c in a.comparisons]), app[key], f"auroc {key}")
+    # a mean over cells: the app and numpy add in different orders
+    assert [c["mean_corrected_magnitude"] for c in record["comparisons"]] == pytest.approx(
+        [c["mean_corrected_magnitude"] for c in run.record["comparisons"]], rel=1e-12
+    )
     assert np.array_equal(
         np.stack([c.selective for c in a.comparisons]).astype(np.int32), app["selective"]
     )

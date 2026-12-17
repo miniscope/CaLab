@@ -155,6 +155,18 @@ fn read_cell(x: &[f64]) -> Option<SparseTrace> {
         .then(|| SparseTrace::from_dense(x))
 }
 
+/// The frames that count (moving, in a bin of the grid) and, per cell, how many of them
+/// have activity above 0: the events behind the cell's information. Detection rises with
+/// the number of events, so they are reported with the calls.
+pub fn events_used(activity: &[f64], labels: &[i32]) -> (u32, Vec<u32>) {
+    let used: Vec<usize> = (0..labels.len()).filter(|&t| labels[t] != NO_BIN).collect();
+    let per_cell = activity
+        .chunks_exact(labels.len().max(1))
+        .map(|x| used.iter().filter(|&&t| x[t] > 0.0).count() as u32)
+        .collect();
+    (used.len() as u32, per_cell)
+}
+
 /// The bins of every frame (not-moving frames are in no bin).
 fn labels_of(input: &PlaceInput<'_>, grid: &Grid) -> Vec<i32> {
     frame_labels(grid, input.x_cm, input.y_cm, input.moving)
@@ -410,12 +422,17 @@ pub struct PlaceResult {
     pub information_p: Vec<f64>,
     /// Its p-value corrected across cells.
     pub information_p_adj: Vec<f64>,
+    /// Information minus the mean of its null: the value to compare between groups, since
+    /// information rises with the number of events alone. `NaN` without a finite null.
+    pub information_bias_corrected: Vec<f64>,
     /// Map stability per cell (correlation of the two halves' maps).
     pub stability: Vec<f64>,
     /// Its p-value per cell.
     pub stability_p: Vec<f64>,
     /// Its p-value corrected across cells.
     pub stability_p_adj: Vec<f64>,
+    /// Stability minus the mean of its null.
+    pub stability_bias_corrected: Vec<f64>,
     /// Field ratio per cell: mean rate inside the fields over mean rate
     /// outside them; `NaN` with no field.
     pub field_ratio: Vec<f64>,
@@ -423,6 +440,12 @@ pub struct PlaceResult {
     pub field_p: Vec<f64>,
     /// Its p-value corrected across cells.
     pub field_p_adj: Vec<f64>,
+    /// Field ratio minus the mean of its null.
+    pub field_bias_corrected: Vec<f64>,
+    /// Frames that count: moving and in a bin of the grid.
+    pub n_frames_used: u32,
+    /// Per cell, the counted frames with activity above 0.
+    pub n_events_used: Vec<u32>,
     /// Whether each cell passes the place-cell rule.
     pub is_place: Vec<bool>,
     /// Place fields of each cell's observed map at the field test's minimum
@@ -562,6 +585,15 @@ pub fn analyze(
             )
         })
         .collect();
+    let bias_corrected = |k: usize| -> Vec<f64> {
+        let obs = shuffled.observed_of(k);
+        obs.iter()
+            .zip(shuffled.null_mean(k))
+            .map(|(o, m)| o - m)
+            .collect()
+    };
+    let (n_frames_used, n_events_used) =
+        events_used(input.activity, &labels_of(input, stat.grid()));
     let nb = stat.grid().n_bins();
     let (mut rate_maps, mut rate_maps_a, mut rate_maps_b) = (
         Vec::with_capacity(input.n_cells * nb),
@@ -594,12 +626,17 @@ pub fn analyze(
         information: shuffled.observed_of(STAT_INFORMATION),
         information_p,
         information_p_adj,
+        information_bias_corrected: bias_corrected(STAT_INFORMATION),
         stability: shuffled.observed_of(STAT_STABILITY),
         stability_p,
         stability_p_adj,
+        stability_bias_corrected: bias_corrected(STAT_STABILITY),
         field_ratio: shuffled.observed_of(STAT_FIELDS),
         field_p,
         field_p_adj,
+        field_bias_corrected: bias_corrected(STAT_FIELDS),
+        n_frames_used,
+        n_events_used,
         is_place,
         fields,
     })
@@ -748,6 +785,12 @@ mod tests {
         let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
         assert!(mean(&r.information[20..]) > 2.0 * mean(&r.information[..20]));
         assert!(r.fields[20..].iter().filter(|f| !f.is_empty()).count() >= 8);
+        // Bias-corrected information is near 0 for untuned cells.
+        let bc = &r.information_bias_corrected;
+        assert!(mean(&bc[..20]).abs() < 0.2 * mean(&bc[20..]));
+        assert_eq!(r.n_events_used.len(), 30);
+        let moving = s.moving.iter().filter(|&&m| m == 1).count() as u32;
+        assert!(r.n_frames_used > 0 && r.n_frames_used <= moving);
     }
 
     #[test]

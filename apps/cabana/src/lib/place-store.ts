@@ -123,10 +123,15 @@ export async function startPlaceRun(opts: RunOptions = {}): Promise<void> {
 export const INFORMATION_ONLY_WARNING =
   'The call uses spatial information only: for cells whose rate follows rest or speed it calls false place cells far more often than the corrected p-value says (see tools/cabana-eval/results/2026-12-01-place-cells.md). Use "Information and stability" unless every cell is known to be stationary.';
 
+/** The warning on unsmoothed rate maps (smoothing width 0). */
+export const UNSMOOTHED_WARNING =
+  'The rate maps are not smoothed (smoothing width 0 cm): on a 2-D arena, unsmoothed maps miss many place cells in sessions of normal length. A width of a few cm finds more.';
+
 /** What a reader of the results should know about the input. */
 export function runWarnings(r: PlaceResults, rule?: string): string[] {
   const out: string[] = [];
   if (rule === 'information') out.push(INFORMATION_ONLY_WARNING);
+  if (r.sigmaCm === 0) out.push(UNSMOOTHED_WARNING);
   if (r.cellsNonfinite > 0)
     out.push(
       `${r.cellsNonfinite} cells have a non-finite sample and are never called place cells.`,

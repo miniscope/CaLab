@@ -278,6 +278,12 @@ pub struct ComparisonResult {
     pub p: Vec<f64>,
     /// Its p-value corrected across cells.
     pub p_adj: Vec<f64>,
+    /// Per cell, the mean and the sample standard deviation of the finite null auROCs.
+    pub null_mean: Vec<f64>,
+    /// See `null_mean`.
+    pub null_sd: Vec<f64>,
+    /// Per cell, [`corrected_magnitude`]: the selectivity size to compare between groups.
+    pub corrected_magnitude: Vec<f64>,
     /// Per cell: 1 when the corrected p-value is below the significance
     /// level and the auROC is above 0.5, −1 when below 0.5, otherwise 0.
     pub selective: Vec<i8>,
@@ -679,6 +685,14 @@ pub fn analyze(
             })
             .collect();
         let g = &stat.groups[j];
+        let tied: Vec<f64> = activity
+            .chunks_exact(ns)
+            .map(|x| tied_pairs(x, g))
+            .collect();
+        let (null_mean, null_sd) = (r.null_mean(j), r.null_sd(j));
+        let magnitude = (0..auroc.len())
+            .map(|c| corrected_magnitude(auroc[c], null_mean[c], null_sd[c], tied[c]))
+            .collect();
         out.push(ComparisonResult {
             comparison: comparisons[j],
             name: name_of(comparisons[j], input.state_names),
@@ -686,14 +700,14 @@ pub fn analyze(
             n_neg: g.total_neg(),
             n_pairs: g.pairs2() / 2,
             n_left_out: n_left[j],
-            tied_pairs: activity
-                .chunks_exact(ns)
-                .map(|x| tied_pairs(x, g))
-                .collect(),
+            tied_pairs: tied,
             defined: defined[j],
             auroc,
             p,
             p_adj,
+            null_mean,
+            null_sd,
+            corrected_magnitude: magnitude,
             selective,
             n_shuffles: params.null.n_shuffles,
             plan_hash: null.hash,
@@ -982,6 +996,9 @@ fn speed_matched_plan(
         bouts: None,
     })
 }
+
+mod magnitude;
+pub use magnitude::corrected_magnitude;
 
 #[cfg(test)]
 mod tests;

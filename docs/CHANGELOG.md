@@ -5,6 +5,11 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Added
+
+- CaBaNA: **place cells report bias-corrected values and the events behind each call**, as the CaBaNA framework does. Per cell, information, stability and the field ratio minus the mean of their shift null (`*_bias_corrected`): compare groups on these, not on the values, since information rises with the number of events alone. Also the frames that count (moving, in a bin; `n_frames_used`) and per cell the counted frames with neural signal above 0 (`n_events_used`). In the cell inspector, the cell list, the CSV, the `.npz`, the run details (median bias-corrected information), WASM and `calab.cabana`. A run with smoothing width 0 warns: unsmoothed maps on a 2-D arena miss many place cells. Statistics, p-values and calls are unchanged. Checked against the framework's fixture case (`tests/framework_reporting.rs`).
+- CaBaNA: **auROC reports a corrected magnitude**, the CaBaNA framework's `corrected_magnitude`: `(|auROC − null mean| − sqrt(2/π) · null SD) / (1 − tied pairs)`, the selectivity size to compare between groups whose event rates or bout counts differ, with the null mean and SD it uses. In the cell table, the cell list, the CSV, the `.npz`, the run details (mean per comparison), WASM and `calab.cabana`. A run on fluorescence traces warns that auROC then also tracks signal-to-noise, so groups are better compared on deconvolved events. auROC values and p-values are unchanged. The shuffle engine keeps each test's null mean and SD as it runs (`stats::NullMoments`).
+
 ## [2.29.0] - 2026-12-16
 
 Security hardening, and the CaBaNA port continues. Sign-in links, the landing page, data sharing, the community database, `load_minian` and the hosting scripts are hardened (Fixed and Security below). CaBaNA gains two more nulls for auROC, quality-check pop-ups for position and timing, and saved review marks; **its auROC, PETH and position-check results can change** (Changed below). Cala, CaDecon and CaTune results are unchanged. One migration, `028_insert_limits.sql`, for the community project.
