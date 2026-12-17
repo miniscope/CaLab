@@ -474,7 +474,7 @@ components import from it.
 workers), page error, same-origin 4xx/5xx, or request to another host. Per spec:
 `catune.spec.ts` loads demo data and waits for every visible card to show a solved
 `SNR x.x` label; `cadecon.spec.ts` generates data, runs to "Complete" and checks
-the raster canvas is painted; `e2e/cabana/` opens a generated animal project and runs the three analyses, their Configure and Results windows; `admin.spec.ts` checks the auth guard blocks the
+the raster canvas is painted; `cabana.spec.ts` opens a generated animal project and runs the three analyses, their Configure and Results windows; `admin.spec.ts` checks the auth guard blocks the
 dashboard without Supabase; `landing.spec.ts` checks a link to every released app
 (a card, or the Data sharing panel) and that `apps.json` matches the cards. See [e2e/README.md](../e2e/README.md).
 
