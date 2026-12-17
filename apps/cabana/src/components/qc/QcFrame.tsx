@@ -148,6 +148,7 @@ export const QcFrame: Component<{
   const state = () => reviewState(p.group);
   return (
     <Dialog
+      closeIcon
       title={p.title}
       tone="qc"
       size="wide"

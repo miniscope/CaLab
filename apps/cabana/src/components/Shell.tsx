@@ -302,6 +302,7 @@ export const Shell: Component = () => {
         </Show>
         <Show when={settingsOpen()}>
           <Dialog
+            closeIcon
             title="Project settings"
             size="wide"
             testid="project-settings"

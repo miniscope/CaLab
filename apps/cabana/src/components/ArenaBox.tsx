@@ -142,6 +142,7 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
       </Box>
       <Show when={editing()}>
         <Dialog
+          closeIcon
           title="Arena editor"
           size="wide"
           testid="arena-dialog"

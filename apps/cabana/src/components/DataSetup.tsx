@@ -276,6 +276,7 @@ export const DataSetup: Component = () => {
       </div>
       <Show when={popup() === 'import'}>
         <Dialog
+          closeIcon
           title="Import behavior"
           size="wide"
           testid="import-dialog"

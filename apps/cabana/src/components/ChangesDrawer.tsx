@@ -13,6 +13,7 @@ const sourceText = (s: string) => (s === 'ui' ? 'set here' : s.replace(/^file:/,
 /** Every preprocessing and check setting of the project in one form (units from the schema). */
 export const AllPreprocessing: Component<{ onClose: () => void }> = (p) => (
   <Dialog
+    closeIcon
     title="All preprocessing"
     tone="prep"
     size="wide"
@@ -32,7 +33,7 @@ export const ChangesDrawer: Component<{ onClose: () => void }> = (p) => {
   const [all, setAll] = createSignal(false);
   return (
     <>
-      <Drawer title={`Changes · ${changes().length}`} onClose={() => p.onClose()}>
+      <Drawer title={`Changes · ${changes().length}`} closeIcon onClose={() => p.onClose()}>
         <StatusNote tone="ok">Original files unchanged.</StatusNote>
         <p class="cabana-drawer-hint">
           Values set on this page or by a loaded config file, over the project's own settings.

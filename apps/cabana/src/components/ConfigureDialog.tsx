@@ -97,6 +97,7 @@ export const ConfigureDialog: Component<{ id: AnalysisId; onClose: () => void }>
 
   return (
     <Dialog
+      closeIcon
       title={`Configure settings · ${def.title}`}
       size="wide"
       testid={`configure-${p.id}`}

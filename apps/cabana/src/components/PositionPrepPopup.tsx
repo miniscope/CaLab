@@ -155,6 +155,7 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
 
   return (
     <Dialog
+      closeIcon
       title="Position preprocessing"
       tone="prep"
       size="wide"

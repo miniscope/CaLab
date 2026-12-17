@@ -101,6 +101,7 @@ export const FigureFrame: Component<{
       <Show when={error()}>{(m) => <StatusNote tone="critical">{m()}</StatusNote>}</Show>
       <Show when={expanded()}>
         <Dialog
+          closeIcon
           title={p.title}
           size="wide"
           testid={`${p.testid}-expanded`}
