@@ -149,6 +149,9 @@ export function buildCaDeconResultsPayload(solverVersion?: string): Record<strin
     // The run's own setting (the slider may have moved since); over several sessions, the
     // total placed, as the project run file records it.
     num_subsets: subsetsUsed(runSnapshot(), numSubsets()),
+    // Frames the last iteration's kernel fits moved the counts (median over
+    // subsets); null before any kernel fit.
+    count_shift_frames: latest?.countShiftFrames ?? null,
     converged: convergedAt !== null,
     converged_at_iteration: convergedAt,
     schema_version: 2,
