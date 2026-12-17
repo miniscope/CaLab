@@ -196,6 +196,29 @@ export const NeuralPlot: Component = () => {
           >
             Reset range
           </button>
+          <span class="viz-plot__readout" aria-live="off">
+            <Show
+              when={readout()}
+              fallback={
+                <span class="viz-plot__muted">
+                  Hover for values. Click a heat map row to show its trace.
+                </span>
+              }
+            >
+              {(r) => (
+                <>
+                  <span>{r().t.toFixed(2)} s</span>
+                  <For each={r().cells}>
+                    {(c, i) => (
+                      <span style={{ color: SERIES[i() % SERIES.length] }}>
+                        cell {c.id}: {fmt(c.v)}
+                      </span>
+                    )}
+                  </For>
+                </>
+              )}
+            </Show>
+          </span>
         </div>
         <div class="viz-plot__canvas">
           <canvas
@@ -208,29 +231,6 @@ export const NeuralPlot: Component = () => {
             onPointerLeave={() => setHover(null)}
             onClick={onClick}
           />
-        </div>
-        <div class="viz-plot__readout" aria-live="off">
-          <Show
-            when={readout()}
-            fallback={
-              <span class="viz-plot__muted">
-                Hover for values. Click a heat map row to show its trace.
-              </span>
-            }
-          >
-            {(r) => (
-              <>
-                <span>{r().t.toFixed(2)} s</span>
-                <For each={r().cells}>
-                  {(c, i) => (
-                    <span style={{ color: SERIES[i() % SERIES.length] }}>
-                      cell {c.id}: {fmt(c.v)}
-                    </span>
-                  )}
-                </For>
-              </>
-            )}
-          </Show>
         </div>
       </Show>
     </div>

@@ -15,34 +15,91 @@
   gap: var(--space-2);
   font-size: var(--font-size-sm);
 }
-.cabana-viz__changes {
+.cabana-viz__tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
   margin-left: auto;
 }
+/* The 2 x 2 grid fills the page: narrower left column, wider right column, no page scroll. */
 .cabana-viz__grid {
   display: grid;
-  grid-template-columns: minmax(260px, 1fr) minmax(0, 2.4fr);
+  grid-template-columns: minmax(260px, 1fr) minmax(0, 2.2fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
   gap: var(--space-3);
-  align-items: start;
+  flex: 1;
+  min-height: 0;
 }
-.cabana-viz__left {
+.cabana-viz__box {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
-  min-width: 0;
+  min-height: 0;
+}
+.cabana-viz__box > .cabana-box__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.cabana-viz__expanded {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  height: 70vh;
+}
+/* The large view: about 80 % of the window wide. */
+.dialog:has(.cabana-viz__expanded) {
+  width: 80vw;
+}
+.cabana-footprints-wrap,
+.cabana-arena-wrap {
+  position: relative;
+  flex: 1;
+  min-height: 80px;
+}
+.cabana-footprints {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  cursor: crosshair;
+  background: #000;
+}
+.cabana-arena-wrap .cabana-arena-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+/* On Data visualization the page is as tall as the window, so the grid can fill it. */
+.cabana-app:has([data-testid='data-viz']) {
+  height: 100vh;
+}
+.cabana-app:has([data-testid='data-viz']) .cabana-shell__page,
+.cabana-app:has([data-testid='data-viz']) .cabana-page {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.cabana-viz {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
 }
 @media (max-width: 1000px) {
   .cabana-viz__grid {
     grid-template-columns: 1fr;
+    grid-template-rows: none;
   }
-}
-.cabana-footprints {
-  width: 100%;
-  height: auto;
-  max-width: 320px;
-  display: block;
-  margin: 0 auto;
-  cursor: crosshair;
-  background: #000;
+  .cabana-viz__box {
+    min-height: 320px;
+  }
+  .cabana-app:has([data-testid='data-viz']) {
+    height: auto;
+    min-height: 100vh;
+  }
 }
 .cabana-arena-canvas,
 .cabana-prep-canvas {

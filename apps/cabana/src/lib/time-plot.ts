@@ -163,10 +163,10 @@ export function timeAt(e: PointerEvent, canvas: HTMLCanvasElement, w: TimeWindow
   return w.t0 + ((e.clientX - r.left - GUTTER) / plotW) * (w.t1 - w.t0);
 }
 
-/** Call `draw` when the canvas's box changes size (the grid, the expanded view, the window). */
-export function redrawOnResize(canvas: HTMLCanvasElement, draw: () => void): void {
+/** Call `draw` when the element's box changes size (the grid, the expanded view, the window). */
+export function redrawOnResize(box: HTMLElement, draw: () => void): void {
   if (typeof ResizeObserver === 'undefined') return;
   const ro = new ResizeObserver(draw);
-  ro.observe(canvas);
+  ro.observe(box);
   onCleanup(() => ro.disconnect());
 }

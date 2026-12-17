@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js';
-import { Show, createEffect, createSignal } from 'solid-js';
+import { Show, createEffect, createSignal, untrack } from 'solid-js';
 import { Badge, Dialog, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
 import { prepared, sessionActivity } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
@@ -7,17 +7,18 @@ import { framesIn } from '../lib/timeline-model.ts';
 import { hover, lenS, start } from '../lib/viz-window.ts';
 import { insideFraction, pathBounds } from '../lib/arena-geometry.ts';
 import { ArenaView } from './ArenaView.tsx';
-import { Box } from './Box.tsx';
-import { ReviewButton } from './ReviewButton.tsx';
-
-const H = 260;
+import { VizBox } from './VizBox.tsx';
+import { redrawOnResize } from '../lib/time-plot.ts';
 
 /**
  * The tracked path in arena cm: the whole session in gray, the timeline's window in blue and the
  * hovered moment as a red dot. "Edit arena" opens the arena editor (scale, origin, size).
  */
-export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> = (p) => {
-  let canvas!: HTMLCanvasElement;
+export const ArenaBox: Component<{
+  window: () => { t0: number; t1: number };
+  expanded?: boolean;
+}> = (p) => {
+  let canvas: HTMLCanvasElement | undefined;
   const theme = createThemeVersion();
   const [editing, setEditing] = createSignal(false);
   const activity = sessionActivity;
@@ -32,6 +33,7 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
     if (!canvas || !pre || !a) return;
     const dpr = window.devicePixelRatio || 1;
     const cw = canvas.clientWidth || 300;
+    const H = canvas.clientHeight || 200;
     canvas.width = cw * dpr;
     canvas.height = H * dpr;
     const ctx = canvas.getContext('2d');
@@ -97,10 +99,10 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
   };
   return (
     <>
-      <Box
-        title="Arena"
+      <VizBox
+        box="arena"
+        expanded={p.expanded}
         help="The arena outline in the position units, the region the tracked positions are measured in. The share of tracked positions inside it is shown; positions outside can mean a wrong outline or tracking errors. Edit arena changes the outline and its real size."
-        testid="arena-box"
         summary={summary()}
         pills={
           <Show when={inside()}>
@@ -111,20 +113,15 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
             )}
           </Show>
         }
-        actions={
-          <>
-            <ReviewButton box="arena" />
-            <button
-              type="button"
-              class="btn-secondary btn-small"
-              data-testid="arena-edit"
-              onClick={() => setEditing(true)}
-            >
-              Edit arena
-            </button>
-          </>
-        }
       >
+        <button
+          type="button"
+          class="btn-secondary btn-small"
+          data-testid="arena-edit"
+          onClick={() => setEditing(true)}
+        >
+          Edit arena
+        </button>
         <Show
           when={prepared()?.pre}
           fallback={
@@ -133,14 +130,22 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
             </StatusNote>
           }
         >
-          <canvas ref={canvas} class="cabana-arena-canvas" style={{ height: `${H}px` }} />
+          <div class="cabana-arena-wrap">
+            <canvas
+              ref={(el) => {
+                canvas = el;
+                redrawOnResize(el, () => untrack(draw));
+              }}
+              class="cabana-arena-canvas"
+            />
+          </div>
           <p class="cabana-legend-line">
             <span class="cabana-swatch cabana-swatch--track" /> whole session{' '}
             <span class="cabana-swatch cabana-swatch--accent" /> window{' '}
             <span class="cabana-swatch cabana-swatch--cursor" /> cursor
           </p>
         </Show>
-      </Box>
+      </VizBox>
       <Show when={editing()}>
         <Dialog
           closeIcon

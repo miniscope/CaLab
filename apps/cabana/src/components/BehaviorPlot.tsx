@@ -261,6 +261,26 @@ export const BehaviorPlot: Component = () => {
             >
               Reset range
             </button>
+            <span class="viz-plot__readout" aria-live="off">
+              <Show
+                when={readout()}
+                fallback={<span class="viz-plot__muted">Hover for position and speed.</span>}
+              >
+                {(r) => (
+                  <>
+                    <span>{r().t.toFixed(2)} s</span>
+                    <Show when={Number.isFinite(r().x) && Number.isFinite(r().y)}>
+                      <span>
+                        x {fmt(r().x)}, y {fmt(r().y)} cm
+                      </span>
+                    </Show>
+                    <Show when={Number.isFinite(r().speed)}>
+                      <span>{fmt(r().speed)} cm/s</span>
+                    </Show>
+                  </>
+                )}
+              </Show>
+            </span>
           </div>
         </Show>
         <div class="viz-plot__canvas">
@@ -273,26 +293,6 @@ export const BehaviorPlot: Component = () => {
             onPointerMove={onMove}
             onPointerLeave={() => setHover(null)}
           />
-        </div>
-        <div class="viz-plot__readout" aria-live="off">
-          <Show
-            when={readout()}
-            fallback={<span class="viz-plot__muted">Hover for position and speed.</span>}
-          >
-            {(r) => (
-              <>
-                <span>{r().t.toFixed(2)} s</span>
-                <Show when={Number.isFinite(r().x) && Number.isFinite(r().y)}>
-                  <span>
-                    x {fmt(r().x)}, y {fmt(r().y)} cm
-                  </span>
-                </Show>
-                <Show when={Number.isFinite(r().speed)}>
-                  <span>{fmt(r().speed)} cm/s</span>
-                </Show>
-              </>
-            )}
-          </Show>
         </div>
         <Show when={prepared()?.preError}>
           {(m) => <StatusNote tone="critical">{m()}</StatusNote>}

@@ -169,7 +169,7 @@ test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in C
     await openSession(page, 0);
     await page.getByTestId('step-viz').click();
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
-    await page.getByTestId('pill-prep-position').click();
+    await pickFromMenu(page, 'behavior-actions', 'behavior-preprocess');
     const win = '[data-pointer="/preprocess/tracking/smoothing_window_s"]';
     const field = page.getByTestId('prep-position').locator(`${win} input`);
     await field.fill('1');
@@ -178,12 +178,11 @@ test('CaBaNA: a preprocessing draft changes nothing until Apply, then shows in C
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
     await pickFromMenu(page, 'prep-actions', 'prep-discard');
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 0');
-    await page.getByTestId('pill-prep-position').click();
+    await pickFromMenu(page, 'behavior-actions', 'behavior-preprocess');
     await field.fill('1');
     await field.blur();
     await pickFromMenu(page, 'prep-actions', 'prep-apply');
     await expect(page.getByTestId('changes-open')).toHaveText('Changes · 1');
-    await expect(page.getByTestId('pill-prep-position')).toContainText('1 changed');
     await page.getByTestId('changes-open').click();
     await expect(page.getByTestId('change-item')).toContainText('0.25 s → 1 s');
     await page.getByTestId('change-revert').click();
