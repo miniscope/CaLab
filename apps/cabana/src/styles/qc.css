@@ -213,3 +213,28 @@
 .qc-table tr[data-result='fail'] td {
   color: var(--status-warning);
 }
+
+.qc-blocked {
+  margin: 0;
+  padding-left: var(--space-4);
+  font-size: 0.85rem;
+}
+.qc-svg__bout {
+  fill: var(--accent-muted);
+}
+.qc-svg__bout--on {
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
+}
+.qc-fix {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+}
+.qc-fix__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 0.85rem;
+}

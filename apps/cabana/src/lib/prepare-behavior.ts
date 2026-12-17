@@ -8,9 +8,11 @@
 import { errMsg } from '@calab/core';
 import { behaviorF64, clockToNeural, type Behavior, type BehaviorFile } from '@calab/project';
 import type { CabanaClient } from './cabana-client.ts';
+import { behaviorQcRequest } from './behavior-qc-request.ts';
 import type {
   PositionQcResult,
   TimingChecks,
+  BehaviorQcResult,
   PositionSeries,
   PreprocessedArrays,
 } from '../workers/cabana-types.ts';
@@ -31,6 +33,8 @@ export interface NeuralMarkerSet {
 
 /** The per-frame label columns of an artifact, each row placed in time on the neural clock. */
 export interface NeuralFrameLabels {
+  /** The camera frame number of each row. */
+  frames: number[];
   /** Neural-clock time of each row, s; NaN where the row's camera frame has no time. */
   timesS: Float64Array;
   columns: {
@@ -52,7 +56,15 @@ export interface PreparedBehavior {
   /** The timing checks; null when they could not run at all (see `timingError`). */
   timing: TimingChecks | null;
   timingError: string | null;
+  /** The behavior checks; null when they could not run (see `behaviorQcError`). */
+  behaviorQc: BehaviorQcResult | null;
+  behaviorQcError: string | null;
+  /** The epochs analyses use: after `preprocess.bouts` merged and removed bouts. */
   epochs: NeuralEpochSet[];
+  /** The epochs as annotated (on the neural clock): what the behavior checks look at. */
+  annotatedEpochs: NeuralEpochSet[];
+  /** Bouts `preprocess.bouts` merged into an earlier one and removed, over all files. */
+  boutCleanup: { merged: number; removed: number };
   markers: NeuralMarkerSet[];
   frameLabels: NeuralFrameLabels | null;
 }
@@ -135,7 +147,11 @@ export async function prepareBehavior(
     qcError: null,
     timing: null,
     timingError: null,
+    behaviorQc: null,
+    behaviorQcError: null,
     epochs: [],
+    annotatedEpochs: [],
+    boutCleanup: { merged: 0, removed: 0 },
     markers: [],
     frameLabels: null,
   };
@@ -188,18 +204,19 @@ export async function prepareBehavior(
   };
   // Merging and removing bouts (`preprocess.bouts`) runs on the neural clock, where analyses use them.
   const clean = params.preprocess.bouts;
-  const cleaned = async (bouts: NeuralEpochSet['bouts']) =>
-    clean.merge_gap_s > 0 || clean.min_bout_s > 0
-      ? (
-          await client.cleanBouts(
-            bouts.map((x) => x.label),
-            Float64Array.from(bouts, (x) => x.start_s),
-            Float64Array.from(bouts, (x) => x.stop_s),
-            { preprocess: { bouts: clean } },
-          )
-        ).epochs
-      : bouts;
-  out.epochs = await Promise.all(
+  const cleaned = async (set: NeuralEpochSet): Promise<NeuralEpochSet> => {
+    if (!(clean.merge_gap_s > 0 || clean.min_bout_s > 0)) return set;
+    const c = await client.cleanBouts(
+      set.bouts.map((x) => x.label),
+      Float64Array.from(set.bouts, (x) => x.start_s),
+      Float64Array.from(set.bouts, (x) => x.stop_s),
+      { preprocess: { bouts: clean } },
+    );
+    out.boutCleanup.merged += c.merged;
+    out.boutCleanup.removed += c.removed;
+    return { ...set, bouts: c.epochs };
+  };
+  out.annotatedEpochs = await Promise.all(
     doc.epochs.map(async (e) => {
       const starts = await neural(
         e.bouts.map((x) => x.start_s),
@@ -214,9 +231,10 @@ export async function prepareBehavior(
         start_s: starts[i],
         stop_s: stops[i],
       }));
-      return { name: e.name, exclusive: e.exclusive === true, bouts: await cleaned(bouts) };
+      return { name: e.name, exclusive: e.exclusive === true, bouts };
     }),
   );
+  out.epochs = await Promise.all(out.annotatedEpochs.map(cleaned));
   out.markers = await Promise.all(
     doc.markers.map(async (m) => {
       const t = await neural(
@@ -227,6 +245,13 @@ export async function prepareBehavior(
     }),
   );
   out.frameLabels = await frameLabelsOf(b, neural);
+  try {
+    out.behaviorQc = await client.behaviorQc(
+      behaviorQcRequest(neuralT, out.annotatedEpochs, out.markers, out.frameLabels),
+    );
+  } catch (e) {
+    out.behaviorQcError = errMsg(e);
+  }
   return out;
 }
 
@@ -258,5 +283,5 @@ async function frameLabelsOf(
   cameraT.forEach((v, i) => {
     if (Number.isFinite(v)) timesS[i] = placed[k++];
   });
-  return { timesS, columns: l.columns.map((c) => ({ ...c })) };
+  return { frames: [...l.frames], timesS, columns: l.columns.map((c) => ({ ...c })) };
 }

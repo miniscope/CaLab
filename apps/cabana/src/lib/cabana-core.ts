@@ -24,6 +24,10 @@ import {
   timingReport,
   cameraCoverage,
   clockProgress,
+  annotationQc,
+  frameAgreement,
+  labelRegistry,
+  markersOutside,
   preprocessBehavior,
   rngVersion,
 } from './cabana-wasm.ts';
@@ -53,6 +57,11 @@ import type {
   ClockProgress,
   TimingChecks,
   TimingReport,
+  AnnotationQc,
+  BehaviorQcRequest,
+  BehaviorQcResult,
+  FrameAgreement,
+  LabelEntry,
 } from '../workers/cabana-types.ts';
 
 /** Behavior onto the neural frames (`preprocessBehavior`). */
@@ -123,6 +132,36 @@ export function runTiming(
     progress: cameraOnNeural
       ? (JSON.parse(clockProgress(neuralT, cameraOnNeural)) as ClockProgress)
       : null,
+  };
+}
+
+/**
+ * The behavior checks: each annotation file's epochs (CaBaNA's default limits), markers outside the
+ * recording, binary frame-label columns against the categorical ones, and the labels this blocks.
+ */
+export function runBehaviorQc(q: BehaviorQcRequest): BehaviorQcResult {
+  const f = q.frameLabels;
+  const agreements = f
+    ? attempt<FrameAgreement[]>(() =>
+        frameAgreement(f.frames, JSON.stringify(f.binary), JSON.stringify(f.categorical)),
+      )
+    : [];
+  return {
+    epochs: q.epochs.map((e) => ({
+      name: e.name,
+      qc: attempt<AnnotationQc>(() => annotationQc(e.labels, e.starts, e.stops, q.durationS, '{}')),
+    })),
+    markers: q.markers.map((m) => ({
+      name: m.name,
+      outside: JSON.parse(markersOutside(m.times, 0, q.durationS)) as number[],
+    })),
+    agreements,
+    labels: attempt<LabelEntry[]>(() =>
+      labelRegistry(
+        JSON.stringify(q.labels),
+        JSON.stringify('error' in agreements ? [] : agreements),
+      ),
+    ),
   };
 }
 
@@ -409,6 +448,8 @@ export function handle(
       return JSON.parse(cleanBouts(m.labels, m.starts, m.stops, m.params)) as CleanedBouts;
     case 'toNeural':
       return Float64Array.from(cameraToNeural(m.cameraT, m.params));
+    case 'behaviorQc':
+      return runBehaviorQc(m);
     case 'timing':
       return runTiming(m.neuralT, m.cameraT, m.cameraOnNeural);
     case 'place':

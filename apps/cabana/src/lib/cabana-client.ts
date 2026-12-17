@@ -21,6 +21,8 @@ import type {
   PreprocessedArrays,
   CleanedBouts,
   TimingChecks,
+  BehaviorQcRequest,
+  BehaviorQcResult,
 } from '../workers/cabana-types.ts';
 
 /** The slice of a Worker the client uses (tests pass a fake). */
@@ -45,6 +47,8 @@ export interface CabanaClient {
     stops: Float64Array,
     params: object,
   ): Promise<CleanedBouts>;
+  /** The behavior checks: epochs per file, markers outside the recording, frame labels. */
+  behaviorQc(q: BehaviorQcRequest): Promise<BehaviorQcResult>;
   /** The timing checks: neural and camera frame times, and the camera's cover on the neural clock. */
   timing(
     neuralT: Float64Array,
@@ -109,6 +113,7 @@ export function createCabanaClient(
     qc: (series, params) => call({ type: 'qc', series, params: JSON.stringify(params) }),
     cleanBouts: (labels, starts, stops, params) =>
       call({ type: 'cleanBouts', labels, starts, stops, params: JSON.stringify(params) }),
+    behaviorQc: (q) => call({ type: 'behaviorQc', ...q }),
     timing: (neuralT, cameraT, cameraOnNeural) =>
       call({ type: 'timing', neuralT, cameraT, cameraOnNeural }),
     toNeural: (cameraT, params) =>

@@ -10,13 +10,15 @@ import { Timeline } from './Timeline.tsx';
 import { FootprintBox } from './FootprintBox.tsx';
 import { ArenaBox } from './ArenaBox.tsx';
 import { TimingChecks, timingRows } from './qc/TimingChecks.tsx';
+import { BehaviorChecks } from './qc/BehaviorChecks.tsx';
+import { behaviorRows } from '../lib/behavior-checks.ts';
 import { ExperimentSetup } from './ExperimentSetup.tsx';
 import { PositionChecks, positionCorrections, positionRows } from './qc/PositionChecks.tsx';
 import { QcPill } from './qc/QcPill.tsx';
 import { PositionPrepPopup } from './PositionPrepPopup.tsx';
 import { ChangesDrawer } from './ChangesDrawer.tsx';
 
-type Popup = 'qc' | 'prep' | 'timing' | 'setup' | 'changes' | null;
+type Popup = 'qc' | 'prep' | 'timing' | 'behavior' | 'setup' | 'changes' | null;
 
 /**
  * Data visualization: the session's footprints, neural activity, arena and behavior on one
@@ -89,26 +91,39 @@ export const DataViz: Component = () => {
           actions={<ReviewButton box="neural" />}
           help="Heat map: every cell on one fixed range. Traces: the picked cells (click the heat map or a footprint). Below: position, speed, epochs and time markers on the same time axis."
           pills={
-            <Show when={prepared()?.series}>
-              <QcPill
-                group="position"
-                label="QC position"
-                rows={posRows()}
-                corrections={positionCorrections()}
-                onOpen={() => setPopup('qc')}
-                testid="pill-qc-position"
-              />
-              <Badge tone="prep" onClick={() => setPopup('prep')} testid="pill-prep-position">
-                Preprocess: {prepChanged() > 0 ? `${prepChanged()} changed` : 'project settings'}
-              </Badge>
-              <QcPill
-                group="timing"
-                label="QC timing"
-                rows={prepared()?.timing ? timingRows(prepared()!.timing!) : []}
-                onOpen={() => setPopup('timing')}
-                testid="pill-timing"
-              />
-            </Show>
+            <>
+              <Show when={prepared()?.series}>
+                <QcPill
+                  group="position"
+                  label="QC position"
+                  rows={posRows()}
+                  corrections={positionCorrections()}
+                  onOpen={() => setPopup('qc')}
+                  testid="pill-qc-position"
+                />
+                <Badge tone="prep" onClick={() => setPopup('prep')} testid="pill-prep-position">
+                  Preprocess: {prepChanged() > 0 ? `${prepChanged()} changed` : 'project settings'}
+                </Badge>
+                <QcPill
+                  group="timing"
+                  label="QC timing"
+                  rows={prepared()?.timing ? timingRows(prepared()!.timing!) : []}
+                  onOpen={() => setPopup('timing')}
+                  testid="pill-timing"
+                />
+              </Show>
+              <Show when={prepared()?.behaviorQc}>
+                {(q) => (
+                  <QcPill
+                    group="behavior"
+                    label="QC behavior"
+                    rows={behaviorRows(q())}
+                    onOpen={() => setPopup('behavior')}
+                    testid="pill-behavior"
+                  />
+                )}
+              </Show>
+            </>
           }
         >
           <Timeline />
@@ -122,6 +137,9 @@ export const DataViz: Component = () => {
       </Show>
       <Show when={popup() === 'timing'}>
         <TimingChecks onClose={() => setPopup(null)} onOpenSetup={() => setPopup('setup')} />
+      </Show>
+      <Show when={popup() === 'behavior'}>
+        <BehaviorChecks onClose={() => setPopup(null)} />
       </Show>
       <Show when={popup() === 'setup'}>
         <ExperimentSetup onClose={() => setPopup(null)} />
