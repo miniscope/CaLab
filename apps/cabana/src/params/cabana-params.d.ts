@@ -127,6 +127,10 @@ export interface Preprocess {
    * The grid of position bins.
    */
   grid: Grid;
+  /**
+   * How annotated bouts are cleaned before analyses use them.
+   */
+  bouts: Bouts;
 }
 
 /**
@@ -255,6 +259,22 @@ export interface Grid {
    * Unit: cm.
    */
   bin_cm: number;
+}
+
+/**
+ * How annotated bouts are cleaned before analyses use them. Both are off at 0, which leaves the bouts as annotated. The annotation files are never changed.
+ */
+export interface Bouts {
+  /**
+   * Bouts of one label that overlap or are less than this apart become one bout. 0: no merging.
+   * Unit: s.
+   */
+  merge_gap_s: number;
+  /**
+   * Bouts shorter than this are removed, after merging. 0: none removed.
+   * Unit: s.
+   */
+  min_bout_s: number;
 }
 
 /**

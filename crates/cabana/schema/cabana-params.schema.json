@@ -58,6 +58,10 @@
         },
         "grid": {
           "bin_cm": 3.0
+        },
+        "bouts": {
+          "merge_gap_s": 0.0,
+          "min_bout_s": 0.0
         }
       }
     },
@@ -337,6 +341,15 @@
           "default": {
             "bin_cm": 3.0
           }
+        },
+        "bouts": {
+          "$ref": "#/$defs/Bouts",
+          "title": "Bouts",
+          "description": "How annotated bouts are cleaned before analyses use them.",
+          "default": {
+            "merge_gap_s": 0.0,
+            "min_bout_s": 0.0
+          }
         }
       },
       "title": "Behavior preprocessing",
@@ -580,6 +593,32 @@
         }
       },
       "description": "The grid of position bins."
+    },
+    "Bouts": {
+      "type": "object",
+      "properties": {
+        "merge_gap_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Merge bouts closer than",
+          "description": "Bouts of one label that overlap or are less than this apart become one bout. 0: no merging.",
+          "minimum": 0.0,
+          "default": 0.0,
+          "x-unit": "s",
+          "x-level": "main"
+        },
+        "min_bout_s": {
+          "type": "number",
+          "format": "double",
+          "title": "Remove bouts shorter than",
+          "description": "Bouts shorter than this are removed, after merging. 0: none removed.",
+          "minimum": 0.0,
+          "default": 0.0,
+          "x-unit": "s",
+          "x-level": "main"
+        }
+      },
+      "description": "How annotated bouts are cleaned before analyses use them. Both are off at 0, which leaves the bouts as annotated. The annotation files are never changed."
     },
     "PositionQc": {
       "type": "object",
