@@ -121,9 +121,11 @@ def test_the_app_peth_run_re_runs_headless_with_identical_results():
     assert record["plan_hash"] == str(p.plan_hash)
     assert record["n_events"] == len(p.event_frames)
     assert record["warnings"] == run.record["warnings"]
+    assert record["median_modulation_index"] == run.record["median_modulation_index"]
     for key in (
         "response",
         "response_t",
+        "modulation_index",
         "response_p",
         "response_p_adj",
         "curve",

@@ -317,6 +317,7 @@ f64_getters!(
     response_p_adj,
     response_null_mean,
     response_null_sd,
+    modulation_index,
     trial_diffs,
     curve,
     curve_sem,

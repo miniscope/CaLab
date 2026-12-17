@@ -430,6 +430,12 @@ const PethInspector: Component<{ run: PethRunView }> = (props) => {
               </td>
             </tr>
             <tr>
+              <th title="(R − B) / (R + B) of the response- and baseline-window means averaged over time markers, from −1 to 1. Compare groups on it beside the response: the studentized value and the p-value also grow with the event rate and the number of time markers.">
+                Modulation index
+              </th>
+              <td>{fmt(r().modulationIndex[c() as number])}</td>
+            </tr>
+            <tr>
               <th>Latency</th>
               <td>
                 {Number.isFinite(latency())
@@ -508,6 +514,16 @@ export const PethDetails: Component<{ run: PethRunView }> = (props) => {
     ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Responsive cells', String(rec().responsive_cells)],
+    ...(rec().median_modulation_index === undefined
+      ? []
+      : [
+          [
+            'Median modulation index',
+            rec().median_modulation_index == null
+              ? 'not defined (needs deconvolved events)'
+              : `${(rec().median_modulation_index as number).toFixed(3)} (the relative response size to compare between groups)`,
+          ] as [string, string],
+        ]),
     ['Run', props.run.savedAs ?? 'not saved into the project'],
   ];
   return <RunDetails testid="peth" rows={rows()} warnings={rec().warnings} />;

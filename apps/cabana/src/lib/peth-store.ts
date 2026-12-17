@@ -31,6 +31,7 @@ import { readPethNpz, type PethRecordFields, type PethResults } from './peth-res
 import type { PethEventCount } from '../workers/cabana-types.ts';
 import type { CabanaParams } from '../params/cabana-params.d.ts';
 import { baselineGapWarning, pethWarnings, shortSessionWarning } from './run-warnings.ts';
+import { median } from './place-run.ts';
 
 /** The record of a PETH run. */
 export interface PethRecord extends PethRecordFields {
@@ -45,6 +46,8 @@ export interface PethRecord extends PethRecordFields {
   /** Events kept after the drops. */
   n_events: number;
   responsive_cells: number;
+  /** Median modulation index over cells (null when none is defined; absent in older records). */
+  median_modulation_index?: number | null;
   warnings: string[];
 }
 
@@ -230,7 +233,14 @@ export async function startPethRun(opts: RunOptions = {}): Promise<void> {
         period_s: Number.isFinite(results.periodS) ? results.periodS : null,
         baseline_gap_s: results.baselineGapS,
         responsive_cells: results.responsive.reduce((n, v) => n + v, 0),
-        warnings: pethWarnings(results, durationS(), prm.inference.short_session_s),
+        median_modulation_index: median(results.modulationIndex),
+        warnings: pethWarnings(
+          results,
+          durationS(),
+          prm.inference.short_session_s,
+          inputs.activitySource,
+          prm.peth.baseline_end_s,
+        ),
       },
       params: prm as unknown as Record<string, unknown>,
       inputs,

@@ -129,6 +129,7 @@ for (const c of fixture.cases) {
       ['response_p_adj', r.responsePAdj],
       ['response_null_mean', r.responseNullMean],
       ['response_null_sd', r.responseNullSd],
+      ['modulation_index', r.modulationIndex],
       ['trial_diffs', r.trialDiffs],
       ['curve', r.curve],
       ['curve_sem', r.curveSem],

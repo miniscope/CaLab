@@ -309,7 +309,9 @@
     "period_s": null,
     "baseline_gap_s": 0,
     "responsive_cells": 5,
+    "median_modulation_index": -0.14285714285714282,
     "warnings": [
+      "The baseline window ends at 0.0 s, within 1 s of the time marker: activity that rises before the marker falls in the baseline, so the response can look suppressed. A gap (default −4 to −1 s) avoids this but lets slow drift between baseline and response pass into the difference.",
       "The session is 120 s, shorter than 600 s: in short sessions the shift test calls slightly more untuned cells significant than the significance level (see tools/cabana-eval/results/2026-12-01-shift-null-bursts.md)."
     ]
   }
