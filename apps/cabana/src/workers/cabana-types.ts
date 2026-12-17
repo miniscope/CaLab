@@ -170,11 +170,25 @@ export interface PethEventCount {
   enoughEvents: boolean;
 }
 
+/** Annotated bouts after `preprocess.bouts` (`cleanBouts`). */
+export interface CleanedBouts {
+  epochs: { label: string; start_s: number; stop_s: number }[];
+  merged: number;
+  removed: number;
+}
+
 /** The calls the worker answers. `params` is a (partial) params object as JSON text. */
 export type CabanaRequest =
   | { type: 'preprocess'; neuralT: Float64Array; series: PositionSeries; params: string }
   | { type: 'qc'; series: PositionSeries; params: string }
   | { type: 'toNeural'; cameraT: Float64Array; params: string }
+  | {
+      type: 'cleanBouts';
+      labels: string[];
+      starts: Float64Array;
+      stops: Float64Array;
+      params: string;
+    }
   | ({ type: 'place' } & PlaceRequest)
   | ({ type: 'auroc' } & AurocRequest)
   | ({ type: 'peth' } & PethRequest)
@@ -189,6 +203,7 @@ export interface CabanaReplies {
   preprocess: PreprocessedArrays;
   qc: PositionQcResult;
   toNeural: Float64Array;
+  cleanBouts: CleanedBouts;
   place: PlaceResults;
   auroc: AurocResults;
   peth: PethResults;

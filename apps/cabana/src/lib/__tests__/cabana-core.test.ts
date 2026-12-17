@@ -22,7 +22,7 @@ import { behaviorParams, clockFor, prepareBehavior } from '../prepare-behavior.t
 import type { CabanaClient } from '../cabana-client.ts';
 import { buildBehavior, importedProvenance, type BehaviorFile } from '@calab/project';
 import type { CabanaParams } from '../../params/cabana-params.d.ts';
-import type { PositionSeries } from '../../workers/cabana-types.ts';
+import type { CleanedBouts, PositionSeries } from '../../workers/cabana-types.ts';
 
 const wasm = resolve(import.meta.dirname, '../../../../../crates/cabana/pkg/calab_cabana_bg.wasm');
 
@@ -81,6 +81,21 @@ describe('cabana-core in Node', () => {
     );
     expect(r.report.speed_measured).toBe(false);
     expect(r.report.jump_verdict).toBeNull();
+  });
+
+  it('cleans bouts only when preprocess.bouts asks', () => {
+    const q = (bouts: object) =>
+      handle({
+        id: 1,
+        type: 'cleanBouts',
+        labels: ['a', 'a', 'a'],
+        starts: Float64Array.of(0, 1.2, 5),
+        stops: Float64Array.of(1, 2, 5.1),
+        params: JSON.stringify({ preprocess: { bouts } }),
+      }) as CleanedBouts;
+    expect(q({}).epochs).toHaveLength(3);
+    const c = q({ merge_gap_s: 0.5, min_bout_s: 0.25 });
+    expect([c.epochs.length, c.merged, c.removed]).toEqual([1, 1, 1]);
   });
 
   it('preprocess answers on the neural frames through handle()', async () => {
