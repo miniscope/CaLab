@@ -1,0 +1,190 @@
+/* Instrument primitives, part of instruments.css. */
+
+/* ========================
+   StatusNote: a status sentence as a block (tint, icon, ink)
+   ======================== */
+.status-note {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-sm);
+  line-height: 1.4;
+}
+
+.status-note .icon {
+  margin-top: 1px;
+}
+
+.status-note__text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.status-note--ok {
+  color: var(--status-ok);
+  background: var(--status-ok-tint);
+}
+
+.status-note--warning {
+  color: var(--status-warning);
+  background: var(--status-warning-tint);
+}
+
+.status-note--critical {
+  color: var(--status-critical);
+  background: var(--status-critical-tint);
+}
+
+/* ========================
+   Legend
+   ======================== */
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-sm);
+  color: var(--ink-1);
+}
+
+.legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.legend__mark {
+  flex-shrink: 0;
+  width: 10px;
+  height: 10px;
+  background: var(--legend-color);
+  border-radius: 2px;
+}
+
+.legend__mark--line {
+  width: 14px;
+  height: 0;
+  background: none;
+  border-top: 2px solid var(--legend-color);
+  border-radius: 0;
+}
+
+.legend__mark--line.legend__mark--dashed {
+  border-top-style: dashed;
+}
+
+.legend__mark--dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.legend__mark--hatched {
+  background-image: repeating-linear-gradient(
+    45deg,
+    color-mix(in srgb, var(--surface) 55%, transparent) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+.legend__value {
+  color: var(--ink-2);
+}
+
+/* ========================
+   Badge
+   ======================== */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--ink-1);
+  background: var(--inset);
+}
+
+.badge--discover {
+  background: var(--stage-discover-tint);
+  --badge-hue: var(--stage-discover);
+}
+
+.badge--settle {
+  background: var(--stage-settle-tint);
+  --badge-hue: var(--stage-settle);
+}
+
+.badge--extract {
+  background: var(--stage-extract-tint);
+  --badge-hue: var(--stage-extract);
+}
+
+.badge--accent {
+  background: var(--accent-muted);
+  --badge-hue: var(--accent);
+}
+
+.badge--ok {
+  color: var(--status-ok);
+  background: var(--status-ok-tint);
+}
+
+.badge--warning {
+  color: var(--status-warning);
+  background: var(--status-warning-tint);
+}
+
+.badge--critical {
+  color: var(--status-critical);
+  background: var(--status-critical-tint);
+}
+
+/* Badge options: a clickable pill (`onClick`), the mono face, the prep tone. */
+button.badge {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button.badge:hover {
+  filter: brightness(0.96);
+}
+
+button.badge:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.badge--mono {
+  font-family: var(--font-mono);
+}
+
+.badge--prep {
+  color: var(--review-prep);
+  background: var(--review-prep-tint);
+  --badge-hue: var(--review-prep);
+}
+
+.badge__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--badge-hue);
+}
+
+.badge--discover .icon,
+.badge--settle .icon,
+.badge--extract .icon,
+.badge--accent .icon {
+  color: var(--badge-hue);
+}
