@@ -4,12 +4,20 @@ import { errMsg, getAt } from '@calab/core';
 import { Badge, Dialog, Menu, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
 import { cabanaClient } from '../lib/cabana-client.ts';
 import { load, opened, prepared, session, sessionActivity } from '../lib/project-store.ts';
-import { params, setParams, sourceAt } from '../lib/settings-store.ts';
+import {
+  params,
+  projectParams,
+  revertSetting,
+  setParams,
+  sourceAt,
+} from '../lib/settings-store.ts';
 import { prepareBehavior } from '../lib/prepare-behavior.ts';
-import { schemaDefaults } from '../params/schema.ts';
+import { CABANA_PARAMS_SCHEMA, schemaDefaults } from '../params/schema.ts';
+import { resetDraft } from '../lib/restore-preview.ts';
 import { worstWindow, withDraft } from '../lib/prep-preview.ts';
 import { markReviewed } from '../lib/review-marks.ts';
 import type { PreprocessedArrays } from '../workers/cabana-types.ts';
+import { PreviewTick } from './qc/PreviewTick.tsx';
 import { SettingsFields } from './SettingsFields.tsx';
 
 /** The settings of this pop-up: gap filling, smoothing and speed. */
@@ -25,13 +33,24 @@ const H = 220;
  * force give them (gray) and as the draft gives them (purple).
  */
 export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
-  const [draft, setDraft] = createSignal<ReadonlyMap<string, unknown>>(new Map());
+  const [edits, setDraft] = createSignal<ReadonlyMap<string, unknown>>(new Map());
+  /** Previewing the project's defaults in place of the draft; the draft is kept for unticking. */
+  const [resetting, setResetting] = createSignal(false);
+  const defaultsDraft = createMemo(() =>
+    resetDraft(params(), projectParams(), POSITION_PREP_POINTERS, CABANA_PARAMS_SCHEMA),
+  );
+  const draft = () => (resetting() ? defaultsDraft() : edits());
   const [preview, setPreview] = createSignal<PreprocessedArrays | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const theme = createThemeVersion();
   let canvas!: HTMLCanvasElement;
 
   const value = (ptr: string) => (draft().has(ptr) ? draft().get(ptr) : getAt(params(), ptr));
+  const edit = (ptr: string, v: unknown) => {
+    // An edit while previewing the defaults goes back to the draft with this edit.
+    setResetting(false);
+    setDraft((d) => new Map(d).set(ptr, v));
+  };
   const activity = sessionActivity;
   const behavior = () => {
     const l = load();
@@ -146,7 +165,9 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
   });
 
   const apply = () => {
-    setParams(Object.fromEntries(draft()));
+    // Reset puts the project's values back; the page's edits of them are dropped.
+    if (resetting()) for (const ptr of draft().keys()) revertSetting(ptr);
+    else setParams(Object.fromEntries(draft()));
     const pr = opened();
     const s = session();
     if (pr && s) markReviewed(pr.folder.rootName, s.session, 'behavior');
@@ -168,14 +189,26 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
       note="Changes are a draft until Apply. Apply sets them for the whole project and marks this box reviewed."
       onClose={() => p.onClose()}
       aside={
-        <SettingsFields
-          prefixes={POSITION_PREP_POINTERS}
-          value={value}
-          source={(ptr) => (draft().has(ptr) ? 'ui' : sourceAt(ptr))}
-          onChange={(ptr, v) => setDraft((d) => new Map(d).set(ptr, v))}
-          onReset={(ptr) => setDraft((d) => new Map(d).set(ptr, getAt(schemaDefaults(), ptr)))}
-          testid="prep-fields"
-        />
+        <>
+          <SettingsFields
+            prefixes={POSITION_PREP_POINTERS}
+            value={value}
+            source={(ptr) => (draft().has(ptr) ? 'ui' : sourceAt(ptr))}
+            onChange={edit}
+            onReset={(ptr) => edit(ptr, getAt(schemaDefaults(), ptr))}
+            testid="prep-fields"
+          />
+          <PreviewTick
+            label="Reset to defaults"
+            previews="the project defaults"
+            checked={resetting()}
+            onChange={setResetting}
+            disabled={
+              defaultsDraft().size === 0 && !resetting() ? 'Already at the project defaults.' : null
+            }
+            testid="prep-reset"
+          />
+        </>
       }
       actions={
         <Menu
