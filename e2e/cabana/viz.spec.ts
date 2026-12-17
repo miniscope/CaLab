@@ -208,8 +208,13 @@ test('CaBaNA: Data visualization has four boxes, each with its pills and Actions
     // The position flags are not mixed into the behavior box's pills.
     await expect(box('behavior').getByTestId('pill-qc-position')).toHaveCount(0);
     await page.getByTestId('neural-actions').click();
-    await expect(page.getByTestId('neural-display')).toHaveAttribute('aria-disabled', 'true');
-    await expect(page.getByTestId('neural-display')).toContainText('Coming with display settings');
+    await page.getByTestId('neural-display').click();
+    await page.getByRole('menuitem', { name: /Heat map signal/ }).click();
+    // Only the signal this session loaded can be chosen; the others say why not.
+    await expect(page.getByRole('menuitemradio', { checked: true })).toHaveCount(1);
+    await expect(page.getByRole('menuitemradio', { name: /Raw fluorescence/ })).toContainText(
+      'not loaded',
+    );
     await page.keyboard.press('Escape');
     // Both time plots are on screen at the laptop sizes without the page scrolling.
     for (const [width, height] of [

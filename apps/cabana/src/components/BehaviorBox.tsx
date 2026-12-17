@@ -2,13 +2,15 @@ import type { Component } from 'solid-js';
 import { Show } from 'solid-js';
 import { Badge } from '@calab/ui';
 import { behaviorRows } from '../lib/behavior-checks.ts';
+import { plotRows } from '../lib/behavior-rows.ts';
 import { prepared } from '../lib/project-store.ts';
 import { setPopup } from '../lib/viz-popups.ts';
+import { behaviorDisplay } from '../lib/viz-menus.ts';
 import { BehaviorPlot } from './BehaviorPlot.tsx';
 import { positionCorrections } from './qc/PositionChecks.tsx';
 import { QcPill } from './qc/QcPill.tsx';
 import { timingRows } from './qc/TimingChecks.tsx';
-import { DISPLAY_SETTINGS_SOON, VizBox } from './VizBox.tsx';
+import { VizBox } from './VizBox.tsx';
 
 /**
  * Behavior and position: x, y, speed, epochs and time markers. Its pills are the behavior and
@@ -69,12 +71,7 @@ export const BehaviorBox: Component<{ expanded?: boolean }> = (props) => (
         separatorBefore: true,
         testid: 'behavior-preprocess',
       },
-      {
-        label: 'Display settings',
-        onSelect: () => undefined,
-        disabled: DISPLAY_SETTINGS_SOON,
-        testid: 'behavior-display',
-      },
+      behaviorDisplay(plotRows(prepared())),
     ]}
   >
     <BehaviorPlot />
