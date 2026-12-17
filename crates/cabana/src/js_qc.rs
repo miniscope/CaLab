@@ -7,6 +7,8 @@ use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 use crate::js_util::js_err;
+use crate::params::CabanaParams;
+use crate::preprocess::bouts::clean_bouts;
 use crate::qc::behavior::{
     annotation_qc, drop_short_bouts, epochs_from_columns, merge_bouts, pair_check, pair_rows,
     AnnotationLimits,
@@ -145,4 +147,20 @@ pub fn label_registry_js(inputs_json: &str, agreements_json: &str) -> Result<Str
     const F: &str = "labelRegistry";
     let r = label_registry_from_json(inputs_json, agreements_json).map_err(|e| js_err(F, e))?;
     to_json(F, &r)
+}
+
+/// Bouts cleaned as `preprocess.bouts` of `paramsJson` asks (merge, then
+/// remove short ones), as JSON (`epochs`, `merged`, `removed`).
+#[wasm_bindgen(js_name = cleanBouts)]
+pub fn clean_bouts_js(
+    labels: Vec<String>,
+    starts_s: &[f64],
+    stops_s: &[f64],
+    params_json: &str,
+) -> Result<String, JsError> {
+    const F: &str = "cleanBouts";
+    let p: CabanaParams = serde_json::from_str(params_json).map_err(|e| js_err(F, e))?;
+    let epochs = epochs_from_columns(&labels, starts_s, stops_s).map_err(|e| js_err(F, e))?;
+    let c = clean_bouts(&epochs, &p.preprocess.bouts).map_err(|e| js_err(F, e))?;
+    to_json(F, &c)
 }

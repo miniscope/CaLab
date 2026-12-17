@@ -186,6 +186,19 @@ export async function prepareBehavior(
           await client.toNeural(Float64Array.from(times), behaviorParams(params, doc, clockOf)),
         );
   };
+  // Merging and removing bouts (`preprocess.bouts`) runs on the neural clock, where analyses use them.
+  const clean = params.preprocess.bouts;
+  const cleaned = async (bouts: NeuralEpochSet['bouts']) =>
+    clean.merge_gap_s > 0 || clean.min_bout_s > 0
+      ? (
+          await client.cleanBouts(
+            bouts.map((x) => x.label),
+            Float64Array.from(bouts, (x) => x.start_s),
+            Float64Array.from(bouts, (x) => x.stop_s),
+            { preprocess: { bouts: clean } },
+          )
+        ).epochs
+      : bouts;
   out.epochs = await Promise.all(
     doc.epochs.map(async (e) => {
       const starts = await neural(
@@ -196,11 +209,12 @@ export async function prepareBehavior(
         e.bouts.map((x) => x.stop_s),
         e.clock,
       );
-      return {
-        name: e.name,
-        exclusive: e.exclusive === true,
-        bouts: e.bouts.map((x, i) => ({ label: x.label, start_s: starts[i], stop_s: stops[i] })),
-      };
+      const bouts = e.bouts.map((x, i) => ({
+        label: x.label,
+        start_s: starts[i],
+        stop_s: stops[i],
+      }));
+      return { name: e.name, exclusive: e.exclusive === true, bouts: await cleaned(bouts) };
     }),
   );
   out.markers = await Promise.all(

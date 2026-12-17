@@ -19,6 +19,7 @@ import type {
   PositionQcResult,
   PositionSeries,
   PreprocessedArrays,
+  CleanedBouts,
   TimingChecks,
 } from '../workers/cabana-types.ts';
 
@@ -37,6 +38,13 @@ export interface CabanaClient {
   qc(series: PositionSeries, params: object): Promise<PositionQcResult>;
   /** Camera times on the neural clock (`preprocess.clock` of `params`). */
   toNeural(cameraT: Float64Array, params: object): Promise<Float64Array>;
+  /** Bouts merged and shortened as `preprocess.bouts` of `params` asks. */
+  cleanBouts(
+    labels: string[],
+    starts: Float64Array,
+    stops: Float64Array,
+    params: object,
+  ): Promise<CleanedBouts>;
   /** The timing checks: neural and camera frame times, and the camera's cover on the neural clock. */
   timing(
     neuralT: Float64Array,
@@ -99,6 +107,8 @@ export function createCabanaClient(
     preprocess: (neuralT, series, params) =>
       call({ type: 'preprocess', neuralT, series, params: JSON.stringify(params) }),
     qc: (series, params) => call({ type: 'qc', series, params: JSON.stringify(params) }),
+    cleanBouts: (labels, starts, stops, params) =>
+      call({ type: 'cleanBouts', labels, starts, stops, params: JSON.stringify(params) }),
     timing: (neuralT, cameraT, cameraOnNeural) =>
       call({ type: 'timing', neuralT, cameraT, cameraOnNeural }),
     toNeural: (cameraT, params) =>

@@ -8,6 +8,8 @@
 //! * [`gaps`]: bridging short stretches of lost tracking.
 //! * [`smooth`], [`speed`], [`arena`], [`grid`]: smoothing, speed and its
 //!   mask, pixels to arena centimetres, position bins.
+//! * [`bouts`]: merging close bouts and removing short ones (annotations,
+//!   not position).
 //!
 //! [`preprocess_behavior`] runs them in this order: arena transform on the
 //! raw samples, alignment, gap bridging, smoothing, speed, bins, masks.
@@ -16,6 +18,7 @@
 //! Nothing here panics on bad input: errors are [`PreprocessError`].
 
 pub mod arena;
+pub mod bouts;
 pub mod clock;
 pub mod detmath;
 pub mod gaps;
