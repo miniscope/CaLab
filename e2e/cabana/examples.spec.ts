@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { test, expect } from './fixtures.ts';
-import { ZipArchive } from '../packages/io/src/zip-reader.ts';
-import { bytesSource } from '../packages/io/src/__fixtures__/cala-export-fixture.ts';
-import { openBuiltIn, openSession, openCards, openResultsPage, runFromCard } from './cabana/helpers.ts';
+import { test, expect } from '../fixtures.ts';
+import { ZipArchive } from '../../packages/io/src/zip-reader.ts';
+import { bytesSource } from '../../packages/io/src/__fixtures__/cala-export-fixture.ts';
+import { openBuiltIn, openSession, openCards, openResultsPage, runFromCard } from './helpers.ts';
 
 test('CaBaNA: the built-in tuned example finds the planted tone, zone and place cells without a short-session warning', async ({
   page,
