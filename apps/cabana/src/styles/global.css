@@ -784,6 +784,35 @@
   gap: 8px;
 }
 
+.place-overview__title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.analysis-card__titlebar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Anchors the popover of a help marker under it. */
+.help-anchor {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  vertical-align: middle;
+  font-weight: 400;
+}
+
+.help-anchor .help-tip__pop {
+  top: calc(100% + 4px);
+  left: 0;
+  width: max-content;
+  max-width: 300px;
+  text-align: left;
+}
+
 .analysis-card__title {
   margin: 0;
   font-size: 1rem;

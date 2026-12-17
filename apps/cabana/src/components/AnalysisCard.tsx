@@ -8,6 +8,15 @@ import { runTypeText } from '../lib/headline.ts';
 import { statusText } from '../lib/run-status.ts';
 import { openAnalysisResults, openResultsWindow } from '../lib/nav-store.ts';
 import { RunPanel } from './RunWorkspace.tsx';
+import { Help } from './Help.tsx';
+
+const HELP: Record<AnalysisId, string> = {
+  place:
+    "Finds cells whose neural signal depends on the animal's position. Spatial information and map stability are each tested against shifted copies of the cell's own neural signal, with correction across cells.",
+  auroc:
+    "Measures how well a cell's neural signal separates frames of one behavior from the rest or from another behavior (auROC, 0.5 is no separation), tested against shifted copies of the cell's signal.",
+  peth: "Aligns every cell's neural signal to time markers and tests the response after each marker against the baseline before it, compared with shifted copies of the cell's signal.",
+};
 
 /** `Dec 1, 6:06 PM` for a run's time. */
 export const runTime = (iso: string): string =>
@@ -39,7 +48,10 @@ export const AnalysisCard: Component<{
   return (
     <section class="analysis-card" data-testid={`analysis-card-${p.id}`}>
       <header class="analysis-card__head">
-        <h3 class="analysis-card__title">{def.title}</h3>
+        <div class="analysis-card__titlebar">
+          <h3 class="analysis-card__title">{def.title}</h3>
+          <Help label={`About ${def.title}`}>{HELP[p.id]}</Help>
+        </div>
         <label class="analysis-card__select">
           <input
             type="checkbox"

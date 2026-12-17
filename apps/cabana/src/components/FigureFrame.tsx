@@ -4,6 +4,7 @@ import { Dialog, Menu, StatusNote } from '@calab/ui';
 import { canvasPng, svgMarkup, svgPng } from '@calab/ui/chart';
 import { errMsg } from '@calab/core';
 import { downloadBlob, downloadText } from '@calab/io';
+import { Help } from './Help.tsx';
 
 /** The figure element inside `host`: the first element matching `select`, else its first SVG or canvas. */
 function figureIn(host: HTMLElement, select?: string): SVGSVGElement | HTMLCanvasElement | null {
@@ -28,6 +29,8 @@ export const FigureFrame: Component<{
   select?: string;
   /** The CSV text of the values drawn (absent: no CSV button). */
   csv?: () => string;
+  /** Help text beside the title (absent: no help marker). */
+  help?: string;
   testid: string;
   children: () => JSX.Element;
 }> = (p) => {
@@ -57,7 +60,10 @@ export const FigureFrame: Component<{
   return (
     <figure class="figure-frame" data-testid={p.testid}>
       <figcaption class="figure-frame__bar">
-        <span class="figure-frame__title">{p.title}</span>
+        <span class="figure-frame__title">
+          {p.title}
+          <Show when={p.help}>{(h) => <Help label={`About ${p.title}`}>{h()}</Help>}</Show>
+        </span>
         <span class="figure-frame__tools">
           <button
             type="button"

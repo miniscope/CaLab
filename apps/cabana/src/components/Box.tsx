@@ -1,6 +1,6 @@
 import type { Component, JSX } from 'solid-js';
 import { Show } from 'solid-js';
-import { HelpTip } from '@calab/ui';
+import { Help } from './Help.tsx';
 
 /**
  * A boxed card with a header row: the title, its help, status pills and the box's actions, then
@@ -22,7 +22,7 @@ export const Box: Component<{
   <section class={`cabana-box${p.class ? ' ' + p.class : ''}`} data-testid={p.testid}>
     <header class="cabana-box__head">
       <h3 class="cabana-box__title">{p.title}</h3>
-      <Show when={p.help}>{(h) => <HelpTip label={`About ${p.title}`}>{h()}</HelpTip>}</Show>
+      <Show when={p.help}>{(h) => <Help label={`About ${p.title}`}>{h()}</Help>}</Show>
       <Show when={p.pills}>
         <span class="cabana-box__pills">{p.pills}</span>
       </Show>

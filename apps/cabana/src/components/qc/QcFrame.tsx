@@ -1,6 +1,7 @@
 import type { Component, JSX } from 'solid-js';
 import { For, Show, createSignal } from 'solid-js';
-import { Badge, Dialog, HelpTip, Menu } from '@calab/ui';
+import { Badge, Dialog, Menu } from '@calab/ui';
+import { Help } from '../Help.tsx';
 import { SettingsFields } from '../SettingsFields.tsx';
 import { endReview, reviewState, type QcGroup } from '../../lib/qc-review.ts';
 
@@ -95,9 +96,7 @@ export const PlotCard: Component<{
     <section class="qc-plot" classList={{ 'qc-plot--big': big() }} data-testid={p.testid}>
       <header class="qc-plot__head">
         <h3 class="qc-plot__title">{p.title}</h3>
-        <HelpTip label="How to read this plot" title="How to read this plot">
-          {p.help}
-        </HelpTip>
+        <Help label="How to read this plot">{p.help}</Help>
         <button
           type="button"
           class="btn-secondary btn-small"
@@ -158,7 +157,7 @@ export const QcFrame: Component<{
           <Badge tone={chipTone(summary().worst)} testid={`${p.testid}-result`}>
             {summary().text}
           </Badge>
-          <HelpTip label={`About ${p.title}`}>{p.help}</HelpTip>
+          <Help label={`About ${p.title}`}>{p.help}</Help>
         </>
       }
       actions={
