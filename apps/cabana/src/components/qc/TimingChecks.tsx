@@ -53,7 +53,7 @@ export const TimingChecks: Component<{ onClose: () => void; onOpenSetup: () => v
   const clock = () => params().preprocess.clock;
   return (
     <QcFrame
-      title="Timing checks"
+      title="Timing · QC"
       group="timing"
       testid="qc-timing"
       help="Checks of the time stamps: frames the miniscope or camera dropped, jitter between frames, and whether the camera recorded throughout the neural recording once its times are put on the neural clock. Time stamps are never changed here."

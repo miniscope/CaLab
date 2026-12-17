@@ -1,0 +1,132 @@
+/* Instrument primitives, part of instruments.css. */
+
+/* ========================
+   Sparkline
+   ======================== */
+.sparkline {
+  display: block;
+  overflow: visible;
+}
+
+.sparkline__line {
+  fill: none;
+  stroke: var(--spark-color);
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.sparkline__dot {
+  fill: var(--spark-color);
+  stroke: var(--surface);
+  stroke-width: 1;
+}
+
+/* ========================
+   Segmented bar
+   ======================== */
+.segmented-bar {
+  display: flex;
+  height: 8px;
+  background: var(--track);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.segmented-bar__part {
+  box-sizing: border-box;
+  height: 100%;
+  border-right: 2px solid var(--surface);
+}
+
+.segmented-bar__part:last-child {
+  border-right: none;
+}
+
+.segmented-bar__part--faded {
+  opacity: 0.35;
+}
+
+.segmented-bar__part--clickable {
+  cursor: pointer;
+}
+
+.segmented-bar__part--hatched {
+  background-image: repeating-linear-gradient(
+    45deg,
+    color-mix(in srgb, var(--surface) 55%, transparent) 0 2px,
+    transparent 2px 5px
+  );
+}
+
+/* ========================
+   Range bar
+   ======================== */
+.range-bar {
+  position: relative;
+  height: 12px;
+  min-width: 48px;
+}
+
+.range-bar::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 5px;
+  height: 2px;
+  background: var(--track);
+}
+
+.range-bar__span {
+  position: absolute;
+  top: 3px;
+  height: 6px;
+  min-width: 2px;
+  background: var(--range-color);
+  border-radius: 3px;
+}
+
+.range-bar__mark {
+  position: absolute;
+  top: 2px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  background: var(--surface);
+  border: 2px solid var(--ink-1);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.range-bar__band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--track);
+}
+
+.range-bar__dot {
+  position: absolute;
+  top: 1px;
+  width: 10px;
+  height: 10px;
+  margin-left: -5px;
+  background: var(--dot-color);
+  border: 2px solid var(--dot-color);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.range-bar__dot--hollow {
+  background: var(--surface);
+}
+
+.range-bar__ref {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 0;
+  margin-left: -1px;
+  border-left: 2px dashed var(--ink-2);
+}

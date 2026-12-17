@@ -99,6 +99,7 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
     <>
       <Box
         title="Arena"
+        help="The arena outline in the position units, the region the tracked positions are measured in. The share of tracked positions inside it is shown; positions outside can mean a wrong outline or tracking errors. Edit arena changes the outline and its real size."
         testid="arena-box"
         summary={summary()}
         pills={
@@ -142,6 +143,7 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
       </Box>
       <Show when={editing()}>
         <Dialog
+          closeIcon
           title="Arena editor"
           size="wide"
           testid="arena-dialog"

@@ -88,8 +88,7 @@ export const AnalysisPage: Component = () => {
             <div>
               <h2 class="cabana-page__title">Analysis</h2>
               <p class="cabana-page__lead">
-                Set each analysis up with Configure, check it with a Quick look, then run it.
-                Settings are project-wide.
+                Choose the analyses to run and set them up from each card's Actions.
               </p>
             </div>
             <Show
@@ -101,7 +100,7 @@ export const AnalysisPage: Component = () => {
                   data-testid="run-selected-cancel"
                   onClick={cancelSelected}
                 >
-                  Cancel Run selected ({ANALYSES[batchAt() as AnalysisId].title})
+                  Cancel batch
                 </button>
               }
             >

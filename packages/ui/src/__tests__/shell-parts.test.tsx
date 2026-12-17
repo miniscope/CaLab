@@ -105,7 +105,49 @@ describe('Drawer', () => {
   });
 });
 
+describe('closeIcon opt-in', () => {
+  it('shows a × named Close in Dialog and Drawer, and keeps the testid', () => {
+    const onClose = vi.fn();
+    mount(() => (
+      <>
+        <Dialog title="D" testid="d" closeIcon onClose={onClose}>
+          <p>x</p>
+        </Dialog>
+        <Drawer title="W" closeIcon onClose={onClose}>
+          <p>x</p>
+        </Drawer>
+      </>
+    ));
+    const x = document.querySelector<HTMLButtonElement>('[data-testid="d-close"]')!;
+    expect(x.textContent).toBe('×');
+    expect(x.getAttribute('aria-label')).toBe('Close');
+    expect(x.title).toBe('Close');
+    const dx = document.querySelector<HTMLButtonElement>('.drawer__head button')!;
+    expect(dx.getAttribute('aria-label')).toBe('Close');
+    dx.click();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Menu', () => {
+  it('draws a rule above an entry marked separatorBefore', async () => {
+    const host = mount(() => (
+      <Menu
+        label="Actions"
+        testid="s"
+        items={[
+          { label: 'A', onSelect: () => {} },
+          { label: 'B', onSelect: () => {}, separatorBefore: true },
+        ]}
+      />
+    ));
+    host.querySelector<HTMLButtonElement>('[data-testid="s"]')!.click();
+    await Promise.resolve();
+    const items = host.querySelectorAll('[role="menuitem"]');
+    expect(items[0].classList.contains('menu__item--separated')).toBe(false);
+    expect(items[1].classList.contains('menu__item--separated')).toBe(true);
+  });
+
   it('opens, moves with the arrow keys, chooses an entry and shows a disabled reason', async () => {
     const a = vi.fn();
     const b = vi.fn();

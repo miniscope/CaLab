@@ -68,6 +68,7 @@ export const ExperimentSetup: Component<{ onClose: () => void }> = (p) => {
   const current = () => SETUP_SECTIONS.find((s) => s.id === section())!;
   return (
     <Dialog
+      closeIcon
       title="Experimental setup"
       size="wide"
       testid="experiment-setup"
@@ -130,6 +131,7 @@ export const ExperimentSetup: Component<{ onClose: () => void }> = (p) => {
       </Switch>
       <Show when={arena()}>
         <Dialog
+          closeIcon
           title="Arena editor"
           size="wide"
           testid="arena-dialog"

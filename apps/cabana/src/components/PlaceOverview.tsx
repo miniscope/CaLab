@@ -4,6 +4,7 @@ import { MetricTile } from '@calab/ui';
 import type { PlaceRunView } from '../lib/place-store.ts';
 import { scatterPoints, summarize } from '../lib/place-view-model.ts';
 import { setSelectedCell } from '../lib/place-store.ts';
+import { Help } from './Help.tsx';
 import { HowToRead } from './HowToRead.tsx';
 
 const W = 360;
@@ -42,6 +43,14 @@ export const PlaceOverview: Component<{ run: PlaceRunView }> = (props) => {
         <MetricTile title="Field test significant" value={String(sum().fieldSignificant)} />
         <MetricTile title="Not tested" value={String(sum().notTested)} />
       </div>
+      <p class="place-overview__title">
+        Spatial information against stability
+        <Help label="About the information and stability plot">
+          One dot per cell. Spatial information (x) is how much the cell's neural signal says about
+          position; stability (y) is how similar its map is in the two halves of the session. Place
+          cells are significant on both, each tested against shifted copies of the cell's signal.
+        </Help>
+      </p>
       <svg
         viewBox={`0 0 ${W} ${H}`}
         class="place-overview__scatter"

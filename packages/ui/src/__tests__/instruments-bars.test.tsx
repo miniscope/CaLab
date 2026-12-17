@@ -1,0 +1,267 @@
+import { describe, it, expect } from 'vitest';
+import { createSignal } from 'solid-js';
+import { Sparkline } from '../Sparkline.tsx';
+import { SegmentedBar } from '../SegmentedBar.tsx';
+import { RangeBar } from '../RangeBar.tsx';
+import { StageTrack, stageFill, type StageSegment } from '../StageTrack.tsx';
+import { cleanupAfterEach, mount, q } from './instruments-helpers.ts';
+
+cleanupAfterEach();
+
+describe('Sparkline', () => {
+  const yOf = (d: string) =>
+    d
+      .split(/[ML]/)
+      .filter(Boolean)
+      .map((p) => Number(p.split(',')[1]));
+
+  it('places each point by its own value on the declared range: a spike moves nothing else', () => {
+    const [vals, setVals] = createSignal([0, 5, 10]);
+    const host = mount(() => (
+      <Sparkline values={vals()} range={[0, 10]} width={100} height={24} label="Cells" />
+    ));
+    const path = () => q(host, '.sparkline__line').getAttribute('d')!;
+    expect(yOf(path())).toEqual([22, 12, 2]);
+    setVals([0, 5, 1000]);
+    expect(yOf(path())).toEqual([22, 12, 2]);
+    setVals([-50, 5, 10]);
+    expect(yOf(path())).toEqual([22, 12, 2]);
+  });
+
+  it('breaks at gaps, dots the last finite point and names it', () => {
+    const host = mount(() => (
+      <Sparkline values={[1, NaN, 3, NaN]} range={[0, 4]} width={30} height={24} label="Cells" />
+    ));
+    expect(q(host, '.sparkline__line').getAttribute('d')).toBe('M0.0,17.0M20.0,7.0');
+    const dot = q(host, '.sparkline__dot');
+    expect(dot.getAttribute('cx')).toBe('20');
+    expect(q(host, 'svg').getAttribute('aria-label')).toBe('Cells: 3');
+  });
+
+  it('names an all-missing series as not measured and draws no dot', () => {
+    const host = mount(() => <Sparkline values={[NaN]} range={[0, 1]} label="Cells" />);
+    expect(host.querySelector('.sparkline__dot')).toBeNull();
+    expect(q(host, 'svg').getAttribute('aria-label')).toBe('Cells: not measured');
+  });
+});
+
+describe('SegmentedBar', () => {
+  it('sizes parts by value / declared total, skips zeros and leaves the rest as track', () => {
+    const host = mount(() => (
+      <SegmentedBar
+        label="QC"
+        total={400}
+        parts={[
+          { id: 'pass', label: 'Pass', value: 300, color: 'var(--status-ok)' },
+          { id: 'warn', label: 'Warning', value: 0, color: 'var(--status-warning)' },
+          { id: 'fail', label: 'Fail', value: 50, color: 'var(--status-critical)' },
+        ]}
+      />
+    ));
+    const parts = Array.from(host.querySelectorAll<HTMLElement>('.segmented-bar__part'));
+    expect(parts.map((p) => p.dataset.part)).toEqual(['pass', 'fail']);
+    expect(parts.map((p) => p.style.width)).toEqual(['75%', '12.5%']);
+    const bar = q(host, '[role="img"]');
+    expect(bar.dataset.clamped).toBeUndefined();
+    expect(bar.getAttribute('aria-label')).toBe('QC: Pass 300, Warning 0, Fail 50 of 400');
+  });
+
+  it('cuts parts past the declared total and flags the bar', () => {
+    const host = mount(() => (
+      <SegmentedBar
+        label="x"
+        total={10}
+        parts={[
+          { id: 'a', label: 'A', value: 8, color: 'red' },
+          { id: 'b', label: 'B', value: 8, color: 'blue' },
+        ]}
+      />
+    ));
+    const widths = Array.from(host.querySelectorAll<HTMLElement>('.segmented-bar__part')).map(
+      (p) => p.style.width,
+    );
+    expect(widths).toEqual(['80%', '20%']);
+    expect(q(host, '.segmented-bar').dataset.clamped).toBe('over');
+  });
+
+  it('fades every part but the active one and reports clicked parts', () => {
+    const clicked: string[] = [];
+    const host = mount(() => (
+      <SegmentedBar
+        label="x"
+        total={10}
+        active="b"
+        onPartClick={(id) => clicked.push(id)}
+        parts={[
+          { id: 'a', label: 'A', value: 4, color: 'red' },
+          { id: 'b', label: 'B', value: 4, color: 'blue' },
+        ]}
+      />
+    ));
+    const parts = Array.from(host.querySelectorAll<HTMLElement>('.segmented-bar__part'));
+    expect(parts.map((p) => p.classList.contains('segmented-bar__part--faded'))).toEqual([
+      true,
+      false,
+    ]);
+    parts[0].click();
+    expect(clicked).toEqual(['a']);
+  });
+});
+
+describe('RangeBar', () => {
+  it('positions span, mark and reference on the declared domain only', () => {
+    const host = mount(() => (
+      <RangeBar lo={10} hi={30} mark={20} reference={50} min={0} max={100} label="Frame time" />
+    ));
+    const span = q(host, '.range-bar__span');
+    expect(span.style.left).toBe('10%');
+    expect(span.style.width).toBe('20%');
+    expect(q(host, '.range-bar__mark').style.left).toBe('20%');
+    expect(q(host, '.range-bar__ref').style.left).toBe('50%');
+    expect(q(host, '.range-bar').getAttribute('aria-label')).toBe(
+      'Frame time: 10 to 30, mark 20, reference 50',
+    );
+  });
+
+  it('clamps ends outside the domain and names the side', () => {
+    const host = mount(() => <RangeBar lo={-5} hi={500} min={0} max={100} label="x" />);
+    const bar = q(host, '.range-bar');
+    expect(bar.dataset.clamped).toBe('both');
+    expect(q(host, '.range-bar__span').style.width).toBe('100%');
+  });
+
+  it('draws no span when an end is not measured', () => {
+    const host = mount(() => <RangeBar lo={1} hi={NaN} min={0} max={10} label="x" />);
+    expect(host.querySelector('.range-bar__span')).toBeNull();
+    expect(q(host, '.range-bar').getAttribute('aria-label')).toBe('x: 1 to not measured');
+  });
+
+  it('draws a band and coloured dots on the declared domain, hollow when asked', () => {
+    const host = mount(() => (
+      <RangeBar
+        lo={undefined}
+        hi={undefined}
+        band={[40, 60]}
+        dots={[
+          { value: 50, color: 'red' },
+          { value: 200, color: 'blue', hollow: true },
+          { value: null, color: 'green' },
+        ]}
+        min={0}
+        max={100}
+        label="Sessions"
+      />
+    ));
+    const band = q(host, '.range-bar__band');
+    expect(band.style.left).toBe('40%');
+    expect(band.style.width).toBe('20%');
+    const dots = host.querySelectorAll<HTMLElement>('.range-bar__dot');
+    expect(dots).toHaveLength(2);
+    expect(dots[0].style.left).toBe('50%');
+    expect(dots[1].style.left).toBe('100%');
+    expect(dots[1].classList.contains('range-bar__dot--hollow')).toBe(true);
+    expect(host.querySelector('.range-bar__span')).toBeNull();
+    expect(q(host, '.range-bar').getAttribute('aria-label')).toBe(
+      'Sessions: values 50, 200, not measured',
+    );
+  });
+});
+
+describe('StageTrack', () => {
+  const stages = (over: Partial<Record<string, Partial<StageSegment>>> = {}): StageSegment[] => [
+    {
+      id: 'discover',
+      label: 'Discover',
+      hue: 'discover',
+      weight: 6,
+      state: 'running',
+      fraction: 0.5,
+      ...over.discover,
+    },
+    {
+      id: 'settle',
+      label: 'Final settle',
+      hue: 'settle',
+      weight: 2,
+      state: 'waiting',
+      ...over.settle,
+    },
+    { id: 'extract', label: 'Extract', hue: 'extract', weight: 2, state: 'off', ...over.extract },
+  ];
+
+  it('sizes segments by weight and fills by state', () => {
+    const host = mount(() => <StageTrack stages={stages()} testid="run-track" />);
+    const segs = Array.from(host.querySelectorAll<HTMLElement>('.stage-track__seg'));
+    expect(segs.map((s) => s.style.flexGrow)).toEqual(['0.6', '0.2', '0.2']);
+    expect(segs.map((s) => s.dataset.state)).toEqual(['running', 'waiting', 'off']);
+    expect(segs.map((s) => s.style.getPropertyValue('--stage-fill'))).toEqual(['50%', '0%', '0%']);
+    expect(segs[0].getAttribute('aria-valuenow')).toBe('50');
+    expect(segs[0].getAttribute('aria-label')).toBe('Discover: running');
+    expect(segs[2].hasAttribute('aria-valuenow')).toBe(false);
+    expect(segs[0].dataset.testid).toBe('run-track-discover');
+    expect(segs[0].style.getPropertyValue('--stage-color')).toBe('var(--stage-discover)');
+    expect(q(host, '.stage-track').getAttribute('role')).toBe('group');
+  });
+
+  it('marks a done stage with its full hue and a check, an error with a cross', () => {
+    const host = mount(() => (
+      <StageTrack stages={stages({ discover: { state: 'done' }, settle: { state: 'error' } })} />
+    ));
+    const [d, s] = Array.from(host.querySelectorAll<HTMLElement>('.stage-track__seg'));
+    expect(d.style.getPropertyValue('--stage-fill')).toBe('100%');
+    expect(d.querySelector('.icon--check')).not.toBeNull();
+    expect(d.getAttribute('aria-label')).toBe('Discover: done');
+    expect(s.querySelector('.icon--cross')).not.toBeNull();
+  });
+
+  it('is no progress bar when off or without a known end', () => {
+    const host = mount(() => (
+      <StageTrack stages={stages({ discover: { fraction: null, label: 'Discover · live' } })} />
+    ));
+    const [d, , e] = Array.from(host.querySelectorAll<HTMLElement>('.stage-track__seg'));
+    expect(host.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+    expect(d.getAttribute('role')).toBe('img');
+    expect(d.hasAttribute('aria-valuenow')).toBe(false);
+    expect(d.getAttribute('aria-label')).toBe('Discover · live: running');
+    expect(e.getAttribute('role')).toBe('img');
+  });
+
+  it('draws a hatched lead-in of the given share, clamped to half the segment', () => {
+    const host = mount(() => (
+      <StageTrack stages={stages({ discover: { leadIn: 0.1 }, settle: { leadIn: 3 } })} />
+    ));
+    const leads = Array.from(host.querySelectorAll<HTMLElement>('.stage-track__lead'));
+    expect(leads.map((l) => l.style.width)).toEqual(['10%', '50%']);
+    expect(host.querySelectorAll('.stage-track__seg')[2].querySelector('.stage-track__lead')).toBe(
+      null,
+    );
+  });
+
+  it('clamps the running fraction to [0, 1]', () => {
+    expect(stageFill({ state: 'running', fraction: 1.7 })).toBe(1);
+    expect(stageFill({ state: 'running', fraction: -1 })).toBe(0);
+    expect(stageFill({ state: 'running', fraction: NaN })).toBe(0);
+    expect(stageFill({ state: 'waiting', fraction: 0.9 })).toBe(0);
+    expect(stageFill({ state: 'done' })).toBe(1);
+  });
+
+  it('takes explicit colours for an app with its own stages', () => {
+    const host = mount(() => (
+      <StageTrack
+        stages={[
+          {
+            id: 'iter',
+            label: 'Iteration 3',
+            hue: { color: 'var(--accent)', tint: 'var(--accent-muted)', ink: 'var(--ink-on-fill)' },
+            weight: 1,
+            state: 'running',
+            fraction: 0.25,
+          },
+        ]}
+      />
+    ));
+    expect(q(host, '.stage-track__seg').style.getPropertyValue('--stage-color')).toBe(
+      'var(--accent)',
+    );
+  });
+});

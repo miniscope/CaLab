@@ -1,9 +1,10 @@
 import type { Component, JSX } from 'solid-js';
 import { Show, createSignal } from 'solid-js';
-import { Dialog, StatusNote } from '@calab/ui';
+import { Dialog, Menu, StatusNote } from '@calab/ui';
 import { canvasPng, svgMarkup, svgPng } from '@calab/ui/chart';
 import { errMsg } from '@calab/core';
 import { downloadBlob, downloadText } from '@calab/io';
+import { Help } from './Help.tsx';
 
 /** The figure element inside `host`: the first element matching `select`, else its first SVG or canvas. */
 function figureIn(host: HTMLElement, select?: string): SVGSVGElement | HTMLCanvasElement | null {
@@ -28,6 +29,8 @@ export const FigureFrame: Component<{
   select?: string;
   /** The CSV text of the values drawn (absent: no CSV button). */
   csv?: () => string;
+  /** Help text beside the title (absent: no help marker). */
+  help?: string;
   testid: string;
   children: () => JSX.Element;
 }> = (p) => {
@@ -57,7 +60,10 @@ export const FigureFrame: Component<{
   return (
     <figure class="figure-frame" data-testid={p.testid}>
       <figcaption class="figure-frame__bar">
-        <span class="figure-frame__title">{p.title}</span>
+        <span class="figure-frame__title">
+          {p.title}
+          <Show when={p.help}>{(h) => <Help label={`About ${p.title}`}>{h()}</Help>}</Show>
+        </span>
         <span class="figure-frame__tools">
           <button
             type="button"
@@ -67,32 +73,24 @@ export const FigureFrame: Component<{
           >
             Expand
           </button>
-          <button
-            type="button"
-            class="btn-secondary btn-small"
-            data-testid={`${p.testid}-svg`}
-            onClick={svg}
-          >
-            SVG
-          </button>
-          <button
-            type="button"
-            class="btn-secondary btn-small"
-            data-testid={`${p.testid}-png`}
-            onClick={() => void png()}
-          >
-            PNG
-          </button>
-          <Show when={p.csv}>
-            <button
-              type="button"
-              class="btn-secondary btn-small"
-              data-testid={`${p.testid}-csv`}
-              onClick={() => downloadText(`${p.name}.csv`, p.csv!())}
-            >
-              CSV
-            </button>
-          </Show>
+          <Menu
+            label="Export"
+            alignEnd
+            testid={`${p.testid}-export`}
+            items={[
+              { label: 'SVG', testid: `${p.testid}-svg`, onSelect: svg },
+              { label: 'PNG', testid: `${p.testid}-png`, onSelect: () => void png() },
+              ...(p.csv
+                ? [
+                    {
+                      label: 'CSV',
+                      testid: `${p.testid}-csv`,
+                      onSelect: () => downloadText(`${p.name}.csv`, p.csv!()),
+                    },
+                  ]
+                : []),
+            ]}
+          />
         </span>
       </figcaption>
       <div ref={host} class="figure-frame__body">
@@ -101,6 +99,7 @@ export const FigureFrame: Component<{
       <Show when={error()}>{(m) => <StatusNote tone="critical">{m()}</StatusNote>}</Show>
       <Show when={expanded()}>
         <Dialog
+          closeIcon
           title={p.title}
           size="wide"
           testid={`${p.testid}-expanded`}

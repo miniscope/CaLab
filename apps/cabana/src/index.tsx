@@ -11,7 +11,13 @@ import '@calab/ui/styles/drawer.css';
 import '@calab/ui/styles/step-nav.css';
 import '@calab/ui/styles/data-table.css';
 import '@calab/ui/styles/toast.css';
-import './styles/global.css';
+import './styles/shared.css';
+import './styles/place.css';
+import './styles/shell.css';
+import './styles/data-setup.css';
+import './styles/data-viz.css';
+import './styles/analysis.css';
+import './styles/results.css';
 import './styles/qc.css';
 
 // Per-app localStorage key for tutorial progress. Bump the suffix when a
