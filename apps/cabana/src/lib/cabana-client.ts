@@ -20,6 +20,7 @@ import type {
   PositionSeries,
   PreprocessedArrays,
   CleanedBouts,
+  TimingChecks,
 } from '../workers/cabana-types.ts';
 
 /** The slice of a Worker the client uses (tests pass a fake). */
@@ -44,6 +45,12 @@ export interface CabanaClient {
     stops: Float64Array,
     params: object,
   ): Promise<CleanedBouts>;
+  /** The timing checks: neural and camera frame times, and the camera's cover on the neural clock. */
+  timing(
+    neuralT: Float64Array,
+    cameraT: Float64Array | null,
+    cameraOnNeural: Float64Array | null,
+  ): Promise<TimingChecks>;
   /**
    * The place-cell analysis of one session; `onProgress` gets the shuffles done between batches.
    * Rejects when the client is disposed (the way a run is cancelled: the worker stops at once).
@@ -102,6 +109,8 @@ export function createCabanaClient(
     qc: (series, params) => call({ type: 'qc', series, params: JSON.stringify(params) }),
     cleanBouts: (labels, starts, stops, params) =>
       call({ type: 'cleanBouts', labels, starts, stops, params: JSON.stringify(params) }),
+    timing: (neuralT, cameraT, cameraOnNeural) =>
+      call({ type: 'timing', neuralT, cameraT, cameraOnNeural }),
     toNeural: (cameraT, params) =>
       call({ type: 'toNeural', cameraT, params: JSON.stringify(params) }),
     place: (q, onProgress) => call({ type: 'place', ...q }, onProgress),

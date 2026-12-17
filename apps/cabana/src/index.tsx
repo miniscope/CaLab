@@ -12,6 +12,7 @@ import '@calab/ui/styles/step-nav.css';
 import '@calab/ui/styles/data-table.css';
 import '@calab/ui/styles/toast.css';
 import './styles/global.css';
+import './styles/qc.css';
 
 // Per-app localStorage key for tutorial progress. Bump the suffix when a
 // tutorial change should reset everyone's progress.

@@ -43,8 +43,6 @@
 }
 .timeline__muted,
 .settings__hint,
-.qc__detail,
-.qc__facts,
 .arena__legend {
   color: var(--ink-2);
   font-size: var(--font-size-sm);
@@ -53,71 +51,6 @@
   font-size: var(--font-size-sm);
   min-height: 1.5em;
   font-variant-numeric: tabular-nums;
-}
-
-/* Position QC */
-.qc__tiles {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  gap: var(--space-3);
-}
-.qc__tile {
-  border: 1px solid var(--line);
-  border-radius: var(--radius-panel);
-  padding: var(--space-3);
-  background: var(--surface);
-}
-.qc__tile[data-status='warn'],
-.qc__tile[data-status='fail'] {
-  border-color: var(--status-warning-mark);
-}
-.qc__tile-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  font-size: var(--font-size-sm);
-}
-.qc__figure {
-  font-size: var(--font-size-figure);
-  font-weight: var(--font-weight-medium);
-}
-.qc__h,
-.import__h {
-  font-size: var(--font-size-md);
-  margin: var(--space-4) 0 var(--space-2);
-}
-.qc__strip {
-  width: 100%;
-  height: 40px;
-}
-.qc__track {
-  fill: var(--track);
-}
-.qc__mark {
-  fill: var(--status-warning-mark);
-}
-.qc__mark--jump {
-  fill: var(--status-critical);
-}
-.qc__mark--dropped {
-  fill: var(--accent);
-}
-.qc__table,
-.import__arrays {
-  border-collapse: collapse;
-  font-size: var(--font-size-sm);
-  font-variant-numeric: tabular-nums;
-}
-.qc__table th,
-.qc__table td,
-.import__arrays th,
-.import__arrays td {
-  text-align: left;
-  padding: 2px var(--space-3) 2px 0;
-}
-.qc__table-wrap {
-  max-height: 300px;
-  overflow: auto;
 }
 
 /* Settings, arena, import */
