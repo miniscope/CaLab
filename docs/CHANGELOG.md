@@ -5,13 +5,23 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+## [2.30.0] - 2026-12-17
+
+One sign-in for sharing and the community, CAPTCHA support for sign-in, and CaBaNA's behavior checks. The deployed site keeps shares in the community Supabase project, where migrations `020`–`027` now apply. Cala, CaDecon and CaTune results are unchanged; a CaBaNA folder whose epoch files set different bout cleanup values gets none until it is set in Behavior checks (Changed below).
+
 ### Added
 
 - Community sign-in: **CAPTCHA support for the community project.** With `VITE_TURNSTILE_SITE_KEY` set (repository variable `TURNSTILE_SITE_KEY`), the landing page's and the apps' header sign-in menus, the submit dialog and Admin show a Cloudflare Turnstile check and send its token, and the anonymous sign-in of analytics runs a check the visitor does not see, so CAPTCHA protection can be turned on in that Supabase project. Where shares use the community project, Storage, Cala's Share data and Admin's Shares use the same key. Setup: `supabase/README.md`, "CAPTCHA on sign-in".
+- CaBaNA: **behavior checks pop-up, with bout fixes.** The behavior checks run with the behavior preparation: epochs per annotation file (errors and warnings), time markers outside the recording, frame-label conflicts between files, and labels blocked from analysis. Data visualization gets a Behavior pill and pop-up: one row per check per file, an epochs plot around the selected bout with previous/next stepping, a paged conflicts table and the blocked labels with reasons. The checks look at the bouts as annotated, so cleanup does not hide what they flag. **Merge bouts closer than** and **Remove bouts shorter than** (tick box and slider each) stay drafts until **Apply and mark reviewed**, then set `preprocess.bouts` for every file; the annotation files are never changed, and the panel reports how many bouts were merged and removed. Check limits are CaBaNA's defaults.
 
 ### Changed
 
 - Storage, Cala, Admin: **one sign-in for sharing and the community.** The deployed site keeps shares in the community Supabase project, so the account that signs in for community submissions is the one that shares data, and the Admin panel's Shares tab needs no second sign-in. A separate project for sharing stays possible (`VITE_DONATION_SUPABASE_URL` and `VITE_DONATION_SUPABASE_ANON_KEY`).
+- CaBaNA: **a folder config's bout cleanup becomes `preprocess.bouts`.** A CaBaNA folder config's per-file `merge_gap_s` and `min_duration_s` are not applied when the folder loads, so bouts are never cleaned twice and the behavior checks see the bouts as annotated. When every epoch file sets the same values they become `preprocess.bouts` in the folder's settings layer (same cleanup for the analyses, shown as ticked in Behavior checks, listed in Data setup; a value set in the pop-up overrides them). When the files set different values none is set, and a session note says to set it in Behavior checks.
+
+### For developers and evaluation
+
+- Sharing backend: the `share` and `donation` edge functions read the R2 settings without surrounding whitespace. A key saved with a trailing line break made every upload answer "internal error".
 
 ## [2.29.0] - 2026-12-16
 
