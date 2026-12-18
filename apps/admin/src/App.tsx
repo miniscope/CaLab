@@ -2,13 +2,7 @@ import type { Component } from 'solid-js';
 import { Switch, Match, ErrorBoundary, Show } from 'solid-js';
 import { DashboardShell, CompactHeader } from '@calab/ui';
 import { isAuthCallback, AuthCallback } from '@calab/community-ui';
-import {
-  communitySignInLink,
-  donationAuthLoading,
-  donationSignInLink,
-  donationUser,
-  isDonationAuthReturn,
-} from '@calab/community';
+import { communitySignInLink } from '@calab/community';
 import { AdminGuard } from './components/AdminGuard.tsx';
 import { NavBar } from './components/NavBar.tsx';
 import { FilterBar } from './components/FilterBar.tsx';
@@ -44,15 +38,8 @@ const ownData = () => OWN_DATA_VIEWS.includes(activeView());
 
 const App: Component = () => {
   // A sign-in link opened this page: show its outcome, or its prompt, instead
-  // of the app. A donation sign-in link (separate donation project) is checked
-  // against that project. Both checks report on the address the page was
-  // opened with, which never changes, so the early returns are safe.
-  if (isDonationAuthReturn()) {
-    // eslint-disable-next-line solid/components-return-once
-    return (
-      <AuthCallback user={donationUser} loading={donationAuthLoading} link={donationSignInLink} />
-    );
-  }
+  // of the app. The check reports on the address the page was opened with,
+  // which never changes, so the early return is safe.
   if (isAuthCallback()) {
     // eslint-disable-next-line solid/components-return-once
     return <AuthCallback user={user} loading={authLoading} link={communitySignInLink} />;

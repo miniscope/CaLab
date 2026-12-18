@@ -45,12 +45,7 @@ All tables share a common set of base columns defined in `000_base_template.sql`
 4. Run `supabase/seed/field_options_seed.sql` to populate the indicator, species, and brain region lookup values.
 
 Sharing (migrations `020` to `027`, and the `donation` and `share` Edge
-Functions) uses the same project as everything else. It can live in a project
-of its own instead: apply `020` to `027` there (they need `public.is_admin()`,
-defined in `004`), deploy the two functions there, and build the apps with
-`VITE_DONATION_SUPABASE_URL` and `VITE_DONATION_SUPABASE_ANON_KEY` (repository
-secrets `DONATION_SUPABASE_URL` and `DONATION_SUPABASE_ANON_KEY` for the
-deployed site). Sharing then has its own accounts and its own sign-in.
+Functions) uses the same project, accounts and sign-in as everything else.
 
 > **Note:** migration `010` must be applied **before** deploying the app build
 > that reads the `*_public` views, or community browsing will fail until the
@@ -143,13 +138,12 @@ every sign-in request without a token, the anonymous sign-in of analytics includ
 | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | Header menu, submit dialog, Admin                          | Shown in the form; the button waits for it. The header menu runs it when the menu opens.       |
 | Landing page's Sign In menu                                | Shown in the form while it is open, which is the only time the page loads Cloudflare's script. |
-| Storage, Cala's Share data, Admin's Shares                 | As above, when shares use this project (no `VITE_DONATION_SUPABASE_*`).                        |
+| Storage, Cala's Share data                                 | As above: sharing signs in to this project.                                                    |
 | Anonymous sign-in of analytics (a browser with no session) | Not shown. A check that cannot finish on its own gives no sign-in: no analytics that load.     |
 
 Setup, in this order: (1) a Turnstile widget (mode Managed) in the CaLab Cloudflare account for
 `calab.miniscope.org`, `dev.calab.miniscope.org` and `miniscope.github.io` (add `localhost` for
-local sign-in); a project that shares the widget of the donation project uses the same site key
-and secret key; (2) set the repository variable `TURNSTILE_SITE_KEY` to its site key and deploy
+local sign-in); (2) set the repository variable `TURNSTILE_SITE_KEY` to its site key and deploy
 the apps (`VITE_TURNSTILE_SITE_KEY` in `.env` locally); (3) in the project, Authentication →
 Attack Protection, turn on CAPTCHA protection with provider Turnstile and the widget's secret
 key. To turn it off, reverse the order. A build with the site key against a project without
@@ -371,18 +365,7 @@ spending limit, so the limits are what bounds the bill.
   emails `SHARE_NOTIFY_EMAILS`. A full new-account pool with few known labs in
   the review queue is the sign of abuse.
 - **CAPTCHA on sign-in.** Cloudflare Turnstile through Supabase Auth, so a
-  script cannot mint accounts. Setup, in this order: (1) create a Turnstile
-  widget in the CaLab Cloudflare account for `calab.miniscope.org`,
-  `dev.calab.miniscope.org` and `miniscope.github.io` (add `localhost` for
-  local sign-in); (2) set the repository variable `DONATION_TURNSTILE_SITE_KEY`
-  to its site key and deploy the apps (`VITE_DONATION_TURNSTILE_SITE_KEY` in
-  `.env` locally); (3) in the donation project, Authentication → Attack
-  Protection, turn on CAPTCHA protection with provider Turnstile and the
-  widget's secret key. From step 3 on, a sign-in without a token is refused,
-  so every app that signs in to this project (Storage, Cala, Admin) must be
-  deployed with the site key first. To turn it off, reverse the order. Where
-  shares use the community project, its CAPTCHA applies instead ("CAPTCHA on
-  sign-in" above).
+  script cannot mint accounts ("CAPTCHA on sign-in" above).
 - There is no per-IP limit: a campus shares few addresses, so a cap would lock
   out labs. Supabase Auth's own per-IP rate limits on sign-in emails stay on.
 
@@ -434,11 +417,6 @@ To grant admin access via the Supabase Dashboard:
 3. In the **App Metadata** field, set or merge: `{"role": "admin"}`
 4. Click **Save**.
 5. The user must **sign out and sign back in** for the JWT to include the new role.
-
-The role belongs to one Supabase project. Where shares live in a project of their own
-(`VITE_DONATION_SUPABASE_*`), an admin of the community project sees every tab and signs in to
-the shares project inside the Shares tab; an admin of the shares project alone signs in under
-"Shares only" on the dashboard's sign-in card and sees the Shares and Legacy donations tabs.
 
 ## Adding a new app
 

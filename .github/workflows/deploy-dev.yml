@@ -103,9 +103,6 @@ jobs:
           VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
           VITE_TURNSTILE_SITE_KEY: ${{ vars.TURNSTILE_SITE_KEY }}
-          VITE_DONATION_SUPABASE_URL: ${{ secrets.DONATION_SUPABASE_URL }}
-          VITE_DONATION_SUPABASE_ANON_KEY: ${{ secrets.DONATION_SUPABASE_ANON_KEY }}
-          VITE_DONATION_TURNSTILE_SITE_KEY: ${{ vars.DONATION_TURNSTILE_SITE_KEY }}
           VITE_CALA_EXAMPLE_URL: ${{ vars.CALA_EXAMPLE_URL || 'https://pub-aa4fdf1d296542d09b15cebb96a04da3.r2.dev/ucla-v4-ca1/' }}
           VITE_APP_VERSION: dev
 
