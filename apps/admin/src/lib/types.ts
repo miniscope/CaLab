@@ -83,7 +83,7 @@ export const ADMIN_VIEWS: readonly AdminView[] = [
 ];
 
 /**
- * Views that load their own data from the donation project (shares and
- * legacy donations) and ignore the analytics filters.
+ * Views that load their own data (shares and legacy donations) and ignore
+ * the analytics filters.
  */
 export const OWN_DATA_VIEWS: readonly AdminView[] = ['shares', 'donations'];

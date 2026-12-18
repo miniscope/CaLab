@@ -76,20 +76,7 @@ export {
   TESTER_TAG_MAX,
 } from './tester-tag.ts';
 
-// Donated recordings: sign-in to their project and review
-export {
-  donationAuthLoading,
-  donationEnabled,
-  donationSignInLink,
-  donationUser,
-  getDonationSupabase,
-  initDonationAuth,
-  isDonationAuthReturn,
-  separateDonationProject,
-  donationCaptchaSiteKey,
-  signInForDonation,
-  signOutDonation,
-} from './donation-auth.ts';
+// Donated recordings: review
 export {
   DONATION_MAX_CHUNK_BYTES,
   DonationApiError,

@@ -104,7 +104,6 @@ export default tseslint.config(
       'apps/cabana/src/lib/cabana-wasm.ts',
       'packages/community/src/supabase.ts',
       'packages/community/src/auth.ts',
-      'packages/community/src/donation-auth.ts',
       'packages/community/src/landing-auth.ts',
       'packages/community/src/submission-service.ts',
     ],

@@ -1,8 +1,7 @@
 -- Public sharing of donations on DANDI (apps/cala/docs/data-donation.md).
 --
 -- Applies to the sharing project, like 020: the Supabase project that holds
--- donations and shares, which is the community project unless
--- VITE_DONATION_SUPABASE_* names a separate one. Not part of
+-- donations and shares, which is the community project. Not part of
 -- schema_fingerprint() (019).
 --
 -- Adds the donor's sharing choice (public on DANDI | CaLab only), the subject

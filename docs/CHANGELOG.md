@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### For developers and evaluation
+
+- **Sharing always uses the community Supabase project.** The option of a separate project for shares is removed: the build variables `VITE_DONATION_SUPABASE_URL`, `VITE_DONATION_SUPABASE_ANON_KEY` and `VITE_DONATION_TURNSTILE_SITE_KEY` (repository secrets `DONATION_SUPABASE_URL` and `DONATION_SUPABASE_ANON_KEY`, repository variable `DONATION_TURNSTILE_SITE_KEY`) are no longer read, and Admin has no "Shares only" sign-in. `@calab/community` drops its `donation*` sign-in exports; sharing uses `user`, `authLoading`, `signInWithEmail` and `signOut`.
+
 ## [2.30.0] - 2026-12-17
 
 One sign-in for sharing and the community, CAPTCHA support for sign-in, and CaBaNA's behavior checks. The deployed site keeps shares in the community Supabase project, where migrations `020`–`027` now apply. Cala, CaDecon and CaTune results are unchanged; a CaBaNA folder whose epoch files set different bout cleanup values gets none until it is set in Behavior checks (Changed below).
