@@ -402,6 +402,8 @@ pub fn biexp_fit_inputs(
         beta_fast: warm_beta_fast,
         // Placeholder; fit_biexponential reclassifies the returned result.
         fit_mode: FitMode::default(),
+        // Placeholder; each fit evaluates the warm start at its own delay.
+        count_shift: 0.0,
     }))
 }
 

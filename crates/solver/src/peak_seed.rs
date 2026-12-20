@@ -326,6 +326,7 @@ pub fn seed_kernel_estimate(
         tau_decay_fast,
         beta_fast,
         fit_mode,
+        ..
     } = fit_biexponential(&free_kernel, fs, true, 0, None);
 
     SeedKernelResult {

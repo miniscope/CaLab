@@ -77,6 +77,10 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     'each iteration; the parametric bi-exponential (tau_*, beta) is fit to this shape.',
   num_iterations: 'Total CaDecon iterations run.',
   num_subsets: 'Subset rectangles per iteration the run used (the kernel depends on it).',
+  count_shift_frames:
+    'Frames the kernel fit of the last iteration moved the counts before fitting the kernel shape ' +
+    '(median over subsets; positive = later, i.e. they were placed early). A diagnostic, not part ' +
+    'of the kernel; near 0 once the loop has settled; null before any kernel fit.',
   converged: 'Whether the run met the convergence criterion.',
   converged_at_iteration:
     'Iteration index at which convergence was reached, or null if the iteration cap was hit.',
