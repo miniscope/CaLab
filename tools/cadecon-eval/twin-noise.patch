@@ -1,0 +1,35 @@
+diff --git a/crates/solver/src/simulate.rs b/crates/solver/src/simulate.rs
+index 9b8bd344..fd4dfb0f 100644
+--- a/crates/solver/src/simulate.rs
++++ b/crates/solver/src/simulate.rs
+@@ -455,6 +455,10 @@ pub struct SimulationConfig {
+     pub seed: u32,
+     /// Internal spike simulation rate (Hz). Default: 300.0.
+     pub spike_sim_hz: f64,
++    /// Measurement switch: when non-zero, each cell's RNG is re-seeded right before the
++    /// additive noise, so spikes, alpha and drift match `noise_reseed = 0` and only the
++    /// noise draw differs. Default: 0.
++    pub noise_reseed: u32,
+ }
+ 
+ impl Default for SimulationConfig {
+@@ -473,6 +477,7 @@ impl Default for SimulationConfig {
+             alpha_cv: 0.3,
+             seed: 42,
+             spike_sim_hz: 300.0,
++            noise_reseed: 0,
+         }
+     }
+ }
+@@ -692,6 +697,11 @@ pub fn simulate(config: &SimulationConfig) -> SimulationResult {
+         }
+ 
+         // 11. Add noise
++        if config.noise_reseed != 0 {
++            rng = Xorshift32::new(
++                cell_seed ^ config.noise_reseed.wrapping_mul(0x9E37_79B9).rotate_left(13),
++            );
++        }
+         let noise_sigma = add_noise(
+             &mut trace_buf,
+             &config.noise,
