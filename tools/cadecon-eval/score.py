@@ -181,10 +181,14 @@ def main():
                 continue
             paired = [s for s in seeds if (c, a.base, s) in rows and "ship" in rows[(c, a.base, s)]]
             if paired:
-                b = [rows[(c, a.base, s)] for s in paired]
-                x = [rows[(c, arm, s)] for s in paired]
-                d_ship = [p["ship"]["tp"] - q["ship"]["tp"] for p, q in zip(x, b, strict=True)]
-                d_end = [p["end"]["tp"] - q["end"]["tp"] for p, q in zip(x, b, strict=True)]
+                d_ship = [
+                    rows[(c, arm, s)]["ship"]["tp"] - rows[(c, a.base, s)]["ship"]["tp"]
+                    for s in paired
+                ]
+                d_end = [
+                    rows[(c, arm, s)]["end"]["tp"] - rows[(c, a.base, s)]["end"]["tp"]
+                    for s in paired
+                ]
                 print(
                     f"  {'':8s} vs {a.base} (n={len(paired)}): ship tp {med(d_ship)}  end tp {med(d_end)}"
                 )

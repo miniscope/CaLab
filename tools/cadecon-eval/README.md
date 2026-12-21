@@ -33,7 +33,7 @@ because it is fitted on the same noisy trace the counts were solved on?
 
 Needs Node 22.18 or later (the loop imports two `.ts` files by path; on Node 22.6 to 22.17 set
 `NODE_OPTIONS=--experimental-strip-types`), Rust with the `wasm32-unknown-unknown` target and
-wasm-pack, and Python 3 with numpy for the scorers.
+wasm-pack, and Python 3.9 or later with numpy for the scorers.
 
 ## Presets
 

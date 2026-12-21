@@ -4,8 +4,8 @@
 // per-subset free kernel (valid window) and bi-exponential fit warm-started from the previous
 // iteration, median merge over trustworthy fits, kernel-shape RMSE stop with patience, final
 // kernel = median shape of the last `selWindow` iterates; and the subset tiling of
-// apps/cadecon/src/lib/subset-store.ts. Runs under Node 22 or later (type stripping for the two
-// packages/compute modules it imports by path).
+// apps/cadecon/src/lib/subset-store.ts. Runs under Node 22.18 or later (type stripping for the
+// two packages/compute modules it imports by path).
 //
 // Usage:
 //   node kernel_loop.mjs --pkg SOLVER_PKG --data ROWS.f32 --rows N --cols T --fs HZ --out PREFIX

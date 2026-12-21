@@ -12,8 +12,9 @@ same cells (the twin) bring them back? Per test state and arm (`same|loop`, `twi
 - tau_r, tau_d: medians over subsets of the crate's cold bi-exponential fit;
 - count ratio: median over subsets of the loop's counts over the true spikes.
 
-Readout per state: `deficit` when same|loop's lag 0 + lag 1 is below half of same|truth's (the
-counts absorbed the early lags); `twin recovers` when twin|loop's is at least half of it;
+Readout per state, against same|truth: `deficit` when same|loop's lag 0 or lag 1 is below half
+of same|truth's (the counts absorbed the early lags); `twin recovers` when twin|loop's lags 0 and
+1 are both at least half of same|truth's; the `sum` forms compare lag 0 + lag 1 instead;
 tau_r twin/truth = log2 of twin|loop's tau_r over same|truth's.
 """
 
@@ -59,14 +60,13 @@ def reading(d):
     a, b, c = d.get("same|loop"), d.get("twin|loop"), d.get("same|truth")
     if not (a and b and c):
         return None
-
-    def early(x):
-        return x["lags"][0] + x["lags"][1]
-
+    la, lb, lc = a["lags"], b["lags"], c["lags"]
     oct_tr = math.log2(b["tauR"] / c["tauR"]) if b["tauR"] and c["tauR"] else None
     return {
-        "deficit": early(a) < 0.5 * early(c),
-        "twinRecovers": early(b) >= 0.5 * early(c),
+        "deficit": la[0] < 0.5 * lc[0] or la[1] < 0.5 * lc[1],
+        "twinRecovers": lb[0] >= 0.5 * lc[0] and lb[1] >= 0.5 * lc[1],
+        "sumDeficit": la[0] + la[1] < 0.5 * (lc[0] + lc[1]),
+        "sumTwinRecovers": lb[0] + lb[1] >= 0.5 * (lc[0] + lc[1]),
         "octTauRTwinVsTruth": oct_tr,
     }
 
@@ -115,6 +115,7 @@ def main():
             o = "-" if r["octTauRTwinVsTruth"] is None else f"{r['octTauRTwinVsTruth']:+.2f}"
             print(
                 f"   deficit {r['deficit']}  twin recovers {r['twinRecovers']}"
+                f"  (sum: {r['sumDeficit']}, {r['sumTwinRecovers']})"
                 f"  tau_r twin/truth {o} octave"
             )
 
