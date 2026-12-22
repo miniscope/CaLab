@@ -280,6 +280,18 @@ search kept) and `spike_size_busiest_alone` (the size the cell's busiest
 session would give alone), for comparison. A single stream loads and runs as
 before.
 
+Every CaDecon run file also records `record.kernel_limits`: which hard limit
+of the bi-exponential fit the run's kernel rests on, so a reader can tell a
+measured rise time from a limit of the fit. It holds the tau rise floor
+(one frame, 1/fs; over several sessions the slowest frame rate's), tau rise
+over that floor, tau decay over tau rise against the ratio bound 1/0.99, the
+margin (a value within ×1.05 of its limit counts as on it), `rise_at_floor`,
+`ratio_at_bound` and `rise_not_resolved` (either of them), and for the fast
+component of the subset fits in the final-selection window (which is never
+used to solve) `fast_at_limit` (more than half sit on the slow-dominates gate
+or a time ceiling), their median share of the model's area and the per-limit
+counts. It is null when the run made no fit, and it changes no result.
+
 On screen, a load of several sessions adds a strip of session blocks (as wide
 as their frames, in one colour per session) above the raster, lines at the
 session boundaries in the raster and both trace views, and darkens each

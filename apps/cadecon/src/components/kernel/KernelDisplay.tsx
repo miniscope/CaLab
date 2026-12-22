@@ -17,7 +17,14 @@ import { SolidUplot } from '@dschz/solid-uplot';
 import type uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import '@calab/ui/chart/chart-theme.css';
-import { convergenceHistory, currentTauRise, currentTauDecay } from '../../lib/iteration-store.ts';
+import {
+  convergenceHistory,
+  currentTauRise,
+  currentTauDecay,
+  kernelLimits,
+} from '../../lib/iteration-store.ts';
+import { limitNotes } from '../../lib/kernel-limits.ts';
+import { Badge } from '@calab/ui';
 import { viewedIteration } from '../../lib/viz-store.ts';
 import {
   samplingRate,
@@ -132,6 +139,12 @@ export function KernelDisplay(): JSX.Element {
     return snap.degenerateSubsets > 0
       ? { bad: snap.degenerateSubsets, total: snap.totalSubsetFits }
       : null;
+  });
+
+  /** Badges of the run kernel's limit readout (set when the loop ends). */
+  const notes = createMemo(() => {
+    const l = kernelLimits();
+    return l ? limitNotes(l) : null;
   });
 
   const gtShape = createMemo(() => {
@@ -382,6 +395,26 @@ export function KernelDisplay(): JSX.Element {
             </span>
           </Show>
         </div>
+
+        {/* Readouts of the run's kernel: which fit limit it rests on (results unchanged) */}
+        <Show when={notes()?.rise || notes()?.fast}>
+          <div class="kernel-display__flags">
+            <Show when={notes()?.rise} keyed>
+              {(n) => (
+                <Badge tone="warning" title={n.title} testid="kernel-rise-not-resolved">
+                  {n.label}
+                </Badge>
+              )}
+            </Show>
+            <Show when={notes()?.fast} keyed>
+              {(n) => (
+                <Badge title={n.title} testid="kernel-fast-at-limit">
+                  {n.label}
+                </Badge>
+              )}
+            </Show>
+          </div>
+        </Show>
 
         <SolidUplot
           data={chartData()}

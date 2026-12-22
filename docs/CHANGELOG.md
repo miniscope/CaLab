@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Added
+
+- CaDecon: **Rise not resolved.** When a run's kernel rests on a hard limit of the bi-exponential fit (tau rise on the one-frame floor, or tau decay within 5 % of the 1.01 × tau rise bound), the Kernel Shape panel shows a **Rise not resolved** badge whose tooltip says which limit and why; a grey **Fast part at limit** badge shows when most fast components of the last iterations' subset fits sit on their slow-dominates gate or time ceilings. Results export (`kernel_limits`) and the project run file (`record.kernel_limits`) record the readout. Results are unchanged.
+
 ### For developers and evaluation
 
 - **Sharing always uses the community Supabase project.** The option of a separate project for shares is removed: the build variables `VITE_DONATION_SUPABASE_URL`, `VITE_DONATION_SUPABASE_ANON_KEY` and `VITE_DONATION_TURNSTILE_SITE_KEY` (repository secrets `DONATION_SUPABASE_URL` and `DONATION_SUPABASE_ANON_KEY`, repository variable `DONATION_TURNSTILE_SITE_KEY`) are no longer read, and Admin has no "Shares only" sign-in. `@calab/community` drops its `donation*` sign-in exports; sharing uses `user`, `authLoading`, `signInWithEmail` and `signOut`.

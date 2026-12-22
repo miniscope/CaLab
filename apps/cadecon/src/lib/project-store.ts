@@ -26,6 +26,7 @@ import {
   runError,
   runState,
   sessionCheck,
+  kernelLimits,
   markResultsKept,
   type TraceResultEntry,
 } from './iteration-store.ts';
@@ -329,6 +330,7 @@ function runInput(
     kernel: null,
     convergence: null,
     check: null,
+    limits: null,
     subsets: snap.subsets,
     started: snap.started,
     status: 'running',
@@ -364,7 +366,9 @@ function enqueue(job: () => Promise<void>): Promise<void> {
 /** Update the run file of `a` with `patch` (its status, end and kernel), index included. */
 async function updateActive(
   a: ActiveRun,
-  patch: Partial<Pick<ProjectRunInput, 'status' | 'stopped' | 'kernel' | 'convergence' | 'check'>>,
+  patch: Partial<
+    Pick<ProjectRunInput, 'status' | 'stopped' | 'kernel' | 'convergence' | 'check' | 'limits'>
+  >,
 ): Promise<void> {
   const p = opened();
   const src = projectSource();
@@ -396,6 +400,7 @@ function endRun(a: ActiveRun, how: RunEnd): Promise<void> {
         converged_at_iteration: convergedAt,
       },
       check: sessionCheck(),
+      limits: kernelLimits(),
     });
   }
   return updateActive(a, {
@@ -499,6 +504,7 @@ export async function saveToProject(): Promise<void> {
           converged_at_iteration: convergedAt,
         },
         check: sessionCheck(),
+        limits: kernelLimits(),
         subsets: snap?.subsets ?? null,
         started: snap?.started ?? started.toISOString(),
         status: stoppedByUser ? 'stopped' : 'finished',

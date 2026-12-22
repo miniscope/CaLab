@@ -33,6 +33,7 @@ import {
 } from './cadecon-params.ts';
 import type { ProjectTraces } from './project-source.ts';
 import type { SessionKernelCheck } from './session-check.ts';
+import type { KernelLimits } from './kernel-limits.ts';
 import { median } from './math-utils.ts';
 
 /** The reason of a cell that has no solved result although its trace is finite. */
@@ -209,6 +210,8 @@ export interface ProjectRunInput {
   convergence: ConvergenceSummary | null;
   /** The per-session kernel check; null while the run is going or when it made no fit. */
   check: SessionKernelCheck | null;
+  /** Which fit limit the run's kernel rests on; null while the run is going or when it made no fit. */
+  limits: KernelLimits | null;
   /** The subsets of the run; null when unknown. */
   subsets: SubsetSummary | null;
   /** When the run started, ISO time. */
@@ -330,6 +333,7 @@ export function cadeconRunFile(id: string, input: ProjectRunInput, now: Date): R
       mode: s.mode,
       sessions: sessionRecords(input),
       kernel_spread: input.check?.spread ?? null,
+      kernel_limits: input.limits,
       spike_size: {
         scope: 'cell',
         rule: SPIKE_SIZE_RULE,
