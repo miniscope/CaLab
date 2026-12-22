@@ -302,7 +302,8 @@ i mod 8, from the per-group sums of the kernel fit), `at_limit` (a fit sits on
 the rise floor or ratio bound of `kernel_limits`), `resolved` (the all-data
 fit and every replicate found a transient of one fit mode, off those limits)
 and `moves` (a resolved step beyond 2 errors). `seconds` and `final_pass_seconds` give its
-wall time and the final pass's. It never feeds back into the kernel; null when
+wall time and the final pass's. A stop during the step cancels the step only:
+the run stays finished, `sessions` is empty and `skipped` says why. It never feeds back into the kernel; null when
 the run stopped before the final pass ended.
 
 On screen, a load of several sessions adds a strip of session blocks (as wide

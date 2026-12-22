@@ -28,7 +28,9 @@ import {
   finalizationCells,
   finalEntry,
   capMismatch,
+  STEP_SKIPPED_BY_STOP,
 } from '../iteration-manager.ts';
+import { runSnapshot } from '../cadecon-app.ts';
 import { setSessionTable, type SessionSpan } from '../session-store.ts';
 import {
   runState,
@@ -355,6 +357,7 @@ describe('iteration-manager: startRun dispatch sequence', () => {
     fakePool = null;
     kernelResultOverride = null;
     kernelCallCount = 0;
+    jobBehavior = null;
   });
 
   it('runs through seed → iterate → finalize and reaches complete', async () => {
@@ -455,6 +458,24 @@ describe('iteration-manager: startRun dispatch sequence', () => {
     expect(Array.from(g3.tracesFlat)).toEqual(
       Array.from(Float32Array.from(data.subarray(4 * 120 + 60, 5 * 120))),
     );
+  });
+
+  it('a stop during the all-data step skips the step only: the run stays complete', async () => {
+    seedMinimalRun({ numCells: 10 });
+    jobBehavior = (job) => (job.kind === 'normal' ? 'hold' : 'complete');
+    const run = startRun();
+    await vi.waitFor(() => expect(fakePool?.held.length ?? 0).toBeGreaterThan(0));
+    stopRun();
+    expect(runState()).toBe('running');
+    // The pool settles the cancelled jobs.
+    for (const job of fakePool!.held.splice(0)) job.onCancelled();
+    await run;
+    expect(runState()).toBe('complete');
+    expect(runSnapshot()?.stoppedByUser).toBe(false);
+    expect(fakePool!.cancelCount).toBe(1);
+    expect(fakePool!.jobs.some((j) => j.kind === 'normal-fit')).toBe(false);
+    expect(allDataSteps()).toMatchObject({ sessions: [], skipped: STEP_SKIPPED_BY_STOP });
+    expect(cellResultLookup().size).toBe(10);
   });
 
   it('converges early when the kernel shape stabilises (patience streak)', async () => {

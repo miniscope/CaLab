@@ -234,6 +234,14 @@ let pauseResolver: (() => void) | null = null;
  */
 let currentRun = 0;
 
+/** The all-data step is running: a stop then cancels the step, not the run. */
+let stepRunning = false;
+/** A stop was asked for during the all-data step. */
+let stepStopped = false;
+/** `skipped` of the all-data step readout when a stop cancelled it. */
+export const STEP_SKIPPED_BY_STOP =
+  'Stopped by the user during the all-data step; the run and its results are complete.';
+
 /** A phase aborts the run when more than this fraction of its jobs failed. */
 const MAX_PHASE_FAILURE_FRACTION = 0.5;
 
@@ -1239,22 +1247,37 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     const finalPassSeconds = (performance.now() - finalStart) / 1000;
 
     // The all-data step reads the final pass (display and record only; it changes no result).
+    // A stop during it cancels the step only (see stopRun): the run's results are complete.
     if (runState() !== 'stopping') {
       const stepStart = performance.now();
       const steps: AllDataStep[] = [];
-      for (let k = 0; k < sessions.length; k++) {
-        steps.push(
-          await sessionAllDataStep(runPool, solver, sessions, k, nCells, kernelLength, tauR, tauD),
-        );
-        assertCurrent(runId);
+      stepRunning = true;
+      stepStopped = false;
+      try {
+        for (let k = 0; k < sessions.length && !stepStopped; k++) {
+          steps.push(
+            await sessionAllDataStep(
+              runPool,
+              solver,
+              sessions,
+              k,
+              nCells,
+              kernelLength,
+              tauR,
+              tauD,
+            ),
+          );
+          assertCurrent(runId);
+        }
+      } finally {
+        stepRunning = false;
       }
-      // A stop during the step cancels its queued jobs: no readout rather than a partial one.
-      if (runState() !== 'stopping')
-        setAllDataSteps({
-          sessions: steps,
-          seconds: (performance.now() - stepStart) / 1000,
-          final_pass_seconds: finalPassSeconds,
-        });
+      setAllDataSteps({
+        sessions: stepStopped ? [] : steps,
+        skipped: stepStopped ? STEP_SKIPPED_BY_STOP : null,
+        seconds: (performance.now() - stepStart) / 1000,
+        final_pass_seconds: finalPassSeconds,
+      });
     }
   }
 }
@@ -1296,7 +1319,11 @@ async function sessionAllDataStep(
   }
   const groups = stepGroupCount(inputs.length);
   const parts = Math.max(groups, 1);
-  if (inputs.length === 0) return allDataStep(k, riseFloor(span.fs), 0, 0, 0, tauR, tauD, null, []);
+  const sizes = Array.from({ length: groups }, (_, g) =>
+    inputs.reduce((a, _x, i) => a + (stepGroup(i, groups) === g ? 1 : 0), 0),
+  );
+  if (inputs.length === 0)
+    return allDataStep(k, riseFloor(span.fs), 0, [], 0, tauR, tauD, null, []);
 
   const normals: (KernelNormal | null)[] = new Array(parts).fill(null);
   await runJobs(runPool, parts, (g, settle) => {
@@ -1325,7 +1352,7 @@ async function sessionAllDataStep(
     };
   });
   if (normals.some((n) => n === null))
-    return allDataStep(k, riseFloor(span.fs), inputs.length, groups, 0, tauR, tauD, null, []);
+    return allDataStep(k, riseFloor(span.fs), inputs.length, sizes, 0, tauR, tauD, null, []);
   const groupNormals = normals as KernelNormal[];
   const all = sumNormals(groupNormals);
   if (all.validRows < kernelLength)
@@ -1333,7 +1360,7 @@ async function sessionAllDataStep(
       k,
       riseFloor(span.fs),
       inputs.length,
-      groups,
+      sizes,
       all.validRows,
       tauR,
       tauD,
@@ -1367,7 +1394,7 @@ async function sessionAllDataStep(
     k,
     riseFloor(span.fs),
     inputs.length,
-    groups,
+    sizes,
     all.validRows,
     tauR,
     tauD,
@@ -1474,9 +1501,16 @@ export function resumeRun(): void {
  * Ask the live run to finish early. Queued jobs are cancelled at once; jobs
  * already running in a worker finish first, because CaDecon's WASM solves are
  * synchronous and the worker cannot see the cancel message until they return.
- * The run then ends as 'complete' with the results gathered so far.
+ * The run then ends as 'complete' with the results gathered so far. During the all-data step
+ * (after the final pass, so every result is in) a stop cancels the step only: the run is not
+ * marked stopped, and the step's readout says it was skipped.
  */
 export function stopRun(): void {
+  if (stepRunning) {
+    stepStopped = true;
+    pool?.cancelAll();
+    return;
+  }
   markRunStopped();
   setRunState('stopping');
   setRunPhase('idle');
@@ -1504,5 +1538,6 @@ export function resetRun(): void {
   pauseResolver = null;
   resolvePause?.();
   nextJobId = 0;
+  stepRunning = false;
   resetIterationState();
 }

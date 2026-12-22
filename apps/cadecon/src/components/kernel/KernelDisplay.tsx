@@ -153,6 +153,7 @@ export function KernelDisplay(): JSX.Element {
   const stepNotes = createMemo(() => {
     const r = allDataSteps();
     if (!r) return [];
+    if (r.skipped) return [{ label: 'All-data step skipped', title: r.skipped, moves: false }];
     const meta = sessionMeta();
     return r.sessions.flatMap((s) => {
       const prefix = r.sessions.length > 1 ? `${meta?.[s.session]?.label ?? s.session + 1}: ` : '';
