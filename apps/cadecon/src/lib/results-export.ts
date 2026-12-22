@@ -80,6 +80,19 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   converged: 'Whether the run met the convergence criterion.',
   converged_at_iteration:
     'Iteration index at which convergence was reached, or null if the iteration cap was hit.',
+  kernel_limits:
+    'Which hard limit of the bi-exponential fit the kernel rests on (null when the run made no ' +
+    'fit). A value within `margin` (x1.05) of its limit counts as on it. rise_floor: the tau_rise ' +
+    'floor max(1/fs, 5 ms) (seconds; over several sessions the slowest frame rate sets it); ' +
+    'rise_over_floor: tau_rise / rise_floor; decay_over_rise: tau_decay / tau_rise against ' +
+    'ratio_bound (1/0.99, the fit keeps tau_rise <= 0.99 tau_decay). rise_not_resolved: ' +
+    'rise_at_floor or ratio_at_bound, so the data did not set the rise time and tau_rise is a ' +
+    'limit of the fit, not a measurement. fast_at_limit: more than half of the fast components ' +
+    'of the subset fits in the final-selection window sit on beta_fast = beta (the slow ' +
+    'component must dominate), on tau_rise_fast = min(2/fs, 0.99 tau_decay_fast) or on ' +
+    'tau_decay_fast = min(8/fs, 0.15 tau_decay); fast_area_share is their median share of the ' +
+    "model's area. subsets: per-limit counts over that window's trusted subset fits. A readout: " +
+    'it changes no result.',
   schema_version:
     'Version of this results JSON schema. 2 made the kernel-fit fields (tau_rise, ' +
     'tau_decay, beta, tau_rise_fast, tau_decay_fast, beta_fast, residual) nullable, so a ' +

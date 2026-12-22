@@ -13,6 +13,7 @@ import {
   type PickedFile,
 } from '@calab/project';
 import { CADECON_DEFAULTS } from '../cadecon-params.ts';
+import { kernelLimits } from '../kernel-limits.ts';
 import {
   openProject,
   readStreamTraces,
@@ -82,6 +83,7 @@ function runInput(
     source: rest,
     rows: [activityRows(CELL_IDS.length, FRAMES, solved, skip)],
     check: null,
+    limits: null,
     subsets: { perSession: [4], frames: 150, cells: 2 },
     fs: 20,
     fsSource: 'export',
@@ -181,6 +183,15 @@ describe('CaDecon writes its run into the project', () => {
       },
     ]);
     expect(run.record.cells).toEqual(runInput(p, await readStreamTraces(p, REF)).source.selection);
+    expect(run.record.kernel_limits).toBeNull();
+    const limits = kernelLimits(0.05, 0.4, [], [{ session: 0 }], [20], 5);
+    const withLimits = cadeconRunFile(
+      'r_cadecon',
+      { ...runInput(p, await readStreamTraces(p, REF)), limits },
+      NOW,
+    );
+    expect(checkFile('run', withLimits)).toEqual([]);
+    expect(withLimits.record.kernel_limits).toEqual(limits);
     expect(run.results[0]).toMatchObject({
       scope: 'stream',
       stream: REF,

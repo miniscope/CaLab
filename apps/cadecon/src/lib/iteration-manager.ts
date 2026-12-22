@@ -52,6 +52,7 @@ import {
   convergenceHistory,
   setSessionCheck,
   setCheckedSubsets,
+  setKernelLimits,
   type SessionFit,
   type TraceResultEntry,
 } from './iteration-store.ts';
@@ -81,6 +82,7 @@ import {
 import { subsetRectangles, type SubsetRectangle } from './subset-store.ts';
 import { feedsKernel, isNonFinitePair, runSessions, type SessionSpan } from './session-store.ts';
 import { sessionKernelCheck, subsetKernelMedians } from './session-check.ts';
+import { kernelLimits, riseFloor, LIMIT_MARGIN } from './kernel-limits.ts';
 import { spikesPerFrameCap } from './max-firing-rate.ts';
 import { dataIndex } from '@calab/io';
 import { median } from './math-utils.ts';
@@ -143,10 +145,6 @@ function solveDiagnostics(r: TraceResult): SolveDiagnostics {
   };
 }
 
-/** Absolute floor of the Rust tau_rise clamp (mirrors biexp_fit.rs tau_r_lo). */
-const RISE_CLAMP_FLOOR_S = 0.005;
-/** tau_rise within this factor of the clamp floor is flagged "rise unresolved". */
-const RISE_FLOOR_MARGIN = 1.05;
 /** Denominator guard for the normalized trace-stability delta. */
 const STABILITY_EPS = 1e-9;
 /** Minimum activity norm for a cell to enter the trace-stability median (excludes silent cells). */
@@ -666,9 +664,8 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
   const patience = convergencePatience();
   const minIters = convergenceMinIters();
   const selWindow = finalSelectionWindow();
-  // tau_rise clamp floor mirrored from the Rust biexp fit (biexp_fit.rs:
-  // tau_r_lo = max(1/fs, 0.005)); used only to flag an unresolved rise.
-  const tauRiseFloor = Math.max(1 / fs, RISE_CLAMP_FLOOR_S);
+  // tau_rise clamp floor of the Rust biexp fit; used only to flag an unresolved rise.
+  const tauRiseFloor = riseFloor(fs);
   const rects = subsetRectangles();
   const isSwap = swapped();
   // Per session: its frames, rate, QC mask and non-finite counts (scanned once at load). A
@@ -1045,7 +1042,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     if (shape && prevShape) {
       kernelRmse = kernelShapeRmse(prevTauR, prevTauD, tauR, tauD, fs);
     }
-    const riseUnresolved = tauR <= tauRiseFloor * RISE_FLOOR_MARGIN;
+    const riseUnresolved = tauR <= tauRiseFloor * LIMIT_MARGIN;
     if (shape) {
       shapeTrail.push({ tauRise: tauR, tauDecay: tauD, tPeak: shape.tPeak, fwhm: shape.fwhm });
     }
@@ -1173,6 +1170,17 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
   // only; it changes no result).
   setSessionCheck(sessionKernelCheck(convergenceHistory(), rects, sessions.length, selWindow));
   setCheckedSubsets(subsetKernelMedians(convergenceHistory(), rects, selWindow));
+  if (shapeTrail.length > 0)
+    setKernelLimits(
+      kernelLimits(
+        tauR,
+        tauD,
+        convergenceHistory(),
+        rects,
+        sessions.map((s) => s.fs),
+        selWindow,
+      ),
+    );
 
   // Finalization: every cell over every session with the final kernel, one job per cell, so
   // each cell gets one spike size over all its sessions (with one session: the trace solve).

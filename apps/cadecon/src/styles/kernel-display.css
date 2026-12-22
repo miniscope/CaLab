@@ -35,6 +35,14 @@
   color: var(--text-secondary);
 }
 
+/* Readout badges of the run's kernel; they wrap in a narrow panel */
+.kernel-display__flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-xs, 4px);
+  margin-bottom: var(--space-xs, 4px);
+}
+
 /* Ground truth stat styling (pink) */
 .kernel-display__warning {
   color: #d55e00; /* Okabe-Ito vermillion — matches the colorblind-safe palette */
