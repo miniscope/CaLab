@@ -84,6 +84,7 @@ function runInput(
     rows: [activityRows(CELL_IDS.length, FRAMES, solved, skip)],
     check: null,
     limits: null,
+    steps: null,
     subsets: { perSession: [4], frames: 150, cells: 2 },
     fs: 20,
     fsSource: 'export',

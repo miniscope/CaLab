@@ -24,6 +24,7 @@ import { processedCeiling } from '@calab/core';
 import type {
   TraceResult,
   KernelResult,
+  KernelNormal,
   SeedTraceResult,
   SegmentsResult,
   WarmBiexp,
@@ -53,6 +54,7 @@ import {
   setSessionCheck,
   setCheckedSubsets,
   setKernelLimits,
+  setAllDataSteps,
   type SessionFit,
   type TraceResultEntry,
 } from './iteration-store.ts';
@@ -83,6 +85,13 @@ import { subsetRectangles, type SubsetRectangle } from './subset-store.ts';
 import { feedsKernel, isNonFinitePair, runSessions, type SessionSpan } from './session-store.ts';
 import { sessionKernelCheck, subsetKernelMedians } from './session-check.ts';
 import { kernelLimits, riseFloor, LIMIT_MARGIN } from './kernel-limits.ts';
+import {
+  allDataStep,
+  stepGroup,
+  stepGroupCount,
+  sumNormals,
+  type AllDataStep,
+} from './all-data-step.ts';
 import { spikesPerFrameCap } from './max-firing-rate.ts';
 import { dataIndex } from '@calab/io';
 import { median } from './math-utils.ts';
@@ -1185,6 +1194,7 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
   // Finalization: every cell over every session with the final kernel, one job per cell, so
   // each cell gets one spike size over all its sessions (with one session: the trace solve).
   if (runState() !== 'stopping') {
+    const finalStart = performance.now();
     setRunPhase('finalization');
     const cells = finalizationCells(nCells, sessions);
     setTotalSubsetTraceJobs(cells.length);
@@ -1224,7 +1234,124 @@ async function executeRun(runId: number, runPool: Pool, data: RunData, fs: numbe
     );
     assertCurrent(runId);
     checkPhase('finalization', finOutcome);
+    const finalPassSeconds = (performance.now() - finalStart) / 1000;
+
+    // The all-data step reads the final pass (display and record only; it changes no result).
+    if (runState() !== 'stopping') {
+      const stepStart = performance.now();
+      const steps: AllDataStep[] = [];
+      for (let k = 0; k < sessions.length; k++) {
+        steps.push(
+          await sessionAllDataStep(runPool, solver, sessions, k, nCells, kernelLength, tauR, tauD),
+        );
+        assertCurrent(runId);
+      }
+      // A stop during the step cancels its queued jobs: no readout rather than a partial one.
+      if (runState() !== 'stopping')
+        setAllDataSteps({
+          sessions: steps,
+          seconds: (performance.now() - stepStart) / 1000,
+          final_pass_seconds: finalPassSeconds,
+        });
+    }
   }
+}
+
+/**
+ * Session `k`'s all-data step: every cell that feeds the kernel there and has a final-pass result
+ * with counts, dealt into jackknife groups; one normal-equations job per group, then the
+ * all-data fit and one leave-one-group-out fit per group, with the loop's kernel length,
+ * valid window (the shipped tau decay), smoothing and fit settings, from a cold start. Failed
+ * jobs leave the step unresolved; they never fail the run.
+ */
+async function sessionAllDataStep(
+  runPool: Pool,
+  solver: SolverSettings,
+  sessions: readonly SessionSpan[],
+  k: number,
+  nCells: number,
+  kernelLength: number,
+  tauR: number,
+  tauD: number,
+): Promise<AllDataStep> {
+  const span = sessions[k];
+  const results = perTraceResults();
+  type Input = { trace: Float32Array; counts: Float32Array; alpha: number; baseline: number };
+  const inputs: Input[] = [];
+  for (let c = 0; c < nCells; c++) {
+    if (!feedsKernel(span, c)) continue;
+    const e = results[cellSubsetKey(c, -1)];
+    const fit = e?.sessions?.[k];
+    if (!e || !fit || !e.filteredTrace) continue;
+    const counts = e.sCounts.subarray(span.start, span.start + span.frames);
+    if (fit.alpha === 0 || counts.every((v) => v === 0)) continue;
+    inputs.push({
+      trace: e.filteredTrace.subarray(span.start, span.start + span.frames),
+      counts,
+      alpha: fit.alpha,
+      baseline: fit.baseline,
+    });
+  }
+  const groups = stepGroupCount(inputs.length);
+  const parts = Math.max(groups, 1);
+  if (inputs.length === 0) return allDataStep(k, 0, 0, 0, tauR, tauD, null, []);
+
+  const normals: (KernelNormal | null)[] = new Array(parts).fill(null);
+  await runJobs(runPool, parts, (g, settle) => {
+    const members = inputs.filter((_, i) => stepGroup(i, parts) === g);
+    const total = members.length * span.frames;
+    const tracesFlat = new Float32Array(total);
+    const spikesFlat = new Float32Array(total);
+    members.forEach((m, i) => {
+      tracesFlat.set(m.trace, i * span.frames);
+      spikesFlat.set(m.counts, i * span.frames);
+    });
+    return {
+      kind: 'normal',
+      tracesFlat,
+      spikesFlat,
+      traceLengths: new Uint32Array(members.length).fill(span.frames),
+      alphas: Float64Array.from(members, (m) => m.alpha),
+      baselines: Float64Array.from(members, (m) => m.baseline),
+      kernelLength,
+      fs: span.fs,
+      validTauD: tauD,
+      onComplete(n: KernelNormal) {
+        normals[g] = n;
+        settle();
+      },
+    };
+  });
+  if (normals.some((n) => n === null))
+    return allDataStep(k, inputs.length, groups, 0, tauR, tauD, null, []);
+  const groupNormals = normals as KernelNormal[];
+  const all = sumNormals(groupNormals);
+  if (all.validRows < kernelLength)
+    return allDataStep(k, inputs.length, groups, all.validRows, tauR, tauD, null, []);
+
+  // Job 0 is the all-data fit; job g + 1 leaves group g out.
+  const fits: (KernelResult | null)[] = new Array(groups + 1).fill(null);
+  await runJobs(runPool, groups + 1, (j, settle) => {
+    const n = j === 0 ? all : sumNormals(groupNormals, j - 1);
+    if (n.validRows < kernelLength) return null;
+    return {
+      kind: 'normal-fit',
+      gram: n.gram,
+      rhs: n.rhs,
+      kernelLength,
+      fs: span.fs,
+      maxIters: solver.kernelMaxIters,
+      tol: solver.kernelTol,
+      refine: true,
+      smoothLambda: solver.kernelSmoothLambda,
+      biexpSkip: BIEXP_FIT_SKIP,
+      onComplete(r: KernelResult) {
+        fits[j] = r;
+        settle();
+      },
+    };
+  });
+  return allDataStep(k, inputs.length, groups, all.validRows, tauR, tauD, fits[0], fits.slice(1));
 }
 
 /**

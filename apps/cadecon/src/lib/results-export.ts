@@ -93,6 +93,16 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     'tau_decay_fast = min(8/fs, 0.15 tau_decay); fast_area_share is their median share of the ' +
     "model's area. subsets: per-limit counts over that window's trusted subset fits. A readout: " +
     'it changes no result.',
+  all_data_step:
+    'How far one more kernel step on every cell of the final pass would move the kernel (null when ' +
+    'the run stopped before the final pass ended). One entry per session in `sessions`: cells that ' +
+    'fed it (QC pass, finite, with counts), jackknife `groups` (cells dealt in index order, cell i ' +
+    'to group i mod 8), `valid_rows`, the all-data bi-exponential fit (tau_rise, tau_decay, ' +
+    'fit_mode), `t_peak_step` and `fwhm_step` (log2 of all-data over shipped, in octaves) with ' +
+    '`t_peak_se` and `fwhm_se` (one-step leave-one-group-out jackknife standard errors, octaves), ' +
+    '`resolved` (the all-data fit and every replicate found a transient of one fit mode) and ' +
+    '`moves` (resolved and a step beyond `flag_z` errors). `seconds` and `final_pass_seconds` are ' +
+    'the wall times of the steps and of the final pass. A readout: it never feeds the kernel.',
   schema_version:
     'Version of this results JSON schema. 2 made the kernel-fit fields (tau_rise, ' +
     'tau_decay, beta, tau_rise_fast, tau_decay_fast, beta_fast, residual) nullable, so a ' +

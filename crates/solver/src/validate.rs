@@ -329,6 +329,41 @@ pub fn validate_kernel_estimate_inputs(
     Ok(())
 }
 
+/// Validate the inputs of a kernel solve from normal equations: `gram` is
+/// `kernel_length` x `kernel_length`, `rhs` has `kernel_length` entries, both
+/// finite, with the tolerance and smoothness rules of
+/// [`validate_kernel_estimate_inputs`].
+pub fn validate_kernel_normal_inputs(
+    gram: &[f64],
+    rhs: &[f64],
+    kernel_length: usize,
+    tol: f64,
+    smooth_lambda: f64,
+) -> Result<(), SolverError> {
+    if kernel_length == 0 || kernel_length > MAX_KERNEL_LEN {
+        return Err(param_err(format!(
+            "kernel_length must be in 1..={MAX_KERNEL_LEN}, got {kernel_length}"
+        )));
+    }
+    if kernel_length.checked_mul(kernel_length) != Some(gram.len()) || rhs.len() != kernel_length {
+        return Err(input_err(format!(
+            "gram ({}) must hold kernel_length^2 and rhs ({}) kernel_length ({kernel_length}) entries",
+            gram.len(),
+            rhs.len()
+        )));
+    }
+    if !(tol.is_finite() && tol >= 0.0) {
+        return Err(param_err(format!("tol must be finite and >= 0, got {tol}")));
+    }
+    if !(smooth_lambda.is_finite() && smooth_lambda >= 0.0) {
+        return Err(param_err(format!(
+            "smooth_lambda must be finite and >= 0, got {smooth_lambda}"
+        )));
+    }
+    validate_finite_f64("gram", gram)?;
+    validate_finite_f64("rhs", rhs)
+}
+
 /// Validate `fit_biexponential` inputs and build the optional warm-start
 /// candidate. `warm_residual` may be `+inf` (the "no previous fit" default);
 /// every other warm field must be finite.

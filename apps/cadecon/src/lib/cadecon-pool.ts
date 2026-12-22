@@ -9,6 +9,7 @@ import type {
   TraceResult,
   SegmentsResult,
   KernelResult,
+  KernelNormal,
   SeedTraceResult,
   WarmBiexp,
 } from '../workers/cadecon-types.ts';
@@ -71,6 +72,36 @@ interface KernelJobFields {
   onComplete(result: KernelResult): void;
 }
 
+/** The normal equations of a set of traces; fields as in the `normal-job` message. The arrays
+ *  must own their whole buffers: they are transferred to the worker. */
+interface NormalJobFields {
+  kind: 'normal';
+  tracesFlat: Float32Array;
+  spikesFlat: Float32Array;
+  traceLengths: Uint32Array;
+  alphas: Float64Array;
+  baselines: Float64Array;
+  kernelLength: number;
+  fs: number;
+  validTauD: number;
+  onComplete(result: KernelNormal): void;
+}
+
+/** Kernel estimation and fit from summed normal equations; fields as in `normal-fit-job`. */
+interface NormalFitJobFields {
+  kind: 'normal-fit';
+  gram: Float64Array;
+  rhs: Float64Array;
+  kernelLength: number;
+  fs: number;
+  maxIters: number;
+  tol: number;
+  refine: boolean;
+  smoothLambda: number;
+  biexpSkip: number;
+  onComplete(result: KernelResult): void;
+}
+
 interface SeedTraceJobFields {
   kind: 'seed-trace';
   trace: Float32Array;
@@ -81,7 +112,15 @@ interface SeedTraceJobFields {
 type OverviewJobFields = Omit<OverviewJob, keyof BaseJob> & { kind: 'overview' };
 
 export type CaDeconPoolJob = BaseJob &
-  (TraceJobFields | SegmentsJobFields | KernelJobFields | SeedTraceJobFields | OverviewJobFields);
+  (
+    | TraceJobFields
+    | SegmentsJobFields
+    | KernelJobFields
+    | NormalJobFields
+    | NormalFitJobFields
+    | SeedTraceJobFields
+    | OverviewJobFields
+  );
 
 // --- Message Router ---
 
@@ -107,7 +146,11 @@ const caDeconRouter: MessageRouter<CaDeconPoolJob, CaDeconWorkerOutbound> = {
         break;
       case 'kernel-complete':
         finish();
-        if (job.kind === 'kernel') job.onComplete(msg.result);
+        if (job.kind === 'kernel' || job.kind === 'normal-fit') job.onComplete(msg.result);
+        break;
+      case 'normal-complete':
+        finish();
+        if (job.kind === 'normal') job.onComplete(msg.result);
         break;
       case 'seed-trace-complete':
         finish();
@@ -169,6 +212,52 @@ const caDeconRouter: MessageRouter<CaDeconPoolJob, CaDeconWorkerOutbound> = {
           lambda: job.lambda,
         },
         [trace.buffer, lengths.buffer, fs.buffer, gains.buffer],
+      ];
+    }
+    if (job.kind === 'normal') {
+      // The arrays are built for this job alone (whole buffers): transferred without a copy.
+      const { tracesFlat, spikesFlat, traceLengths, alphas, baselines } = job;
+      return [
+        {
+          type: 'normal-job',
+          jobId: job.jobId,
+          tracesFlat,
+          spikesFlat,
+          traceLengths,
+          alphas,
+          baselines,
+          kernelLength: job.kernelLength,
+          fs: job.fs,
+          validTauD: job.validTauD,
+        },
+        [
+          tracesFlat.buffer as ArrayBuffer,
+          spikesFlat.buffer as ArrayBuffer,
+          traceLengths.buffer as ArrayBuffer,
+          alphas.buffer as ArrayBuffer,
+          baselines.buffer as ArrayBuffer,
+        ],
+      ];
+    }
+    if (job.kind === 'normal-fit') {
+      // The caller may reuse its sums: copy to detach.
+      const gram = new Float64Array(job.gram);
+      const rhs = new Float64Array(job.rhs);
+      return [
+        {
+          type: 'normal-fit-job',
+          jobId: job.jobId,
+          gram,
+          rhs,
+          kernelLength: job.kernelLength,
+          fs: job.fs,
+          maxIters: job.maxIters,
+          tol: job.tol,
+          refine: job.refine,
+          smoothLambda: job.smoothLambda,
+          biexpSkip: job.biexpSkip,
+        },
+        [gram.buffer, rhs.buffer],
       ];
     }
     if (job.kind === 'seed-trace') {

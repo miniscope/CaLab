@@ -8,6 +8,7 @@ import {
   convergedAtIteration,
   runKernel,
   kernelLimits,
+  allDataSteps,
 } from './iteration-store.ts';
 import type { TraceResultEntry } from './iteration-store.ts';
 import { samplingRate, numTimepoints, nonFiniteCounts } from './data-store.ts';
@@ -153,6 +154,7 @@ export function buildCaDeconResultsPayload(solverVersion?: string): Record<strin
     converged: convergedAt !== null,
     converged_at_iteration: convergedAt,
     kernel_limits: kernelLimits(),
+    all_data_step: allDataSteps(),
     schema_version: 2,
     export_date: new Date().toISOString(),
     // Optional: WASM solver_version(), checked by the Python bridge handshake.

@@ -38,6 +38,7 @@ import {
   currentIteration,
   setCurrentIteration,
   convergenceHistory,
+  allDataSteps,
   convergedAtIteration,
   currentTauRise,
   currentTauDecay,
@@ -201,6 +202,27 @@ function completeJob(job: DispatchedJob): void {
       betaFast: 1,
       fitMode: 'TwoComponent',
       ...override,
+    });
+  } else if (job.kind === 'normal') {
+    const k = job.kernelLength;
+    job.onComplete({
+      gram: new Float64Array(k * k),
+      rhs: new Float64Array(k),
+      validRows: job.tracesFlat.length,
+    });
+  } else if (job.kind === 'normal-fit') {
+    const hFree = new Float32Array(job.kernelLength);
+    hFree[1] = 1;
+    job.onComplete({
+      hFree,
+      tauRise: 0.06,
+      tauDecay: 0.4,
+      beta: 1,
+      residual: 0.01,
+      tauRiseFast: 0,
+      tauDecayFast: 0,
+      betaFast: 0,
+      fitMode: 'SlowOnly',
     });
   } else if (job.kind === 'seed-trace') {
     const n = job.trace.length;
@@ -371,6 +393,36 @@ describe('iteration-manager: startRun dispatch sequence', () => {
     expect(currentTauRise()!).toBeLessThan(0.055);
     expect(currentTauDecay()!).toBeGreaterThan(0.38);
     expect(currentTauDecay()!).toBeLessThan(0.42);
+  });
+
+  it('runs the all-data step after the final pass, on its results, without touching them', async () => {
+    seedMinimalRun({ numCells: 10 });
+    await startRun();
+    expect(runState()).toBe('complete');
+    const kinds = fakePool!.jobs.map((j) => j.kind);
+    const lastSegments = kinds.lastIndexOf('segments');
+    // One normal-equations job per group of cells, then the all-data fit and one per group.
+    expect(kinds.slice(lastSegments + 1)).toEqual([
+      ...Array(8).fill('normal'),
+      ...Array(9).fill('normal-fit'),
+    ]);
+    const tauR = currentTauRise();
+    const tauD = currentTauDecay();
+    const segments = fakePool!.jobs.filter((j) => j.kind === 'segments');
+    expect(segments.every((j) => j.tauRise === tauR && j.tauDecay === tauD)).toBe(true);
+    const normals = fakePool!.jobs.filter((j) => j.kind === 'normal');
+    expect(normals.map((j) => j.traceLengths.length)).toEqual([2, 2, 1, 1, 1, 1, 1, 1]);
+    expect(normals.every((j) => j.validTauD === tauD)).toBe(true);
+    const r = allDataSteps()!;
+    expect(r.sessions).toHaveLength(1);
+    expect(r.sessions[0]).toMatchObject({ session: 0, cells: 10, groups: 8, resolved: true });
+    expect(r.sessions[0].t_peak_step).not.toBeNull();
+    expect(r.sessions[0].t_peak_se).toBe(0);
+    expect(r.seconds).toBeGreaterThanOrEqual(0);
+    expect(r.final_pass_seconds).toBeGreaterThanOrEqual(0);
+    // The kernel and its history are the loop's: the step writes neither.
+    expect(currentTauRise()).toBe(tauR);
+    expect(convergenceHistory().at(-1)!.tauRise).not.toBe(0.06);
   });
 
   it('converges early when the kernel shape stabilises (patience streak)', async () => {

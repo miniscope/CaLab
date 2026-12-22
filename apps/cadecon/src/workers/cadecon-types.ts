@@ -90,6 +90,16 @@ export interface KernelResult {
 /** Previous biexponential result for warm-starting the next fit (fit_mode not needed). */
 export type WarmBiexp = Omit<KernelResult, 'hFree' | 'fitMode' | 'validWindowFallback'>;
 
+/** Normal equations of the valid-window kernel fit of a set of traces (mirrors Rust KernelNormal). */
+export interface KernelNormal {
+  /** G = S^T S, row-major kernelLength x kernelLength. */
+  gram: Float64Array;
+  /** b = S^T y, kernelLength entries. */
+  rhs: Float64Array;
+  /** Rows kept, summed over the set's traces. */
+  validRows: number;
+}
+
 /** Model-free per-cell overview metrics (display only; never fed to the solver). */
 export type { CellOverview } from '@calab/core';
 
@@ -136,6 +146,36 @@ export type CaDeconWorkerInbound =
       warmBiexp?: WarmBiexp;
       /** tau_decay the trace jobs used; > 0 fits the kernel only on each trace's valid window (frames the counted events fully explain). */
       validTauD?: number;
+    }
+  | {
+      /** The normal equations of a set of traces (`indeca_kernel_normal_valid`); fields as
+       *  in `kernel-job`. */
+      type: 'normal-job';
+      jobId: number;
+      tracesFlat: Float32Array;
+      spikesFlat: Float32Array;
+      traceLengths: Uint32Array;
+      alphas: Float64Array;
+      baselines: Float64Array;
+      kernelLength: number;
+      fs: number;
+      /** tau_decay the solves used; > 0 keeps only each trace's valid window. */
+      validTauD: number;
+    }
+  | {
+      /** Kernel estimation from summed normal equations, then the bi-exponential fit of
+       *  `kernel-job` (cold start). Answered with `kernel-complete`. */
+      type: 'normal-fit-job';
+      jobId: number;
+      gram: Float64Array;
+      rhs: Float64Array;
+      kernelLength: number;
+      fs: number;
+      maxIters: number;
+      tol: number;
+      refine: boolean;
+      smoothLambda: number;
+      biexpSkip: number;
     }
   | {
       /** One cell over several segments with one spike size
@@ -187,6 +227,7 @@ export type CaDeconWorkerOutbound =
   | { type: 'trace-complete'; jobId: number; result: TraceResult }
   | { type: 'segments-complete'; jobId: number; result: SegmentsResult }
   | { type: 'kernel-complete'; jobId: number; result: KernelResult }
+  | { type: 'normal-complete'; jobId: number; result: KernelNormal }
   | { type: 'seed-trace-complete'; jobId: number; result: SeedTraceResult }
   | { type: 'overview-complete'; jobId: number; cells: import('@calab/core').CellOverview[] }
   | { type: 'cancelled'; jobId: number }

@@ -270,9 +270,45 @@ pub fn estimate_free_kernel_valid(
     }
     let y_adj = adjust_targets(traces, alphas, baselines, trace_lengths);
     let (mut gram, mut rhs) = build_gram(spike_trains, &y_adj, trace_lengths, kernel_length);
+    remove_invalid_rows(
+        &mut gram,
+        &mut rhs,
+        spike_trains,
+        &y_adj,
+        trace_lengths,
+        &windows,
+        k,
+    );
+    ValidKernelFit {
+        kernel: solve_gram(
+            &gram,
+            &rhs,
+            kernel_length,
+            max_iters,
+            tol,
+            warm_start,
+            smooth_lambda,
+        ),
+        valid_rows,
+        fell_back: false,
+    }
+}
+
+/// Subtract the terms (S_t S_t^T and y_t S_t) of every row outside each
+/// trace's valid window [lead, tail_start) from the Gram matrix and right-hand
+/// side built over all rows.
+fn remove_invalid_rows(
+    gram: &mut [f64],
+    rhs: &mut [f64],
+    spike_trains: &[f32],
+    y_adj: &[f32],
+    trace_lengths: &[usize],
+    windows: &[(usize, usize)],
+    k: usize,
+) {
     let mut offset = 0;
     let mut nz: Vec<(usize, f64)> = Vec::with_capacity(k);
-    for (&n, &(lead, tail_start)) in trace_lengths.iter().zip(&windows) {
+    for (&n, &(lead, tail_start)) in trace_lengths.iter().zip(windows) {
         let s = &spike_trains[offset..offset + n];
         let yt = &y_adj[offset..offset + n];
         offset += n;
@@ -293,19 +329,113 @@ pub fn estimate_free_kernel_valid(
             }
         }
     }
-    ValidKernelFit {
-        kernel: solve_gram(
-            &gram,
-            &rhs,
-            kernel_length,
-            max_iters,
-            tol,
-            warm_start,
-            smooth_lambda,
-        ),
-        valid_rows,
-        fell_back: false,
+}
+
+/// The normal equations of the valid-window kernel fit of a set of traces:
+/// G = S^T S and b = S^T y over the rows `estimate_free_kernel_valid` keeps.
+/// Both are sums over traces, so the normal equations of a union of trace sets
+/// are the element-wise sums of theirs; [`estimate_free_kernel_normal`] solves
+/// them.
+#[derive(Debug, Clone)]
+#[cfg_attr(feature = "jsbindings", derive(serde::Serialize))]
+pub struct KernelNormal {
+    /// G, row-major `kernel_length` x `kernel_length`, symmetric.
+    pub gram: Vec<f64>,
+    /// b, `kernel_length` entries.
+    pub rhs: Vec<f64>,
+    /// Rows kept, summed over traces.
+    pub valid_rows: usize,
+}
+
+/// [`KernelNormal`] of `traces` (same arguments and layout as
+/// [`estimate_free_kernel_valid`]). Unlike that fit, a set with fewer valid rows
+/// than kernel lags keeps its (rank-deficient) rows: it is meant to be summed
+/// with other sets. `tau_d` <= 0 (or NaN) keeps every row. Inconsistent lengths
+/// or an empty input give zeros.
+#[allow(clippy::too_many_arguments)]
+pub fn kernel_normal_valid(
+    traces: &[f32],
+    spike_trains: &[f32],
+    alphas: &[f64],
+    baselines: &[f64],
+    trace_lengths: &[usize],
+    kernel_length: usize,
+    tau_d: f64,
+    fs: f64,
+) -> KernelNormal {
+    let k = kernel_length;
+    let n_traces = trace_lengths.len();
+    let total_len: usize = trace_lengths.iter().sum();
+    if alphas.len() != n_traces
+        || baselines.len() != n_traces
+        || traces.len() != total_len
+        || spike_trains.len() != total_len
+        || k == 0
+        || total_len == 0
+    {
+        return KernelNormal {
+            gram: vec![0.0; k * k],
+            rhs: vec![0.0; k],
+            valid_rows: 0,
+        };
     }
+    let y_adj = adjust_targets(traces, alphas, baselines, trace_lengths);
+    let (mut gram, mut rhs) = build_gram(spike_trains, &y_adj, trace_lengths, k);
+    if tau_d.is_nan() || tau_d <= 0.0 {
+        return KernelNormal {
+            gram,
+            rhs,
+            valid_rows: total_len,
+        };
+    }
+    let windows: Vec<(usize, usize)> = trace_lengths
+        .iter()
+        .map(|&n| valid_window(n, k, tau_d, fs))
+        .collect();
+    let valid_rows = windows.iter().map(|&(lead, tail)| tail - lead).sum();
+    remove_invalid_rows(
+        &mut gram,
+        &mut rhs,
+        spike_trains,
+        &y_adj,
+        trace_lengths,
+        &windows,
+        k,
+    );
+    KernelNormal {
+        gram,
+        rhs,
+        valid_rows,
+    }
+}
+
+/// The free-form kernel from normal equations G h = b (`gram` row-major
+/// `kernel_length` x `kernel_length`, `rhs` `kernel_length` entries), by the
+/// same FISTA as [`estimate_free_kernel`]. Mismatched lengths give zeros.
+pub fn estimate_free_kernel_normal(
+    gram: &[f64],
+    rhs: &[f64],
+    kernel_length: usize,
+    max_iters: u32,
+    tol: f64,
+    warm_start: Option<&[f32]>,
+    smooth_lambda: f64,
+) -> Vec<f32> {
+    if kernel_length == 0
+        || gram.len() != kernel_length * kernel_length
+        || rhs.len() != kernel_length
+    {
+        return vec![0.0; kernel_length];
+    }
+    solve_gram(
+        gram,
+        rhs,
+        kernel_length,
+        max_iters,
+        tol,
+        warm_start,
+        smooth_lambda,
+    )
 }
 
 /// Result of [`estimate_free_kernel_valid`].
@@ -1365,5 +1495,63 @@ mod valid_window_tests {
         let off = estimate_free_kernel_valid(&y, &s, &a, &b, &l, K, 2000, 1e-9, None, 0.0, 0.0, FS);
         assert!(!off.fell_back);
         assert_eq!(off.kernel, plain);
+    }
+
+    /// Solving one set's normal equations gives exactly the valid-window fit,
+    /// and the normal equations of two sets sum to those of their union.
+    #[test]
+    fn normal_equations_match_the_fit_and_sum_over_sets() {
+        let h = true_kernel();
+        let lengths = [400usize, 150];
+        let (mut s, mut y) = (Vec::new(), Vec::new());
+        for &n in &lengths {
+            let (si, yi) = trace(n, 13, &h);
+            s.extend(si);
+            y.extend(yi);
+        }
+        let (a, b) = ([1.0f64, 2.0], [0.0f64, 0.5]);
+        let y: Vec<f32> = y
+            .iter()
+            .enumerate()
+            .map(|(t, &v)| if t >= 400 { v * 2.0 + 0.5 } else { v })
+            .collect();
+        let fit = estimate_free_kernel_valid(
+            &y, &s, &a, &b, &lengths, K, 2000, 1e-9, None, 0.0, TAU_D, FS,
+        );
+        let all = kernel_normal_valid(&y, &s, &a, &b, &lengths, K, TAU_D, FS);
+        assert_eq!(all.valid_rows, fit.valid_rows);
+        let solved = estimate_free_kernel_normal(&all.gram, &all.rhs, K, 2000, 1e-9, None, 0.0);
+        assert_eq!(solved, fit.kernel);
+
+        let one = kernel_normal_valid(&y[..400], &s[..400], &a[..1], &b[..1], &[400], K, TAU_D, FS);
+        let two = kernel_normal_valid(&y[400..], &s[400..], &a[1..], &b[1..], &[150], K, TAU_D, FS);
+        assert_eq!(one.valid_rows + two.valid_rows, all.valid_rows);
+        for i in 0..K * K {
+            let d = one.gram[i] + two.gram[i] - all.gram[i];
+            assert!(
+                d.abs() <= 1e-9 * all.gram[i].abs().max(1.0),
+                "gram {i}: {d}"
+            );
+        }
+        for i in 0..K {
+            let d = one.rhs[i] + two.rhs[i] - all.rhs[i];
+            assert!(d.abs() <= 1e-9 * all.rhs[i].abs().max(1.0), "rhs {i}: {d}");
+        }
+    }
+
+    /// Bad lengths give zeros; tau_d <= 0 keeps every row.
+    #[test]
+    fn normal_equations_edge_cases() {
+        let z = kernel_normal_valid(&[1.0], &[1.0, 0.0], &[1.0], &[0.0], &[2], K, TAU_D, FS);
+        assert_eq!(z.valid_rows, 0);
+        assert!(z.gram.iter().all(|&v| v == 0.0) && z.gram.len() == K * K);
+        assert_eq!(
+            estimate_free_kernel_normal(&[0.0; 3], &[0.0; K], K, 10, 1e-6, None, 0.0),
+            vec![0.0; K]
+        );
+        let h = true_kernel();
+        let (s, y) = trace(200, 7, &h);
+        let plain = kernel_normal_valid(&y, &s, &[1.0], &[0.0], &[200], K, 0.0, FS);
+        assert_eq!(plain.valid_rows, 200);
     }
 }

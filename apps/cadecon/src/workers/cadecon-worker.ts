@@ -1,7 +1,9 @@
 // CaDecon pool worker: WASM-backed InDeCa solver.
 // Handles trace-job (spike inference), segments-job (spike inference for one
 // cell over several segments with one spike size), kernel-job (kernel
-// estimation + biexp fit), seed-trace-job (peak detection) and overview-job.
+// estimation + biexp fit), normal-job (the kernel fit's normal equations of a
+// set of traces), normal-fit-job (kernel estimation from summed normal
+// equations + biexp fit), seed-trace-job (peak detection) and overview-job.
 //
 // Cancellation is NOT cooperative mid-job: each handler makes synchronous WASM
 // calls, so a `cancel` message is not processed until the current job returns.
@@ -17,6 +19,8 @@ import {
   indeca_solve_trace_segments,
   indeca_estimate_kernel,
   indeca_estimate_kernel_valid,
+  indeca_kernel_normal_valid,
+  indeca_estimate_kernel_normal,
   indeca_fit_biexponential,
   seed_trace,
   overview_cell,
@@ -27,6 +31,7 @@ import type {
   CaDeconWorkerOutbound,
   FitMode,
   TraceResult,
+  WarmBiexp,
 } from './cadecon-types.ts';
 
 let cancelled = false;
@@ -219,52 +224,121 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
       return;
     }
 
-    const hFreeArr = new Float32Array(hFree);
-
-    // Step 2: Bi-exponential fit (with optional warm-start)
-    const w = req.warmBiexp;
-    const biexpJs = indeca_fit_biexponential(
-      hFreeArr,
+    postKernelFit(
+      req.jobId,
+      new Float32Array(hFree),
       req.fs,
       req.refine,
       req.biexpSkip,
-      w?.tauRise ?? 0,
-      w?.tauDecay ?? 0,
-      w?.tauRiseFast ?? 0,
-      w?.tauDecayFast ?? 0,
-      w?.beta ?? 0,
-      w?.betaFast ?? 0,
-      w?.residual ?? 0,
-      w != null,
-    ) as {
-      tau_rise: number;
-      tau_decay: number;
-      beta: number;
-      residual: number;
-      tau_rise_fast: number;
-      tau_decay_fast: number;
-      beta_fast: number;
-      fit_mode: string;
-    };
+      req.warmBiexp,
+      validWindowFallback,
+    );
+  } catch (err) {
+    post({ type: 'error', jobId: req.jobId, message: String(err) });
+  }
+}
 
+/** Fit the bi-exponential to `hFreeArr` (warm-started when `w` is set) and post the result. */
+function postKernelFit(
+  jobId: number,
+  hFreeArr: Float32Array,
+  fs: number,
+  refine: boolean,
+  biexpSkip: number,
+  w: WarmBiexp | undefined,
+  validWindowFallback: boolean,
+): void {
+  const biexpJs = indeca_fit_biexponential(
+    hFreeArr,
+    fs,
+    refine,
+    biexpSkip,
+    w?.tauRise ?? 0,
+    w?.tauDecay ?? 0,
+    w?.tauRiseFast ?? 0,
+    w?.tauDecayFast ?? 0,
+    w?.beta ?? 0,
+    w?.betaFast ?? 0,
+    w?.residual ?? 0,
+    w != null,
+  ) as {
+    tau_rise: number;
+    tau_decay: number;
+    beta: number;
+    residual: number;
+    tau_rise_fast: number;
+    tau_decay_fast: number;
+    beta_fast: number;
+    fit_mode: string;
+  };
+
+  post(
+    {
+      type: 'kernel-complete',
+      jobId,
+      result: {
+        hFree: hFreeArr,
+        tauRise: biexpJs.tau_rise,
+        tauDecay: biexpJs.tau_decay,
+        beta: biexpJs.beta,
+        residual: biexpJs.residual,
+        tauRiseFast: biexpJs.tau_rise_fast,
+        tauDecayFast: biexpJs.tau_decay_fast,
+        betaFast: biexpJs.beta_fast,
+        fitMode: biexpJs.fit_mode as FitMode,
+        validWindowFallback,
+      },
+    },
+    [hFreeArr.buffer],
+  );
+}
+
+function handleNormalJob(req: Extract<CaDeconWorkerInbound, { type: 'normal-job' }>): void {
+  try {
+    const n = indeca_kernel_normal_valid(
+      req.tracesFlat,
+      req.spikesFlat,
+      req.traceLengths,
+      req.alphas,
+      req.baselines,
+      req.kernelLength,
+      req.validTauD,
+      req.fs,
+    ) as { gram: number[]; rhs: number[]; valid_rows: number };
+    const gram = new Float64Array(n.gram);
+    const rhs = new Float64Array(n.rhs);
     post(
       {
-        type: 'kernel-complete',
+        type: 'normal-complete',
         jobId: req.jobId,
-        result: {
-          hFree: hFreeArr,
-          tauRise: biexpJs.tau_rise,
-          tauDecay: biexpJs.tau_decay,
-          beta: biexpJs.beta,
-          residual: biexpJs.residual,
-          tauRiseFast: biexpJs.tau_rise_fast,
-          tauDecayFast: biexpJs.tau_decay_fast,
-          betaFast: biexpJs.beta_fast,
-          fitMode: biexpJs.fit_mode as FitMode,
-          validWindowFallback,
-        },
+        result: { gram, rhs, validRows: n.valid_rows },
       },
-      [hFreeArr.buffer],
+      [gram.buffer, rhs.buffer],
+    );
+  } catch (err) {
+    post({ type: 'error', jobId: req.jobId, message: String(err) });
+  }
+}
+
+function handleNormalFitJob(req: Extract<CaDeconWorkerInbound, { type: 'normal-fit-job' }>): void {
+  try {
+    const hFree = indeca_estimate_kernel_normal(
+      req.gram,
+      req.rhs,
+      req.kernelLength,
+      req.maxIters,
+      req.tol,
+      EMPTY_F32,
+      req.smoothLambda,
+    );
+    postKernelFit(
+      req.jobId,
+      new Float32Array(hFree),
+      req.fs,
+      req.refine,
+      req.biexpSkip,
+      undefined,
+      false,
     );
   } catch (err) {
     post({ type: 'error', jobId: req.jobId, message: String(err) });
@@ -338,6 +412,12 @@ onmessage = (e: MessageEvent<CaDeconWorkerInbound>) => {
         break;
       case 'kernel-job':
         handleKernelJob(msg);
+        break;
+      case 'normal-job':
+        handleNormalJob(msg);
+        break;
+      case 'normal-fit-job':
+        handleNormalFitJob(msg);
         break;
       case 'seed-trace-job':
         handleSeedTraceJob(msg);

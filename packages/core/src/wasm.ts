@@ -10,6 +10,8 @@ export {
   indeca_solve_trace_segments,
   indeca_estimate_kernel,
   indeca_estimate_kernel_valid,
+  indeca_kernel_normal_valid,
+  indeca_estimate_kernel_normal,
   indeca_fit_biexponential,
   seed_trace,
   overview_cell,

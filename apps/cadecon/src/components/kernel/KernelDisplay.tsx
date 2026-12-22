@@ -22,8 +22,10 @@ import {
   currentTauRise,
   currentTauDecay,
   kernelLimits,
+  allDataSteps,
 } from '../../lib/iteration-store.ts';
 import { limitNotes } from '../../lib/kernel-limits.ts';
+import { stepNote } from '../../lib/all-data-step.ts';
 import { Badge } from '@calab/ui';
 import { viewedIteration } from '../../lib/viz-store.ts';
 import {
@@ -145,6 +147,18 @@ export function KernelDisplay(): JSX.Element {
   const notes = createMemo(() => {
     const l = kernelLimits();
     return l ? limitNotes(l) : null;
+  });
+
+  /** One badge per session of the all-data step (set after the final pass). */
+  const stepNotes = createMemo(() => {
+    const r = allDataSteps();
+    if (!r) return [];
+    const meta = sessionMeta();
+    return r.sessions.flatMap((s) => {
+      const prefix = r.sessions.length > 1 ? `${meta?.[s.session]?.label ?? s.session + 1}: ` : '';
+      const n = stepNote(s, prefix);
+      return n ? [n] : [];
+    });
   });
 
   const gtShape = createMemo(() => {
@@ -396,8 +410,9 @@ export function KernelDisplay(): JSX.Element {
           </Show>
         </div>
 
-        {/* Readouts of the run's kernel: which fit limit it rests on (results unchanged) */}
-        <Show when={notes()?.rise || notes()?.fast}>
+        {/* Readouts of the run's kernel: which fit limit it rests on, and how far all the data
+            would move it (results unchanged) */}
+        <Show when={notes()?.rise || notes()?.fast || stepNotes().length > 0}>
           <div class="kernel-display__flags">
             <Show when={notes()?.rise} keyed>
               {(n) => (
@@ -413,6 +428,18 @@ export function KernelDisplay(): JSX.Element {
                 </Badge>
               )}
             </Show>
+            <For each={stepNotes()}>
+              {(n) => (
+                <Badge
+                  tone={n.moves ? 'warning' : 'neutral'}
+                  class="kernel-display__step"
+                  title={n.title}
+                  testid="kernel-all-data-step"
+                >
+                  {n.label}
+                </Badge>
+              )}
+            </For>
           </div>
         </Show>
 
