@@ -100,7 +100,9 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
     'to group i mod 8), `valid_rows`, the all-data bi-exponential fit (tau_rise, tau_decay, ' +
     'fit_mode), `t_peak_step` and `fwhm_step` (log2 of all-data over shipped, in octaves) with ' +
     '`t_peak_se` and `fwhm_se` (one-step leave-one-group-out jackknife standard errors, octaves), ' +
-    '`resolved` (the all-data fit and every replicate found a transient of one fit mode) and ' +
+    '`at_limit` (the all-data fit or a replicate sits within x1.05 of the tau rise floor or the ' +
+    'ratio bound, as in kernel_limits), `resolved` (the all-data fit and every replicate found a ' +
+    'transient of one fit mode, off those limits) and ' +
     '`moves` (resolved and a step beyond `flag_z` errors). `seconds` and `final_pass_seconds` are ' +
     'the wall times of the steps and of the final pass. A readout: it never feeds the kernel.',
   schema_version:

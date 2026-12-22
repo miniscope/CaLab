@@ -298,9 +298,10 @@ cells that fed it (passing QC there, finite, with counts), the all-data
 bi-exponential fit, `t_peak_step` and `fwhm_step` (log2 of all-data over the
 run's kernel, octaves) with their one-step jackknife errors `t_peak_se` and
 `fwhm_se` (leave one of 8 groups of cells out, cell i of the session in group
-i mod 8, from the per-group sums of the kernel fit), `resolved` (the all-data
-fit and every replicate found a transient of one fit mode) and `moves` (a
-resolved step beyond 2 errors). `seconds` and `final_pass_seconds` give its
+i mod 8, from the per-group sums of the kernel fit), `at_limit` (a fit sits on
+the rise floor or ratio bound of `kernel_limits`), `resolved` (the all-data
+fit and every replicate found a transient of one fit mode, off those limits)
+and `moves` (a resolved step beyond 2 errors). `seconds` and `final_pass_seconds` give its
 wall time and the final pass's. It never feeds back into the kernel; null when
 the run stopped before the final pass ended.
 

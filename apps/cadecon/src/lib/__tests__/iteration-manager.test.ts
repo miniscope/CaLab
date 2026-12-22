@@ -29,7 +29,7 @@ import {
   finalEntry,
   capMismatch,
 } from '../iteration-manager.ts';
-import type { SessionSpan } from '../session-store.ts';
+import { setSessionTable, type SessionSpan } from '../session-store.ts';
 import {
   runState,
   setRunState,
@@ -49,6 +49,7 @@ import {
 } from '../iteration-store.ts';
 import {
   setParsedData,
+  parsedData,
   setDimensionsConfirmed,
   setSamplingRate,
   setSwapped,
@@ -423,6 +424,37 @@ describe('iteration-manager: startRun dispatch sequence', () => {
     // The kernel and its history are the loop's: the step writes neither.
     expect(currentTauRise()).toBe(tauR);
     expect(convergenceHistory().at(-1)!.tauRise).not.toBe(0.06);
+  });
+
+  it('runs one all-data step per session, on its frames and its kernel rows', async () => {
+    seedMinimalRun({ numCells: 10, numTimepoints: 120 });
+    const span = (start: number, kernelRows: Uint8Array | null): SessionSpan => ({
+      ref: `s${start}/img`,
+      start,
+      frames: 60,
+      fs: 30,
+      kernelRows,
+      nonFinite: null,
+    });
+    const rows = new Uint8Array(10).fill(1);
+    rows[3] = 0; // cell 3 fails QC in session 1: solved, but not in its kernel fit
+    setSessionTable(parsedData(), [span(0, null), span(60, rows)]);
+    await startRun();
+    expect(runState()).toBe('complete');
+    const r = allDataSteps()!;
+    expect(r.sessions.map((s) => [s.session, s.cells, s.groups])).toEqual([
+      [0, 10, 8],
+      [1, 9, 8],
+    ]);
+    const normals = fakePool!.jobs.filter((j) => j.kind === 'normal');
+    expect(normals).toHaveLength(16);
+    expect(normals.every((j) => j.traceLengths.every((n) => n === 60))).toBe(true);
+    // Session 1, group 3 holds its 4th contributing cell, cell 4 (cell 3 is out): its frames 60..119.
+    const data = parsedData()!.data as Float64Array;
+    const g3 = normals[8 + 3];
+    expect(Array.from(g3.tracesFlat)).toEqual(
+      Array.from(Float32Array.from(data.subarray(4 * 120 + 60, 5 * 120))),
+    );
   });
 
   it('converges early when the kernel shape stabilises (patience streak)', async () => {

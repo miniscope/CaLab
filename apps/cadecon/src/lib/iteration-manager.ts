@@ -7,6 +7,8 @@
 //   4. Convergence check
 //   5. On convergence/max iters: finalization pass on ALL cells, one segments-job per cell over
 //      every session (one spike size per cell)
+//   6. All-data step per session: one more kernel fit on the final pass's results, with a
+//      jackknife error bar (a readout; it never feeds the kernel)
 //
 // Subsets lie inside one session and solve at that session's frame rate; a (cell, session) pair
 // enters them only when it feeds the kernel fit (`feedsKernel`).
@@ -1294,7 +1296,7 @@ async function sessionAllDataStep(
   }
   const groups = stepGroupCount(inputs.length);
   const parts = Math.max(groups, 1);
-  if (inputs.length === 0) return allDataStep(k, 0, 0, 0, tauR, tauD, null, []);
+  if (inputs.length === 0) return allDataStep(k, riseFloor(span.fs), 0, 0, 0, tauR, tauD, null, []);
 
   const normals: (KernelNormal | null)[] = new Array(parts).fill(null);
   await runJobs(runPool, parts, (g, settle) => {
@@ -1323,11 +1325,21 @@ async function sessionAllDataStep(
     };
   });
   if (normals.some((n) => n === null))
-    return allDataStep(k, inputs.length, groups, 0, tauR, tauD, null, []);
+    return allDataStep(k, riseFloor(span.fs), inputs.length, groups, 0, tauR, tauD, null, []);
   const groupNormals = normals as KernelNormal[];
   const all = sumNormals(groupNormals);
   if (all.validRows < kernelLength)
-    return allDataStep(k, inputs.length, groups, all.validRows, tauR, tauD, null, []);
+    return allDataStep(
+      k,
+      riseFloor(span.fs),
+      inputs.length,
+      groups,
+      all.validRows,
+      tauR,
+      tauD,
+      null,
+      [],
+    );
 
   // Job 0 is the all-data fit; job g + 1 leaves group g out.
   const fits: (KernelResult | null)[] = new Array(groups + 1).fill(null);
@@ -1351,7 +1363,17 @@ async function sessionAllDataStep(
       },
     };
   });
-  return allDataStep(k, inputs.length, groups, all.validRows, tauR, tauD, fits[0], fits.slice(1));
+  return allDataStep(
+    k,
+    riseFloor(span.fs),
+    inputs.length,
+    groups,
+    all.validRows,
+    tauR,
+    tauD,
+    fits[0],
+    fits.slice(1),
+  );
 }
 
 /**

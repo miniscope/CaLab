@@ -9,6 +9,7 @@
  */
 import { tauToShape } from '@calab/compute';
 import type { FitMode, KernelNormal, KernelResult } from '../workers/cadecon-types.ts';
+import { LIMIT_MARGIN, RATIO_BOUND } from './kernel-limits.ts';
 
 /**
  * Jackknife groups per session. Cells are dealt in index order, cell i of the session's
@@ -38,7 +39,13 @@ export interface AllDataStep {
   /** One-step jackknife standard error of `t_peak_step`: sqrt((G-1)/G sum (x_g - mean)^2). */
   t_peak_se: number | null;
   fwhm_se: number | null;
-  /** The all-data fit and every replicate resolved a transient with one fit mode and a shape. */
+  /**
+   * The all-data fit or a replicate has tau rise within the margin of the rise floor, or tau decay /
+   * tau rise within it of the ratio bound (the limits of the "rise not resolved" readout): the
+   * rise is then a limit of the fit, and the replicates' spread understates the error.
+   */
+  at_limit: boolean;
+  /** The all-data fit and every replicate resolved a transient with one fit mode and a shape, off the limits. */
   resolved: boolean;
   /** Resolved, and |t_peak_step| or |fwhm_step| exceeds `flag_z` errors. */
   moves: boolean;
@@ -86,6 +93,10 @@ function trusted(f: Fit | null): f is Fit {
   return f !== null && f.fitMode !== 'Degenerate' && f.fitMode !== 'Empty';
 }
 
+function atLimit(f: Fit, floor: number): boolean {
+  return f.tauRise <= floor * LIMIT_MARGIN || f.tauDecay / f.tauRise <= RATIO_BOUND * LIMIT_MARGIN;
+}
+
 function log2Shape(f: Fit): { tPeak: number; fwhm: number } | null {
   const s = tauToShape(f.tauRise, f.tauDecay);
   return s ? { tPeak: Math.log2(s.tPeak), fwhm: Math.log2(s.fwhm) } : null;
@@ -100,10 +111,12 @@ function jackknifeSe(x: readonly number[]): number {
 /**
  * Session `session`'s step from the shipped kernel (`tauRise`, `tauDecay`) to the all-data fit
  * `full`, with the error bar of `replicates` (replicate g: every group but g; null where its job
- * failed). `cells`, `groups` and `validRows` describe the input.
+ * failed). `riseFloor` is the session's tau rise floor (seconds). `cells`, `groups` and
+ * `validRows` describe the input.
  */
 export function allDataStep(
   session: number,
+  riseFloor: number,
   cells: number,
   groups: number,
   validRows: number,
@@ -124,6 +137,7 @@ export function allDataStep(
     fwhm_step: null,
     t_peak_se: null,
     fwhm_se: null,
+    at_limit: false,
     resolved: false,
     moves: false,
     flag_z: STEP_FLAG_Z,
@@ -141,7 +155,8 @@ export function allDataStep(
     out.t_peak_se = jackknifeSe(shapes.map((r) => r.tPeak));
     out.fwhm_se = jackknifeSe(shapes.map((r) => r.fwhm));
   }
-  out.resolved = complete && replicates.every((r) => r!.fitMode === full.fitMode);
+  out.at_limit = [full, ...replicates].some((r) => trusted(r) && atLimit(r, riseFloor));
+  out.resolved = complete && !out.at_limit && replicates.every((r) => r!.fitMode === full.fitMode);
   out.moves =
     out.resolved &&
     (Math.abs(out.t_peak_step) > STEP_FLAG_Z * out.t_peak_se! ||
@@ -182,8 +197,12 @@ export function stepNote(s: AllDataStep, prefix = ''): StepNote | null {
       label: `${prefix}All-data step not resolved`,
       title:
         plain +
-        ` Its error bar is not resolved: leaving out one of ${s.groups} groups of cells ` +
-        'changes the kind of fit or loses the transient, so the step itself is not reliable.' +
+        (s.at_limit
+          ? ' Its error bar is not resolved: the fit sits on a limit (the rise floor, or a decay ' +
+            'barely longer than the rise), so the rise is held there and the spread over groups of ' +
+            'cells understates the error.'
+          : ` Its error bar is not resolved: leaving out one of ${s.groups} groups of cells ` +
+            'changes the kind of fit or loses the transient, so the step itself is not reliable.') +
         tail,
       moves: false,
     };
