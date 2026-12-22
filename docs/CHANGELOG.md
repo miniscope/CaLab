@@ -5,6 +5,10 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 
 ## [Unreleased]
 
+### Fixed
+
+- **CaTune Peak and FWHM numeric entry uses milliseconds.** The boxes show milliseconds, and typed values are converted back to the seconds the solver stores. The input min, max and step match those displayed units, including the Peak bound that depends on FWHM. Sparsity is unchanged.
+
 ### For developers and evaluation
 
 - **Sharing always uses the community Supabase project.** The option of a separate project for shares is removed: the build variables `VITE_DONATION_SUPABASE_URL`, `VITE_DONATION_SUPABASE_ANON_KEY` and `VITE_DONATION_TURNSTILE_SITE_KEY` (repository secrets `DONATION_SUPABASE_URL` and `DONATION_SUPABASE_ANON_KEY`, repository variable `DONATION_TURNSTILE_SITE_KEY`) are no longer read, and Admin has no "Shares only" sign-in. `@calab/community` drops its `donation*` sign-in exports; sharing uses `user`, `authLoading`, `signInWithEmail` and `signOut`.

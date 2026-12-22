@@ -2,7 +2,7 @@
 // Supports both linear (tau) and log-scale (lambda) modes
 // via optional fromSlider/toSlider transform functions.
 
-import { Show } from 'solid-js';
+import { Show, createSignal } from 'solid-js';
 import type { Accessor } from 'solid-js';
 import { notifyTutorialAction, isTutorialActive } from '@calab/tutorials';
 
@@ -28,6 +28,16 @@ export interface ParameterSliderProps {
   toSlider?: (value: number) => number;
   /** Format value for display in the numeric input. */
   format?: (value: number) => string;
+  /**
+   * Convert an internal value to the numeric-input display units.
+   * Defaults to the identity. Peak and FWHM store seconds and display milliseconds.
+   */
+  toDisplay?: (value: number) => number;
+  /**
+   * Convert a numeric-input display value back to the internal units.
+   * Defaults to the identity. Must invert `toDisplay` when both are set.
+   */
+  fromDisplay?: (displayed: number) => number;
   /** Unit label shown after the numeric input. */
   unit?: string;
   /** Tutorial targeting attribute for driver.js tour steps. */
@@ -43,11 +53,37 @@ export function ParameterSlider(props: ParameterSliderProps) {
   const displayValue = () =>
     props.format ? props.format(props.value()) : props.value().toString();
 
+  // While the box is focused, show the typed text. Reformatting or clamping on
+  // every keystroke would rewrite a prefix such as "1" and block values like 12.
+  const [draft, setDraft] = createSignal<string | null>(null);
+  const inputValue = () => draft() ?? displayValue();
+
+  const toDisplay = (value: number) => (props.toDisplay ? props.toDisplay(value) : value);
+  const fromDisplay = (displayed: number) =>
+    props.fromDisplay ? props.fromDisplay(displayed) : displayed;
+
+  /** Parse the numeric input in display units, convert, then clamp to [min, max]. */
+  const parseNumericInput = (text: string): number | null => {
+    const displayed = parseFloat(text);
+    if (isNaN(displayed)) return null;
+    const raw = fromDisplay(displayed);
+    return Math.max(props.min, Math.min(props.max, raw));
+  };
+
+  const commitNumericInput = (text: string) => {
+    const clamped = parseNumericInput(text);
+    setDraft(null);
+    if (clamped === null) return;
+    props.setValue(clamped);
+    props.onCommit?.(clamped);
+  };
+
   // Range input: live feedback on every tick (triggers reactive solver dispatch)
   const handleRangeInput = (e: Event) => {
     const raw = parseFloat((e.target as HTMLInputElement).value);
     if (isNaN(raw)) return;
     const val = props.fromSlider ? props.fromSlider(raw) : raw;
+    setDraft(null);
     props.setValue(val);
   };
 
@@ -60,20 +96,32 @@ export function ParameterSlider(props: ParameterSliderProps) {
     if (isTutorialActive()) notifyTutorialAction();
   };
 
-  // Numeric input: live feedback with clamping
+  // Numeric input: keep the typed text; live-update only when already in range.
   const handleNumericInput = (e: Event) => {
-    const raw = parseFloat((e.target as HTMLInputElement).value);
-    if (isNaN(raw)) return;
-    const clamped = Math.max(props.min, Math.min(props.max, raw));
-    props.setValue(clamped);
+    const text = (e.target as HTMLInputElement).value;
+    setDraft(text);
+    const displayed = parseFloat(text);
+    if (isNaN(displayed)) return;
+    const raw = fromDisplay(displayed);
+    if (raw < props.min || raw > props.max) return;
+    props.setValue(raw);
   };
 
-  // Numeric input: commit on blur/enter
+  // Numeric input: commit on blur/enter. change and blur can both fire for one
+  // edit; the first commit clears the draft so onCommit runs once.
   const handleNumericChange = (e: Event) => {
-    const raw = parseFloat((e.target as HTMLInputElement).value);
-    if (isNaN(raw)) return;
-    const clamped = Math.max(props.min, Math.min(props.max, raw));
-    props.onCommit?.(clamped);
+    if (draft() === null) return;
+    commitNumericInput((e.target as HTMLInputElement).value);
+  };
+
+  const handleNumericBlur = (e: FocusEvent) => {
+    if (draft() === null) return;
+    commitNumericInput((e.currentTarget as HTMLInputElement).value);
+  };
+
+  const handleNumericKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter') return;
+    (e.currentTarget as HTMLInputElement).blur();
   };
 
   return (
@@ -84,12 +132,14 @@ export function ParameterSlider(props: ParameterSliderProps) {
           <input
             type="number"
             class="param-slider__number"
-            value={displayValue()}
-            min={props.min}
-            max={props.max}
-            step={props.step}
+            value={inputValue()}
+            min={toDisplay(props.min)}
+            max={toDisplay(props.max)}
+            step={toDisplay(props.step)}
             onInput={handleNumericInput}
             onChange={handleNumericChange}
+            onBlur={handleNumericBlur}
+            onKeyDown={handleNumericKeyDown}
           />
           <span class="param-slider__unit">{props.unit ?? ''}</span>
         </span>
