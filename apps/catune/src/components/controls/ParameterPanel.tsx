@@ -38,6 +38,10 @@ export function ParameterPanel() {
     );
   };
 
+  /** Peak and FWHM are stored in seconds and shown in milliseconds. */
+  const secondsToMs = (v: number) => v * 1000;
+  const msToSeconds = (v: number) => v / 1000;
+
   return (
     <div class="param-panel" data-tutorial="param-panel">
       <div class="param-panel__sliders">
@@ -48,7 +52,9 @@ export function ParameterPanel() {
           min={PARAM_RANGES.tPeak.min}
           max={peakMax()}
           step={PARAM_RANGES.tPeak.step}
-          format={(v) => (v * 1000).toFixed(1)}
+          format={(v) => secondsToMs(v).toFixed(1)}
+          toDisplay={secondsToMs}
+          fromDisplay={msToSeconds}
           unit="ms"
           data-tutorial="slider-peak"
           trueValue={trueShape()?.tPeak}
@@ -60,7 +66,9 @@ export function ParameterPanel() {
           min={PARAM_RANGES.fwhm.min}
           max={PARAM_RANGES.fwhm.max}
           step={PARAM_RANGES.fwhm.step}
-          format={(v) => (v * 1000).toFixed(1)}
+          format={(v) => secondsToMs(v).toFixed(1)}
+          toDisplay={secondsToMs}
+          fromDisplay={msToSeconds}
           unit="ms"
           data-tutorial="slider-fwhm"
           trueValue={trueShape()?.fwhm}
