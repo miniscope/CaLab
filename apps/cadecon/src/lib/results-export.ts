@@ -83,7 +83,7 @@ export const FIELD_DESCRIPTIONS: Record<string, string> = {
   kernel_limits:
     'Which hard limit of the bi-exponential fit the kernel rests on (null when the run made no ' +
     'fit). A value within `margin` (x1.05) of its limit counts as on it. rise_floor: the tau_rise ' +
-    'floor max(1/fs, 5 ms) (seconds; over several sessions the slowest frame rate sets it); ' +
+    'floor, one frame 1/fs (seconds; over several sessions the slowest frame rate sets it); ' +
     'rise_over_floor: tau_rise / rise_floor; decay_over_rise: tau_decay / tau_rise against ' +
     'ratio_bound (1/0.99, the fit keeps tau_rise <= 0.99 tau_decay). rise_not_resolved: ' +
     'rise_at_floor or ratio_at_bound, so the data did not set the rise time and tau_rise is a ' +

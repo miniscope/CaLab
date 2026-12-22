@@ -3,7 +3,8 @@
  * "rise not resolved". It reads the shipped kernel and the subset fits the loop already made
  * over the final-selection window, needs no ground truth, solves nothing and changes no result.
  *
- * The limits mirror `crates/solver/src/biexp_fit.rs`: tau_rise >= max(1/fs, 5 ms), tau_decay >=
+ * The limits mirror `crates/solver/src/biexp_fit.rs`: tau_rise >= 1/fs (its refinement floor; the
+ * coarse grid starts at max(1/fs, 5 ms) but refinement goes down to one frame), tau_decay >=
  * tau_rise / 0.99 (the stricter of its two order bounds), and for the fast component (which is
  * never passed to the solve) beta_fast <= beta (slow dominates), tau_rise_fast <= min(2 dt,
  * 0.99 tau_decay_fast) and tau_decay_fast <= min(8 dt, 0.15 tau_decay). The fast amplitude
@@ -11,8 +12,6 @@
  */
 import { median } from './math-utils.ts';
 
-/** Absolute floor of the tau_rise clamp, seconds (biexp_fit.rs `tau_r_lo`). */
-export const RISE_CLAMP_FLOOR_S = 0.005;
 /** A value within this factor of its limit counts as on the limit (5 %). */
 export const LIMIT_MARGIN = 1.05;
 /** Smallest tau_decay / tau_rise the fit allows (tau_rise <= 0.99 tau_decay). */
@@ -24,9 +23,9 @@ const FAST_DECAY_CEIL_FRAMES = 8;
 /** tau_decay_fast relative ceiling, as a fraction of the slow tau_decay. */
 const FAST_DECAY_REL_CAP = 0.15;
 
-/** The tau_rise floor of the fit at frame rate `fs` (Hz), seconds. */
+/** The tau_rise floor of the fit at frame rate `fs` (Hz): one frame, seconds. */
 export function riseFloor(fs: number): number {
-  return Math.max(1 / fs, RISE_CLAMP_FLOOR_S);
+  return 1 / fs;
 }
 
 /** Counts over the trusted subset fits of the window. */
@@ -174,7 +173,7 @@ export function limitNotes(l: KernelLimits): { rise: LimitNote | null; fast: Lim
   const why: string[] = [];
   if (l.rise_at_floor)
     why.push(
-      `τ_r sits on the fit's floor of ${ms(l.rise_floor)} ms (one frame, or 5 ms if longer): ` +
+      `τ_r sits on the fit's floor of ${ms(l.rise_floor)} ms (one frame): ` +
         'the rise is at or below what this frame rate can show, so τ_r is the floor, not a measurement.',
     );
   if (l.ratio_at_bound)

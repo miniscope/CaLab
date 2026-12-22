@@ -55,8 +55,12 @@ describe('kernelLimits', () => {
     expect(above.rise_at_floor).toBe(false);
   });
 
-  it('uses the 5 ms floor above 200 Hz and the slowest session over several', () => {
-    expect(riseFloor(500)).toBe(0.005);
+  it('uses one frame as the floor, also above 200 Hz, and the slowest session over several', () => {
+    expect(riseFloor(500)).toBe(1 / 500);
+    const fast = kernelLimits(0.004, 0.5, [{ subsets: [] }], rects, [300], 5)!;
+    expect(fast.rise_floor).toBeCloseTo(1 / 300, 15);
+    expect(fast.rise_at_floor).toBe(false);
+    expect(kernelLimits(0.0034, 0.5, [{ subsets: [] }], rects, [300], 5)!.rise_at_floor).toBe(true);
     expect(riseFloor(30)).toBeCloseTo(1 / 30, 15);
     const two = [{ session: 0 }, { session: 1 }];
     const l = kernelLimits(0.034, 0.5, [{ subsets: [] }], two, [60, 30], 5)!;
