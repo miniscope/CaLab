@@ -28,8 +28,10 @@ import {
   finalizationCells,
   finalEntry,
   capMismatch,
+  STEP_SKIPPED_BY_STOP,
 } from '../iteration-manager.ts';
-import type { SessionSpan } from '../session-store.ts';
+import { runSnapshot } from '../cadecon-app.ts';
+import { setSessionTable, type SessionSpan } from '../session-store.ts';
 import {
   runState,
   setRunState,
@@ -38,6 +40,7 @@ import {
   currentIteration,
   setCurrentIteration,
   convergenceHistory,
+  allDataSteps,
   convergedAtIteration,
   currentTauRise,
   currentTauDecay,
@@ -48,6 +51,7 @@ import {
 } from '../iteration-store.ts';
 import {
   setParsedData,
+  parsedData,
   setDimensionsConfirmed,
   setSamplingRate,
   setSwapped,
@@ -202,6 +206,27 @@ function completeJob(job: DispatchedJob): void {
       fitMode: 'TwoComponent',
       ...override,
     });
+  } else if (job.kind === 'normal') {
+    const k = job.kernelLength;
+    job.onComplete({
+      gram: new Float64Array(k * k),
+      rhs: new Float64Array(k),
+      validRows: job.tracesFlat.length,
+    });
+  } else if (job.kind === 'normal-fit') {
+    const hFree = new Float32Array(job.kernelLength);
+    hFree[1] = 1;
+    job.onComplete({
+      hFree,
+      tauRise: 0.06,
+      tauDecay: 0.4,
+      beta: 1,
+      residual: 0.01,
+      tauRiseFast: 0,
+      tauDecayFast: 0,
+      betaFast: 0,
+      fitMode: 'SlowOnly',
+    });
   } else if (job.kind === 'seed-trace') {
     const n = job.trace.length;
     const sCounts = new Float32Array(n);
@@ -332,6 +357,7 @@ describe('iteration-manager: startRun dispatch sequence', () => {
     fakePool = null;
     kernelResultOverride = null;
     kernelCallCount = 0;
+    jobBehavior = null;
   });
 
   it('runs through seed → iterate → finalize and reaches complete', async () => {
@@ -371,6 +397,85 @@ describe('iteration-manager: startRun dispatch sequence', () => {
     expect(currentTauRise()!).toBeLessThan(0.055);
     expect(currentTauDecay()!).toBeGreaterThan(0.38);
     expect(currentTauDecay()!).toBeLessThan(0.42);
+  });
+
+  it('runs the all-data step after the final pass, on its results, without touching them', async () => {
+    seedMinimalRun({ numCells: 10 });
+    await startRun();
+    expect(runState()).toBe('complete');
+    const kinds = fakePool!.jobs.map((j) => j.kind);
+    const lastSegments = kinds.lastIndexOf('segments');
+    // One normal-equations job per group of cells, then the all-data fit and one per group.
+    expect(kinds.slice(lastSegments + 1)).toEqual([
+      ...Array(8).fill('normal'),
+      ...Array(9).fill('normal-fit'),
+    ]);
+    const tauR = currentTauRise();
+    const tauD = currentTauDecay();
+    const segments = fakePool!.jobs.filter((j) => j.kind === 'segments');
+    expect(segments.every((j) => j.tauRise === tauR && j.tauDecay === tauD)).toBe(true);
+    const normals = fakePool!.jobs.filter((j) => j.kind === 'normal');
+    expect(normals.map((j) => j.traceLengths.length)).toEqual([2, 2, 1, 1, 1, 1, 1, 1]);
+    expect(normals.every((j) => j.validTauD === tauD)).toBe(true);
+    const r = allDataSteps()!;
+    expect(r.sessions).toHaveLength(1);
+    expect(r.sessions[0]).toMatchObject({ session: 0, cells: 10, groups: 8, resolved: true });
+    expect(r.sessions[0].t_peak_step).not.toBeNull();
+    expect(r.sessions[0].t_peak_se).toBe(0);
+    expect(r.seconds).toBeGreaterThanOrEqual(0);
+    expect(r.final_pass_seconds).toBeGreaterThanOrEqual(0);
+    // The kernel and its history are the loop's: the step writes neither.
+    expect(currentTauRise()).toBe(tauR);
+    expect(convergenceHistory().at(-1)!.tauRise).not.toBe(0.06);
+  });
+
+  it('runs one all-data step per session, on its frames and its kernel rows', async () => {
+    seedMinimalRun({ numCells: 10, numTimepoints: 120 });
+    const span = (start: number, kernelRows: Uint8Array | null): SessionSpan => ({
+      ref: `s${start}/img`,
+      start,
+      frames: 60,
+      fs: 30,
+      kernelRows,
+      nonFinite: null,
+    });
+    const rows = new Uint8Array(10).fill(1);
+    rows[3] = 0; // cell 3 fails QC in session 1: solved, but not in its kernel fit
+    setSessionTable(parsedData(), [span(0, null), span(60, rows)]);
+    await startRun();
+    expect(runState()).toBe('complete');
+    const r = allDataSteps()!;
+    expect(r.sessions.map((s) => [s.session, s.cells, s.groups])).toEqual([
+      [0, 10, 8],
+      [1, 9, 8],
+    ]);
+    const normals = fakePool!.jobs.filter((j) => j.kind === 'normal');
+    expect(normals).toHaveLength(16);
+    expect(normals.every((j) => j.traceLengths.every((n) => n === 60))).toBe(true);
+    // Session 1, group 3 holds its 4th contributing cell, cell 4 (cell 3 is out): its frames 60..119.
+    const data = parsedData()!.data as Float64Array;
+    const g3 = normals[8 + 3];
+    expect(Array.from(g3.tracesFlat)).toEqual(
+      Array.from(Float32Array.from(data.subarray(4 * 120 + 60, 5 * 120))),
+    );
+  });
+
+  it('a stop during the all-data step skips the step only: the run stays complete', async () => {
+    seedMinimalRun({ numCells: 10 });
+    jobBehavior = (job) => (job.kind === 'normal' ? 'hold' : 'complete');
+    const run = startRun();
+    await vi.waitFor(() => expect(fakePool?.held.length ?? 0).toBeGreaterThan(0));
+    stopRun();
+    expect(runState()).toBe('running');
+    // The pool settles the cancelled jobs.
+    for (const job of fakePool!.held.splice(0)) job.onCancelled();
+    await run;
+    expect(runState()).toBe('complete');
+    expect(runSnapshot()?.stoppedByUser).toBe(false);
+    expect(fakePool!.cancelCount).toBe(1);
+    expect(fakePool!.jobs.some((j) => j.kind === 'normal-fit')).toBe(false);
+    expect(allDataSteps()).toMatchObject({ sessions: [], skipped: STEP_SKIPPED_BY_STOP });
+    expect(cellResultLookup().size).toBe(10);
   });
 
   it('converges early when the kernel shape stabilises (patience streak)', async () => {

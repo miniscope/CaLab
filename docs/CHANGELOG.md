@@ -8,6 +8,7 @@ Versions correspond to git tags (`v*`) and apply to the entire monorepo.
 ### Added
 
 - CaDecon: **Rise not resolved.** When a run's kernel rests on a hard limit of the bi-exponential fit (tau rise on the one-frame floor, or tau decay within 5 % of the 1.01 × tau rise bound), the Kernel Shape panel shows a **Rise not resolved** badge whose tooltip says which limit and why; a grey **Fast part at limit** badge shows when most fast components of the last iterations' subset fits sit on their slow-dominates gate or time ceilings. Results export (`kernel_limits`) and the project run file (`record.kernel_limits`) record the readout. Results are unchanged.
+- CaDecon: **All-data step.** After the final pass, one more kernel estimate and bi-exponential fit on every cell (per session) says how far all the data would move the kernel's time to peak and FWHM, with a leave-one-group-out jackknife error over 8 groups of cells. The Kernel Shape panel shows it as a badge (amber beyond 2 errors, "not resolved" when the replicates change fit mode). It is also "not resolved" when a fit sits on the rise floor or ratio bound. It never feeds back into the kernel and adds about 0.04 s per session (0.2 % of the final pass on a 380-cell, 10-minute sim; 17 % on a 40-cell, 5-minute one). Results export and run file: `all_data_step`. Results are unchanged.
 
 ### For developers and evaluation
 

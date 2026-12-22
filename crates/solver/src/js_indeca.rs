@@ -332,6 +332,87 @@ pub fn indeca_estimate_kernel_valid(
     to_js(F, &fit)
 }
 
+/// The normal equations of the valid-window kernel fit of a set of traces
+/// (`kernel_est::kernel_normal_valid`), for summing over sets of traces.
+/// Arguments and checks as `indeca_estimate_kernel_valid` (no warm start).
+///
+/// Returns the serialized `KernelNormal`: `{ gram, rhs, valid_rows }`, `gram`
+/// row-major `kernel_length` x `kernel_length`.
+#[allow(clippy::too_many_arguments)]
+#[wasm_bindgen]
+pub fn indeca_kernel_normal_valid(
+    traces_flat: &[f32],
+    spikes_flat: &[f32],
+    trace_lengths: &[u32],
+    alphas: &[f64],
+    baselines: &[f64],
+    kernel_length: usize,
+    tau_d: f64,
+    fs: f64,
+) -> Result<JsValue, JsError> {
+    const F: &str = "indeca_kernel_normal_valid";
+    let lengths: Vec<usize> = trace_lengths.iter().map(|&v| v as usize).collect();
+    validate::validate_kernel_estimate_inputs(
+        traces_flat,
+        spikes_flat,
+        &lengths,
+        alphas,
+        baselines,
+        kernel_length,
+        0.0,
+        None,
+        0.0,
+    )
+    .map_err(|e| js_err(F, e))?;
+    let normal = kernel_est::kernel_normal_valid(
+        traces_flat,
+        spikes_flat,
+        alphas,
+        baselines,
+        &lengths,
+        kernel_length,
+        tau_d,
+        fs,
+    );
+    to_js(F, &normal)
+}
+
+/// The free-form kernel from summed normal equations
+/// (`kernel_est::estimate_free_kernel_normal`), by the FISTA of
+/// `indeca_estimate_kernel`. An empty `warm_kernel` starts cold.
+///
+/// Throws a JS error when `gram` is not `kernel_length`^2 entries, `rhs` not
+/// `kernel_length`, a value is non-finite, or `tol`/`smooth_lambda` is invalid.
+#[wasm_bindgen]
+pub fn indeca_estimate_kernel_normal(
+    gram: &[f64],
+    rhs: &[f64],
+    kernel_length: usize,
+    max_iters: u32,
+    tol: f64,
+    warm_kernel: &[f32],
+    smooth_lambda: f64,
+) -> Result<Vec<f32>, JsError> {
+    const F: &str = "indeca_estimate_kernel_normal";
+    validate::validate_kernel_normal_inputs(gram, rhs, kernel_length, tol, smooth_lambda)
+        .map_err(|e| js_err(F, e))?;
+    let warm = if warm_kernel.is_empty() {
+        None
+    } else {
+        validate::validate_finite_f32("warm_kernel", warm_kernel).map_err(|e| js_err(F, e))?;
+        Some(warm_kernel)
+    };
+    Ok(kernel_est::estimate_free_kernel_normal(
+        gram,
+        rhs,
+        kernel_length,
+        max_iters,
+        tol,
+        warm,
+        smooth_lambda,
+    ))
+}
+
 /// Fit a bi-exponential model to a free-form kernel.
 ///
 /// Warm-start: pass `use_warm=true` and the previous result's fields to add

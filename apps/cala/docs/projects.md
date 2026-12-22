@@ -292,6 +292,20 @@ used to solve) `fast_at_limit` (more than half sit on the slow-dominates gate
 or a time ceiling), their median share of the model's area and the per-limit
 counts. It is null when the run made no fit, and it changes no result.
 
+`record.all_data_step` records, per session in `sessions`, how far one more
+kernel step on every cell of the final pass would move the run's kernel: the
+cells that fed it (passing QC there, finite, with counts), the all-data
+bi-exponential fit, `t_peak_step` and `fwhm_step` (log2 of all-data over the
+run's kernel, octaves) with their one-step jackknife errors `t_peak_se` and
+`fwhm_se` (leave one of 8 groups of cells out, cell i of the session in group
+i mod 8, from the per-group sums of the kernel fit), `at_limit` (a fit sits on
+the rise floor or ratio bound of `kernel_limits`), `resolved` (the all-data
+fit and every replicate found a transient of one fit mode, off those limits)
+and `moves` (a resolved step beyond 2 errors). `seconds` and `final_pass_seconds` give its
+wall time and the final pass's. A stop during the step cancels the step only:
+the run stays finished, `sessions` is empty and `skipped` says why. It never feeds back into the kernel; null when
+the run stopped before the final pass ended.
+
 On screen, a load of several sessions adds a strip of session blocks (as wide
 as their frames, in one colour per session) above the raster, lines at the
 session boundaries in the raster and both trace views, and darkens each
