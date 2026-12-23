@@ -14,14 +14,14 @@ import { createStore } from 'solid-js/store';
 import { calabHomeUrl, ProgressBar } from '@calab/ui';
 import { AuthGate, ShareTerms } from '@calab/community-ui';
 import {
-  donationAuthLoading,
-  donationUser,
+  authLoading,
+  communityCaptchaSiteKey,
   fieldOptions,
-  donationCaptchaSiteKey,
   loadFieldOptions,
   newAccountNote,
-  signInForDonation,
-  signOutDonation,
+  signInWithEmail,
+  signOut,
+  user,
   type Share,
   type ShareStatus,
   BEHAVIOR_OPTIONS,
@@ -83,7 +83,7 @@ export interface SharePanelProps {
 }
 
 function signedInUser() {
-  const u = donationUser();
+  const u = user();
   return u && !u.is_anonymous ? u : null;
 }
 
@@ -92,11 +92,11 @@ function SignIn(props: { prompt: string }): JSX.Element {
     <div class="cala-share__auth">
       <p class="cala-muted">{props.prompt}</p>
       <AuthGate
-        user={donationUser}
-        authLoading={donationAuthLoading}
-        signInWithEmail={signInForDonation}
-        captchaSiteKey={donationCaptchaSiteKey}
-        signOut={signOutDonation}
+        user={user}
+        authLoading={authLoading}
+        signInWithEmail={signInWithEmail}
+        captchaSiteKey={communityCaptchaSiteKey}
+        signOut={signOut}
         prompt="Sign in to share or to see your shared recordings"
       />
     </div>

@@ -3,19 +3,19 @@
 // (fixture/flag.ts) swaps in an in-memory backend before the first render.
 
 import {
+  authLoading,
+  communityCaptchaSiteKey,
   createShare,
   deleteShare,
-  donationAuthLoading,
-  donationEnabled,
-  donationUser,
   finishShare,
   getShareLimits,
   listShares,
   sha256File,
-  donationCaptchaSiteKey,
-  signInForDonation,
-  signOutDonation,
+  signInWithEmail,
+  signOut,
+  supabaseEnabled,
   uploadShareFile,
+  user,
 } from '@calab/community';
 
 /** The signed-in user as the page needs it. */
@@ -44,14 +44,14 @@ export interface StorageApi {
   deleteShare: typeof deleteShare;
 }
 
-/** The live backend (the share edge function and the sharing Supabase project). */
+/** The live backend (the share edge function and the Supabase project). */
 export const api: StorageApi = {
-  enabled: donationEnabled,
-  user: donationUser,
-  authLoading: donationAuthLoading,
-  captchaSiteKey: donationCaptchaSiteKey,
-  signIn: signInForDonation,
-  signOut: signOutDonation,
+  enabled: supabaseEnabled,
+  user,
+  authLoading,
+  captchaSiteKey: communityCaptchaSiteKey,
+  signIn: signInWithEmail,
+  signOut,
   getShareLimits: (...a) => getShareLimits(...a),
   listShares: (...a) => listShares(...a),
   createShare: (...a) => createShare(...a),
