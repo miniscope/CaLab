@@ -53,7 +53,7 @@ const HINT: Record<Step, string> = {
   project: 'Open a session to work on it. The four steps act on the open session.',
   setup: 'Check that every input of the session is found.',
   viz: 'Move the mouse over a plot to read the time, position and behavior at that moment.',
-  analysis: 'Configure each analysis, check it with a Quick look, then run it.',
+  analysis: "Choose the analyses to run and set them up from each card's Actions.",
   results: 'The latest run of each analysis, and whether it still matches the settings.',
 };
 
@@ -302,6 +302,7 @@ export const Shell: Component = () => {
         </Show>
         <Show when={settingsOpen()}>
           <Dialog
+            closeIcon
             title="Project settings"
             size="wide"
             testid="project-settings"

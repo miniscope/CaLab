@@ -8,6 +8,15 @@ import { runTypeText } from '../lib/headline.ts';
 import { statusText } from '../lib/run-status.ts';
 import { openAnalysisResults, openResultsWindow } from '../lib/nav-store.ts';
 import { RunPanel } from './RunWorkspace.tsx';
+import { Help } from './Help.tsx';
+
+const HELP: Record<AnalysisId, string> = {
+  place:
+    "Finds cells whose neural signal depends on the animal's position. Spatial information and map stability are each tested against shifted copies of the cell's own neural signal, with correction across cells.",
+  auroc:
+    "Measures how well a cell's neural signal separates frames of one behavior from the rest or from another behavior (auROC, 0.5 is no separation), tested against shifted copies of the cell's signal.",
+  peth: "Aligns every cell's neural signal to time markers and tests the response after each marker against the baseline before it, compared with shifted copies of the cell's signal.",
+};
 
 /** `Dec 1, 6:06 PM` for a run's time. */
 export const runTime = (iso: string): string =>
@@ -39,7 +48,10 @@ export const AnalysisCard: Component<{
   return (
     <section class="analysis-card" data-testid={`analysis-card-${p.id}`}>
       <header class="analysis-card__head">
-        <h3 class="analysis-card__title">{def.title}</h3>
+        <div class="analysis-card__titlebar">
+          <h3 class="analysis-card__title">{def.title}</h3>
+          <Help label={`About ${def.title}`}>{HELP[p.id]}</Help>
+        </div>
         <label class="analysis-card__select">
           <input
             type="checkbox"
@@ -101,27 +113,25 @@ export const AnalysisCard: Component<{
         </div>
       </Show>
       <footer class="analysis-card__actions">
-        <button
-          type="button"
-          class="btn-secondary"
-          data-testid={`configure-open-${p.id}`}
-          onClick={() => p.onConfigure()}
-        >
-          Configure
-        </button>
-        <button
-          type="button"
-          class="btn-secondary"
-          data-testid={`quick-look-${p.id}`}
-          disabled={block() !== null}
-          title={
-            block() ??
-            'Run with the quick-look shuffle count to check the inputs and settings; never saved.'
-          }
-          onClick={() => void def.start({ quickLook: true })}
-        >
-          Quick look
-        </button>
+        <Menu
+          label="Actions"
+          testid={`actions-${p.id}`}
+          items={[
+            {
+              label: 'Configure settings',
+              testid: `configure-open-${p.id}`,
+              onSelect: () => p.onConfigure(),
+            },
+            {
+              label: 'Quick look',
+              testid: `quick-look-${p.id}`,
+              description:
+                'Runs with the quick-look shuffle count to check the inputs and settings; never saved.',
+              disabled: block(),
+              onSelect: () => void def.start({ quickLook: true }),
+            },
+          ]}
+        />
         <Menu
           label="View results"
           testid={`view-results-${p.id}`}

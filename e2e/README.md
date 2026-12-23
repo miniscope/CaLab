@@ -115,6 +115,6 @@ Guidelines:
   reaches "Complete" and the raster canvas has pixels).
 - Without a demo dataset, build a small input in the test: write a `.npy` in
   memory and pass it to the file input. A placeholder app only needs the
-  import overlay to render (see `cabana.spec.ts`).
+  import overlay to render (see `e2e/cabana/`).
 - An app behind auth cannot get past its gate without Supabase. Assert that the
   gate renders and the protected view does not (see `admin.spec.ts`).

@@ -21,6 +21,8 @@ export interface DialogProps {
   nav?: JSX.Element;
   /** A column on the right of the body (the controls next to a plot). */
   aside?: JSX.Element;
+  /** Show the close control as a small × (tooltip "Close") instead of a "Close" text button. */
+  closeIcon?: boolean;
   /** Buttons along the bottom edge (Apply, Discard). */
   footer?: JSX.Element;
   /** `wide` fills most of the window (plots); default is a form-width window. */
@@ -39,7 +41,8 @@ export function Dialog(p: DialogProps): JSX.Element {
   const opener = document.activeElement as HTMLElement | null;
   const token = pushModal();
   const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && isTopModal(token)) p.onClose();
+    // A menu inside the dialog uses Escape to close itself (it marks the key as handled).
+    if (e.key === 'Escape' && !e.defaultPrevented && isTopModal(token)) p.onClose();
   };
   onMount(() => {
     closeBtn.focus();
@@ -71,11 +74,13 @@ export function Dialog(p: DialogProps): JSX.Element {
               <button
                 ref={closeBtn}
                 type="button"
-                class="btn-secondary btn-small"
+                class={p.closeIcon ? 'close-x' : 'btn-secondary btn-small'}
+                aria-label={p.closeIcon ? 'Close' : undefined}
+                title={p.closeIcon ? 'Close' : undefined}
                 data-testid={p.testid ? `${p.testid}-close` : undefined}
                 onClick={() => p.onClose()}
               >
-                Close
+                {p.closeIcon ? '×' : 'Close'}
               </button>
             </div>
           </header>

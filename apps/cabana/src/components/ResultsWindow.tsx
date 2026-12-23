@@ -276,6 +276,7 @@ export const ResultsWindow: Component<{ id: AnalysisId }> = (p) => {
   };
   return (
     <Dialog
+      closeIcon
       title={`Results · ${def.title}`}
       size="wide"
       testid="results-window"

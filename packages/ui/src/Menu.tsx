@@ -9,6 +9,8 @@ export interface MenuItem {
   /** A line under the label saying what the entry does. */
   description?: string;
   testid?: string;
+  /** Draw a thin rule above this entry (groups the list). */
+  separatorBefore?: boolean;
 }
 
 export interface MenuProps {
@@ -82,7 +84,7 @@ export function Menu(p: MenuProps): JSX.Element {
               <button
                 type="button"
                 role="menuitem"
-                class="menu__item"
+                class={`menu__item${item.separatorBefore ? ' menu__item--separated' : ''}`}
                 aria-disabled={item.disabled ? 'true' : undefined}
                 title={item.disabled ?? undefined}
                 data-testid={item.testid}

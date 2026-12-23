@@ -10,6 +10,8 @@ export interface HelpTipProps {
   onOpenChange?: (open: boolean) => void;
   /** Extra class of the popover (placement is the caller's: see below). */
   popClass?: string;
+  /** `info`: a small italic "i" that also opens on hover and keyboard focus and pins on click. */
+  variant?: 'mark' | 'info';
   /** Tooltip of the button. */
   title?: string;
   testid?: string;
@@ -22,11 +24,16 @@ export interface HelpTipProps {
  */
 export function HelpTip(p: HelpTipProps): JSX.Element {
   const [own, setOwn] = createSignal(false);
-  const open = () => p.open ?? own();
+  const [peek, setPeek] = createSignal(false);
+  const info = () => p.variant === 'info';
+  const open = () => p.open ?? (own() || (info() && peek()));
   const set = (v: boolean) => {
     setOwn(v);
+    if (!v) setPeek(false);
     p.onOpenChange?.(v);
   };
+  const peekOn = () => info() && setPeek(true);
+  const peekOff = () => info() && setPeek(false);
   let btn: HTMLButtonElement | undefined;
   let pop: HTMLDivElement | undefined;
   const outside = (e: PointerEvent) => {
@@ -54,15 +61,19 @@ export function HelpTip(p: HelpTipProps): JSX.Element {
       <button
         ref={btn}
         type="button"
-        class="help-tip"
+        class={info() ? 'help-tip help-tip--info' : 'help-tip'}
         aria-label={p.label}
         aria-expanded={open()}
         title={p.title ?? p.label}
         data-testid={p.testid}
-        onClick={() => set(!open())}
+        onClick={() => set(!own())}
         onKeyDown={onKey}
+        onPointerEnter={peekOn}
+        onPointerLeave={peekOff}
+        onFocus={peekOn}
+        onBlur={peekOff}
       >
-        ?
+        {info() ? 'i' : '?'}
       </button>
       <Show when={open()}>
         <div
@@ -71,6 +82,8 @@ export function HelpTip(p: HelpTipProps): JSX.Element {
           role="dialog"
           aria-label={p.label}
           onKeyDown={onKey}
+          onPointerEnter={peekOn}
+          onPointerLeave={peekOff}
         >
           {p.children}
         </div>

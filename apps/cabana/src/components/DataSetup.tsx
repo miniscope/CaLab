@@ -214,6 +214,7 @@ export const DataSetup: Component = () => {
         </Box>
         <Box
           title="Experiment details"
+          help="Session settings that apply to every analysis: frame rate and clock, arena size, position units and smoothing. Values come from the config file or the defaults; Edit opens them."
           testid="experiment-card"
           actions={
             <button
@@ -256,6 +257,7 @@ export const DataSetup: Component = () => {
         </Box>
         <Box
           title="Reuse settings from a config file"
+          help="Load the settings of an earlier project from its config file. Its values replace the project's settings where they differ; the changes are listed under Changes and can be reverted one by one. The data files are not touched."
           testid="reuse-card"
           summary="Optional. Your data is not replaced: the file's settings go over the project's, and show in Changes."
         >
@@ -276,6 +278,7 @@ export const DataSetup: Component = () => {
       </div>
       <Show when={popup() === 'import'}>
         <Dialog
+          closeIcon
           title="Import behavior"
           size="wide"
           testid="import-dialog"

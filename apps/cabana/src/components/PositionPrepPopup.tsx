@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js';
 import { Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { errMsg, getAt } from '@calab/core';
-import { Badge, Dialog, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
+import { Badge, Dialog, Menu, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
 import { cabanaClient } from '../lib/cabana-client.ts';
 import { load, opened, prepared, session, sessionActivity } from '../lib/project-store.ts';
 import { params, setParams, sourceAt } from '../lib/settings-store.ts';
@@ -155,7 +155,8 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
 
   return (
     <Dialog
-      title="Position preprocessing"
+      closeIcon
+      title="Position · Preprocess"
       tone="prep"
       size="wide"
       testid="prep-position"
@@ -176,20 +177,20 @@ export const PositionPrepPopup: Component<{ onClose: () => void }> = (p) => {
           testid="prep-fields"
         />
       }
-      footer={
-        <>
-          <button
-            type="button"
-            class="btn-secondary"
-            data-testid="prep-discard"
-            onClick={() => p.onClose()}
-          >
-            Discard
-          </button>
-          <button type="button" class="btn-primary" data-testid="prep-apply" onClick={apply}>
-            {draft().size === 0 ? 'Mark reviewed' : 'Apply changes'}
-          </button>
-        </>
+      actions={
+        <Menu
+          label="Actions"
+          alignEnd
+          testid="prep-actions"
+          items={[
+            {
+              label: draft().size === 0 ? 'Mark reviewed' : 'Apply changes',
+              testid: 'prep-apply',
+              onSelect: apply,
+            },
+            { label: 'Discard changes', testid: 'prep-discard', onSelect: () => p.onClose() },
+          ]}
+        />
       }
     >
       <Show

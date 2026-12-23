@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js';
 import { Show } from 'solid-js';
 import { downloadBlob, downloadText } from '@calab/io';
+import { Help } from './Help.tsx';
 import { savePlaceRun } from '../lib/project-write.ts';
 import { fieldsCsv, resultsCsv, resultsNpz } from '../lib/place-results.ts';
 import {
@@ -79,7 +80,14 @@ export const PlaceView: Component = () => (
           <PlaceExport run={run()} />
           <h3>Population</h3>
           <PlaceOverview run={run()} />
-          <h3>Rate maps</h3>
+          <h3>
+            Rate maps
+            <Help label="About the rate maps">
+              One map per cell: the cell's neural signal per second in each arena bin, from the time
+              the animal spent there. All maps share one color range, so a color means the same rate
+              on every map; a map above the range saturates.
+            </Help>
+          </h3>
           <PlaceGallery run={run()} />
           <h3>Cell</h3>
           <PlaceInspector run={run()} />

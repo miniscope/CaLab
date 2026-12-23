@@ -139,7 +139,7 @@ export const PositionChecks: Component<{ onClose: () => void }> = (p) => {
 
   return (
     <QcFrame
-      title="Position checks"
+      title="Position · QC"
       group="position"
       testid="qc-position"
       help="Checks of the raw tracked positions, before gap filling and smoothing. Pick a check on the left to see where it found problems. Jumps can be left out or kept one by one; nothing changes until Apply."
@@ -295,7 +295,7 @@ const ItemPanel: Component<{
               </Match>
               <Match when={ev().kind === 'dropped'}>
                 <p class="qc-item__note">
-                  The camera skipped frames here. The Timing checks judge dropped frames.
+                  The camera skipped frames here. Timing · QC judges dropped frames.
                 </p>
               </Match>
               <Match when={true}>

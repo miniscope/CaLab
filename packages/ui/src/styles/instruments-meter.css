@@ -1,0 +1,114 @@
+/* Instrument primitives, part of instruments.css. */
+
+/* ========================
+   Meter
+   ======================== */
+.meter {
+  position: relative;
+  height: 6px;
+  min-width: 48px;
+  background: var(--track);
+  border-radius: 999px;
+}
+
+.meter--sm {
+  height: 4px;
+}
+
+.meter__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--meter-color);
+  border-radius: 999px;
+}
+
+.meter__band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: color-mix(in srgb, var(--meter-color) 22%, transparent);
+}
+
+.meter__tick {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  margin-left: -1px;
+  background: repeating-linear-gradient(180deg, var(--ink-1) 0 2px, transparent 2px 4px);
+  border-radius: 1px;
+}
+
+/* A population marker (the median of all cells): a small triangle under the track. */
+.meter__median {
+  position: absolute;
+  top: 100%;
+  margin: 1px 0 0 -4px;
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 5px solid var(--accent);
+}
+
+/* A secondary tick (a floor or a reference): shorter, in the secondary ink. */
+.meter__mark {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink-3);
+  border-radius: 1px;
+}
+
+/* A value past the declared range: a square end cap on the clamped side. */
+.meter[data-clamped='over'] .meter__fill {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  box-shadow: 2px 0 0 var(--ink-1);
+}
+
+.meter[data-clamped='under']::before {
+  content: '';
+  position: absolute;
+  left: -2px;
+  top: -1px;
+  bottom: -1px;
+  width: 2px;
+  background: var(--ink-1);
+}
+
+/* Not measured: a dashed track. */
+.meter--empty {
+  background: repeating-linear-gradient(90deg, var(--track) 0 6px, transparent 6px 10px);
+}
+
+/* ========================
+   Meter row
+   ======================== */
+.meter-row {
+  display: grid;
+  grid-template-columns: minmax(8rem, 1fr) minmax(64px, 2fr) minmax(4rem, auto);
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--font-size-md);
+  color: var(--ink-1);
+  min-height: 22px;
+}
+
+.meter-row__label {
+  color: var(--ink-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meter-row__value {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.meter-row__dash {
+  color: var(--ink-3);
+}

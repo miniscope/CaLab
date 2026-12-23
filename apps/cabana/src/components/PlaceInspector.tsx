@@ -4,6 +4,7 @@ import { fieldsOf, mapOf } from '../lib/place-results.ts';
 import { load, prepared } from '../lib/project-store.ts';
 import { selectedCell, type PlaceRunView } from '../lib/place-store.ts';
 import { activeFrames } from '../lib/place-view-model.ts';
+import { Help } from './Help.tsx';
 import { RateMap } from './RateMap.tsx';
 import { rateMapTop } from './PlaceGallery.tsx';
 
@@ -92,7 +93,13 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                   label="Rate map, whole session"
                   testid="inspector-map"
                 />
-                <figcaption>Whole session</figcaption>
+                <figcaption>
+                  Whole session
+                  <Help label="About the whole-session map">
+                    Neural signal per second in each arena bin over the whole session. This is the
+                    map the place fields are found on.
+                  </Help>
+                </figcaption>
               </figure>
               <figure>
                 <RateMap
@@ -103,7 +110,13 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                   width={SIZE / 2}
                   label="Rate map, first stability half"
                 />
-                <figcaption>Half A</figcaption>
+                <figcaption>
+                  Half A
+                  <Help label="About the first half map">
+                    The same map from the first half of the session. Together with Half B it gives
+                    the stability: the correlation between the two halves.
+                  </Help>
+                </figcaption>
               </figure>
               <figure>
                 <RateMap
@@ -114,7 +127,13 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                   width={SIZE / 2}
                   label="Rate map, second stability half"
                 />
-                <figcaption>Half B</figcaption>
+                <figcaption>
+                  Half B
+                  <Help label="About the second half map">
+                    The same map from the second half of the session. A cell with a stable place
+                    field shows a similar pattern in Half A and Half B.
+                  </Help>
+                </figcaption>
               </figure>
               <figure>
                 <canvas
