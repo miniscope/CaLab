@@ -2,15 +2,7 @@ import type { Component } from 'solid-js';
 import { createMemo, Show } from 'solid-js';
 import { CompactHeader, ConfirmHost, DashboardShell, ToastHost } from '@calab/ui';
 import { AuthCallback, FeedbackMenu, isAuthCallback } from '@calab/community-ui';
-import {
-  authLoading,
-  communitySignInLink,
-  donationAuthLoading,
-  donationSignInLink,
-  donationUser,
-  isDonationAuthReturn,
-  user,
-} from '@calab/community';
+import { authLoading, communitySignInLink, user } from '@calab/community';
 import { api } from './lib/api.ts';
 import { SignedOut } from './components/SignedOut.tsx';
 import { StorageView } from './components/StorageView.tsx';
@@ -23,15 +15,8 @@ function sharer() {
 
 const App: Component = () => {
   // A sign-in link opened this page: show its outcome, or its prompt, instead
-  // of the app. A link for the sharing project (its own Supabase project) is
-  // checked against that project. Both checks report on the address the page
-  // was opened with, which never changes, so the early returns are safe.
-  if (isDonationAuthReturn()) {
-    // eslint-disable-next-line solid/components-return-once
-    return (
-      <AuthCallback user={donationUser} loading={donationAuthLoading} link={donationSignInLink} />
-    );
-  }
+  // of the app. The check reports on the address the page was opened with,
+  // which never changes, so the early return is safe.
   if (isAuthCallback()) {
     // eslint-disable-next-line solid/components-return-once
     return <AuthCallback user={user} loading={authLoading} link={communitySignInLink} />;

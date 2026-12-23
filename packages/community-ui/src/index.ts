@@ -9,8 +9,10 @@ export { AuthMenuWrapper, CommunityAuthMenu } from './AuthMenuWrapper.tsx';
 export type { AuthMenuWrapperProps } from './AuthMenuWrapper.tsx';
 export { AuthGate } from './AuthGate.tsx';
 export type { AuthGateProps } from './AuthGate.tsx';
+export { CaptchaCheck } from './CaptchaCheck.tsx';
+export type { CaptchaCheckProps } from './CaptchaCheck.tsx';
 export { TurnstileWidget } from './TurnstileWidget.tsx';
-export type { TurnstileApi, TurnstileWidgetProps } from './TurnstileWidget.tsx';
+export type { TurnstileWidgetProps } from './TurnstileWidget.tsx';
 export { isAuthCallback } from '@calab/community';
 
 // Data sharing

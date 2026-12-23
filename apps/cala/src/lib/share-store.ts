@@ -17,13 +17,13 @@ import {
   createRateTracker,
   createShare,
   deleteShare,
-  donationUser,
   finishShare,
   getShareLimits,
   listShares,
   sha256File,
   throttle,
   uploadShareFile,
+  user,
   type Share,
   type ShareLimits,
   type ShareStatus,
@@ -168,7 +168,7 @@ export function createShareStore() {
         listShares({ includeDeleted: true }),
         getShareLimits(),
       ]);
-      setShares(myCalaShares(all, donationUser()?.id ?? null));
+      setShares(myCalaShares(all, user()?.id ?? null));
       setLimits(myLimits);
       setListState({ loading: false, error: null });
     } catch (err) {

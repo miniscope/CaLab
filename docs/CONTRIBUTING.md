@@ -202,8 +202,7 @@ and `CALAB_DEPLOY_KNOWN_HOSTS` (the server's `ssh-keyscan` line) and fails if ei
 missing. Pages deploys independently of it. Only per-app URLs are versioned: an old
 release's landing page and `apps.json` are not reachable; `/` is always the newest landing
 page. Sign-in links return to the page they were requested from,
-versioned or not, with a nonce in the query (`?signin=…`, or `?donation_auth=…` for the
-sharing project), so Supabase's redirect allowlist must include
+versioned or not, with a nonce in the query (`?signin=…`), so Supabase's redirect allowlist must include
 `https://calab.miniscope.org/**` (a glob, which also accepts the query).
 
 ### Dev site

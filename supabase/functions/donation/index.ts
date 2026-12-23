@@ -554,6 +554,25 @@ export function r2AccountId(raw: string): string {
   return m[1].toLowerCase();
 }
 
+/**
+ * The R2 settings from the environment, each without surrounding whitespace:
+ * a secret pasted with a trailing line break is not a valid header value, so
+ * signing a request with it throws. Throws when a setting is missing or blank.
+ */
+export function readR2Config(get: (k: string) => string | undefined): R2Config {
+  const need = (name: string): string => {
+    const v = get(name)?.trim();
+    if (!v) throw new Error(`missing env ${name}`);
+    return v;
+  };
+  return {
+    accountId: r2AccountId(need('R2_ACCOUNT_ID')),
+    accessKeyId: need('R2_ACCESS_KEY_ID'),
+    secretAccessKey: need('R2_SECRET_ACCESS_KEY'),
+    bucket: need('R2_BUCKET'),
+  };
+}
+
 /** Cloudflare R2 through its S3 API, signed with aws4fetch (SigV4). */
 export function r2Store(cfg: R2Config, fetchFn: typeof fetch = fetch): ObjectStore {
   const aws = new AwsClient({
@@ -648,12 +667,7 @@ if (import.meta.main) {
   );
   const handler = createHandler({
     db: supabaseDb(supabase),
-    store: r2Store({
-      accountId: r2AccountId(requireEnv('R2_ACCOUNT_ID')),
-      accessKeyId: requireEnv('R2_ACCESS_KEY_ID'),
-      secretAccessKey: requireEnv('R2_SECRET_ACCESS_KEY'),
-      bucket: requireEnv('R2_BUCKET'),
-    }),
+    store: r2Store(readR2Config((k) => Deno.env.get(k))),
     env: readEnv((k) => Deno.env.get(k)),
     resolveUser: supabaseResolveUser(supabase),
     userEmail: supabaseUserEmail(supabase),

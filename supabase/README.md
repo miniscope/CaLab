@@ -8,33 +8,33 @@ usage analytics, and admin moderation.
 Each CaLab app has its own submissions table (e.g., `catune_submissions`).
 All tables share a common set of base columns defined in `000_base_template.sql`.
 
-| Migration                                  | Purpose                                                                                                                                                                                                                                              |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `000_base_template.sql`                    | **Template only** (not executed). Copy and extend for new apps.                                                                                                                                                                                      |
-| `001_catune_submissions.sql`               | CaTune submissions table with deconvolution-specific columns.                                                                                                                                                                                        |
-| `002_field_options.sql`                    | Shared canonical field options lookup table.                                                                                                                                                                                                         |
-| `003_analytics.sql`                        | Analytics tables (`analytics_sessions`, `analytics_events`) for usage tracking.                                                                                                                                                                      |
-| `004_admin_role.sql`                       | `is_admin()` helper function and admin moderation policies.                                                                                                                                                                                          |
-| `005`–`009`                                | CaDecon table, bridge data source, analytics hardening, and tighter constraints.                                                                                                                                                                     |
-| `010_restrict_submission_pii.sql`          | Locks submission reads to owner+admin; adds PII-free `*_public` browsing views.                                                                                                                                                                      |
-| `011_revoke_public_view_writes.sql`        | Makes the `*_public` views SELECT-only for `anon`/`authenticated` (no writes through the views).                                                                                                                                                     |
-| `012_block_anonymous_submissions.sql`      | Submission INSERT requires a real (non-anonymous) sign-in.                                                                                                                                                                                           |
-| `013_lock_analytics_writes.sql`            | Sessions created only by the edge function; clients may update only `ended_at`/`duration_seconds`; per-session event cap.                                                                                                                            |
-| `014_validate_submission_payloads.sql`     | Length/range/finite CHECKs on every submission column (added `NOT VALID`; validate after cleanup).                                                                                                                                                   |
-| `015_app_name_slug_check.sql`              | Validates `analytics_sessions.app_name` by slug shape instead of a fixed app list.                                                                                                                                                                   |
-| `016_cadecon_max_firing_rate.sql`          | CaDecon `max_firing_rate` NOT NULL (0 < x <= 10000, finite) replaces the dropped `upsample_factor`; public view recreated.                                                                                                                           |
-| `017_analytics_event_name_shape.sql`       | Validates `analytics_events.event_name` by shape (`^[a-z][a-z0-9_]{1,47}$`) instead of a fixed list.                                                                                                                                                 |
-| `018_analytics_admin_read_performance.sql` | **Optional.** Indexes and a cheaper admin RLS expression for the Admin app's keyset reads.                                                                                                                                                           |
-| `019_schema_fingerprint.sql`               | **Optional.** `schema_fingerprint()`: read-only, admin-only jsonb of booleans for the Admin "Schema status" panel.                                                                                                                                   |
-| `020_cala_donations.sql`                   | `cala_donations` for raw data donations: owner/admin read, writes only via the `donation` Edge Function.                                                                                                                                             |
-| `021_cala_donations_public.sql`            | **Donation project only.** Columns of the removed DANDI route (sharing, subject fields, `published` status, view `cala_donations_public`); unused, every donation is CaLab only.                                                                     |
-| `022_calab_shares.sql`                     | **Donation project only.** `shares`: uploader / admin read, writes via the `share` Edge Function.                                                                                                                                                    |
-| `023_share_hardening.sql`                  | **Donation project only.** `shares.objects_purged` (follow-up purge) and `share_create()`: every create limit checked and the row inserted under one lock (service role only).                                                                       |
-| `024_share_terms_v2.sql`                   | **Donation project only.** `share_terms` holds the text of every version of the sharing terms (anyone reads, nobody writes); `shares.terms_accepted` is required from v2 on; `shares.terms_version` references `share_terms`.                        |
-| `025_shares_revoke_anon.sql`               | **Donation project only.** `anon` holds no privilege on `shares`: a read with the public anon key is refused outright, whatever the policies.                                                                                                        |
-| `026_share_new_account_tier.sql`           | **Donation project only.** `share_create` takes new-account limits: an account without an approved share gets a small storage, one open share, and a pool shared by all such accounts. Apply before deploying the `share` function that passes them. |
-| `027_share_transfer.sql`                   | **Donation project only.** R2 only holds a share until the lab server has it: `share_usage_total()` (the bucket cap) counts the shares not pulled yet. Apply before deploying the `share` function that pulls uploaded shares.                       |
-| `028_insert_limits.sql`                    | **Community project.** Insert limits (see below): `analytics_sessions` shape CHECKs (`NOT VALID`), sessions per user per day, submissions per user, server-set `created_at` / `id`, exact event cap. Run `019` again afterwards.                     |
+| Migration                                  | Purpose                                                                                                                                                                                                                                |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `000_base_template.sql`                    | **Template only** (not executed). Copy and extend for new apps.                                                                                                                                                                        |
+| `001_catune_submissions.sql`               | CaTune submissions table with deconvolution-specific columns.                                                                                                                                                                          |
+| `002_field_options.sql`                    | Shared canonical field options lookup table.                                                                                                                                                                                           |
+| `003_analytics.sql`                        | Analytics tables (`analytics_sessions`, `analytics_events`) for usage tracking.                                                                                                                                                        |
+| `004_admin_role.sql`                       | `is_admin()` helper function and admin moderation policies.                                                                                                                                                                            |
+| `005`–`009`                                | CaDecon table, bridge data source, analytics hardening, and tighter constraints.                                                                                                                                                       |
+| `010_restrict_submission_pii.sql`          | Locks submission reads to owner+admin; adds PII-free `*_public` browsing views.                                                                                                                                                        |
+| `011_revoke_public_view_writes.sql`        | Makes the `*_public` views SELECT-only for `anon`/`authenticated` (no writes through the views).                                                                                                                                       |
+| `012_block_anonymous_submissions.sql`      | Submission INSERT requires a real (non-anonymous) sign-in.                                                                                                                                                                             |
+| `013_lock_analytics_writes.sql`            | Sessions created only by the edge function; clients may update only `ended_at`/`duration_seconds`; per-session event cap.                                                                                                              |
+| `014_validate_submission_payloads.sql`     | Length/range/finite CHECKs on every submission column (added `NOT VALID`; validate after cleanup).                                                                                                                                     |
+| `015_app_name_slug_check.sql`              | Validates `analytics_sessions.app_name` by slug shape instead of a fixed app list.                                                                                                                                                     |
+| `016_cadecon_max_firing_rate.sql`          | CaDecon `max_firing_rate` NOT NULL (0 < x <= 10000, finite) replaces the dropped `upsample_factor`; public view recreated.                                                                                                             |
+| `017_analytics_event_name_shape.sql`       | Validates `analytics_events.event_name` by shape (`^[a-z][a-z0-9_]{1,47}$`) instead of a fixed list.                                                                                                                                   |
+| `018_analytics_admin_read_performance.sql` | **Optional.** Indexes and a cheaper admin RLS expression for the Admin app's keyset reads.                                                                                                                                             |
+| `019_schema_fingerprint.sql`               | **Optional.** `schema_fingerprint()`: read-only, admin-only jsonb of booleans for the Admin "Schema status" panel.                                                                                                                     |
+| `020_cala_donations.sql`                   | `cala_donations` for raw data donations: owner/admin read, writes only via the `donation` Edge Function.                                                                                                                               |
+| `021_cala_donations_public.sql`            | **Sharing.** Columns of the removed DANDI route (sharing, subject fields, `published` status, view `cala_donations_public`); unused, every donation is CaLab only.                                                                     |
+| `022_calab_shares.sql`                     | **Sharing.** `shares`: uploader / admin read, writes via the `share` Edge Function.                                                                                                                                                    |
+| `023_share_hardening.sql`                  | **Sharing.** `shares.objects_purged` (follow-up purge) and `share_create()`: every create limit checked and the row inserted under one lock (service role only).                                                                       |
+| `024_share_terms_v2.sql`                   | **Sharing.** `share_terms` holds the text of every version of the sharing terms (anyone reads, nobody writes); `shares.terms_accepted` is required from v2 on; `shares.terms_version` references `share_terms`.                        |
+| `025_shares_revoke_anon.sql`               | **Sharing.** `anon` holds no privilege on `shares`: a read with the public anon key is refused outright, whatever the policies.                                                                                                        |
+| `026_share_new_account_tier.sql`           | **Sharing.** `share_create` takes new-account limits: an account without an approved share gets a small storage, one open share, and a pool shared by all such accounts. Apply before deploying the `share` function that passes them. |
+| `027_share_transfer.sql`                   | **Sharing.** R2 only holds a share until the lab server has it: `share_usage_total()` (the bucket cap) counts the shares not pulled yet. Apply before deploying the `share` function that pulls uploaded shares.                       |
+| `028_insert_limits.sql`                    | **Community project.** Insert limits (see below): `analytics_sessions` shape CHECKs (`NOT VALID`), sessions per user per day, submissions per user, server-set `created_at` / `id`, exact event cap. Run `019` again afterwards.       |
 
 ## Applying migrations
 
@@ -43,6 +43,9 @@ All tables share a common set of base columns defined in `000_base_template.sql`
 3. Run each numbered file in order (001 through the highest-numbered). Existing
    projects only need to run migrations they have not applied yet.
 4. Run `supabase/seed/field_options_seed.sql` to populate the indicator, species, and brain region lookup values.
+
+Sharing (migrations `020` to `027`, and the `donation` and `share` Edge
+Functions) uses the same project, accounts and sign-in as everything else.
 
 > **Note:** migration `010` must be applied **before** deploying the app build
 > that reads the `*_public` views, or community browsing will fail until the
@@ -124,6 +127,32 @@ The caps are per identity. Anonymous identities are free to make (Supabase Auth 
 anonymous sign-ins per IP address), so the caps slow a flood down and bound a single account;
 they are not a size limit on the tables.
 
+## CAPTCHA on sign-in
+
+Cloudflare Turnstile through Supabase Auth, so a script cannot mint accounts or anonymous
+identities. CAPTCHA protection is a setting of the whole project: once it is on, Supabase refuses
+every sign-in request without a token, the anonymous sign-in of analytics included. With
+`VITE_TURNSTILE_SITE_KEY` set, the apps send one:
+
+| Sign-in                                                    | Check                                                                                          |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Header menu, submit dialog, Admin                          | Shown in the form; the button waits for it. The header menu runs it when the menu opens.       |
+| Landing page's Sign In menu                                | Shown in the form while it is open, which is the only time the page loads Cloudflare's script. |
+| Storage, Cala's Share data                                 | As above: sharing signs in to this project.                                                    |
+| Anonymous sign-in of analytics (a browser with no session) | Not shown. A check that cannot finish on its own gives no sign-in: no analytics that load.     |
+
+Setup, in this order: (1) a Turnstile widget (mode Managed) in the CaLab Cloudflare account for
+`calab.miniscope.org`, `dev.calab.miniscope.org` and `miniscope.github.io` (add `localhost` for
+local sign-in); (2) set the repository variable `TURNSTILE_SITE_KEY` to its site key and deploy
+the apps (`VITE_TURNSTILE_SITE_KEY` in `.env` locally); (3) in the project, Authentication →
+Attack Protection, turn on CAPTCHA protection with provider Turnstile and the widget's secret
+key. To turn it off, reverse the order. A build with the site key against a project without
+CAPTCHA protection still works (Supabase ignores the token); a build without it against a project
+with protection cannot sign in at all.
+
+A browser that already has a session (anonymous or not) keeps it: refreshing a session needs no
+token.
+
 ## Edge Functions
 
 CaLab uses three Edge Functions:
@@ -202,7 +231,7 @@ taking uploads may still have written. Tests:
 Backend for CaLab shares
 (`docs/superpowers/specs/2026-12-08-calab-data-storage-design.md`; actions and
 shapes in `docs/superpowers/plans/2026-12-08-calab-shares.md`). The only writer
-of `shares` (apply migrations `022` to `027` in the donation project first) and the only
+of `shares` (apply migrations `022` to `027` first) and the only
 holder of the R2 keys. Each login has its own storage limit; a share is seen
 by its uploader and admins only. `create` records the sharing terms version
 (`SHARE_TERMS_VERSION` in the function and in `@calab/community`; bump both
@@ -336,16 +365,7 @@ spending limit, so the limits are what bounds the bill.
   emails `SHARE_NOTIFY_EMAILS`. A full new-account pool with few known labs in
   the review queue is the sign of abuse.
 - **CAPTCHA on sign-in.** Cloudflare Turnstile through Supabase Auth, so a
-  script cannot mint accounts. Setup, in this order: (1) create a Turnstile
-  widget in the CaLab Cloudflare account for `calab.miniscope.org`,
-  `dev.calab.miniscope.org` and `miniscope.github.io` (add `localhost` for
-  local sign-in); (2) set the repository variable `DONATION_TURNSTILE_SITE_KEY`
-  to its site key and deploy the apps (`VITE_DONATION_TURNSTILE_SITE_KEY` in
-  `.env` locally); (3) in the donation project, Authentication → Attack
-  Protection, turn on CAPTCHA protection with provider Turnstile and the
-  widget's secret key. From step 3 on, a sign-in without a token is refused,
-  so every app that signs in to this project (Storage, Cala, Admin) must be
-  deployed with the site key first. To turn it off, reverse the order.
+  script cannot mint accounts ("CAPTCHA on sign-in" above).
 - There is no per-IP limit: a campus shares few addresses, so a cap would lock
   out labs. Supabase Auth's own per-IP rate limits on sign-in emails stay on.
 
@@ -398,11 +418,6 @@ To grant admin access via the Supabase Dashboard:
 4. Click **Save**.
 5. The user must **sign out and sign back in** for the JWT to include the new role.
 
-The role belongs to one Supabase project. Where shares live in a project of their own
-(`VITE_DONATION_SUPABASE_*`), an admin of the community project sees every tab and signs in to
-the shares project inside the Shares tab; an admin of the shares project alone signs in under
-"Shares only" on the dashboard's sign-in card and sees the Shares and Legacy donations tabs.
-
 ## Adding a new app
 
 1. Copy `000_base_template.sql` and replace `<app>` with your app name.
@@ -433,5 +448,10 @@ Community features gracefully degrade when credentials are not configured — th
 ## Privacy
 
 Analytics collects: anonymous session ID (per-tab), country/region (resolved server-side: the `geo-session` function sends the IP once over HTTPS to a geolocation service, ipwho.is with geojs.io as a backup, and never stores or logs it; Supabase's gateway does not forward a country header), browser family, screen dimensions, referrer domain, app name/version, and event names (lowercase slugs, validated by shape since migration 017).
+
+Where the project asks for a CAPTCHA, the browser loads Cloudflare Turnstile
+(`challenges.cloudflare.com`) before its first anonymous sign-in and when a sign-in form is shown;
+Cloudflare then sees the request as it sees any page load. Opting out of analytics skips the
+first of the two.
 
 **Not stored:** IP addresses, full user agent strings, full referrer URLs, file contents or names, persistent cross-session identifiers.

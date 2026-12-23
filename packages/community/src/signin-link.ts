@@ -18,9 +18,6 @@ import type { Accessor } from 'solid-js';
 /** Query parameter with the nonce of a community sign-in link. */
 export const SIGNIN_PARAM = 'signin';
 
-/** Query parameter with the nonce of a sign-in link of the separate donation project. */
-export const DONATION_AUTH_PARAM = 'donation_auth';
-
 /**
  * localStorage key of the nonce of the community project's sign-in links. The
  * apps' client (supabase.ts) and the landing page (landing-auth.ts) are one
@@ -157,7 +154,6 @@ export function readSignInReturn(href: string, param: string): SignInReturn {
 export function urlWithoutSignInReturn(href: string): string {
   const u = new URL(href);
   u.searchParams.delete(SIGNIN_PARAM);
-  u.searchParams.delete(DONATION_AUTH_PARAM);
   if (isAuthReturnFragment(u.hash)) u.hash = '';
   return u.toString();
 }
@@ -174,11 +170,7 @@ export function signInReturnUrl(href: string, param: string, nonce: string): str
 
 function carriesSignInReturn(href: string): boolean {
   const u = new URL(href);
-  return (
-    isAuthReturnFragment(u.hash) ||
-    u.searchParams.has(SIGNIN_PARAM) ||
-    u.searchParams.has(DONATION_AUTH_PARAM)
-  );
+  return isAuthReturnFragment(u.hash) || u.searchParams.has(SIGNIN_PARAM);
 }
 
 /**
@@ -195,11 +187,6 @@ if (landingHref && carriesSignInReturn(landingHref)) {
 export function landingSignInReturn(param: string): SignInReturn {
   if (!landingHref) return { tokens: null, nonce: null, error: null };
   return readSignInReturn(landingHref, param);
-}
-
-/** True when the page's opening address has the query parameter `param`. */
-export function landingHasParam(param: string): boolean {
-  return !!landingHref && new URL(landingHref).searchParams.has(param);
 }
 
 /** True when the fragment of the page's opening address carries a sign-in link's result. */

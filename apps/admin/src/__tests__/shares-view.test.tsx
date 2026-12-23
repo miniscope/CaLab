@@ -12,14 +12,7 @@ vi.mock('@calab/community', () => ({
   ...api,
   SHARE_APPS: ['cala', 'cabana', 'cadecon', 'catune', 'general'],
   DONATION_MAX_CHUNK_BYTES: 100 * 1024 * 1024,
-  // One Supabase project for everything: no separate sign-in.
-  separateDonationProject: false,
-  donationUser: () => null,
-  donationAuthLoading: () => false,
-  signInForDonation: async () => ({ error: null }),
-  signOutDonation: async () => {},
 }));
-vi.mock('@calab/community-ui', () => ({ AuthGate: () => null }));
 
 import { SharesView } from '../components/SharesView.tsx';
 

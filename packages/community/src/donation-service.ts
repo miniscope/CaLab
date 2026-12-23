@@ -7,7 +7,7 @@
 // `cala_donations` go straight to the table; RLS returns the donor's own rows,
 // or every row for an admin (migration 020).
 
-import { getDonationSupabase } from './donation-auth.ts';
+import { getSupabase } from './supabase.ts';
 
 export type DonationStatus =
   'uploading' | 'uploaded' | 'approved' | 'rejected' | 'ingested' | 'withdrawn';
@@ -81,7 +81,7 @@ export class DonationApiError extends Error {
 }
 
 async function requireClient() {
-  const client = await getDonationSupabase();
+  const client = await getSupabase();
   if (!client) throw new DonationApiError('Sharing is not configured');
   return client;
 }
