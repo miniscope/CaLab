@@ -2,7 +2,8 @@ import type { Component } from 'solid-js';
 import { Badge } from '@calab/ui';
 import { sessionActivity } from '../lib/project-store.ts';
 import { NeuralPlot } from './NeuralPlot.tsx';
-import { DISPLAY_SETTINGS_SOON, VizBox } from './VizBox.tsx';
+import { neuralDisplay } from '../lib/viz-menus.ts';
+import { VizBox } from './VizBox.tsx';
 
 const SIGNAL_NAME = { events: 'Deconvolved events', traces: 'Fluorescence traces' } as const;
 
@@ -19,14 +20,7 @@ export const NeuralBox: Component<{ expanded?: boolean }> = (props) => (
         </Badge>
       )
     }
-    items={[
-      {
-        label: 'Display settings',
-        onSelect: () => undefined,
-        disabled: DISPLAY_SETTINGS_SOON,
-        testid: 'neural-display',
-      },
-    ]}
+    items={[neuralDisplay(sessionActivity()?.signal ?? null)]}
   >
     <NeuralPlot />
   </VizBox>

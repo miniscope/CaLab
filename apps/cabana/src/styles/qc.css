@@ -238,3 +238,10 @@
   gap: var(--space-1);
   font-size: 0.85rem;
 }
+
+/* "Restore original data" / "Reset to defaults": last in the right column. */
+.qc-item__preview {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}

@@ -21,11 +21,12 @@
   gap: var(--space-2);
   margin-left: auto;
 }
-/* The 2 x 2 grid fills the page: narrower left column, wider right column, no page scroll. */
+/* The 2 x 2 grid fills the page: narrower left column, wider right column, no page scroll. The
+   bottom row is taller: the behavior plot and its legend, and the arena path, need the room. */
 .cabana-viz__grid {
   display: grid;
   grid-template-columns: minmax(260px, 1fr) minmax(0, 2.2fr);
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 0.85fr) minmax(0, 1.15fr);
   gap: var(--space-3);
   flex: 1;
   min-height: 0;
@@ -41,6 +42,11 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+/* In the grid a plot may shrink below its usual 120 px so the legend and controls stay above
+   the Next step bar on a 1280 x 720 window; Expand view shows it larger. */
+.cabana-viz__box .viz-plot__canvas {
+  min-height: 80px;
 }
 .cabana-viz__expanded {
   display: flex;
@@ -187,4 +193,27 @@
 }
 .cabana-results .cabana-facts-grid {
   margin-bottom: var(--space-3);
+}
+
+/* Legend under the behavior and position plot: one checkbox and swatch per trace and row. */
+.behavior-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--font-size-xs);
+}
+.behavior-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+.behavior-legend__swatch {
+  display: inline-block;
+  width: 12px;
+  height: 4px;
+  border-radius: 2px;
 }

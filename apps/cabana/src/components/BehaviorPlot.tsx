@@ -3,6 +3,15 @@ import { createEffect, createMemo, createSignal, on, Show, untrack } from 'solid
 import type { PreprocessedArrays } from '../workers/cabana-types.ts';
 import { StatusNote, createThemeVersion } from '@calab/ui';
 import { OKABE_ITO } from '@calab/ui/palette';
+import {
+  MARKER_COLOR,
+  TRACE_COLOR,
+  plotRows,
+  boutColor,
+  frameLabelLanes,
+} from '../lib/behavior-rows.ts';
+import { isShown, rowKey } from '../lib/viz-display.ts';
+import type { NeuralEpochSet } from '../lib/prepare-behavior.ts';
 import { load, prepared } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
 import {
@@ -29,6 +38,7 @@ import {
   type PlotFrame,
 } from '../lib/time-plot.ts';
 import { annotationSpans } from '../lib/viz-flags.ts';
+import { BehaviorLegend } from './BehaviorLegend.tsx';
 import { Note } from './Note.tsx';
 
 const SET_PX = 14;
@@ -67,17 +77,16 @@ function drawLine(
 
 type Lane = readonly [number, number];
 
-/** The position lane (x and y, untracked frames shaded) and the speed lane with its floor. */
+/** The position lane: x and y (each when shown) with untracked frames shaded. */
 function drawPosition(
   f: PlotFrame,
   a: { frames: number; frameTimes: ArrayLike<number> },
   pre: PreprocessedArrays,
   pos: Lane,
-  sp: Lane,
   w: TimeWindow,
-  speed: ValueRange,
+  show: { x: boolean; y: boolean },
 ): void {
-  const { ctx, plotW } = f;
+  const { ctx } = f;
   const e = pre.info.extent_cm;
   // Untracked frames are shaded in the position lane.
   ctx.fillStyle = f.col('var(--status-warning-mark, #e09800)');
@@ -96,10 +105,22 @@ function drawPosition(
   ctx.globalAlpha = 1;
   laneFrame(f, pos[0], pos[1], 'x, y (cm)');
   // x and y share the lane, each on its own declared range.
-  drawLine(f, pos, { lo: e[0], hi: e[1] }, pre.xCm, a.frameTimes, w, OKABE_ITO.blue);
-  drawLine(f, pos, { lo: e[2], hi: e[3] }, pre.yCm, a.frameTimes, w, OKABE_ITO.vermillion);
+  if (show.x) drawLine(f, pos, { lo: e[0], hi: e[1] }, pre.xCm, a.frameTimes, w, TRACE_COLOR.x);
+  if (show.y) drawLine(f, pos, { lo: e[2], hi: e[3] }, pre.yCm, a.frameTimes, w, TRACE_COLOR.y);
+}
+
+/** The speed lane with the floor of "moving". */
+function drawSpeed(
+  f: PlotFrame,
+  a: { frameTimes: ArrayLike<number> },
+  pre: PreprocessedArrays,
+  sp: Lane,
+  w: TimeWindow,
+  speed: ValueRange,
+): void {
+  const { ctx, plotW } = f;
   laneFrame(f, sp[0], sp[1], 'speed (cm/s)');
-  drawLine(f, sp, speed, pre.speedCmS, a.frameTimes, w, OKABE_ITO.bluishGreen);
+  drawLine(f, sp, speed, pre.speedCmS, a.frameTimes, w, TRACE_COLOR.speed);
   ctx.fillStyle = f.ink2;
   ctx.textAlign = 'left';
   ctx.fillText(fmt(speed.hi), GUTTER + 3, sp[0] + 6);
@@ -161,13 +182,25 @@ export const BehaviorPlot: Component = () => {
     setFitted({ lo: 0, hi: r.hi });
   };
 
-  const epochs = () => prepared()?.epochs ?? [];
-  const markers = () => prepared()?.markers ?? [];
+  /** Epoch sets then frame label columns, each drawn as one lane when its row is shown. */
+  const lanes = createMemo(() => [
+    ...(prepared()?.epochs ?? []).map((set) => ({ key: rowKey('epoch', set.name), set })),
+    ...frameLabelLanes(prepared()).map((set) => ({ key: rowKey('label', set.name), set })),
+  ]);
+  const shownLanes = (): NeuralEpochSet[] =>
+    lanes()
+      .filter((l) => isShown(l.key))
+      .map((l) => l.set);
+  const markers = () =>
+    (prepared()?.markers ?? []).filter((m) => isShown(rowKey('marker', m.name)));
   const hasPosition = () => !!prepared()?.pre;
-  const hasBehavior = () => hasPosition() || epochs().length > 0 || markers().length > 0;
+  const hasBehavior = () => plotRows(prepared()).length > 0;
+  const trace = (name: 'x' | 'y' | 'speed') => hasPosition() && isShown(rowKey('trace', name));
+  const posLane = () => trace('x') || trace('y');
   const laneSpecs = (): LaneSpec[] => [
-    ...(hasPosition() ? [{ weight: 2 }, { weight: 1.4 }] : []),
-    ...epochs().map(() => ({ px: SET_PX })),
+    ...(posLane() ? [{ weight: 2 }] : []),
+    ...(trace('speed') ? [{ weight: 1.4 }] : []),
+    ...shownLanes().map(() => ({ px: SET_PX })),
     ...(markers().length > 0 ? [{ px: MARKER_PX }] : []),
   ];
 
@@ -181,18 +214,21 @@ export const BehaviorPlot: Component = () => {
     if (!f || !a) return;
     const { ctx, plotW } = f;
     const L = splitLanes(f.cssH, laneSpecs());
-    const rest = pre ? L.lanes.slice(2) : L.lanes;
-    const sets = rest.slice(0, epochs().length);
-    const mk = markers().length > 0 ? rest[epochs().length] : null;
-    const top = L.lanes[0][0];
+    const nTrace = Number(posLane()) + Number(trace('speed'));
+    const rest = L.lanes.slice(nTrace);
+    const laneSets = shownLanes();
+    const sets = rest.slice(0, laneSets.length);
+    const mk = markers().length > 0 ? rest[laneSets.length] : null;
+    const top = L.lanes.length > 0 ? L.lanes[0][0] : 0;
     const flagged = [
       ...(prepared()?.qcSpans ?? []),
       ...annotationSpans(prepared()?.annotatedEpochs ?? [], prepared()?.behaviorQc ?? null),
     ];
     shadeFlags(f, flagged, w, top, L.axis - 2);
-    if (pre) drawPosition(f, a, pre, L.lanes[0], L.lanes[1], w, speed());
-    // Epoch sets: one lane each, a rectangle per bout colored by label.
-    epochs().forEach((set, i) => {
+    if (pre && posLane()) drawPosition(f, a, pre, L.lanes[0], w, { x: trace('x'), y: trace('y') });
+    if (pre && trace('speed')) drawSpeed(f, a, pre, L.lanes[Number(posLane())], w, speed());
+    // Epoch sets and frame labels: one lane each, a rectangle per bout colored by label.
+    laneSets.forEach((set, i) => {
       const [y0, y1] = sets[i];
       laneLabel(f, set.name, y0, y1);
       const names = [...new Set(set.bouts.map((b) => b.label))];
@@ -200,7 +236,7 @@ export const BehaviorPlot: Component = () => {
         if (b.stop_s < w.t0 || b.start_s > w.t1) continue;
         const x0 = Math.max(GUTTER, f.xOf(b.start_s));
         const x1 = Math.min(GUTTER + plotW, f.xOf(b.stop_s));
-        ctx.fillStyle = Object.values(OKABE_ITO)[1 + (names.indexOf(b.label) % 7)];
+        ctx.fillStyle = boutColor(names.indexOf(b.label));
         ctx.globalAlpha = 0.85;
         ctx.fillRect(x0, y0, Math.max(1, x1 - x0), y1 - y0);
         ctx.globalAlpha = 1;
@@ -216,7 +252,7 @@ export const BehaviorPlot: Component = () => {
       for (const ev of set.events) {
         if (ev.time_s < w.t0 || ev.time_s > w.t1) continue;
         const x = f.xOf(ev.time_s);
-        ctx.strokeStyle = OKABE_ITO.reddishPurple;
+        ctx.strokeStyle = MARKER_COLOR;
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(x + 0.5, top);
@@ -319,6 +355,7 @@ export const BehaviorPlot: Component = () => {
             onPointerLeave={() => setHover(null)}
           />
         </div>
+        <BehaviorLegend />
         <Show when={prepared()?.preError}>
           {(m) => <StatusNote tone="critical">{m()}</StatusNote>}
         </Show>

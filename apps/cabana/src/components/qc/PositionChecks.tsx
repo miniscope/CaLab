@@ -12,7 +12,9 @@ import {
   type JumpChoice,
 } from '../../lib/position-jumps.ts';
 import type { PositionQcResult, QcEvent, QcVerdict } from '../../workers/cabana-types.ts';
+import { restoreChanges, shownChoice } from '../../lib/restore-preview.ts';
 import { Note } from '../Note.tsx';
+import { PreviewTick } from './PreviewTick.tsx';
 import { PositionPlots } from './PositionPlots.tsx';
 import { QcFrame, type CheckRow } from './QcFrame.tsx';
 
@@ -100,8 +102,14 @@ export const PositionChecks: Component<{ onClose: () => void }> = (p) => {
     return jumpFrameLists().map((f) => savedChoice(f, ex, kp));
   });
   const [drafts, setDrafts] = createSignal(new Map<number, JumpChoice | undefined>());
-  const choiceOf = (i: number) => (drafts().has(i) ? drafts().get(i) : saved()[i]);
+  /** Previewing the original data: no jump has a choice. Nothing is saved until Apply. */
+  const [restoring, setRestoring] = createSignal(false);
+  const hasSaved = () => saved().some((c) => c !== undefined);
+  const choiceOf = (i: number) => shownChoice(restoring(), drafts(), saved(), i);
+  /** What Apply would change: the restore, or the choices drafted. */
+  const pending = () => (restoring() ? restoreChanges(saved()) : drafts());
   const choose = (i: number, c: JumpChoice | undefined) => {
+    setRestoring(false);
     const next = new Map(drafts());
     if (c === saved()[i]) next.delete(i);
     else next.set(i, c);
@@ -120,15 +128,16 @@ export const PositionChecks: Component<{ onClose: () => void }> = (p) => {
     };
   };
   const apply = () => {
-    if (!drafts().size) return;
+    if (!pending().size) return;
     const next = applyChoices(
       jumpFrameLists(),
-      drafts(),
+      pending(),
       params().preprocess.tracking.exclude_frames,
       keptFrames(),
     );
     setParam('/preprocess/tracking/exclude_frames', next.excluded);
     setKeptFrames(next.kept);
+    setRestoring(false);
   };
   const scale = () => {
     const s = series();
@@ -146,7 +155,7 @@ export const PositionChecks: Component<{ onClose: () => void }> = (p) => {
       rows={qc() ? positionRows(qc()!) : []}
       selected={check()}
       onSelect={select}
-      drafts={drafts().size}
+      drafts={pending().size}
       onApply={jumps().length ? apply : undefined}
       status={qc() ? undefined : 'Nothing to check'}
       onClose={() => p.onClose()}
@@ -162,7 +171,17 @@ export const PositionChecks: Component<{ onClose: () => void }> = (p) => {
           choice={jumpIndex() >= 0 ? choiceOf(jumpIndex()) : undefined}
           onChoose={(c) => choose(jumpIndex(), c)}
           counts={counts()}
+          restore={
+            jumps().length > 0
+              ? {
+                  checked: restoring(),
+                  onChange: setRestoring,
+                  disabled: hasSaved() ? null : 'No corrections applied yet.',
+                }
+              : undefined
+          }
           onLeaveOutRest={() => {
+            setRestoring(false);
             const next = new Map(drafts());
             for (const i of undecided()) next.set(i, 'leave_out');
             setDrafts(next);
@@ -216,6 +235,8 @@ const ItemPanel: Component<{
   counts: { out: number; kept: number; none: number };
   onLeaveOutRest: () => void;
   gapLimit: number;
+  /** The "Restore original data" tick; absent when there are no jumps to correct. */
+  restore?: { checked: boolean; onChange: (on: boolean) => void; disabled: string | null };
 }> = (p) => {
   const e = () => p.items[p.at] ?? null;
   return (
@@ -321,6 +342,18 @@ const ItemPanel: Component<{
         >
           Leave out all not decided
         </button>
+      </Show>
+      <Show when={p.restore}>
+        {(r) => (
+          <PreviewTick
+            label="Restore original data"
+            previews="the original data, without the jump choices"
+            checked={r().checked}
+            onChange={r().onChange}
+            disabled={r().disabled}
+            testid="qc-restore"
+          />
+        )}
       </Show>
     </div>
   );
