@@ -14,7 +14,7 @@ import { fileText } from '@calab/project';
 import { handle, initCabanaWasm } from '../cabana-core.ts';
 import { cabanaRunFile, activitySourceOf, inputLinks, sessionArtifactPath } from '../run-file.ts';
 import { CABANA_AUROC, CABANA_AUROC_FILE, CABANA_PETH, CABANA_PETH_FILE } from '../cabana-app.ts';
-import { placeRecord, placeRunFile, placeArtifactPath } from '../place-run.ts';
+import { median, placeRecord, placeRunFile, placeArtifactPath } from '../place-run.ts';
 import { resultsNpz } from '../place-results.ts';
 import { aurocNpz, comparisonRecords } from '../auroc-results.ts';
 import { pethNpz } from '../peth-results.ts';
@@ -173,7 +173,12 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         states,
         comparisons: comparisonRecords(auroc),
         selective_cells: 0,
-        warnings: aurocWarnings(auroc, durationS, i.params.inference.short_session_s),
+        warnings: aurocWarnings(
+          auroc,
+          durationS,
+          i.params.inference.short_session_s,
+          activitySourceOf(a),
+        ),
       }),
     },
     new Date('2026-12-03T12:10:01.000Z'),
@@ -229,7 +234,14 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         period_s: Number.isFinite(peth.periodS) ? peth.periodS : null,
         baseline_gap_s: peth.baselineGapS,
         responsive_cells: peth.responsive.reduce((n, v) => n + v, 0),
-        warnings: pethWarnings(peth, durationS, i.params.inference.short_session_s),
+        median_modulation_index: median(peth.modulationIndex),
+        warnings: pethWarnings(
+          peth,
+          durationS,
+          i.params.inference.short_session_s,
+          activitySourceOf(a),
+          pethParams.peth.baseline_end_s,
+        ),
       }),
     },
     new Date('2026-12-03T12:20:01.000Z'),

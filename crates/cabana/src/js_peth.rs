@@ -356,6 +356,11 @@ impl PethCells {
     pub fn response_null_sd(&self) -> Vec<f64> {
         self.0.response_null_sd.clone()
     }
+    /// Modulation index per cell, `(R − B) / (R + B)` of the event-averaged window means.
+    #[wasm_bindgen(getter, js_name = modulationIndex)]
+    pub fn modulation_index(&self) -> Vec<f64> {
+        self.0.modulation_index.clone()
+    }
     /// Per-event differences, cells × events.
     #[wasm_bindgen(getter, js_name = trialDiffs)]
     pub fn trial_diffs(&self) -> Vec<f64> {

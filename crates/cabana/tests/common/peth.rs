@@ -169,6 +169,7 @@ pub fn recompute(fixture: &Value) -> Value {
             "responsive": r.responsive.iter().map(|&b| u8::from(b)).collect::<Vec<_>>(),
             "response_null_mean": bits(&r.response_null_mean),
             "response_null_sd": bits(&r.response_null_sd),
+            "modulation_index": bits(&r.modulation_index),
             "trial_diffs": bits(&r.trial_diffs),
             "curve": bits(&r.curve),
             "curve_sem": bits(&r.curve_sem),

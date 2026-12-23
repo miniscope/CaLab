@@ -318,7 +318,8 @@
         "n_shuffles": 199,
         "speed_ks": 0.07130830409765009,
         "speed_confound_warn": false,
-        "speed_unmatched": false
+        "speed_unmatched": false,
+        "mean_corrected_magnitude": 0.06554015972190332
       },
       {
         "name": "periphery vs rest",
@@ -331,7 +332,8 @@
         "n_shuffles": 199,
         "speed_ks": 0.04808543357539513,
         "speed_confound_warn": false,
-        "speed_unmatched": false
+        "speed_unmatched": false,
+        "mean_corrected_magnitude": 0.06318420467101264
       }
     ],
     "selective_cells": 0,

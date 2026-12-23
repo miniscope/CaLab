@@ -110,6 +110,13 @@ class AurocComparison:
     #: Share of the compared pairs whose two values are equal (``NaN`` for a cell with a
     #: non-finite sample). Ties count one half and pull the auROC toward 0.5; information only.
     tied_pairs: F64
+    #: Mean and sample SD of the finite null auROCs.
+    null_mean: F64
+    null_sd: F64
+    #: ``(|auroc - null_mean| - sqrt(2/pi) * null_sd) / (1 - tied_pairs)``: the selectivity size to
+    #: compare between groups whose event rates or bout counts differ, which ``|auroc - 0.5|``
+    #: cannot. On fluorescence traces lower activity still lowers it (signal-to-noise).
+    corrected_magnitude: F64
     #: Hash of the comparison's null plan (what a run record keeps).
     plan_hash: int
     #: Samples in each group, pairs compared, shuffles and whether the comparison is defined.
@@ -195,6 +202,9 @@ def auroc(
                 p_adj=r.p_adj(j),
                 selective=r.selective(j),
                 tied_pairs=r.tied_pairs(j),
+                null_mean=r.null_mean(j),
+                null_sd=r.null_sd(j),
+                corrected_magnitude=r.corrected_magnitude(j),
                 plan_hash=r.plan_hash(j),
                 n_pos=info["n_pos"],
                 n_neg=info["n_neg"],

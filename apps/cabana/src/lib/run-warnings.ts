@@ -31,9 +31,23 @@ export const baselineGapWarning = (gapS: number): string =>
 export const CALCIUM_BANDS_NOTE =
   'Speed bands on calcium traces need a time bin of 2 to 4 s (Time bin, under Advanced): calcium lags speed, so without a bin the bands do not remove the confound.';
 
+/** The warning for auROC on a fluorescence trace: the value also tracks signal-to-noise. */
+export const TRACE_AUROC_WARNING =
+  'auROC from fluorescence traces mixes selectivity with signal-to-noise, which falls when activity falls: a group with lower activity looks less selective with the same tuning. Compare groups (animals, conditions) on deconvolved events where possible.';
+
+/** Whether a run record's `activity_source` is deconvolved events (see `activitySourceOf`). */
+export const isEventSource = (source: string): boolean =>
+  source === 'cadecon' || source.endsWith(':events');
+
 /** The warnings of an auROC run, in the order they are recorded. */
-export function aurocWarnings(r: AurocResults, durationS: number, shortLimitS: number): string[] {
+export function aurocWarnings(
+  r: AurocResults,
+  durationS: number,
+  shortLimitS: number,
+  activitySource: string,
+): string[] {
   const out: string[] = [];
+  if (!isEventSource(activitySource)) out.push(TRACE_AUROC_WARNING);
   for (const c of r.comparisons)
     if (c.speedConfoundWarn && c.speedKs !== null)
       out.push(speedConfoundWarning(c.name, c.speedKs));
@@ -41,11 +55,27 @@ export function aurocWarnings(r: AurocResults, durationS: number, shortLimitS: n
   return out;
 }
 
+/** The warning for a PETH on fluorescence traces: the slow decay carries activity across the onset. */
+export const TRACE_PETH_WARNING =
+  'On fluorescence traces the slow decay carries activity from before the time marker into the response window, so a cell whose activity rises before it can look responsive. Compare groups (animals, conditions) on deconvolved events where possible.';
+
+/** The warning for a baseline window that ends within 1 s of the time marker. */
+export const baselineNearOnsetWarning = (endS: number): string =>
+  `The baseline window ends at ${endS.toFixed(1)} s, within 1 s of the time marker: activity that rises before the marker falls in the baseline, so the response can look suppressed. A gap (default −4 to −1 s) avoids this but lets slow drift between baseline and response pass into the difference.`;
+
 /** The warnings of a PETH run, in the order they are recorded. */
-export function pethWarnings(r: PethResults, durationS: number, shortLimitS: number): string[] {
+export function pethWarnings(
+  r: PethResults,
+  durationS: number,
+  shortLimitS: number,
+  activitySource: string,
+  baselineEndS: number,
+): string[] {
   const out: string[] = [];
+  if (!isEventSource(activitySource)) out.push(TRACE_PETH_WARNING);
   if (Number.isFinite(r.periodS)) out.push(periodicWarning(r.periodS));
   if (r.baselineGapS > 0) out.push(baselineGapWarning(r.baselineGapS));
+  if (baselineEndS > -1) out.push(baselineNearOnsetWarning(baselineEndS));
   if (durationS < shortLimitS) out.push(shortSessionWarning(durationS, shortLimitS));
   return out;
 }
