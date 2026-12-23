@@ -1,14 +1,17 @@
 //! The port's reporting against the CaBaNA framework (`tests/fixtures/framework.json`, written
 //! by the framework's `scripts/export_calab_fixture.py`): the bias-corrected place statistics
 //! with the frames and events behind them (`place_reporting`), and the corrected auROC
-//! magnitude with its null mean and SD (`auroc_reporting`). The method cases are in
+//! magnitude with its null mean and SD (`auroc_reporting`), and the PETH modulation index
+//! (`peth_reporting`). The method cases are in
 //! `tests/framework_parity.rs`.
 
 use calab_cabana::auroc::corrected_magnitude;
 use calab_cabana::kernels::grid::Arena;
+use calab_cabana::params::peth::Peth;
 use calab_cabana::params::Place;
+use calab_cabana::peth::{Geometry, PethStatistic, STAT_CURVE, STAT_RESPONSE};
 use calab_cabana::place::{events_used, PlaceInput, PlaceStatistic, STAT_INFORMATION};
-use calab_cabana::shuffle::{run, Control, PlanSlice, RunOptions};
+use calab_cabana::shuffle::{run, Control, PlanSlice, RunOptions, ShiftStatistic};
 use calab_cabana::stats::NullMoments;
 use serde_json::Value;
 
@@ -155,4 +158,38 @@ fn corrected_auroc_magnitude_reproduces_the_framework() {
         let cm = floats(&want["corrected_magnitude"][j]);
         assert_close("corrected magnitude", &magnitude, &cm, 1e-12);
     }
+}
+
+/// The response (mean over events of response minus baseline) and the modulation index of an
+/// excited, a suppressed and an untuned cell, with the framework's default windows.
+#[test]
+fn peth_modulation_index_reproduces_the_framework() {
+    let f = fixture();
+    let c = &f["peth_reporting"];
+    let fs = c["fs_hz"].as_f64().unwrap();
+    let rows: Vec<Vec<f64>> = c["activity"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(floats)
+        .collect();
+    let activity = rows.concat();
+    let geom = Geometry::new(&Peth::default(), fs).unwrap();
+    let onsets: Vec<u32> = ints(&c["onsets"]).iter().map(|&v| v as u32).collect();
+    let stat = PethStatistic::new(&activity, rows.len(), onsets, geom).unwrap();
+    let mut s = stat.scratch();
+    let mut out = vec![0.0; STAT_CURVE + 2 * geom.n_bins()];
+    let mut response = Vec::new();
+    for cell in 0..rows.len() {
+        stat.eval(cell, 0, &mut s, &mut out);
+        response.push(out[STAT_RESPONSE]);
+    }
+    let index: Vec<f64> = (0..rows.len()).map(|c| stat.modulation_index(c)).collect();
+    assert_close("difference", &response, &floats(&c["difference"]), 1e-12);
+    assert_close(
+        "modulation index",
+        &index,
+        &floats(&c["modulation_index"]),
+        1e-12,
+    );
 }

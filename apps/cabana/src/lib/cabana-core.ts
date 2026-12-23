@@ -348,6 +348,7 @@ export function runPeth(q: PethRequest, onProgress?: (p: PlaceProgress) => void)
       responsive: Uint8Array.from(r.responsive),
       responseNullMean: Float64Array.from(r.responseNullMean),
       responseNullSd: Float64Array.from(r.responseNullSd),
+      modulationIndex: Float64Array.from(r.modulationIndex),
       trialDiffs: Float64Array.from(r.trialDiffs),
       curve: Float64Array.from(r.curve),
       curveSem: Float64Array.from(r.curveSem),
