@@ -604,6 +604,7 @@ stats_list!(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use proptest::prelude::*;
 
     /// The bulk slice writers give the bytes of writing element by
     /// element, and a counting writer counts exactly what is written.
@@ -749,5 +750,106 @@ mod tests {
         assert!(Reader::new(&huge.buf).f32s().is_none());
         assert!(Reader::new(&huge.buf).f64s().is_none());
         assert!(Reader::new(&huge.buf).u32s().is_none());
+    }
+
+    fn read_scalars(buf: &[u8]) -> Option<(u8, bool, u32, u64, usize, f32, f64, Option<u64>)> {
+        let mut r = Reader::new(buf);
+        Some((
+            r.u8()?,
+            r.bool()?,
+            r.u32()?,
+            r.u64()?,
+            r.usize()?,
+            r.f32()?,
+            r.f64()?,
+            r.opt_u64()?,
+        ))
+    }
+
+    fn read_slices(buf: &[u8]) -> Option<(Vec<u32>, Vec<u64>, Vec<f32>, Vec<f64>, Vec<i16>)> {
+        let mut r = Reader::new(buf);
+        Some((r.u32s()?, r.u64s()?, r.f32s()?, r.f64s()?, r.i16s()?))
+    }
+
+    proptest! {
+        /// Arbitrary scalar fields survive a write/read round trip, bit for bit.
+        #[test]
+        fn scalars_round_trip(
+            u8v in any::<u8>(),
+            bv in any::<bool>(),
+            u32v in any::<u32>(),
+            u64v in any::<u64>(),
+            uv in any::<u64>(),
+            f32v in any::<u32>().prop_map(f32::from_bits),
+            f64v in any::<u64>().prop_map(f64::from_bits),
+            opt in proptest::option::of(any::<u64>()),
+        ) {
+            let mut w = Writer::default();
+            w.u8(u8v);
+            w.bool(bv);
+            w.u32(u32v);
+            w.u64(u64v);
+            w.usize(uv as usize);
+            w.f32(f32v);
+            w.f64(f64v);
+            w.opt_u64(opt);
+            let got = read_scalars(&w.buf).expect("written scalars decode");
+            prop_assert_eq!(got.0, u8v);
+            prop_assert_eq!(got.1, bv);
+            prop_assert_eq!(got.2, u32v);
+            prop_assert_eq!(got.3, u64v);
+            prop_assert_eq!(got.4, uv as usize);
+            prop_assert_eq!(got.5.to_bits(), f32v.to_bits());
+            prop_assert_eq!(got.6.to_bits(), f64v.to_bits());
+            prop_assert_eq!(got.7, opt);
+        }
+
+        /// Arbitrary slices survive a write/read round trip, bit for bit.
+        #[test]
+        fn slices_round_trip(
+            u32s in prop::collection::vec(any::<u32>(), 0..32),
+            u64s in prop::collection::vec(any::<u64>(), 0..32),
+            f32s in prop::collection::vec(any::<u32>().prop_map(f32::from_bits), 0..32),
+            f64s in prop::collection::vec(any::<u64>().prop_map(f64::from_bits), 0..32),
+            i16s in prop::collection::vec(any::<i16>(), 0..32),
+        ) {
+            let mut w = Writer::default();
+            w.u32s(&u32s);
+            w.u64s(&u64s);
+            w.f32s(&f32s);
+            w.f64s(&f64s);
+            w.i16s(&i16s);
+            let got = read_slices(&w.buf).expect("written slices decode");
+            prop_assert_eq!(got.0, u32s);
+            prop_assert_eq!(got.1, u64s);
+            prop_assert_eq!(
+                got.2.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                f32s.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+            );
+            prop_assert_eq!(
+                got.3.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+                f64s.iter().map(|x| x.to_bits()).collect::<Vec<_>>()
+            );
+            prop_assert_eq!(got.4, i16s);
+        }
+
+        /// Scalar and slice helpers, plus rect, spots, cell, and slot, do not
+        /// panic on arbitrary or truncated buffers.
+        #[test]
+        fn reader_never_panics_on_arbitrary_or_truncated_bytes(
+            buf in prop::collection::vec(any::<u8>(), 0..256),
+            cut in 0usize..256,
+        ) {
+            let _ = read_scalars(&buf);
+            let _ = read_slices(&buf);
+            let mut r = Reader::new(&buf);
+            let _ = r.rect();
+            let _ = r.spots();
+            let _ = r.cell();
+            let _ = r.slot();
+            let n = cut.min(buf.len());
+            let _ = read_scalars(&buf[..n]);
+            let _ = read_slices(&buf[..n]);
+        }
     }
 }
