@@ -51,6 +51,7 @@ import {
   PUT_URL_EXPIRES_S,
   r2AccountId,
   r2Store,
+  readR2Config,
   readBodyCapped,
   readEnv,
   readNotifyConfig,
@@ -3805,6 +3806,35 @@ Deno.test('r2AccountId takes the bare ID or the pasted S3 API URL', () => {
   assertEquals(r2AccountId(`https://${id}.r2.cloudflarestorage.com/calab-shared-datasets`), id);
   assertThrows(() => r2AccountId('not-an-id'));
   assertThrows(() => r2AccountId(`${id}0`));
+});
+
+Deno.test('readR2Config strips surrounding whitespace and requires every setting', () => {
+  const id = '0123456789abcdef0123456789abcdef';
+  const vars: Record<string, string> = {
+    R2_ACCOUNT_ID: `${id}\n`,
+    R2_ACCESS_KEY_ID: 'key-id\n\n',
+    R2_SECRET_ACCESS_KEY: ' secret\r\n',
+    R2_BUCKET: '\tbucket ',
+  };
+  assertEquals(
+    readR2Config((k) => vars[k]),
+    {
+      accountId: id,
+      accessKeyId: 'key-id',
+      secretAccessKey: 'secret',
+      bucket: 'bucket',
+    },
+  );
+  assertThrows(
+    () => readR2Config((k) => (k === 'R2_BUCKET' ? undefined : vars[k])),
+    Error,
+    'R2_BUCKET',
+  );
+  assertThrows(
+    () => readR2Config((k) => (k === 'R2_ACCESS_KEY_ID' ? '\n' : vars[k])),
+    Error,
+    'R2_ACCESS_KEY_ID',
+  );
 });
 
 Deno.test('r2Store.deleteMany: one signed DeleteObjects request, quiet, with its MD5', async () => {

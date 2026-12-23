@@ -1,4 +1,4 @@
--- CaLab Data Sharing Terms v2 (donation project only, like 020-023).
+-- CaLab Data Sharing Terms v2 (the sharing project, like 020-023).
 -- Idempotent: safe to run again.
 --
 --   * share_terms: the text of every version of the sharing terms, so the

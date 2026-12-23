@@ -17,12 +17,7 @@ vi.mock('../auth.ts', () => ({
 vi.mock('../supabase.ts', () => ({
   supabaseEnabled: false,
   getSupabase: async () => null,
-  // Donation backend (donation-auth.ts): not configured.
-  separateDonationProject: false,
-  donationSupabaseUrl: undefined,
-  donationSupabaseAnonKey: undefined,
   communitySignInLink: {},
-  isDonationAuthReturn: () => false,
 }));
 
 describe('community-store', () => {

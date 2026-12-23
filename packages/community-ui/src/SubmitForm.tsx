@@ -14,6 +14,7 @@ import type { AppLabel } from '@calab/community';
 import {
   user,
   authLoading,
+  communityCaptchaSiteKey,
   signInWithEmail,
   signOut,
   fieldOptions,
@@ -75,6 +76,7 @@ export function SubmitForm(props: SubmitFormProps): JSX.Element {
         user={user}
         authLoading={authLoading}
         signInWithEmail={signInWithEmail}
+        captchaSiteKey={communityCaptchaSiteKey}
         signOut={signOut}
       />
 

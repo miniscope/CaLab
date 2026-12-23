@@ -1,9 +1,8 @@
 -- CaLab shares: data a signed-in user shares privately with the CaLab team
 -- (docs/superpowers/specs/2026-12-08-calab-data-storage-design.md).
 --
--- Donation project ("Cala") only, like 020/021; never applied to the main
--- project, and not part of schema_fingerprint() (019), which checks the main
--- project. Leaves cala_donations untouched.
+-- Applies to the sharing project, like 020/021 (see 021). Not part of
+-- schema_fingerprint() (019). Leaves cala_donations untouched.
 --
 -- Files live in the Cloudflare R2 bucket under shares/<share_id>/<file name>;
 -- this table holds each share's metadata, declared file list and status.

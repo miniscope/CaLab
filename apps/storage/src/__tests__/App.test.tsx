@@ -85,7 +85,7 @@ describe('signed out', () => {
       new Event('submit', { bubbles: true, cancelable: true }),
     );
     await flush();
-    expect(mocks.signInForDonation).toHaveBeenCalledWith('new@lab.edu', undefined);
+    expect(mocks.signInWithEmail).toHaveBeenCalledWith('new@lab.edu', undefined);
   });
 });
 

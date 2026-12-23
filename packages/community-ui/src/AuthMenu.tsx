@@ -7,6 +7,7 @@ export interface AuthMenuProps {
   loading: boolean;
   enabled: boolean;
   onSignOut: () => void;
+  /** Shown in the open menu of a signed-out visitor; read only while the menu is open. */
   signInForm?: JSX.Element;
 }
 

@@ -1,4 +1,4 @@
--- CaLab shares hardening (security review of 022; donation project only, like
+-- CaLab shares hardening (security review of 022; the sharing project, like
 -- 020-022). Idempotent: safe to run again.
 --
 --   * shares.objects_purged: the `share` edge function sets it false when a

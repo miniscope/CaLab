@@ -1,5 +1,9 @@
 // Supabase client
-export { getSupabase, supabaseEnabled } from './supabase.ts';
+export { communityCaptchaSiteKey, getSupabase, supabaseEnabled } from './supabase.ts';
+
+// CAPTCHA of the sign-ins
+export { TURNSTILE_BLOCKED_MESSAGE, showTurnstile } from './turnstile.ts';
+export type { TurnstileApi, TurnstileCheck, TurnstileOptions } from './turnstile.ts';
 
 // Auth
 export { subscribeAuth, signInWithEmail, signOut } from './auth.ts';
@@ -72,20 +76,7 @@ export {
   TESTER_TAG_MAX,
 } from './tester-tag.ts';
 
-// Donated recordings: sign-in to their project and review
-export {
-  donationAuthLoading,
-  donationEnabled,
-  donationSignInLink,
-  donationUser,
-  getDonationSupabase,
-  initDonationAuth,
-  isDonationAuthReturn,
-  separateDonationProject,
-  donationCaptchaSiteKey,
-  signInForDonation,
-  signOutDonation,
-} from './donation-auth.ts';
+// Donated recordings: review
 export {
   DONATION_MAX_CHUNK_BYTES,
   DonationApiError,

@@ -19,17 +19,7 @@ import { ThemeMenu } from './components/ThemeMenu.tsx';
 import { soul } from './lib/soul.ts';
 import { focusPageTitle } from './lib/focus.ts';
 import { AuthCallback, CommunityAuthMenu, FeedbackMenu, isAuthCallback } from '@calab/community-ui';
-import {
-  authLoading,
-  communitySignInLink,
-  donationAuthLoading,
-  donationEnabled,
-  donationSignInLink,
-  donationUser,
-  initDonationAuth,
-  isDonationAuthReturn,
-  user,
-} from '@calab/community';
+import { authLoading, communitySignInLink, supabaseEnabled, user } from '@calab/community';
 import { createFrameClient } from './lib/frame-client.ts';
 import { createViewerStore, FALLBACK_PLAYBACK_FPS } from './lib/viewer-store.ts';
 import { createPipelineStore } from './lib/pipeline-store.ts';
@@ -138,15 +128,8 @@ import { errMsg } from './lib/errors.ts';
 
 const App: Component = () => {
   // A sign-in link opened this page: show its outcome, or its prompt, instead
-  // of the app. A sharing sign-in link (its own Supabase project) is checked
-  // against that project. Both checks report on the address the page was
-  // opened with, which never changes, so the early returns are safe.
-  if (isDonationAuthReturn()) {
-    // eslint-disable-next-line solid/components-return-once
-    return (
-      <AuthCallback user={donationUser} loading={donationAuthLoading} link={donationSignInLink} />
-    );
-  }
+  // of the app. The check reports on the address the page was opened with,
+  // which never changes, so the early return is safe.
   if (isAuthCallback()) {
     // eslint-disable-next-line solid/components-return-once
     return <AuthCallback user={user} loading={authLoading} link={communitySignInLink} />;
@@ -815,10 +798,7 @@ const App: Component = () => {
   }
 
   // ---- Share data (docs/data-sharing.md): only with a sharing backend ----
-  const share = donationEnabled ? createShareStore() : null;
-  // Follow the sharing sign-in from the start (its own project, if configured),
-  // so a sign-in completed in another tab shows up here.
-  if (share) initDonationAuth();
+  const share = supabaseEnabled ? createShareStore() : null;
   /** The open recording's files, for a share (null: live, or nothing open). */
   const [shareSource, setShareSource] = createSignal<ShareSource | null>(null);
   /** True while the open recording is read from a web host (`UrlFile`s), not local files. */

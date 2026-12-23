@@ -68,6 +68,7 @@ for (const file of LANDING_ASSETS) {
 // built and written only when they are set: without them the page has no menu.
 const supabaseUrl = process.env.VITE_SUPABASE_URL ?? '';
 const supabaseAnonKey = process.env.VITE_SUPABASE_ANON_KEY ?? '';
+const captchaSiteKey = process.env.VITE_TURNSTILE_SITE_KEY ?? '';
 const authBundle = supabaseUrl && supabaseAnonKey ? await buildLandingAuth() : null;
 for (const file of authBundle?.files ?? []) writeFileSync(join(out, file.fileName), file.code);
 
@@ -78,6 +79,7 @@ writeFileSync(
     version: process.env.VITE_APP_VERSION ?? '',
     supabaseUrl,
     supabaseAnonKey,
+    captchaSiteKey,
     authScript: authBundle?.entry,
   }),
 );

@@ -5,11 +5,8 @@
 // `shares` and only ever sees presigned URLs. Lists go straight to the table;
 // RLS returns what the signed-in user may see (own shares, or everything for
 // an admin). Every login has its own storage limit (see `getShareLimits`).
-//
-// Shares live in the same Supabase project as donations, so this reuses the
-// donation sign-in and client (donation-auth.ts).
 
-import { getDonationSupabase } from './donation-auth.ts';
+import { getSupabase } from './supabase.ts';
 import type { PresignedRequest } from './donation-service.ts';
 
 // ---------------------------------------------------------------------------
@@ -395,7 +392,7 @@ export class ShareApiError extends Error {
 }
 
 async function requireClient() {
-  const client = await getDonationSupabase();
+  const client = await getSupabase();
   if (!client) throw new ShareApiError('Sharing is not configured');
   return client;
 }

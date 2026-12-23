@@ -1,5 +1,5 @@
 import { render } from 'solid-js/web';
-import { initCommunityStore, initDonationAuth, initSession } from '@calab/community';
+import { initCommunityStore, initSession } from '@calab/community';
 import App from './App.tsx';
 import { FIXTURE_MODE } from './lib/fixture/flag.ts';
 import '@calab/ui/styles/base.css';
@@ -19,10 +19,8 @@ if (FIXTURE_MODE) {
     start();
   });
 } else {
-  // Start the shared auth subscription, and the sharing sign-in (its own
-  // Supabase project when configured) so a sign-in link is consumed at once.
+  // Start the shared auth subscription, so a sign-in link is consumed at once.
   initCommunityStore();
-  initDonationAuth();
   start();
   // Anonymous usage analytics; a no-op when Supabase is not configured.
   void initSession(__APP_ID__, import.meta.env.VITE_APP_VERSION || 'dev');

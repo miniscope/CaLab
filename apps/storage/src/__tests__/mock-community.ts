@@ -20,13 +20,11 @@ export const auth = {
 export const calls: string[] = [];
 
 export const mocks = {
-  donationEnabled: true,
-  donationUser: () => auth.user,
-  donationAuthLoading: () => false,
-  isDonationAuthReturn: () => false,
-  initDonationAuth: vi.fn(),
-  signInForDonation: vi.fn(async () => ({ error: null })),
-  signOutDonation: vi.fn(async () => {}),
+  supabaseEnabled: true,
+  user: () => auth.user,
+  authLoading: () => false,
+  signInWithEmail: vi.fn(async () => ({ error: null })),
+  signOut: vi.fn(async () => {}),
   getShareLimits: vi.fn(),
   listShares: vi.fn(),
   createShare: vi.fn(),
@@ -102,7 +100,7 @@ export function resetMocks(): void {
   calls.length = 0;
   auth.user = null;
   for (const m of Object.values(mocks)) if (vi.isMockFunction(m)) m.mockReset();
-  mocks.signInForDonation.mockResolvedValue({ error: null });
+  mocks.signInWithEmail.mockResolvedValue({ error: null });
   mocks.getShareLimits.mockResolvedValue(LIMITS);
   mocks.listShares.mockResolvedValue(SHARES);
   mocks.deleteShare.mockResolvedValue(undefined);
