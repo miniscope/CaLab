@@ -51,6 +51,13 @@ export interface PlaceRecord {
   cells_nonfinite: number;
   frames: number;
   frames_moving: number;
+  /** Frames that count: moving and in a bin of the grid (absent in older records). */
+  n_frames_used?: number;
+  /**
+   * Median over cells of information minus its null mean, bits: the number to compare between
+   * groups (null when no cell has one; absent in older records).
+   */
+  median_information_bias_corrected?: number | null;
   place_cells: number;
   warnings: string[];
 }
@@ -60,6 +67,16 @@ export interface RecordInput {
   seed: number;
   inputs: PlaceRunInputs;
   warnings: readonly string[];
+}
+
+/** The median of the finite values of `v`; null without any. */
+export function median(v: ArrayLike<number>): number | null {
+  const f = Array.from(v)
+    .filter(Number.isFinite)
+    .sort((a, b) => a - b);
+  if (f.length === 0) return null;
+  const m = f.length >> 1;
+  return f.length % 2 ? f[m] : (f[m - 1] + f[m]) / 2;
 }
 
 /** The record of a finished place run. */
@@ -85,6 +102,8 @@ export function placeRecord(r: PlaceResults, input: RecordInput): PlaceRecord {
     cells_nonfinite: r.cellsNonfinite,
     frames: input.inputs.frames,
     frames_moving: input.inputs.framesMoving,
+    n_frames_used: r.nFramesUsed,
+    median_information_bias_corrected: median(r.informationBiasCorrected),
     place_cells: place,
     warnings: [...input.warnings],
   };

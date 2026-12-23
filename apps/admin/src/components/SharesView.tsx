@@ -13,7 +13,6 @@ import {
   type ShareStatus,
 } from '@calab/community';
 import { DataTable, type Column, type Row } from './DataTable.tsx';
-import { DonationProjectGate } from './DonationProjectGate.tsx';
 import { ShareDrawer } from './ShareDrawer.tsx';
 import { formatBytes } from '../lib/donations.ts';
 import {
@@ -74,14 +73,6 @@ function columns(): Column[] {
 }
 
 export function SharesView(): JSX.Element {
-  return (
-    <DonationProjectGate purpose="review shares">
-      <SharesTable />
-    </DonationProjectGate>
-  );
-}
-
-function SharesTable(): JSX.Element {
   const [filters, setFilters] = createSignal<ShareFilters>(DEFAULT_SHARE_FILTERS);
   // Deleted rows only when asked for (they pile up and hold no storage).
   // (A string source: Solid fetches nothing for a false one.)

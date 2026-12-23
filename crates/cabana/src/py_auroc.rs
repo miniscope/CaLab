@@ -231,6 +231,22 @@ impl AurocCells {
     fn tied_pairs<'py>(&self, py: Python<'py>, j: usize) -> PyResult<Bound<'py, PyArray1<f64>>> {
         Ok(PyArray1::from_slice(py, &self.at(j)?.tied_pairs))
     }
+    /// Per cell of comparison `j`: the mean of the finite null auROCs.
+    fn null_mean<'py>(&self, py: Python<'py>, j: usize) -> PyResult<Bound<'py, PyArray1<f64>>> {
+        Ok(PyArray1::from_slice(py, &self.at(j)?.null_mean))
+    }
+    /// Per cell of comparison `j`: the sample standard deviation of the null auROCs.
+    fn null_sd<'py>(&self, py: Python<'py>, j: usize) -> PyResult<Bound<'py, PyArray1<f64>>> {
+        Ok(PyArray1::from_slice(py, &self.at(j)?.null_sd))
+    }
+    /// Per cell of comparison `j`: the corrected auROC magnitude.
+    fn corrected_magnitude<'py>(
+        &self,
+        py: Python<'py>,
+        j: usize,
+    ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+        Ok(PyArray1::from_slice(py, &self.at(j)?.corrected_magnitude))
+    }
     /// Per cell of comparison `j`: 1 higher in the state, −1 lower, 0 neither.
     fn selective<'py>(&self, py: Python<'py>, j: usize) -> PyResult<Bound<'py, PyArray1<i8>>> {
         Ok(PyArray1::from_slice(py, &self.at(j)?.selective))

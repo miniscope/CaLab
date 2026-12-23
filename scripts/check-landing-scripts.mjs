@@ -23,6 +23,14 @@
  * Scripts are read as text, not parsed: an `import(` inside a string literal
  * is held to the same rule.
  *
+ * One script of another origin is allowed: Cloudflare's Turnstile
+ * (TURNSTILE_SCRIPT), the CAPTCHA a Supabase project with CAPTCHA protection
+ * refuses sign-ins without. packages/community/src/turnstile.ts adds it with a
+ * script element when a visitor opens the sign-in form of a page built with a
+ * site key. A script element made at run time is not an import, so the rules
+ * above do not see it; instead every string literal of a script that names a
+ * script file of another origin must be exactly that URL.
+ *
  * Usage: node scripts/combine-dist.mjs && node scripts/check-landing-scripts.mjs
  */
 import { existsSync, readFileSync } from 'node:fs';
@@ -32,6 +40,9 @@ import { buildLandingAuth } from './lib/landing-auth-bundle.mjs';
 import { renderLandingPage } from './lib/landing.mjs';
 
 const LANDING_PAGE = 'index.html';
+
+/** The one script of another origin the page may load (SCRIPT_URL in packages/community/src/turnstile.ts). */
+const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
 
 /** `<link rel>` values that fetch a script or fetch ahead of use. */
 const LOADING_RELS = new Set(['modulepreload', 'preload', 'prefetch']);
@@ -94,12 +105,28 @@ function dynamicImports(text) {
   return { specifiers, problems };
 }
 
-/** Every import specifier of script source `code`, and the `import()` calls that cannot be checked. */
+/**
+ * The string literals of script source `code` that name a script file of
+ * another origin (`https://host/x.js`, `//host/x.mjs?v=1`), TURNSTILE_SCRIPT
+ * left out.
+ */
+function foreignScriptUrls(code) {
+  const urlRe = /(["'`])((?:https?:)?\/\/[^"'`\s\\]+?\.m?js(?:[?#][^"'`\s\\]*)?)\1/gi;
+  return [...code.matchAll(urlRe)].map((m) => m[2]).filter((url) => url !== TURNSTILE_SCRIPT);
+}
+
+/**
+ * Every import specifier of script source `code`, with the `import()` calls
+ * that cannot be checked and the scripts of another origin it names.
+ */
 function scanScript(code) {
   const dynamic = dynamicImports(code);
   return {
     specifiers: [...staticImports(code), ...dynamic.specifiers],
-    problems: dynamic.problems,
+    problems: [
+      ...dynamic.problems,
+      ...foreignScriptUrls(code).map((url) => `names the script "${url}" of another origin`),
+    ],
   };
 }
 
@@ -217,6 +244,7 @@ files.set(
     version: '',
     supabaseUrl: 'https://placeholder.supabase.co',
     supabaseAnonKey: 'placeholder-anon-key',
+    captchaSiteKey: 'placeholder-site-key',
     authScript: bundle.entry,
   }),
 );

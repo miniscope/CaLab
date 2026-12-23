@@ -8,6 +8,7 @@ let failInit = false;
 
 vi.mock('../supabase.ts', () => ({
   supabaseEnabled: true,
+  communityCaptchaSiteKey: undefined,
   supabaseUrl: undefined,
   supabaseAnonKey: undefined,
   getSupabase: vi.fn(async () => ({

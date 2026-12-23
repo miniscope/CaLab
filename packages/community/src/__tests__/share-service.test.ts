@@ -20,8 +20,8 @@ const from = vi.fn((table: string) => {
   calls.push(['from', [table]]);
   return builder();
 });
-const getDonationSupabase = vi.fn(async (): Promise<unknown> => ({ functions: { invoke }, from }));
-vi.mock('../donation-auth.ts', () => ({ getDonationSupabase: () => getDonationSupabase() }));
+const getSupabase = vi.fn(async (): Promise<unknown> => ({ functions: { invoke }, from }));
+vi.mock('../supabase.ts', () => ({ getSupabase: () => getSupabase() }));
 
 import {
   createShare,
@@ -182,7 +182,7 @@ describe('edge function calls', () => {
   });
 
   it('fails clearly when sharing is not configured', async () => {
-    getDonationSupabase.mockResolvedValueOnce(null);
+    getSupabase.mockResolvedValueOnce(null);
     await expect(getShareLimits()).rejects.toThrow('Sharing is not configured');
   });
 });

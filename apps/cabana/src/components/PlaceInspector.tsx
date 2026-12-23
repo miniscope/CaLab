@@ -171,6 +171,9 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                   <th>Value</th>
                   <th>p</th>
                   <th>p corrected</th>
+                  <th title="The value minus the mean of its shift null. Compare groups on this, not on the value: information rises with the number of events alone.">
+                    Minus null mean
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -179,12 +182,14 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                   <td>{fmt(r().information[cell()])}</td>
                   <td>{fmtP(r().informationP[cell()])}</td>
                   <td>{fmtP(r().informationPAdj[cell()])}</td>
+                  <td>{fmt(r().informationBiasCorrected[cell()])}</td>
                 </tr>
                 <tr>
                   <th>Stability (correlation of the halves)</th>
                   <td>{fmt(r().stability[cell()])}</td>
                   <td>{fmtP(r().stabilityP[cell()])}</td>
                   <td>{fmtP(r().stabilityPAdj[cell()])}</td>
+                  <td>{fmt(r().stabilityBiasCorrected[cell()])}</td>
                 </tr>
                 <tr>
                   <th title="Mean rate inside the place fields over the mean rate outside them. Tested against the shift null.">
@@ -193,9 +198,19 @@ export const PlaceInspector: Component<{ run: PlaceRunView }> = (props) => {
                   <td>{fmt(r().fieldRatio[cell()])}</td>
                   <td>{fmtP(r().fieldP[cell()])}</td>
                   <td>{fmtP(r().fieldPAdj[cell()])}</td>
+                  <td>{fmt(r().fieldBiasCorrected[cell()])}</td>
                 </tr>
               </tbody>
             </table>
+            <p class="place-inspector__scale">
+              Minus null mean: the value minus the mean of its shift null. Compare groups on it, not
+              on the value: information rises with the number of events alone.
+              <Show when={Number.isFinite(r().nEventsUsed[cell()])}>
+                {' '}
+                Events used: {r().nEventsUsed[cell()]} of the {r().nFramesUsed} frames that count
+                (moving, in a bin).
+              </Show>
+            </p>
             <Show when={fieldsOf(r(), cell()).length > 0} fallback={<p>No place field.</p>}>
               <table class="place-inspector__fields">
                 <thead>

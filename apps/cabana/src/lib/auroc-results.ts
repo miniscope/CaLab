@@ -59,6 +59,14 @@ export interface AurocComparisonResult {
   selective: Int8Array;
   /** Share of the compared pairs with equal values, information only (`NaN` in older runs). */
   tiedPairs: Float64Array;
+  /** Mean and sample SD of the cell's null auROCs (`NaN` in older runs). */
+  nullMean: Float64Array;
+  nullSd: Float64Array;
+  /**
+   * `(|auROC − null mean| − sqrt(2/π)·null SD) / (1 − tied pairs)`: the selectivity size to
+   * compare between groups whose event rates or bout counts differ (`NaN` in older runs).
+   */
+  correctedMagnitude: Float64Array;
 }
 
 /** What `crates/cabana` `auroc::analyze` returns for a session. */
@@ -109,6 +117,8 @@ export interface AurocComparisonRecord {
   speed_confound_warn: boolean;
   /** Absent in records written before the speed-matched null existed. */
   speed_unmatched?: boolean;
+  /** Mean corrected magnitude over cells (null when none is defined; absent in older records). */
+  mean_corrected_magnitude?: number | null;
 }
 
 /** What a written run's record gives back to its results (see {@link readAurocNpz}). */
@@ -145,7 +155,20 @@ export function comparisonRecords(r: AurocResults): AurocComparisonRecord[] {
     speed_ks: c.speedKs,
     speed_confound_warn: c.speedConfoundWarn,
     speed_unmatched: c.speedUnmatched,
+    mean_corrected_magnitude: meanOf(c.correctedMagnitude),
   }));
+}
+
+/** The mean of the finite values of `v`; null without any. */
+export function meanOf(v: ArrayLike<number>): number | null {
+  let s = 0;
+  let n = 0;
+  for (let i = 0; i < v.length; i++)
+    if (Number.isFinite(v[i])) {
+      s += v[i];
+      n++;
+    }
+  return n ? s / n : null;
 }
 
 /** The arrays of `cabana-auroc.npz`: comparison-major (`comparisons x cells`) per-cell arrays. */
@@ -166,6 +189,9 @@ export function aurocArrays(r: AurocResults, cellIds: Uint32Array): Record<strin
     p_adj: { data: stack((c) => c.pAdj), shape: [nc, n] },
     selective: { data: sel, shape: [nc, n] },
     tied_pairs: { data: stack((c) => c.tiedPairs), shape: [nc, n] },
+    null_mean: { data: stack((c) => c.nullMean), shape: [nc, n] },
+    null_sd: { data: stack((c) => c.nullSd), shape: [nc, n] },
+    corrected_magnitude: { data: stack((c) => c.correctedMagnitude), shape: [nc, n] },
     state_member: {
       data: r.member,
       shape: [r.stateNames.length, r.nFrames],
@@ -182,9 +208,14 @@ export function aurocArrays(r: AurocResults, cellIds: Uint32Array): Record<strin
 export const aurocNpz = (r: AurocResults, cellIds: Uint32Array): Uint8Array =>
   arraysNpz(aurocArrays(r, cellIds));
 
-/** One row per cell and comparison: id, comparison, auROC, p-values, the call and the tied pairs. */
+/**
+ * One row per cell and comparison: id, comparison, auROC, p-values, the call, the tied pairs, the
+ * null mean and SD, and the corrected magnitude.
+ */
 export function aurocCsv(r: AurocResults, cellIds: Uint32Array): string {
-  const lines = ['cell_id,comparison,auroc,p,p_adj,selective,tied_pairs'];
+  const lines = [
+    'cell_id,comparison,auroc,p,p_adj,selective,tied_pairs,null_mean,null_sd,corrected_magnitude',
+  ];
   for (const c of r.comparisons)
     for (let i = 0; i < c.auroc.length; i++)
       lines.push(
@@ -196,6 +227,9 @@ export function aurocCsv(r: AurocResults, cellIds: Uint32Array): string {
           csvNum(c.pAdj[i]),
           c.selective[i],
           csvNum(c.tiedPairs[i]),
+          csvNum(c.nullMean[i]),
+          csvNum(c.nullSd[i]),
+          csvNum(c.correctedMagnitude[i]),
         ].join(','),
       );
   return lines.join('\n') + '\n';
@@ -215,8 +249,18 @@ export function readAurocNpz(
   const cellIds = Uint32Array.from(get('cell_ids'));
   const n = cellIds.length;
   const [auroc, p, pAdj, selective] = ['auroc', 'p', 'p_adj', 'selective'].map(get);
-  // Runs written before tied pairs were reported have no such array.
-  const tied = npz.arrays.tied_pairs?.data as ArrayLike<number> | undefined;
+  // Runs written before tied pairs, or the null moments, were reported lack those arrays.
+  const optional = (name: string) => npz.arrays[name]?.data as ArrayLike<number> | undefined;
+  const row = (a: ArrayLike<number> | undefined, j: number) =>
+    a
+      ? Float64Array.from(Array.from(a).slice(j * n, (j + 1) * n))
+      : new Float64Array(n).fill(Number.NaN);
+  const [tied, nullMean, nullSd, magnitude] = [
+    'tied_pairs',
+    'null_mean',
+    'null_sd',
+    'corrected_magnitude',
+  ].map(optional);
   return {
     cellIds,
     results: {
@@ -251,9 +295,10 @@ export function readAurocNpz(
         p: Float64Array.from(Array.from(p).slice(j * n, (j + 1) * n)),
         pAdj: Float64Array.from(Array.from(pAdj).slice(j * n, (j + 1) * n)),
         selective: Int8Array.from(Array.from(selective).slice(j * n, (j + 1) * n)),
-        tiedPairs: tied
-          ? Float64Array.from(Array.from(tied).slice(j * n, (j + 1) * n))
-          : new Float64Array(n).fill(Number.NaN),
+        tiedPairs: row(tied, j),
+        nullMean: row(nullMean, j),
+        nullSd: row(nullSd, j),
+        correctedMagnitude: row(magnitude, j),
       })),
     },
   };

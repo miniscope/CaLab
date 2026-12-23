@@ -14,7 +14,7 @@
 
 import { Show, createSignal } from 'solid-js';
 import type { Accessor } from 'solid-js';
-import { TurnstileWidget } from './TurnstileWidget.tsx';
+import { CaptchaCheck } from './CaptchaCheck.tsx';
 import './styles/community.css';
 
 export interface AuthGateProps {
@@ -34,7 +34,6 @@ export function AuthGate(props: AuthGateProps) {
   const [sent, setSent] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [captchaToken, setCaptchaToken] = createSignal<string | null>(null);
-  const [captchaFailed, setCaptchaFailed] = createSignal(false);
   let resetCaptcha: (() => void) | undefined;
   const waitingForCaptcha = () => !!props.captchaSiteKey && captchaToken() === null;
   const signedInUser = () => {
@@ -94,28 +93,12 @@ export function AuthGate(props: AuthGateProps) {
                     {sending() ? 'Sending...' : 'Sign in with Email'}
                   </button>
                 </form>
-                <Show when={props.captchaSiteKey}>
-                  {(key) => (
-                    <TurnstileWidget
-                      siteKey={key()}
-                      onToken={(token) => {
-                        setCaptchaToken(token);
-                        if (token) setCaptchaFailed(false);
-                      }}
-                      onError={() => {
-                        setCaptchaToken(null);
-                        setCaptchaFailed(true);
-                      }}
-                      ref={(reset) => (resetCaptcha = reset)}
-                    />
-                  )}
-                </Show>
-                <Show when={captchaFailed()}>
-                  <p class="auth-gate__error" data-testid="captcha-error">
-                    The check that you are not a robot could not run. Allow
-                    challenges.cloudflare.com (an ad blocker may stop it) and reload the page.
-                  </p>
-                </Show>
+                <CaptchaCheck
+                  siteKey={props.captchaSiteKey}
+                  onToken={setCaptchaToken}
+                  ref={(reset) => (resetCaptcha = reset)}
+                  errorClass="auth-gate__error"
+                />
                 <Show when={error()}>
                   <p class="auth-gate__error">{error()}</p>
                 </Show>

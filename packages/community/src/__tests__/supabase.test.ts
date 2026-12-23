@@ -6,33 +6,24 @@ const sdk = vi.hoisted(() => ({ createClient: vi.fn() }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: sdk.createClient }));
 
 const PROJECT_URL = 'https://community.supabase.test';
-const NONCE_KEY = 'test-signin-nonce';
+/** The community project's nonce key (COMMUNITY_NONCE_KEY). */
+const NONCE_KEY = 'calab-signin-nonce';
 const ALICE = { id: 'u-alice', email: 'alice@lab.edu' };
 const MALLORY = { id: 'u-mallory', email: 'mallory@evil.example' };
 const ACCOUNTS = { alice: ALICE, mallory: MALLORY };
 
 type Auth = ReturnType<typeof fakeAuth>;
 
-/**
- * Create a client as a page opened at `url` would, with `auth` as its project
- * and `signin` as the parameter of its links' nonce.
- */
-async function openPage(url: string, auth: Auth, ownsLanding = true) {
+/** Create the community client as a page opened at `url` would, with `auth` as the project. */
+async function openPage(url: string, auth: Auth) {
   window.history.replaceState(null, '', url);
   vi.resetModules();
   sdk.createClient.mockReset().mockReturnValue(auth.client);
   vi.stubGlobal('fetch', auth.fetchUser);
-  const { createLinkClient } = await import('../supabase.ts');
-  const { createSignInLink, fetchTokenAccount } = await import('../signin-link.ts');
-  const link = createSignInLink(NONCE_KEY);
-  const client = await createLinkClient({
-    url: PROJECT_URL,
-    anonKey: 'anon-key',
-    link,
-    param: 'signin',
-    ownsLanding,
-  });
-  return { client, link, fetchTokenAccount };
+  const { communitySignInLink, createCommunityClient } = await import('../supabase.ts');
+  const { fetchTokenAccount } = await import('../signin-link.ts');
+  const client = await createCommunityClient(PROJECT_URL, 'anon-key');
+  return { client, link: communitySignInLink, fetchTokenAccount };
 }
 
 beforeEach(() => {
@@ -90,42 +81,6 @@ describe('a client on the page a sign-in link opens', () => {
     link.cancel();
     expect(auth.setSession).not.toHaveBeenCalled();
     expect(auth.signedInAs()).toBeNull();
-  });
-
-  it("leaves another project's link alone, even with this project's nonce", async () => {
-    localStorage.setItem(NONCE_KEY, 'n-mine');
-    const auth = fakeAuth(ACCOUNTS);
-    const { link } = await openPage(
-      `/Storage/?signin=n-mine${linkFragment('mallory')}`,
-      auth,
-      false,
-    );
-
-    expect(auth.setSession).not.toHaveBeenCalled();
-    expect(auth.fetchUser).not.toHaveBeenCalled();
-    expect(link.pending()).toBeNull();
-    expect(localStorage.getItem(NONCE_KEY)).toBe('n-mine');
-    expect(window.location.href).toBe('http://localhost:3000/Storage/');
-  });
-
-  it("keeps the session under the project's own storage key when one is given", async () => {
-    const auth = fakeAuth(ACCOUNTS);
-    window.history.replaceState(null, '', '/Storage/');
-    vi.resetModules();
-    sdk.createClient.mockReset().mockReturnValue(auth.client);
-    const { createLinkClient } = await import('../supabase.ts');
-    const { createSignInLink } = await import('../signin-link.ts');
-    await createLinkClient({
-      url: PROJECT_URL,
-      anonKey: 'anon-key',
-      storageKey: 'calab-donation-auth',
-      link: createSignInLink(NONCE_KEY),
-      param: 'donation_auth',
-      ownsLanding: false,
-    });
-    expect(sdk.createClient).toHaveBeenCalledExactlyOnceWith(PROJECT_URL, 'anon-key', {
-      auth: { detectSessionInUrl: false, storageKey: 'calab-donation-auth' },
-    });
   });
 });
 

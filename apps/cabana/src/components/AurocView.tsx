@@ -7,6 +7,7 @@ import { correctionText, shiftRows } from '../lib/run-file.ts';
 import {
   aurocCsv,
   aurocNpz,
+  type AurocComparisonRecord,
   type AurocResults,
   type BoutShuffle,
   type SpeedMatch,
@@ -165,6 +166,17 @@ export function boutShuffleRows(b: BoutShuffle | null, nShuffles: number): [stri
 }
 
 /** Record rows, with the smallest shift in seconds. */
+/** Per comparison, the mean corrected magnitude over cells (records that have it). */
+const magnitudeRows = (cs: AurocComparisonRecord[]): [string, string][] =>
+  cs
+    .filter((c) => c.mean_corrected_magnitude !== undefined)
+    .map((c) => [
+      `Mean corrected magnitude, ${c.name}`,
+      c.mean_corrected_magnitude == null
+        ? 'not defined'
+        : `${c.mean_corrected_magnitude.toPrecision(3)} (the auROC size to compare between groups)`,
+    ]);
+
 export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
   const rec = () => props.run.record;
   const prm = () =>
@@ -206,6 +218,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
     ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Frames', String(rec().frames)],
+    ...magnitudeRows(rec().comparisons),
     ['Core version', rec().core_version],
     ['Random stream version', String(rec().rng_version)],
     ['Run', props.run.savedAs ?? 'not saved into the project'],

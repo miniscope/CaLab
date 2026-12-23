@@ -1,39 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render } from 'solid-js/web';
-import { AuthGate, type TurnstileApi } from '@calab/community-ui';
-import { flush } from './mock-community.ts';
-
-// uPlot (pulled in through @calab/community-ui) needs a real browser.
-vi.mock('uplot', () => ({ default: class {} }));
-vi.mock('@dschz/solid-uplot', () => ({ SolidUplot: () => null }));
-
-/** `window.turnstile` as Cloudflare's script would set it; `opts` are the rendered widget's. */
-function fakeTurnstile() {
-  let opts: Parameters<TurnstileApi['render']>[1] | undefined;
-  const api = {
-    render: vi.fn((_el: HTMLElement, o: Parameters<TurnstileApi['render']>[1]) => {
-      opts = o;
-      return 'w1';
-    }),
-    reset: vi.fn(),
-    remove: vi.fn(),
-  };
-  return { api, opts: () => opts! };
-}
+import { AuthGate } from '../AuthGate.tsx';
+import {
+  fakeTurnstile,
+  flush,
+  installTurnstile,
+  removeTurnstile,
+  submit,
+} from './fake-turnstile.ts';
+import type { FakeTurnstile } from './fake-turnstile.ts';
 
 let dispose: (() => void) | undefined;
-let turnstile: ReturnType<typeof fakeTurnstile>;
+let turnstile: FakeTurnstile;
 const signIn = vi.fn(async (_email: string, _token?: string) => ({ error: null as string | null }));
 
 beforeEach(() => {
   turnstile = fakeTurnstile();
-  (window as unknown as { turnstile?: TurnstileApi }).turnstile = turnstile.api;
+  installTurnstile(turnstile);
   signIn.mockClear();
 });
 afterEach(() => {
   dispose?.();
   dispose = undefined;
-  delete (window as unknown as { turnstile?: TurnstileApi }).turnstile;
+  removeTurnstile();
   document.body.replaceChildren();
 });
 
@@ -53,15 +42,6 @@ function mount(captchaSiteKey?: string): HTMLElement {
     root,
   );
   return root;
-}
-
-function submit(root: HTMLElement, email: string): void {
-  const input = root.querySelector<HTMLInputElement>('input[type="email"]')!;
-  input.value = email;
-  input.dispatchEvent(new Event('input', { bubbles: true }));
-  root
-    .querySelector('form')!
-    .dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
 }
 
 describe('AuthGate with a CAPTCHA', () => {

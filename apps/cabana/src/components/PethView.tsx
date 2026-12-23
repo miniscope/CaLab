@@ -260,6 +260,16 @@ export const PethDetails: Component<{ run: PethRunView }> = (props) => {
     ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Responsive cells', String(rec().responsive_cells)],
+    ...(rec().median_modulation_index === undefined
+      ? []
+      : [
+          [
+            'Median modulation index',
+            rec().median_modulation_index == null
+              ? 'not defined (needs deconvolved events)'
+              : `${(rec().median_modulation_index as number).toFixed(3)} (the relative response size to compare between groups)`,
+          ] as [string, string],
+        ]),
     ['Run', props.run.savedAs ?? 'not saved into the project'],
   ];
   return <RunDetails testid="peth" rows={rows()} warnings={rec().warnings} />;

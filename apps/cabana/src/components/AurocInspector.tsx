@@ -137,6 +137,7 @@ export const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
               <th>p corrected</th>
               <th>Call</th>
               <th>Tied pairs</th>
+              <th>Corrected magnitude</th>
             </tr>
           </thead>
           <tbody>
@@ -153,6 +154,7 @@ export const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
                       {x.selective[i] > 0 ? 'higher' : x.selective[i] < 0 ? 'lower' : 'neither'}
                     </td>
                     <td>{fmtShare(x.tiedPairs[i])}</td>
+                    <td>{fmt(x.correctedMagnitude[i])}</td>
                   </tr>
                 );
               }}
@@ -162,7 +164,10 @@ export const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
         <p class="place-overview__legend">
           Tied pairs: the share of compared pairs whose two values are equal. A tie counts one half,
           which pulls the auROC toward 0.5; sparse deconvolved events give many tied zeros, and a
-          time bin gives fewer. Information only, not a check.
+          time bin gives fewer. Information only, not a check. Corrected magnitude: |auROC − null
+          mean| minus the null's expected deviation (√(2/π) × null SD), divided by the share of
+          untied pairs. Compare groups whose event rates or bout counts differ on it, not on |auROC
+          − 0.5|; on fluorescence traces lower activity still lowers it.
         </p>
       </Show>
     </div>

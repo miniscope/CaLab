@@ -298,6 +298,8 @@
     "cells_nonfinite": 0,
     "frames": 3600,
     "frames_moving": 2063,
+    "n_frames_used": 2063,
+    "median_information_bias_corrected": 0.021713375747589345,
     "place_cells": 8,
     "warnings": []
   }

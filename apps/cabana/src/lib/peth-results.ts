@@ -44,6 +44,11 @@ export interface PethResults {
   responsive: Uint8Array;
   responseNullMean: Float64Array;
   responseNullSd: Float64Array;
+  /**
+   * `(R − B) / (R + B)` of the event-averaged response and baseline means, in [−1, 1]: the
+   * relative response size to compare between groups (NaN on a trace and in older runs).
+   */
+  modulationIndex: Float64Array;
   /** Cells x events. */
   trialDiffs: Float64Array;
   curve: Float64Array;
@@ -113,6 +118,7 @@ export function pethArrays(r: PethResults, cellIds: Uint32Array): Record<string,
     responsive: { data: r.responsive, shape: [n] },
     response_null_mean: f(r.responseNullMean),
     response_null_sd: f(r.responseNullSd),
+    modulation_index: f(r.modulationIndex),
     sim_threshold: f(r.simThreshold),
     latency_s: f(r.latencyS),
     latency_sign: { data: Int32Array.from(r.latencySign), shape: [n] },
@@ -131,9 +137,14 @@ export function pethArrays(r: PethResults, cellIds: Uint32Array): Record<string,
 export const pethNpz = (r: PethResults, cellIds: Uint32Array): Uint8Array =>
   arraysNpz(pethArrays(r, cellIds));
 
-/** One row per cell: id, response, studentized response, p-values of the tested statistic, the call and the latency. */
+/**
+ * One row per cell: id, response, studentized response, p-values of the tested statistic, the
+ * call, the latency and the modulation index.
+ */
 export function pethCsv(r: PethResults, cellIds: Uint32Array): string {
-  const lines = ['cell_id,response,response_t,p,p_adj,responsive,latency_s,latency_sign'];
+  const lines = [
+    'cell_id,response,response_t,p,p_adj,responsive,latency_s,latency_sign,modulation_index',
+  ];
   for (let i = 0; i < pethCellCount(r); i++)
     lines.push(
       [
@@ -145,6 +156,7 @@ export function pethCsv(r: PethResults, cellIds: Uint32Array): string {
         r.responsive[i],
         csvNum(r.latencyS[i]),
         r.latencySign[i],
+        csvNum(r.modulationIndex[i]),
       ].join(','),
     );
   return lines.join('\n') + '\n';
@@ -215,6 +227,10 @@ export function readPethNpz(
       responsive: Uint8Array.from(get('responsive')),
       responseNullMean: f64('response_null_mean'),
       responseNullSd: f64('response_null_sd'),
+      // Runs written before the modulation index was reported have no such array.
+      modulationIndex: npz.arrays.modulation_index
+        ? f64('modulation_index')
+        : new Float64Array(get('response').length).fill(Number.NaN),
       trialDiffs: f64('trial_diffs'),
       curve: f64('curve'),
       curveSem: f64('curve_sem'),

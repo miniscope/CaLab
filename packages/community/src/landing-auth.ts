@@ -2,11 +2,14 @@
 //
 // This module is the entry of the landing page's own bundle
 // (scripts/lib/landing-auth-bundle.mjs): it is not in the package barrel, and
-// of the rest of the package it imports only signin-link.ts, so the bundle
-// holds these two files and, in a chunk fetched on first use, the Supabase SDK
-// from the lockfile. The landing page is served from the origin of every app,
-// so no part of it may be loaded from another origin
-// (scripts/check-landing-scripts.mjs).
+// of the rest of the package it imports only signin-link.ts and turnstile.ts,
+// so the bundle holds these three files and, in a chunk fetched on first use,
+// the Supabase SDK from the lockfile. The landing page is served from the
+// origin of every app, so no part of it may be loaded from another origin
+// (scripts/check-landing-scripts.mjs). The one exception is Cloudflare's
+// Turnstile script, which a project with CAPTCHA protection cannot sign in
+// without: turnstile.ts loads it when a visitor opens the sign-in form of a
+// page that was given a site key, and at no other time.
 //
 // The page has no build-time env: it passes the community project's URL and
 // anon key to `mountLandingAuth`. The client uses the SDK's own storage key,
@@ -26,11 +29,15 @@ import {
   signInReturnUrl,
 } from './signin-link.ts';
 import type { PendingSignIn } from './signin-link.ts';
+import { TURNSTILE_BLOCKED_MESSAGE, showTurnstile } from './turnstile.ts';
+import type { TurnstileCheck } from './turnstile.ts';
 
 /** The community Supabase project the landing page signs in to. */
 export interface LandingAuthConfig {
   supabaseUrl: string;
   supabaseAnonKey: string;
+  /** Turnstile site key of the project's sign-in (absent: no CAPTCHA). */
+  captchaSiteKey?: string;
 }
 
 /** localStorage key of the SDK's session for the project at `supabaseUrl`. */
@@ -184,8 +191,10 @@ function showPrompt(pending: PendingSignIn, onContinue: () => void, onCancel: ()
  * at once; any other link shows the account's email and signs in only on
  * Continue (signin-link.ts). Otherwise the menu shows Sign In, or the signed-in
  * address's initial with Sign Out. The Supabase SDK is fetched only on a
- * sign-in return or when the visitor sends a link or signs out. Throws if
- * `container` is null.
+ * sign-in return or when the visitor sends a link or signs out. With
+ * `config.captchaSiteKey` the sign-in form shows a Turnstile check while it is
+ * open and sends its token with the email; the button waits for the check.
+ * Throws if `container` is null.
  */
 export function mountLandingAuth(container: HTMLElement | null, config: LandingAuthConfig): void {
   if (!container) throw new Error('Missing #auth-menu');
@@ -194,6 +203,8 @@ export function mountLandingAuth(container: HTMLElement | null, config: LandingA
   const link = createSignInLink(COMMUNITY_NONCE_KEY);
   let dropdownOpen = false;
   let cached: SupabaseClient | null = null;
+  /** The check of the open sign-in form (null: no form open, or no CAPTCHA). */
+  let captcha: TurnstileCheck | null = null;
 
   // Caches the client, not the import: a failed fetch of the SDK is retried on the next use.
   async function getClient(): Promise<SupabaseClient> {
@@ -306,11 +317,28 @@ export function mountLandingAuth(container: HTMLElement | null, config: LandingA
     input.placeholder = 'you@lab.edu';
     const btn = document.createElement('button');
     btn.textContent = 'Send Sign-In Link';
+    const siteKey = config.captchaSiteKey;
+    let captchaToken: string | null = null;
+    let sending = false;
+    const waitingForCaptcha = () => !!siteKey && captchaToken === null;
+    const updateButton = () => {
+      btn.disabled = sending || waitingForCaptcha();
+    };
+    /** Show `text` as the form's one error line, or clear the line with null. */
+    const showError = (text: string | null, testid?: string) => {
+      dd.querySelector('.auth-landing__error')?.remove();
+      if (text === null) return;
+      const p = el('p', 'auth-landing__error', text);
+      if (testid) p.dataset.testid = testid;
+      dd.appendChild(p);
+    };
     btn.onclick = async () => {
       const addr = input.value.trim();
-      if (!addr) return;
+      if (!addr || waitingForCaptcha()) return;
+      const token = captchaToken;
       btn.textContent = 'Sending...';
-      btn.disabled = true;
+      sending = true;
+      updateButton();
       const client = await getClient();
       const { error } = await client.auth.signInWithOtp({
         email: addr,
@@ -320,17 +348,18 @@ export function mountLandingAuth(container: HTMLElement | null, config: LandingA
             SIGNIN_PARAM,
             link.issueNonce(),
           ),
+          ...(token ? { captchaToken: token } : {}),
         },
       });
+      sending = false;
       if (error) {
-        dd.querySelector('.auth-landing__error')?.remove();
-        const p = document.createElement('p');
-        p.className = 'auth-landing__error';
-        p.textContent = error.message;
-        dd.appendChild(p);
+        showError(error.message);
         btn.textContent = 'Send Sign-In Link';
-        btn.disabled = false;
+        // A token is spent by one attempt: the check runs again and the button waits for it.
+        captcha?.reset();
+        updateButton();
       } else {
+        removeCaptcha();
         dd.textContent = '';
         const sent = document.createElement('p');
         sent.className = 'auth-landing__sent';
@@ -339,6 +368,26 @@ export function mountLandingAuth(container: HTMLElement | null, config: LandingA
       }
     };
     form.append(input, btn);
+    if (siteKey) {
+      const host = el('div', 'auth-landing__captcha');
+      host.dataset.testid = 'captcha';
+      form.appendChild(host);
+      captcha = showTurnstile(
+        host,
+        siteKey,
+        (token) => {
+          captchaToken = token;
+          if (token) showError(null);
+          updateButton();
+        },
+        () => {
+          captchaToken = null;
+          showError(TURNSTILE_BLOCKED_MESSAGE, 'captcha-error');
+          updateButton();
+        },
+      );
+    }
+    updateButton();
     dd.appendChild(form);
     menu.appendChild(dd);
     input.focus();
@@ -353,8 +402,14 @@ export function mountLandingAuth(container: HTMLElement | null, config: LandingA
     if (e.key === 'Escape') closeDropdown();
   }
 
+  function removeCaptcha(): void {
+    captcha?.remove();
+    captcha = null;
+  }
+
   function closeDropdown(): void {
     dropdownOpen = false;
+    removeCaptcha();
     menu.querySelector('.auth-landing__dropdown')?.remove();
     document.removeEventListener('pointerdown', outsideClick);
     document.removeEventListener('keydown', escClose);

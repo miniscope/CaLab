@@ -827,6 +827,9 @@ pub struct PethResult {
     pub response_null_mean: Vec<f64>,
     /// Standard deviation of the response's null values per cell.
     pub response_null_sd: Vec<f64>,
+    /// Modulation index per cell ([`modulation_index`]): the relative response size to
+    /// compare between groups. `NaN` on negative neural signal.
+    pub modulation_index: Vec<f64>,
     /// Per-event differences (response-window mean − baseline-window mean),
     /// cells × events, in event order.
     pub trial_diffs: Vec<f64>,
@@ -1085,6 +1088,7 @@ pub fn analyze(
         responsive: vec![false; n_cells],
         response_null_mean: nan(n_cells),
         response_null_sd: nan(n_cells),
+        modulation_index: nan(n_cells),
         trial_diffs: nan(n_cells * n_ev),
         curve: nan(n_cells * nb),
         curve_sem: nan(n_cells * nb),
@@ -1160,6 +1164,7 @@ pub fn analyze(
                 out.curve_sem[c * nb + b] = mean_sd(&col).1 / (n_ev as f64).sqrt();
             }
             out.trial_diffs[c * n_ev..(c + 1) * n_ev].copy_from_slice(&stat.trial_differences(c));
+            out.modulation_index[c] = stat.modulation_index(c);
         }
         let (m, s) = mean_sd(null(STAT_RESPONSE));
         out.response_null_mean[c] = m;
@@ -1173,6 +1178,7 @@ pub fn analyze(
             n_stats: 1,
             observed: vec![r.observed[tested]],
             counts: vec![r.counts[tested]],
+            moments: vec![r.moments[tested]],
             null: None,
         });
     }
@@ -1182,6 +1188,9 @@ pub fn analyze(
     out.responsive = out.response_p_adj.iter().map(|&q| q < alpha).collect();
     Ok(out)
 }
+
+mod modulation;
+pub use modulation::modulation_index;
 
 #[cfg(test)]
 mod tests;

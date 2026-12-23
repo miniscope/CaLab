@@ -33,11 +33,11 @@ afterEach(() => vi.restoreAllMocks());
 describe('sign-in link helpers', () => {
   it('builds the return address: the nonce in the parameter, no fragment, other params kept', () => {
     const u = new URL(
-      signInReturnUrl('https://miniscope.github.io/CaLab/cala/?compress#x', 'donation_auth', 'n1'),
+      signInReturnUrl('https://miniscope.github.io/CaLab/cala/?compress#x', 'signin', 'n1'),
     );
     expect(u.pathname).toBe('/CaLab/cala/');
     expect(u.searchParams.get('compress')).toBe('');
-    expect(u.searchParams.get('donation_auth')).toBe('n1');
+    expect(u.searchParams.get('signin')).toBe('n1');
     expect(u.hash).toBe('');
   });
 
@@ -62,7 +62,7 @@ describe('sign-in link helpers', () => {
   it('cleans the nonce and the tokens out of the URL', () => {
     expect(
       urlWithoutSignInReturn(
-        'http://localhost:5173/?donation_auth=n1&compress#access_token=a&refresh_token=b',
+        'http://localhost:5173/?signin=n1&compress#access_token=a&refresh_token=b',
       ),
     ).toBe('http://localhost:5173/?compress=');
     expect(
@@ -71,7 +71,7 @@ describe('sign-in link helpers', () => {
   });
 
   it("keeps an app's own route fragment when cleaning up", () => {
-    expect(urlWithoutSignInReturn('http://localhost:5173/?donation_auth=n1#/donations')).toBe(
+    expect(urlWithoutSignInReturn('http://localhost:5173/?signin=n1#/donations')).toBe(
       'http://localhost:5173/#/donations',
     );
   });
@@ -79,11 +79,11 @@ describe('sign-in link helpers', () => {
   it("reports Supabase's reason for a failed link", () => {
     expect(
       linkError(
-        'http://localhost:5173/?donation_auth=n1#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired',
+        'http://localhost:5173/?signin=n1#error=access_denied&error_code=otp_expired&error_description=Email+link+is+invalid+or+has+expired',
       ),
     ).toBe('Email link is invalid or has expired');
-    expect(linkError('http://localhost:5173/?donation_auth=n1&code=abc')).toContain('PKCE');
-    expect(linkError('http://localhost:5173/?donation_auth=n1')).toBeNull();
+    expect(linkError('http://localhost:5173/?signin=n1&code=abc')).toContain('PKCE');
+    expect(linkError('http://localhost:5173/?signin=n1')).toBeNull();
   });
 
   it('spots a sign-in link result in a fragment and leaves app routes alone', () => {
@@ -314,14 +314,13 @@ describe('the address the page was opened with', () => {
   }
 
   it('loses the tokens and the nonce at once; the page still reads them', async () => {
-    const page = await openPage(`/Storage/?donation_auth=n1&compress${linkFragment('alice')}`);
+    const page = await openPage(`/Storage/?signin=n1&compress${linkFragment('alice')}`);
     expect(window.location.href).toBe('http://localhost:3000/Storage/?compress=');
-    expect(page.landingSignInReturn('donation_auth')).toEqual({
+    expect(page.landingSignInReturn('signin')).toEqual({
       tokens: tokensOf('alice'),
       nonce: 'n1',
       error: null,
     });
-    expect(page.landingHasParam('donation_auth')).toBe(true);
     expect(page.landingHasAuthReturn()).toBe(true);
     expect(page.isAuthCallback()).toBe(true);
   });
@@ -335,7 +334,7 @@ describe('the address the page was opened with', () => {
     expect(failed.landingSignInReturn('signin').error).toBe('expired');
     expect(failed.isAuthCallback()).toBe(false);
 
-    await openPage('/Admin/?donation_auth=n1#/donations');
+    await openPage('/Admin/?signin=n1#/donations');
     expect(window.location.href).toBe('http://localhost:3000/Admin/#/donations');
   });
 
