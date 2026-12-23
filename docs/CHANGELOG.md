@@ -7,6 +7,11 @@ Older releases are in `docs/changelog/`: [2.18 to 2.20](changelog/2.18-2.20.md),
 
 ## [Unreleased]
 
+### Added
+
+- CaBaNA: **place cells report bias-corrected values and the events behind each call**, as the CaBaNA framework does. Per cell, information, stability and the field ratio minus the mean of their shift null (`*_bias_corrected`): compare groups on these, not on the values, since information rises with the number of events alone. Also the frames that count (moving, in a bin; `n_frames_used`) and per cell the counted frames with neural signal above 0 (`n_events_used`). In the cell inspector, the cell list, the CSV, the `.npz`, the run details (median bias-corrected information), WASM and `calab.cabana`. A run with smoothing width 0 warns: unsmoothed maps on a 2-D arena miss many place cells. Statistics, p-values and calls are unchanged. Checked against the framework's fixture case (`tests/framework_reporting.rs`).
+- CaBaNA: **auROC reports a corrected magnitude**, the CaBaNA framework's `corrected_magnitude`: `(|auROC − null mean| − sqrt(2/π) · null SD) / (1 − tied pairs)`, the selectivity size to compare between groups whose event rates or bout counts differ, with the null mean and SD it uses. In the cell table, the cell list, the CSV, the `.npz`, the run details (mean per comparison), WASM and `calab.cabana`. A run on fluorescence traces warns that auROC then also tracks signal-to-noise, so groups are better compared on deconvolved events. auROC values and p-values are unchanged. The shuffle engine keeps each test's null mean and SD as it runs (`stats::NullMoments`).
+
 ### For developers and evaluation
 
 - **Sharing always uses the community Supabase project.** The option of a separate project for shares is removed: the build variables `VITE_DONATION_SUPABASE_URL`, `VITE_DONATION_SUPABASE_ANON_KEY` and `VITE_DONATION_TURNSTILE_SITE_KEY` (repository secrets `DONATION_SUPABASE_URL` and `DONATION_SUPABASE_ANON_KEY`, repository variable `DONATION_TURNSTILE_SITE_KEY`) are no longer read, and Admin has no "Shares only" sign-in. `@calab/community` drops its `donation*` sign-in exports; sharing uses `user`, `authLoading`, `signInWithEmail` and `signOut`.

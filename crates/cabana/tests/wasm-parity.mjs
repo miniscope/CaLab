@@ -123,6 +123,8 @@ test('simulated sessions and place-cell results', () => {
       ['stability', r.stability],
       ['stability_p', r.stabilityP],
       ['stability_p_adj', r.stabilityPAdj],
+      ['information_bias_corrected', r.informationBiasCorrected],
+      ['stability_bias_corrected', r.stabilityBiasCorrected],
     ]) {
       const g = Array.from(got, bitsOf);
       assert.equal(g.length, c[key].length, key);
@@ -130,6 +132,8 @@ test('simulated sessions and place-cell results', () => {
     }
     assert.deepEqual(Array.from(r.isPlace), c.is_place);
     assert.deepEqual(Array.from(r.nFields), c.n_fields);
+    assert.equal(r.nFramesUsed, c.n_frames_used);
+    assert.deepEqual(Array.from(r.nEventsUsed), c.n_events_used);
     r.free();
     s.free();
   }

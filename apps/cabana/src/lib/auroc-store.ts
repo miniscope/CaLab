@@ -261,7 +261,12 @@ export async function startAurocRun(opts: RunOptions = {}): Promise<void> {
         states: spec,
         comparisons: comparisonRecords(results),
         selective_cells: selective,
-        warnings: aurocWarnings(results, durationS(), prm.inference.short_session_s),
+        warnings: aurocWarnings(
+          results,
+          durationS(),
+          prm.inference.short_session_s,
+          inputs.activitySource,
+        ),
       },
       params: prm as unknown as Record<string, unknown>,
       inputs,

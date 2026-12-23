@@ -15,6 +15,8 @@ describe('cell list', () => {
       {
         information: Float64Array.from([0.5, 2.25, Number.NaN]),
         informationPAdj: Float64Array.from([0.2, 0.001, Number.NaN]),
+        informationBiasCorrected: Float64Array.from([0.1, 1.75, Number.NaN]),
+        nEventsUsed: Float64Array.from([40, 120, Number.NaN]),
         stability: Float64Array.from([0.1, 0.9, Number.NaN]),
         stabilityPAdj: Float64Array.from([0.5, 0.002, Number.NaN]),
         fieldRatio: Float64Array.from([1, 3.5, Number.NaN]),
@@ -23,7 +25,19 @@ describe('cell list', () => {
       } as unknown as PlaceResults,
       ids,
     );
-    expect(place.rows[1]).toEqual(['3', 'yes', '2.25', '0.001', '0.9', '0.002', '3.5', '0.003']);
+    expect(place.rows[1]).toEqual([
+      '3',
+      'yes',
+      '2.25',
+      '0.001',
+      '1.75',
+      '120',
+      '0.9',
+      '0.002',
+      '3.5',
+      '0.003',
+    ]);
+    expect(place.rows[2][5]).toBe('');
     const byInfo = sortRows(place.rows, 2, 'desc', true).map((r) => r[0]);
     expect(byInfo).toEqual(['3', '7', '12']);
   });
@@ -34,6 +48,7 @@ describe('cell list', () => {
       auroc: Float64Array.from([0.8, 0.3, Number.NaN]),
       pAdj: Float64Array.from(pAdj),
       selective: Int8Array.from(sel),
+      correctedMagnitude: Float64Array.from([0.25, 0.1, Number.NaN]),
     });
     const list = aurocCellList(
       {
@@ -44,10 +59,10 @@ describe('cell list', () => {
       } as unknown as AurocResults,
       ids,
     );
-    expect(list.rows.map((r) => [r[1], r[4]])).toEqual([
-      ['a vs rest', 'higher'],
-      ['b vs rest', 'lower'],
-      ['a vs rest', 'neither'],
+    expect(list.rows.map((r) => [r[1], r[4], r[5]])).toEqual([
+      ['a vs rest', 'higher', '0.25'],
+      ['b vs rest', 'lower', '0.1'],
+      ['a vs rest', 'neither', ''],
     ]);
   });
 

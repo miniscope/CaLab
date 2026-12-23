@@ -101,6 +101,9 @@ def test_python_reproduces_the_native_fixture_bit_for_bit(case: dict[str, Any]) 
         _assert_bits(c.p_adj, want["p_adj"], f"{c.name} p_adj")
         assert c.selective.tolist() == want["selective"]
         _assert_bits(c.tied_pairs, want["tied_pairs"], f"{c.name} tied_pairs")
+        _assert_bits(c.null_mean, want["null_mean"], f"{c.name} null_mean")
+        _assert_bits(c.null_sd, want["null_sd"], f"{c.name} null_sd")
+        _assert_bits(c.corrected_magnitude, want["corrected_magnitude"], f"{c.name} magnitude")
         assert str(c.plan_hash) == want["plan_hash"]
         info = json.loads(want["info"])
         assert (c.n_pos, c.n_neg, c.n_pairs, c.n_left_out, c.defined, c.n_shuffles) == (

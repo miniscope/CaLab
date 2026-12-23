@@ -173,7 +173,12 @@ async function fixtureFiles(): Promise<Map<string, Uint8Array>> {
         states,
         comparisons: comparisonRecords(auroc),
         selective_cells: 0,
-        warnings: aurocWarnings(auroc, durationS, i.params.inference.short_session_s),
+        warnings: aurocWarnings(
+          auroc,
+          durationS,
+          i.params.inference.short_session_s,
+          activitySourceOf(a),
+        ),
       }),
     },
     new Date('2026-12-03T12:10:01.000Z'),

@@ -31,9 +31,23 @@ export const baselineGapWarning = (gapS: number): string =>
 export const CALCIUM_BANDS_NOTE =
   'Speed bands on calcium traces need a time bin of 2 to 4 s (Time bin, under Advanced): calcium lags speed, so without a bin the bands do not remove the confound.';
 
+/** The warning for auROC on a fluorescence trace: the value also tracks signal-to-noise. */
+export const TRACE_AUROC_WARNING =
+  'auROC from fluorescence traces mixes selectivity with signal-to-noise, which falls when activity falls: a group with lower activity looks less selective with the same tuning. Compare groups (animals, conditions) on deconvolved events where possible.';
+
+/** Whether a run record's `activity_source` is deconvolved events (see `activitySourceOf`). */
+export const isEventSource = (source: string): boolean =>
+  source === 'cadecon' || source.endsWith(':events');
+
 /** The warnings of an auROC run, in the order they are recorded. */
-export function aurocWarnings(r: AurocResults, durationS: number, shortLimitS: number): string[] {
+export function aurocWarnings(
+  r: AurocResults,
+  durationS: number,
+  shortLimitS: number,
+  activitySource: string,
+): string[] {
   const out: string[] = [];
+  if (!isEventSource(activitySource)) out.push(TRACE_AUROC_WARNING);
   for (const c of r.comparisons)
     if (c.speedConfoundWarn && c.speedKs !== null)
       out.push(speedConfoundWarning(c.name, c.speedKs));

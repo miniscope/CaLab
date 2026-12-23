@@ -49,6 +49,17 @@ export interface PlaceResults {
   fieldRatio: Float64Array;
   fieldP: Float64Array;
   fieldPAdj: Float64Array;
+  /**
+   * Each statistic minus the mean of its null: the values to compare between groups, since
+   * information rises with the number of events alone (NaN in runs written before them).
+   */
+  informationBiasCorrected: Float64Array;
+  stabilityBiasCorrected: Float64Array;
+  fieldBiasCorrected: Float64Array;
+  /** Frames that count (moving, in a bin of the grid); NaN in older runs. */
+  nFramesUsed: number;
+  /** Per cell, the counted frames with neural signal above 0 (NaN in older runs). */
+  nEventsUsed: Float64Array;
   isPlace: Uint8Array;
   nFields: Uint32Array;
   fields: PlaceFieldRow[];
@@ -113,6 +124,10 @@ export function resultsArrays(
     field_ratio: f(r.fieldRatio),
     field_p: f(r.fieldP),
     field_p_adj: f(r.fieldPAdj),
+    information_bias_corrected: f(r.informationBiasCorrected),
+    stability_bias_corrected: f(r.stabilityBiasCorrected),
+    field_bias_corrected: f(r.fieldBiasCorrected),
+    n_events_used: f(r.nEventsUsed),
     is_place: { data: r.isPlace, shape: [n] },
     n_fields: { data: r.nFields, shape: [n] },
     rate_maps: { data: r.rateMaps, shape: [n, r.gridNy, r.gridNx] },
@@ -140,7 +155,10 @@ export function resultsNpz(r: PlaceResults, cellIds: Uint32Array): Uint8Array {
 
 const num = (v: number): string => (Number.isFinite(v) ? String(v) : '');
 
-/** One row per cell: id, statistics, p-values, the call and the number of fields. */
+/**
+ * One row per cell: id, statistics, p-values, the bias-corrected values (statistic minus its
+ * null mean), the events used, the call and the number of fields.
+ */
 export function resultsCsv(r: PlaceResults, cellIds: Uint32Array): string {
   const head = [
     'cell_id',
@@ -153,6 +171,10 @@ export function resultsCsv(r: PlaceResults, cellIds: Uint32Array): string {
     'field_ratio',
     'field_p',
     'field_p_adj',
+    'information_bias_corrected',
+    'stability_bias_corrected',
+    'field_bias_corrected',
+    'n_events_used',
     'n_fields',
     'is_place',
   ];
@@ -170,6 +192,10 @@ export function resultsCsv(r: PlaceResults, cellIds: Uint32Array): string {
         num(r.fieldRatio[c]),
         num(r.fieldP[c]),
         num(r.fieldPAdj[c]),
+        num(r.informationBiasCorrected[c]),
+        num(r.stabilityBiasCorrected[c]),
+        num(r.fieldBiasCorrected[c]),
+        num(r.nEventsUsed[c]),
         r.nFields[c],
         r.isPlace[c] ? 1 : 0,
       ].join(','),
@@ -202,6 +228,8 @@ export interface PlaceRecordFields {
   /** Absent in records written before the smoothing rule existed. */
   smooth_note?: string;
   cells_nonfinite: number;
+  /** Absent in records written before the events and frames used were reported. */
+  n_frames_used?: number;
 }
 
 /**
@@ -219,7 +247,7 @@ export function readResultsNpz(
     return a;
   };
   const f64 = (n: string) => Float64Array.from(get(n).data as ArrayLike<number>);
-  // Files written before the field test have no field arrays.
+  // Files written before the field test (or the bias-corrected values) lack those arrays.
   const f64OrNaN = (n: string, len: number) =>
     npz.arrays[n] ? f64(n) : new Float64Array(len).fill(Number.NaN);
   const nCells = get('information').data.length;
@@ -251,6 +279,11 @@ export function readResultsNpz(
       fieldRatio: f64OrNaN('field_ratio', nCells),
       fieldP: f64OrNaN('field_p', nCells),
       fieldPAdj: f64OrNaN('field_p_adj', nCells),
+      informationBiasCorrected: f64OrNaN('information_bias_corrected', nCells),
+      stabilityBiasCorrected: f64OrNaN('stability_bias_corrected', nCells),
+      fieldBiasCorrected: f64OrNaN('field_bias_corrected', nCells),
+      nFramesUsed: record.n_frames_used ?? Number.NaN,
+      nEventsUsed: f64OrNaN('n_events_used', nCells),
       isPlace: Uint8Array.from(get('is_place').data as ArrayLike<number>),
       nFields: Uint32Array.from(get('n_fields').data as ArrayLike<number>),
       fields: parseFields(get('fields').data as ArrayLike<number>),

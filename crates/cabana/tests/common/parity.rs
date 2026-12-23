@@ -103,6 +103,10 @@ fn place_case(case: &mut Value) {
     case["stability"] = bits(&r.stability);
     case["stability_p"] = bits(&r.stability_p);
     case["stability_p_adj"] = bits(&r.stability_p_adj);
+    case["information_bias_corrected"] = bits(&r.information_bias_corrected);
+    case["stability_bias_corrected"] = bits(&r.stability_bias_corrected);
+    case["n_frames_used"] = json!(r.n_frames_used);
+    case["n_events_used"] = json!(r.n_events_used);
     case["is_place"] = json!(r.is_place.iter().map(|&b| u8::from(b)).collect::<Vec<_>>());
     case["n_fields"] = json!(r.fields.iter().map(Vec::len).collect::<Vec<_>>());
 }

@@ -8,6 +8,7 @@ import { correctionText, shiftRows } from '../lib/run-file.ts';
 import {
   aurocCsv,
   aurocNpz,
+  type AurocComparisonRecord,
   type AurocResults,
   type BoutShuffle,
   type SpeedMatch,
@@ -411,6 +412,7 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
               <th>p corrected</th>
               <th>Call</th>
               <th>Tied pairs</th>
+              <th>Corrected magnitude</th>
             </tr>
           </thead>
           <tbody>
@@ -427,6 +429,7 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
                       {x.selective[i] > 0 ? 'higher' : x.selective[i] < 0 ? 'lower' : 'neither'}
                     </td>
                     <td>{fmtShare(x.tiedPairs[i])}</td>
+                    <td>{fmt(x.correctedMagnitude[i])}</td>
                   </tr>
                 );
               }}
@@ -436,7 +439,10 @@ const AurocInspector: Component<{ run: AurocRunView }> = (props) => {
         <p class="place-overview__legend">
           Tied pairs: the share of compared pairs whose two values are equal. A tie counts one half,
           which pulls the auROC toward 0.5; sparse deconvolved events give many tied zeros, and a
-          time bin gives fewer. Information only, not a check.
+          time bin gives fewer. Information only, not a check. Corrected magnitude: |auROC − null
+          mean| minus the null's expected deviation (√(2/π) × null SD), divided by the share of
+          untied pairs. Compare groups whose event rates or bout counts differ on it, not on |auROC
+          − 0.5|; on fluorescence traces lower activity still lowers it.
         </p>
       </Show>
     </div>
@@ -491,6 +497,17 @@ export function boutShuffleRows(b: BoutShuffle | null, nShuffles: number): [stri
 }
 
 /** Record rows, with the smallest shift in seconds. */
+/** Per comparison, the mean corrected magnitude over cells (records that have it). */
+const magnitudeRows = (cs: AurocComparisonRecord[]): [string, string][] =>
+  cs
+    .filter((c) => c.mean_corrected_magnitude !== undefined)
+    .map((c) => [
+      `Mean corrected magnitude, ${c.name}`,
+      c.mean_corrected_magnitude == null
+        ? 'not defined'
+        : `${c.mean_corrected_magnitude.toPrecision(3)} (the auROC size to compare between groups)`,
+    ]);
+
 export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
   const rec = () => props.run.record;
   const prm = () =>
@@ -532,6 +549,7 @@ export const AurocDetails: Component<{ run: AurocRunView }> = (props) => {
     ['Neural data', signalText(rec().activity_source)],
     ['Cells', String(rec().cells)],
     ['Frames', String(rec().frames)],
+    ...magnitudeRows(rec().comparisons),
     ['Core version', rec().core_version],
     ['Random stream version', String(rec().rng_version)],
     ['Run', props.run.savedAs ?? 'not saved into the project'],
