@@ -1,13 +1,13 @@
 import type { Component } from 'solid-js';
-import { Show, createEffect, createMemo, createResource } from 'solid-js';
+import { Show, createEffect, createMemo, createResource, untrack } from 'solid-js';
 import { openCalaExport } from '@calab/io';
 import { projectFile } from '@calab/project';
 import { Badge, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
 import { opened, session, sessionActivity } from '../lib/project-store.ts';
 import { focusCell, picked } from '../lib/viz-window.ts';
 import { footprintMap, nearestCell, qcCounts, type FootprintMap } from '../lib/footprint-map.ts';
-import { Box } from './Box.tsx';
-import { ReviewButton } from './ReviewButton.tsx';
+import { VizBox } from './VizBox.tsx';
+import { redrawOnResize } from '../lib/time-plot.ts';
 
 /** The QC labels' color tokens: cala's own verdicts, shown as read. */
 const QC_COLOR = {
@@ -21,8 +21,9 @@ const QC_COLOR = {
  * each cell's center ringed in the color of cala's QC label. A click picks the nearest cell for
  * the traces; the picked cells are ringed in the accent color.
  */
-export const FootprintBox: Component = () => {
+export const FootprintBox: Component<{ expanded?: boolean }> = (props) => {
   let canvas!: HTMLCanvasElement;
+  let wrap!: HTMLDivElement;
   const theme = createThemeVersion();
   const [map] = createResource(
     () => {
@@ -43,8 +44,8 @@ export const FootprintBox: Component = () => {
     return Array.from(a.cellIds, (id) => byId.get(id) ?? -1);
   });
 
-  /** Display size of the map, px: the box's width, the image's aspect. */
-  const SIZE = 320;
+  /** Internal resolution of the map image, px (its longest side); CSS scales it to the box. */
+  const SIZE = 640;
   const draw = () => {
     theme();
     const m = map();
@@ -55,7 +56,10 @@ export const FootprintBox: Component = () => {
     const ch = Math.round(m.height * k);
     canvas.width = cw * dpr;
     canvas.height = ch * dpr;
-    canvas.style.aspectRatio = `${m.width} / ${m.height}`;
+    // Display size: the largest that fits the box at the image's aspect.
+    const fit = Math.min(wrap.clientWidth / cw, wrap.clientHeight / ch);
+    canvas.style.width = `${Math.floor(cw * fit)}px`;
+    canvas.style.height = `${Math.floor(ch * fit)}px`;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     const src = document.createElement('canvas');
@@ -84,22 +88,22 @@ export const FootprintBox: Component = () => {
     const colors = Object.fromEntries(
       Object.entries(QC_COLOR).map(([key, t]) => [key, resolveCssColor(canvas, `var(${t})`)]),
     );
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 3;
     m.centres.forEach((c, i) => {
       const p = at(c);
       ctx.strokeStyle = colors[m.qc[i]];
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 5, 0, 2 * Math.PI);
+      ctx.arc(p.x, p.y, 10, 0, 2 * Math.PI);
       ctx.stroke();
     });
     ctx.strokeStyle = resolveCssColor(canvas, 'var(--accent)');
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 5;
     for (const row of picked()) {
       const i = rowToCell()[row];
       if (i === undefined || i < 0) continue;
       const p = at(m.centres[i]);
       ctx.beginPath();
-      ctx.arc(p.x, p.y, 9, 0, 2 * Math.PI);
+      ctx.arc(p.x, p.y, 18, 0, 2 * Math.PI);
       ctx.stroke();
     }
   };
@@ -117,27 +121,25 @@ export const FootprintBox: Component = () => {
   };
 
   const counts = () => (map() ? qcCounts(map()!) : null);
+  const summary = () => {
+    const c = counts();
+    return c
+      ? `${map()!.ids.length} cells · cala labels: ${c.pass} pass · ${c.fail} fail` +
+          (c['not measured'] > 0 ? ` · ${c['not measured']} not measured` : '') +
+          ' · click a cell to pick it'
+      : undefined;
+  };
   return (
-    <Box
-      title="Footprints"
-      help="cala's footprints, summed on one image with one fixed range for all cells (black: 0, white: the largest weight of the export). Rings: cala's QC label of each cell (green pass, amber fail, gray not measured); the picked cells are ringed in blue."
-      testid="footprint-box"
-      actions={<ReviewButton box="footprints" />}
+    <VizBox
+      box="footprints"
+      expanded={props.expanded}
+      help="cala's footprints, summed on one image with one fixed range for all cells (black: 0, white: the largest weight of the export). Rings: cala's QC label of each cell (green pass, amber fail, gray not measured); the picked cells are ringed in blue. CaBaNA runs no QC on footprints: the labels are cala's, read only."
       pills={
-        <Show when={counts()}>
-          {(c) => (
-            <Badge tone={c().fail > 0 ? 'warning' : 'ok'} testid="footprint-qc">
-              cala QC: {c().pass} pass · {c().fail} fail
-              {c()['not measured'] > 0 ? ` · ${c()['not measured']} not measured` : ''}
-            </Badge>
-          )}
-        </Show>
+        <Badge tone="neutral" testid="footprint-qc">
+          QC in cala
+        </Badge>
       }
-      summary={
-        map()
-          ? `${map()!.ids.length} cells · click a cell to pick it · labels are cala's, read only`
-          : undefined
-      }
+      summary={summary()}
     >
       <Show
         when={!map.error}
@@ -159,14 +161,19 @@ export const FootprintBox: Component = () => {
             </p>
           }
         >
-          <canvas
-            ref={canvas}
-            class="cabana-footprints"
-            data-testid="footprint-canvas"
-            onClick={onClick}
-          />
+          <div ref={wrap} class="cabana-footprints-wrap">
+            <canvas
+              ref={(el) => {
+                canvas = el;
+                redrawOnResize(wrap, () => untrack(draw));
+              }}
+              class="cabana-footprints"
+              data-testid="footprint-canvas"
+              onClick={onClick}
+            />
+          </div>
         </Show>
       </Show>
-    </Box>
+    </VizBox>
   );
 };

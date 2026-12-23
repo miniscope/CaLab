@@ -1,23 +1,28 @@
 import type { Component } from 'solid-js';
-import { Show, createEffect, createSignal } from 'solid-js';
-import { Badge, Dialog, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
+import { Show, createEffect, createSignal, untrack } from 'solid-js';
+import { Dialog, StatusNote, createThemeVersion, resolveCssColor } from '@calab/ui';
 import { prepared, sessionActivity } from '../lib/project-store.ts';
 import { params } from '../lib/settings-store.ts';
 import { framesIn } from '../lib/timeline-model.ts';
+import { setPopup } from '../lib/viz-popups.ts';
 import { hover, lenS, start } from '../lib/viz-window.ts';
 import { insideFraction, pathBounds } from '../lib/arena-geometry.ts';
+import { ringFrames } from '../lib/viz-flags.ts';
 import { ArenaView } from './ArenaView.tsx';
-import { Box } from './Box.tsx';
-import { ReviewButton } from './ReviewButton.tsx';
-
-const H = 260;
+import { positionCorrections, positionRows } from './qc/PositionChecks.tsx';
+import { QcPill } from './qc/QcPill.tsx';
+import { VizBox } from './VizBox.tsx';
+import { redrawOnResize } from '../lib/time-plot.ts';
 
 /**
  * The tracked path in arena cm: the whole session in gray, the timeline's window in blue and the
  * hovered moment as a red dot. "Edit arena" opens the arena editor (scale, origin, size).
  */
-export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> = (p) => {
-  let canvas!: HTMLCanvasElement;
+export const ArenaBox: Component<{
+  window: () => { t0: number; t1: number };
+  expanded?: boolean;
+}> = (p) => {
+  let canvas: HTMLCanvasElement | undefined;
   const theme = createThemeVersion();
   const [editing, setEditing] = createSignal(false);
   const activity = sessionActivity;
@@ -32,6 +37,7 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
     if (!canvas || !pre || !a) return;
     const dpr = window.devicePixelRatio || 1;
     const cw = canvas.clientWidth || 300;
+    const H = canvas.clientHeight || 200;
     canvas.width = cw * dpr;
     canvas.height = H * dpr;
     const ctx = canvas.getContext('2d');
@@ -70,6 +76,14 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
     line(0, a.frames, resolveCssColor(canvas, 'var(--track)'), 1);
     const [w0, w1] = framesIn(a.frameTimes, p.window());
     line(w0, w1, resolveCssColor(canvas, 'var(--accent)'), 1.5);
+    // Amber rings where the position checks flagged the track.
+    ctx.strokeStyle = resolveCssColor(canvas, 'var(--status-warning-mark)');
+    ctx.lineWidth = 2;
+    for (const i of ringFrames(prepared()?.qcSpans ?? [], a.frameTimes, pre.xCm, pre.yCm)) {
+      ctx.beginPath();
+      ctx.arc(X(pre.xCm[i]), Y(pre.yCm[i]), 7, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
     const h = hover();
     if (h !== null) {
       const [f] = framesIn(a.frameTimes, { t0: h, t1: h + 1 });
@@ -93,38 +107,55 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
     const size =
       ar.width_cm && ar.height_cm ? `${ar.width_cm} × ${ar.height_cm} cm` : 'size not set';
     const scale = ar.cm_per_px ? `${(1 / ar.cm_per_px).toFixed(2)} px/cm` : 'positions in cm';
-    return `${size} · ${scale}`;
+    const share = inside();
+    return (
+      `${size} · ${scale}` +
+      (share === null ? '' : ` · ${(share * 100).toFixed(0)} % of tracked positions inside`)
+    );
   };
+  const noPosition = (why: string) => (prepared()?.series ? null : why);
   return (
     <>
-      <Box
-        title="Arena"
-        help="The arena outline in the position units, the region the tracked positions are measured in. The share of tracked positions inside it is shown; positions outside can mean a wrong outline or tracking errors. Edit arena changes the outline and its real size."
-        testid="arena-box"
+      <VizBox
+        box="arena"
+        expanded={p.expanded}
+        help="The arena outline in the position units, the region the tracked positions are measured in. The share of tracked positions inside it is in the line under the title; positions outside can mean a wrong outline or tracking errors. Open arena editor changes the outline and its real size. Amber rings mark positions flagged by the position checks."
         summary={summary()}
         pills={
-          <Show when={inside()}>
-            {(f) => (
-              <Badge tone={f() >= 0.95 ? 'ok' : 'warning'} testid="arena-inside">
-                {(f() * 100).toFixed(0)} % of tracked positions inside
-              </Badge>
-            )}
+          <Show when={prepared()?.series}>
+            <QcPill
+              group="position"
+              label="QC position"
+              rows={prepared()?.qc ? positionRows(prepared()!.qc!) : []}
+              corrections={positionCorrections()}
+              onOpen={() => setPopup('qc')}
+              testid="pill-qc-position"
+            />
           </Show>
         }
-        actions={
-          <>
-            <ReviewButton box="arena" />
-            <button
-              type="button"
-              class="btn-secondary btn-small"
-              data-testid="arena-edit"
-              onClick={() => setEditing(true)}
-            >
-              Edit arena
-            </button>
-          </>
-        }
+        items={[
+          {
+            label: 'Review QC issues',
+            onSelect: () => setPopup('qc'),
+            disabled: noPosition('No position to check'),
+            testid: 'arena-review',
+          },
+          {
+            label: 'Preprocess',
+            onSelect: () => setPopup('prep'),
+            disabled: noPosition('No position to preprocess'),
+            testid: 'arena-preprocess',
+          },
+        ]}
       >
+        <button
+          type="button"
+          class="btn-primary btn-small cabana-arena-edit"
+          data-testid="arena-edit"
+          onClick={() => setEditing(true)}
+        >
+          ✎ Open arena editor
+        </button>
         <Show
           when={prepared()?.pre}
           fallback={
@@ -133,14 +164,23 @@ export const ArenaBox: Component<{ window: () => { t0: number; t1: number } }> =
             </StatusNote>
           }
         >
-          <canvas ref={canvas} class="cabana-arena-canvas" style={{ height: `${H}px` }} />
+          <div class="cabana-arena-wrap">
+            <canvas
+              ref={(el) => {
+                canvas = el;
+                redrawOnResize(el, () => untrack(draw));
+              }}
+              class="cabana-arena-canvas"
+            />
+          </div>
           <p class="cabana-legend-line">
             <span class="cabana-swatch cabana-swatch--track" /> whole session{' '}
             <span class="cabana-swatch cabana-swatch--accent" /> window{' '}
-            <span class="cabana-swatch cabana-swatch--cursor" /> cursor
+            <span class="cabana-swatch cabana-swatch--cursor" /> cursor{' '}
+            <span class="cabana-swatch cabana-swatch--flag" /> flagged
           </p>
         </Show>
-      </Box>
+      </VizBox>
       <Show when={editing()}>
         <Dialog
           closeIcon

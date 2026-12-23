@@ -96,5 +96,8 @@ test('CaBaNA: Next walks the four steps', async ({ page }) => {
     await page.getByTestId('review-footprints').click();
     await page.getByTestId('review-arena').click();
     await expect(page.getByTestId('step-viz')).toContainText('2 of 4 reviewed');
+    await page.getByTestId('review-neural').click();
+    await page.getByTestId('review-behavior').click();
+    await expect(page.getByTestId('step-viz')).toContainText('4 of 4 reviewed');
   });
 });
