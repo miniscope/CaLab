@@ -229,6 +229,17 @@ test('CaBaNA: Data visualization has four boxes, each with its pills and Actions
         () => document.documentElement.scrollHeight > window.innerHeight + 1,
       );
       expect(scrolls, `${width} x ${height}`).toBe(false);
+      // Nothing in a box (a legend, a control) runs past the box and under the Next step bar.
+      const spill = await page.evaluate(() =>
+        Array.from(document.querySelectorAll('.cabana-viz__box')).flatMap((box) => {
+          const bottom = box.getBoundingClientRect().bottom;
+          const over = Array.from(box.querySelectorAll('*')).filter(
+            (e) => e.getBoundingClientRect().bottom > bottom + 1,
+          );
+          return over.length ? [box.getAttribute('data-testid')] : [];
+        }),
+      );
+      expect(spill, `${width} x ${height}`).toEqual([]);
     }
   });
 });
