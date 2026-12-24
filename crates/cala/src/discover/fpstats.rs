@@ -285,7 +285,7 @@ fn lambda(m: &Mom) -> Option<f64> {
     }
     let vz = s2 - s1 * s1 / n;
     let cxz = sxz - sx * s1 / n;
-    (vz > 0.0 && cxz > 0.0).then(|| cxz / vz)
+    (vz > 0.0 && cxz > 0.0).then_some(cxz / vz)
 }
 
 /// Per-pixel `Σ w`, `Σ w²`, `Σ w z`, `Σ w z²` over the frames in which the
