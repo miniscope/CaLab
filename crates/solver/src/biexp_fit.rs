@@ -193,6 +193,7 @@ pub fn fit_biexponential(
     }
 
     let dt = 1.0 / fs;
+    let ev = Evaluator::new(h_free, dt, skip);
 
     // Always run cold grid search so the fast component can be discovered
     // at any iteration (the artifact builds up over the spike↔kernel loop).
@@ -212,14 +213,11 @@ pub fn fit_biexponential(
     if let Some(warm) = warm_start {
         let mut warm_candidate = warm.clone();
         // Re-evaluate on the CURRENT h_free (warm residual was from previous h_free)
-        let (bs, bf, res) = eval_two_component(
-            h_free,
+        let (bs, bf, res) = ev.eval(
             warm_candidate.tau_rise,
             warm_candidate.tau_decay,
             warm_candidate.tau_rise_fast,
             warm_candidate.tau_decay_fast,
-            dt,
-            skip,
         );
         warm_candidate.beta = bs;
         warm_candidate.beta_fast = bf;
@@ -296,17 +294,10 @@ fn refine_candidate(
     max_steps: usize,
     skip: usize,
 ) {
+    let ev = Evaluator::new(h_free, dt, skip);
     let (refined_tr, refined_td, refined_trf, refined_tdf) =
         golden_section_refine(h_free, candidate, dt, max_steps, skip);
-    let (beta_s, beta_f, residual) = eval_two_component(
-        h_free,
-        refined_tr,
-        refined_td,
-        refined_trf,
-        refined_tdf,
-        dt,
-        skip,
-    );
+    let (beta_s, beta_f, residual) = ev.eval(refined_tr, refined_td, refined_trf, refined_tdf);
     if residual < candidate.residual {
         *candidate = BiexpResult {
             tau_rise: refined_tr,
@@ -346,7 +337,123 @@ const TDF_HI_FACTOR: f64 = 8.0; // tau_d_fast absolute ceiling = 8 × dt
 const TDF_REL_CAP: f64 = 0.15; // tau_d_fast ≤ tau_d × 0.15 (relative ceiling)
 
 /// Cold-start grid search. Returns (best_slow_only, best_two_component).
+///
+/// Same grid, order and result as [`Evaluator::eval`] at every point (the
+/// reference, `cold_grid_reference`, is kept for the tests), but the sums that
+/// do not depend on both templates are taken once: the slow template's
+/// `<T_s,T_s>` and `<h,T_s>` once per slow point, the fast template's
+/// `<T_f,T_f>` and `<h,T_f>` once per distinct fast point, and only
+/// `<T_s,T_f>` per (slow, fast) pair. Each sum runs over the same samples in
+/// the same order as in `eval`, so every residual is bit-identical.
 fn cold_grid_search(h_free: &[f32], fs: f64, dt: f64, skip: usize) -> (BiexpResult, BiexpResult) {
+    #[cfg(test)]
+    if DIRECT_EVAL.with(|d| d.get()) {
+        return cold_grid_reference(h_free, fs, dt, skip);
+    }
+    let ev = Evaluator::new(h_free, dt, skip);
+    let h: Vec<f64> = (skip..h_free.len()).map(|i| h_free[i] as f64).collect();
+    // A template with its two sums.
+    let template = |tau_r: f64, tau_d: f64| -> (Vec<f64>, f64, f64) {
+        let (ed, er) = (ev.exp_vec(tau_d), ev.exp_vec(tau_r));
+        let t: Vec<f64> = (0..h.len()).map(|k| ed[k] - er[k]).collect();
+        let (mut tt, mut ht) = (0.0_f64, 0.0_f64);
+        for k in 0..t.len() {
+            tt += t[k] * t[k];
+            ht += h[k] * t[k];
+        }
+        (t, tt, ht)
+    };
+    let mut fast_templates: std::collections::HashMap<(u64, u64), (Vec<f64>, f64, f64)> =
+        Default::default();
+
+    let tau_r_lo = (1.0 / fs).max(0.005_f64);
+    let (log_tr_lo, log_tr_hi) = (tau_r_lo.ln(), TAU_R_HI.ln());
+    let (log_td_lo, log_td_hi) = (0.05_f64.ln(), TAU_D_HI.ln());
+    let (grid_n, trf_grid_n, tdf_grid_n) = (20, 5, 8);
+    let (trf_lo, trf_hi) = (TRF_LO_FACTOR * dt, TRF_HI_FACTOR * dt);
+    let (tdf_lo, tdf_abs_hi) = (TDF_LO_FACTOR * dt, TDF_HI_FACTOR * dt);
+
+    let mut best_slow = BiexpResult::sentinel();
+    let mut best_two = BiexpResult::sentinel();
+    for i in 0..grid_n {
+        let tau_r = (log_tr_lo + (log_tr_hi - log_tr_lo) * i as f64 / (grid_n - 1) as f64).exp();
+        for j in 0..grid_n {
+            let tau_d =
+                (log_td_lo + (log_td_hi - log_td_lo) * j as f64 / (grid_n - 1) as f64).exp();
+            if tau_d <= tau_r {
+                continue;
+            }
+            let (ts, g_ss, rhs_s) = template(tau_r, tau_d);
+            #[cfg(test)]
+            EVAL_COUNT.with(|c| c.set(c.get() + 1));
+            let (beta_s, _, residual) =
+                solve_from_sums(g_ss, 0.0, 0.0, rhs_s, 0.0, ev.dot_hh, false);
+            if residual < best_slow.residual {
+                best_slow = BiexpResult {
+                    tau_rise: tau_r,
+                    tau_decay: tau_d,
+                    beta: beta_s,
+                    residual,
+                    tau_rise_fast: 0.0,
+                    tau_decay_fast: 0.0,
+                    beta_fast: 0.0,
+                    fit_mode: FitMode::SlowOnly,
+                };
+            }
+            let tdf_hi = tdf_abs_hi.min(tau_d * TDF_REL_CAP);
+            if tdf_hi <= tdf_lo {
+                continue;
+            }
+            let (log_tdf_lo, log_tdf_hi) = (tdf_lo.ln(), tdf_hi.ln());
+            for ki in 0..trf_grid_n {
+                let tau_r_fast = trf_lo + (trf_hi - trf_lo) * ki as f64 / (trf_grid_n - 1) as f64;
+                for kj in 0..tdf_grid_n {
+                    let tau_d_fast = (log_tdf_lo
+                        + (log_tdf_hi - log_tdf_lo) * kj as f64 / (tdf_grid_n - 1) as f64)
+                        .exp();
+                    if tau_d_fast <= tau_r_fast {
+                        continue;
+                    }
+                    let (tf, g_ff, rhs_f) = fast_templates
+                        .entry((tau_r_fast.to_bits(), tau_d_fast.to_bits()))
+                        .or_insert_with(|| template(tau_r_fast, tau_d_fast));
+                    let mut g_sf = 0.0_f64;
+                    for k in 0..ts.len() {
+                        g_sf += ts[k] * tf[k];
+                    }
+                    #[cfg(test)]
+                    EVAL_COUNT.with(|c| c.set(c.get() + 1));
+                    let (beta_s, beta_f, residual) =
+                        solve_from_sums(g_ss, *g_ff, g_sf, rhs_s, *rhs_f, ev.dot_hh, true);
+                    if residual < best_two.residual {
+                        best_two = BiexpResult {
+                            tau_rise: tau_r,
+                            tau_decay: tau_d,
+                            beta: beta_s,
+                            residual,
+                            tau_rise_fast: tau_r_fast,
+                            tau_decay_fast: tau_d_fast,
+                            beta_fast: beta_f,
+                            fit_mode: FitMode::TwoComponent,
+                        };
+                    }
+                }
+            }
+        }
+    }
+    (best_slow, best_two)
+}
+
+/// The cold grid evaluated point by point through [`Evaluator::eval`]: the
+/// reference [`cold_grid_search`] is checked against.
+#[cfg(test)]
+fn cold_grid_reference(
+    h_free: &[f32],
+    fs: f64,
+    dt: f64,
+    skip: usize,
+) -> (BiexpResult, BiexpResult) {
+    let ev = Evaluator::new(h_free, dt, skip);
     // Slow component grid ranges (in seconds).
     let tau_r_lo = (1.0 / fs).max(0.005_f64);
     let tau_r_hi = TAU_R_HI;
@@ -416,8 +523,7 @@ fn cold_grid_search(h_free: &[f32], fs: f64, dt: f64, skip: usize) -> (BiexpResu
             }
 
             // Slow-only evaluation at this (tau_r, tau_d) grid point
-            let (beta_s, _, residual) =
-                eval_two_component(h_free, tau_r, tau_d, 0.0, 0.0, dt, skip);
+            let (beta_s, _, residual) = ev.eval(tau_r, tau_d, 0.0, 0.0);
             if residual < best_slow.residual {
                 best_slow = BiexpResult {
                     tau_rise: tau_r,
@@ -454,8 +560,7 @@ fn cold_grid_search(h_free: &[f32], fs: f64, dt: f64, skip: usize) -> (BiexpResu
                         continue;
                     }
 
-                    let (beta_s, beta_f, residual) =
-                        eval_two_component(h_free, tau_r, tau_d, tau_r_fast, tau_d_fast, dt, skip);
+                    let (beta_s, beta_f, residual) = ev.eval(tau_r, tau_d, tau_r_fast, tau_d_fast);
                     if residual < best_two.residual {
                         best_two = BiexpResult {
                             tau_rise: tau_r,
@@ -486,12 +591,126 @@ thread_local! {
     static EVAL_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+#[cfg(test)]
+thread_local! {
+    // Test switch: route every `Evaluator::eval` through `eval_two_component`
+    // (the uncached reference), to compare whole fits bit for bit.
+    static DIRECT_EVAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// Run `f` and return how many times it evaluated the two-component model.
 #[cfg(test)]
 fn counting_evals<T>(f: impl FnOnce() -> T) -> (T, usize) {
     EVAL_COUNT.with(|c| c.set(0));
     let out = f();
     (out, EVAL_COUNT.with(|c| c.get()))
+}
+
+/// [`eval_two_component`] for one free kernel, sample step and skip, with each
+/// `exp(-t / tau)` vector computed once per distinct `tau` and reused across
+/// every evaluation that needs it.
+///
+/// A fit evaluates the model at many (tau_r, tau_d, tau_r_fast, tau_d_fast)
+/// points that share a few dozen distinct time constants (the cold grid's 20
+/// rises, 20 decays and the fast grid; refinement moves one coordinate at a
+/// time), and the exponentials were nearly all of the cost. Each vector is the
+/// same expression on the same arguments as in [`eval_two_component`], and the
+/// sums run over the samples in the same order, so every result is
+/// bit-identical to it (checked by `fit_is_bit_identical_to_the_reference`).
+struct Evaluator<'a> {
+    h_free: &'a [f32],
+    dt: f64,
+    skip: usize,
+    dot_hh: f64,
+    exps: std::cell::RefCell<std::collections::HashMap<u64, std::rc::Rc<[f64]>>>,
+}
+
+impl<'a> Evaluator<'a> {
+    /// Cached vectors kept before the cache is cleared (bounds memory on long
+    /// refinements; clearing only costs recomputation).
+    const MAX_CACHED: usize = 4096;
+
+    fn new(h_free: &'a [f32], dt: f64, skip: usize) -> Self {
+        let mut dot_hh = 0.0_f64;
+        for i in skip..h_free.len() {
+            let hi = h_free[i] as f64;
+            dot_hh += hi * hi;
+        }
+        Self {
+            h_free,
+            dt,
+            skip,
+            dot_hh,
+            exps: Default::default(),
+        }
+    }
+
+    /// `exp(-t / tau)` at every sample from `skip`.
+    fn exp_vec(&self, tau: f64) -> std::rc::Rc<[f64]> {
+        let key = tau.to_bits();
+        if let Some(v) = self.exps.borrow().get(&key) {
+            return v.clone();
+        }
+        let v: std::rc::Rc<[f64]> = (self.skip..self.h_free.len())
+            .map(|i| {
+                let t = i as f64 * self.dt;
+                (-t / tau).exp()
+            })
+            .collect();
+        let mut map = self.exps.borrow_mut();
+        if map.len() >= Self::MAX_CACHED {
+            map.clear();
+        }
+        map.insert(key, v.clone());
+        v
+    }
+
+    /// Same result as `eval_two_component(h_free, tau_r, tau_d, tau_r_fast,
+    /// tau_d_fast, dt, skip)`.
+    fn eval(&self, tau_r: f64, tau_d: f64, tau_r_fast: f64, tau_d_fast: f64) -> (f64, f64, f64) {
+        #[cfg(test)]
+        if DIRECT_EVAL.with(|d| d.get()) {
+            return eval_two_component(
+                self.h_free,
+                tau_r,
+                tau_d,
+                tau_r_fast,
+                tau_d_fast,
+                self.dt,
+                self.skip,
+            );
+        }
+        #[cfg(test)]
+        EVAL_COUNT.with(|c| c.set(c.get() + 1));
+
+        let fast_active = tau_r_fast > 1e-10 && tau_d_fast > tau_r_fast;
+        let (ed, er) = (self.exp_vec(tau_d), self.exp_vec(tau_r));
+        let fast = if fast_active {
+            Some((self.exp_vec(tau_d_fast), self.exp_vec(tau_r_fast)))
+        } else {
+            None
+        };
+        let mut g_ss = 0.0_f64;
+        let mut g_ff = 0.0_f64;
+        let mut g_sf = 0.0_f64;
+        let mut rhs_s = 0.0_f64;
+        let mut rhs_f = 0.0_f64;
+        for i in self.skip..self.h_free.len() {
+            let k = i - self.skip;
+            let ts = ed[k] - er[k];
+            let tf = match &fast {
+                Some((efd, efr)) => efd[k] - efr[k],
+                None => 0.0,
+            };
+            let hi = self.h_free[i] as f64;
+            g_ss += ts * ts;
+            g_ff += tf * tf;
+            g_sf += ts * tf;
+            rhs_s += hi * ts;
+            rhs_f += hi * tf;
+        }
+        solve_from_sums(g_ss, g_ff, g_sf, rhs_s, rhs_f, self.dot_hh, fast_active)
+    }
 }
 
 /// Evaluate two-component fit at fixed (tau_r, tau_d, tau_r_fast, tau_d_fast) with NNLS for (beta_s, beta_f).
@@ -551,6 +770,21 @@ fn eval_two_component(
         dot_hh += hi * hi;
     }
 
+    solve_from_sums(g_ss, g_ff, g_sf, rhs_s, rhs_f, dot_hh, fast_active)
+}
+
+/// The 2-variable NNLS of [`eval_two_component`] from its inner products: the
+/// part after the O(n) sums, shared with [`Evaluator::eval`] so both return
+/// the same bits from the same sums.
+fn solve_from_sums(
+    g_ss: f64,
+    g_ff: f64,
+    g_sf: f64,
+    rhs_s: f64,
+    rhs_f: f64,
+    dot_hh: f64,
+    fast_active: bool,
+) -> (f64, f64, f64) {
     // Sequential ceiling: fit slow alone first, then ask how much fast
     // component the slow residual warrants.
     //   beta_s_solo = <h, T_s> / <T_s, T_s>
@@ -751,6 +985,7 @@ fn golden_section_refine(
     max_steps: usize,
     skip: usize,
 ) -> (f64, f64, f64, f64) {
+    let ev = Evaluator::new(h_free, dt, skip);
     let mut tau_r = best.tau_rise;
     let mut tau_d = best.tau_decay;
     let mut tau_r_fast = best.tau_rise_fast;
@@ -776,7 +1011,7 @@ fn golden_section_refine(
                 let hi = (tau_r * 2.0).min(tau_d * 0.99).min(TAU_R_HI);
                 if lo < hi {
                     tau_r = golden_bracket(tau_r, lo, hi, |x| {
-                        eval_two_component(h_free, x, tau_d, tau_r_fast, tau_d_fast, dt, skip).2
+                        ev.eval(x, tau_d, tau_r_fast, tau_d_fast).2
                     });
                 }
             }
@@ -790,7 +1025,7 @@ fn golden_section_refine(
                 let hi = (tau_d * 2.0).min(TAU_D_HI);
                 if lo < hi {
                     tau_d = golden_bracket(tau_d, lo, hi, |x| {
-                        eval_two_component(h_free, tau_r, x, tau_r_fast, tau_d_fast, dt, skip).2
+                        ev.eval(tau_r, x, tau_r_fast, tau_d_fast).2
                     });
                 }
             }
@@ -801,7 +1036,7 @@ fn golden_section_refine(
                 let hi = (tau_r_fast * 2.0).min((TRF_HI_FACTOR * dt).min(tau_d_fast * 0.99));
                 if lo < hi {
                     tau_r_fast = golden_bracket(tau_r_fast, lo, hi, |x| {
-                        eval_two_component(h_free, tau_r, tau_d, x, tau_d_fast, dt, skip).2
+                        ev.eval(tau_r, tau_d, x, tau_d_fast).2
                     });
                 }
             }
@@ -814,7 +1049,7 @@ fn golden_section_refine(
                 let hi = (tau_d_fast * 2.0).min((TDF_HI_FACTOR * dt).min(tau_d * TDF_REL_CAP));
                 if lo < hi {
                     tau_d_fast = golden_bracket(tau_d_fast, lo, hi, |x| {
-                        eval_two_component(h_free, tau_r, tau_d, tau_r_fast, x, dt, skip).2
+                        ev.eval(tau_r, tau_d, tau_r_fast, x).2
                     });
                 }
             }
@@ -846,6 +1081,144 @@ fn golden_section_refine(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Runs `f` with every evaluation going through the uncached reference.
+    fn direct<T>(f: impl FnOnce() -> T) -> T {
+        DIRECT_EVAL.with(|d| d.set(true));
+        let out = f();
+        DIRECT_EVAL.with(|d| d.set(false));
+        out
+    }
+
+    /// A free kernel like the loop's: a slow bi-exponential that starts
+    /// `onset` seconds late, a little fast artifact and deterministic
+    /// pseudo-noise.
+    fn rough_kernel(n: usize, fs: f64, tr: f64, td: f64, onset: f64, seed: u64) -> Vec<f32> {
+        let mut x = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (0..n)
+            .map(|i| {
+                x = x
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let noise = ((x >> 33) as f64 / (1u64 << 31) as f64 - 0.5) * 0.04;
+                let u = i as f64 / fs - onset;
+                let slow = if u > 0.0 {
+                    (-u / td).exp() - (-u / tr).exp()
+                } else {
+                    0.0
+                };
+                let fast = if u > 0.0 {
+                    0.2 * ((-u / 0.04).exp() - (-u / 0.01).exp())
+                } else {
+                    0.0
+                };
+                (slow + fast + noise) as f32
+            })
+            .collect()
+    }
+
+    /// Free kernels for the bit-identity check: rough slow shapes at several
+    /// frame rates, onsets (late, on time and cut at lag 0), noise seeds and
+    /// skips.
+    fn rough_kernels() -> Vec<(Vec<f32>, f64, usize)> {
+        let shapes = [
+            (0.02, 0.15, 0.0),
+            (0.05, 0.4, 0.1),
+            (0.1, 0.6, 0.0),
+            (0.1, 1.2, 0.3),
+            (0.2, 1.8, -0.1),
+            (0.3, 3.5, 1.1),
+            (0.4, 4.4, 2.0),
+            (0.08, 0.5, -0.05),
+        ];
+        let mut out = Vec::new();
+        for (fi, &fs) in [7.5, 15.0, 20.0, 30.0, 50.0].iter().enumerate() {
+            for (k, &(tr, td, onset)) in shapes.iter().enumerate() {
+                for seed in 0..3u64 {
+                    let n = ((5.0_f64 * td * fs).ceil() as usize).max(10);
+                    let h =
+                        rough_kernel(n, fs, tr, td, onset, 100 * fi as u64 + 10 * k as u64 + seed);
+                    out.push((h, fs, (seed as usize) % 3));
+                }
+            }
+        }
+        out
+    }
+
+    fn same(a: &BiexpResult, b: &BiexpResult) -> bool {
+        let f = |x: f64, y: f64| x.to_bits() == y.to_bits();
+        f(a.tau_rise, b.tau_rise)
+            && f(a.tau_decay, b.tau_decay)
+            && f(a.beta, b.beta)
+            && f(a.residual, b.residual)
+            && f(a.tau_rise_fast, b.tau_rise_fast)
+            && f(a.tau_decay_fast, b.tau_decay_fast)
+            && f(a.beta_fast, b.beta_fast)
+            && a.fit_mode == b.fit_mode
+    }
+
+    /// The cached evaluator returns the reference's exact bits point by point,
+    /// and whole fits (cold and warm, with and without refinement) match the
+    /// point-by-point reference bit for bit on every kernel.
+    #[test]
+    fn fit_is_bit_identical_to_the_reference() {
+        let mut fits = 0;
+        for (idx, (h, fs, skip)) in rough_kernels().into_iter().enumerate() {
+            let dt = 1.0 / fs;
+            let ev = Evaluator::new(&h, dt, skip);
+            let points = [
+                (0.1, 1.2, 0.0, 0.0),
+                (0.1, 1.2, 0.25 * dt, 2.0 * dt),
+                (0.4, 0.3, 0.01, 0.05),
+                (1.2, 0.1, 0.0, 0.0),
+            ];
+            for &(a, b, c, d) in &points {
+                let x = ev.eval(a, b, c, d);
+                let y = eval_two_component(&h, a, b, c, d, dt, skip);
+                assert_eq!(
+                    (x.0.to_bits(), x.1.to_bits(), x.2.to_bits()),
+                    (y.0.to_bits(), y.1.to_bits(), y.2.to_bits()),
+                    "case {idx} (fs {fs})"
+                );
+            }
+            let refine = idx % 2 == 0;
+            let cold = fit_biexponential(&h, fs, refine, skip, None);
+            let cold_ref = direct(|| fit_biexponential(&h, fs, refine, skip, None));
+            assert!(same(&cold, &cold_ref), "cold fit differs: case {idx}");
+            let warm = fit_biexponential(&h, fs, refine, skip, Some(&cold));
+            let warm_ref = direct(|| fit_biexponential(&h, fs, refine, skip, Some(&cold_ref)));
+            assert!(same(&warm, &warm_ref), "warm fit differs: case {idx}");
+            fits += 2;
+        }
+        assert_eq!(fits, 5 * 8 * 3 * 2);
+    }
+
+    /// Timing of the fit, cached vs reference (not a pass/fail test):
+    /// `cargo test --release bench_fit -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn bench_fit() {
+        let fs = 30.0;
+        for &(tr, td, onset) in &[(0.05, 0.4, 0.0), (0.1, 1.2, 0.3), (0.4, 4.4, 2.0)] {
+            let n = ((5.0_f64 * td * fs).ceil() as usize).max(10);
+            let h = rough_kernel(n, fs, tr, td, onset, 7);
+            let warm = fit_biexponential(&h, fs, true, 0, None);
+            let time = |f: &dyn Fn() -> BiexpResult| {
+                let t = std::time::Instant::now();
+                let r = f();
+                (r, t.elapsed().as_secs_f64())
+            };
+            let (a, fast) = time(&|| fit_biexponential(&h, fs, true, 0, Some(&warm)));
+            let (b, slow) = time(&|| direct(|| fit_biexponential(&h, fs, true, 0, Some(&warm))));
+            println!(
+                "n {n:4}: reference {slow:.4} s, cached {fast:.4} s ({:.1}x), identical {}",
+                slow / fast,
+                same(&a, &b)
+            );
+        }
+    }
 
     /// The search must resolve finely enough to leave a cold-grid node when the
     /// true optimum is close to one. A fixed 10 golden iterations on [v/2, 2v]

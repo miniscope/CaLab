@@ -62,7 +62,7 @@ pub fn autocorrelation_time(x: &[f64], valid: &[bool], fs: f64) -> Option<Tau> {
                 pairs += 1;
             }
         }
-        (pairs >= MIN_PAIRS).then(|| sum / pairs as f64)
+        (pairs >= MIN_PAIRS).then_some(sum / pairs as f64)
     };
     let c0 = lag_cov(0)?;
     let peak = xc.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
@@ -132,7 +132,7 @@ pub fn state_time(
             capped |= tau.capped;
         }
     }
-    (weight > 0.0).then(|| Tau {
+    (weight > 0.0).then_some(Tau {
         s: sum / weight,
         capped,
     })
