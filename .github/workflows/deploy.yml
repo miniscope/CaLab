@@ -52,7 +52,7 @@ jobs:
             crates/numerics -> target
 
       - name: Install wasm-pack
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: wasm-pack@0.13.1
 
@@ -306,7 +306,7 @@ jobs:
             crates/numerics -> target
 
       - name: Install wasm-pack
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: wasm-pack@0.13.1
 
@@ -381,7 +381,7 @@ jobs:
             crates/numerics -> target
 
       - name: Install wasm-pack
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: wasm-pack@0.13.1
 
@@ -462,7 +462,7 @@ jobs:
             crates/numerics -> target
 
       - name: Install wasm-pack
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: wasm-pack@0.13.1
 
