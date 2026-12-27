@@ -10,10 +10,10 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@noble/hashes": "^2.5.0",
-    "@supabase/supabase-js": "^2.120.0"
+    "@noble/hashes": "^2.5.1",
+    "@supabase/supabase-js": "^2.121.0"
   },
   "peerDependencies": {
-    "solid-js": "^1.9.20"
+    "solid-js": "^1.9.21"
   }
 }
