@@ -30,6 +30,11 @@ const [defaultsNote, setDefaultsNote] = createSignal<string | null>(null);
 /** The params in force. */
 export const params = createMemo(() => resolveLayers(layers()));
 
+/** The params the project gives on its own: no loaded config file, no edits made on the page. */
+export const projectParams = createMemo(() =>
+  resolveLayers({ project: layers().project, file: null, ui: {} }),
+);
+
 /** Every setting a loaded config file or the page sets over the project's (`changes.ts`). */
 export const changes = createMemo(() => listChanges(layers()));
 

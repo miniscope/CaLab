@@ -1,6 +1,6 @@
 import type { Component, JSX } from 'solid-js';
 import { Show } from 'solid-js';
-import { Dialog, Menu, type MenuItem } from '@calab/ui';
+import { Dialog, Menu, type MenuEntry } from '@calab/ui';
 import { setExpandedBox } from '../lib/viz-popups.ts';
 import type { ReviewBox } from '../lib/review-marks.ts';
 import { Box } from './Box.tsx';
@@ -15,8 +15,6 @@ export const BOX_TITLE: Record<ReviewBox, string> = {
   behavior: 'Behavior and position',
 };
 
-export const DISPLAY_SETTINGS_SOON = 'Coming with display settings';
-
 /**
  * One box of Data visualization: the title, its "i" help and pills, then "Mark reviewed" and an
  * Actions menu (the box's own entries, then Expand view). `expanded` shows the same box in a
@@ -27,13 +25,13 @@ export const VizBox: Component<{
   help: string;
   pills?: JSX.Element;
   /** The box's Actions entries; Expand view is added after them. */
-  items?: readonly MenuItem[];
+  items?: readonly MenuEntry[];
   /** One line under the header. */
   summary?: JSX.Element;
   expanded?: boolean;
   children: JSX.Element;
 }> = (p) => {
-  const items = (): MenuItem[] => {
+  const items = (): MenuEntry[] => {
     const own = [...(p.items ?? [])];
     if (p.expanded) return own;
     return [

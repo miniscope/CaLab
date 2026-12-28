@@ -6,8 +6,10 @@ import { Badge, StatusNote, createThemeVersion, resolveCssColor } from '@calab/u
 import { opened, session, sessionActivity } from '../lib/project-store.ts';
 import { focusCell, picked } from '../lib/viz-window.ts';
 import { footprintMap, nearestCell, qcCounts, type FootprintMap } from '../lib/footprint-map.ts';
+import { cellDrawn, cellVisibility, footprintColor, footprintShow } from '../lib/viz-display.ts';
+import { footprintDisplay } from '../lib/viz-menus.ts';
+import { SERIES, redrawOnResize } from '../lib/time-plot.ts';
 import { VizBox } from './VizBox.tsx';
-import { redrawOnResize } from '../lib/time-plot.ts';
 
 /** The QC labels' color tokens: cala's own verdicts, shown as read. */
 const QC_COLOR = {
@@ -44,6 +46,14 @@ export const FootprintBox: Component<{ expanded?: boolean }> = (props) => {
     return Array.from(a.cellIds, (id) => byId.get(id) ?? -1);
   });
 
+  /** Whether cala gave any cell a pass or fail label (else there is nothing to color or hide by). */
+  const hasCalaLabels = () => !!map()?.qc.some((q) => q !== 'not measured');
+  /** The cells whose footprints and rings are drawn: all, or without the rejected ones. */
+  const drawn = (i: number): boolean => {
+    const m = map();
+    const isPicked = picked().some((row) => rowToCell()[row] === i);
+    return !m || !hasCalaLabels() || cellDrawn(m.qc[i], cellVisibility(), isPicked);
+  };
   /** Internal resolution of the map image, px (its longest side); CSS scales it to the box. */
   const SIZE = 640;
   const draw = () => {
@@ -70,7 +80,8 @@ export const FootprintBox: Component<{ expanded?: boolean }> = (props) => {
     const img = sctx.createImageData(m.width, m.height);
     const sum = new Float32Array(m.width * m.height);
     for (let i = 0; i < m.ids.length; i++)
-      for (let q = m.starts[i]; q < m.starts[i + 1]; q++) sum[m.pixels[q]] += m.values[q];
+      if (drawn(i))
+        for (let q = m.starts[i]; q < m.starts[i + 1]; q++) sum[m.pixels[q]] += m.values[q];
     const top = m.maxWeight > 0 ? m.maxWeight : 1;
     for (let q = 0; q < sum.length; q++) {
       const g = Math.round(255 * Math.min(1, sum[q] / top));
@@ -89,16 +100,19 @@ export const FootprintBox: Component<{ expanded?: boolean }> = (props) => {
       Object.entries(QC_COLOR).map(([key, t]) => [key, resolveCssColor(canvas, `var(${t})`)]),
     );
     ctx.lineWidth = 3;
-    m.centres.forEach((c, i) => {
-      const p = at(c);
-      ctx.strokeStyle = colors[m.qc[i]];
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, 10, 0, 2 * Math.PI);
-      ctx.stroke();
-    });
+    const byCala = footprintColor() === 'cala' && hasCalaLabels();
+    if (footprintShow.outlines)
+      m.centres.forEach((c, i) => {
+        if (!drawn(i)) return;
+        const p = at(c);
+        ctx.strokeStyle = byCala ? colors[m.qc[i]] : SERIES[i % SERIES.length];
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 10, 0, 2 * Math.PI);
+        ctx.stroke();
+      });
     ctx.strokeStyle = resolveCssColor(canvas, 'var(--accent)');
     ctx.lineWidth = 5;
-    for (const row of picked()) {
+    for (const row of footprintShow.selected ? picked() : []) {
       const i = rowToCell()[row];
       if (i === undefined || i < 0) continue;
       const p = at(m.centres[i]);
@@ -133,13 +147,14 @@ export const FootprintBox: Component<{ expanded?: boolean }> = (props) => {
     <VizBox
       box="footprints"
       expanded={props.expanded}
-      help="cala's footprints, summed on one image with one fixed range for all cells (black: 0, white: the largest weight of the export). Rings: cala's QC label of each cell (green pass, amber fail, gray not measured); the picked cells are ringed in blue. CaBaNA runs no QC on footprints: the labels are cala's, read only."
+      help="cala's footprints, summed on one image with one fixed range for all cells (black: 0, white: the largest weight of the export). Rings: cala's QC label of each cell (green pass, amber fail, gray not measured), or a color per cell; the picked cells are ringed in blue. Display settings choose the ring color, hide rejected cells and turn the rings off. CaBaNA runs no QC on footprints: the labels are cala's, read only."
       pills={
         <Badge tone="neutral" testid="footprint-qc">
           QC in cala
         </Badge>
       }
       summary={summary()}
+      items={[footprintDisplay(hasCalaLabels())]}
     >
       <Show
         when={!map.error}

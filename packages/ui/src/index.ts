@@ -97,7 +97,16 @@ export { ToastHost, showToast, dismissToast, toasts } from './Toast.tsx';
 export type { ToastTone } from './Toast.tsx';
 export { ConfirmHost, confirmAction } from './Confirm.tsx';
 export type { ConfirmRequest } from './Confirm.tsx';
-export type { MenuItem, MenuProps } from './Menu.tsx';
+export type {
+  MenuCategory,
+  MenuEntry,
+  MenuHeader,
+  MenuItem,
+  MenuMany,
+  MenuOne,
+  MenuProps,
+  MenuSeparator,
+} from './Menu.tsx';
 export { StepNav } from './StepNav.tsx';
 export type { StepNavItem, StepNavProps } from './StepNav.tsx';
 export type { FactTileProps } from './FactTile.tsx';
