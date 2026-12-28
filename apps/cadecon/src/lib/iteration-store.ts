@@ -72,6 +72,12 @@ export interface KernelSnapshot {
   totalSubsetFits: number;
   /** Subsets whose valid-window kernel fit had fewer valid rows than kernel lags and used the plain fit (absent before the valid-window fit). */
   validWindowFallbacks?: number;
+  /**
+   * Median frames the subsets' bi-exponential fits moved the counts before fitting
+   * the shape (positive = later, i.e. they were placed early). Diagnostic only;
+   * null on snapshots without kernel fits (iteration 0).
+   */
+  countShiftFrames?: number | null;
   subsets: SubsetKernelSnapshot[];
 }
 

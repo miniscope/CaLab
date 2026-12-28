@@ -236,6 +236,7 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
       w?.betaFast ?? 0,
       w?.residual ?? 0,
       w != null,
+      true, // realign the counts before the shape fit (fit_biexponential_realigned)
     ) as {
       tau_rise: number;
       tau_decay: number;
@@ -245,6 +246,7 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
       tau_decay_fast: number;
       beta_fast: number;
       fit_mode: string;
+      count_shift: number;
     };
 
     post(
@@ -262,6 +264,7 @@ function handleKernelJob(req: Extract<CaDeconWorkerInbound, { type: 'kernel-job'
           betaFast: biexpJs.beta_fast,
           fitMode: biexpJs.fit_mode as FitMode,
           validWindowFallback,
+          countShiftFrames: biexpJs.count_shift,
         },
       },
       [hFreeArr.buffer],
