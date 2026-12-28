@@ -394,3 +394,67 @@ impl Evidence {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn rule() -> LedgerRule {
+        LedgerRule {
+            event_z: 3.0,
+            event_frames: 3,
+            base_rate: 0.05,
+            scale_rate: 0.05,
+            max_freeze: 20,
+        }
+    }
+
+    fn assert_sane(e: &Evidence) {
+        assert!(e.base.is_finite(), "base {}", e.base);
+        assert!(e.scale.is_finite() && e.scale >= 0.0, "scale {}", e.scale);
+        assert!(e.z.is_finite(), "z {}", e.z);
+        assert!(
+            e.peak_z.is_finite() && e.peak_z >= 0.0,
+            "peak_z {}",
+            e.peak_z
+        );
+    }
+
+    proptest! {
+        /// Random finite and non-finite coordinates leave base, scale, z, and
+        /// peak_z finite, with non-negative scale and peak_z, after update,
+        /// rewarm, and absorb.
+        #[test]
+        fn update_rewarm_absorb_stay_finite(
+            coords in prop::collection::vec(
+                (any::<u32>().prop_map(f32::from_bits), 0.0f32..10.0),
+                0..80,
+            ),
+            other_coords in prop::collection::vec(
+                (any::<u32>().prop_map(f32::from_bits), 0.0f32..10.0),
+                0..80,
+            ),
+            rewarm_at in 0usize..80,
+        ) {
+            let rule = rule();
+            let mut a = Evidence::new();
+            for (i, (u, floor)) in coords.iter().copied().enumerate() {
+                a.update(u, floor, &rule);
+                if i == rewarm_at {
+                    a.rewarm();
+                }
+                assert_sane(&a);
+            }
+            let mut b = Evidence::new();
+            for (u, floor) in other_coords {
+                b.update(u, floor, &rule);
+                assert_sane(&b);
+            }
+            a.absorb(&b);
+            assert_sane(&a);
+            a.rewarm();
+            assert_sane(&a);
+        }
+    }
+}
