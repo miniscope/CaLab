@@ -57,7 +57,7 @@
     "jsdom": "^31.3.0",
     "prettier": "^3.10.3",
     "typescript": "^5.7.0",
-    "typescript-eslint": "^8.77.0",
+    "typescript-eslint": "^8.79.0",
     "vite": "^7.3.8",
     "vite-plugin-solid": "^2.11.17",
     "vite-plugin-wasm": "^3.6.0",
